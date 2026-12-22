@@ -1,0 +1,129 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1120 620" width="100%" role="img" aria-label="MailDesk v1.2 工作区与隔离阅读器界面示意">
+  <defs>
+    <linearGradient id="winBg" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#f6f9fe"/>
+      <stop offset="100%" stop-color="#eef4fb"/>
+    </linearGradient>
+    <linearGradient id="primaryBtn" x1="0%" y1="0%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#2563eb"/>
+      <stop offset="100%" stop-color="#0ea5e9"/>
+    </linearGradient>
+    <filter id="cardShadow" x="-4%" y="-4%" width="108%" height="112%">
+      <feDropShadow dx="0" dy="6" stdDeviation="10" flood-color="#0f172a" flood-opacity="0.08"/>
+    </filter>
+  </defs>
+
+  <!-- 桌面窗口外壳 -->
+  <rect x="16" y="12" width="1088" height="596" rx="18" fill="url(#winBg)" stroke="#cbd5e1" stroke-width="1.5" filter="url(#cardShadow)"/>
+
+  <!-- 顶部毛玻璃标题栏 -->
+  <rect x="17" y="13" width="1086" height="48" rx="17" fill="#ffffff" fill-opacity="0.92"/>
+  <line x1="17" y1="61" x2="1103" y2="61" stroke="#e2e8f0" stroke-width="1"/>
+  <circle cx="42" cy="37" r="6" fill="#ff5f57"/>
+  <circle cx="62" cy="37" r="6" fill="#febc2e"/>
+  <circle cx="82" cy="37" r="6" fill="#28c840"/>
+
+  <rect x="106" y="24" width="26" height="26" rx="7" fill="url(#primaryBtn)"/>
+  <text x="140" y="42" fill="#0f172a" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', sans-serif" font-size="15" font-weight="800">MailDesk</text>
+  <rect x="212" y="28" width="38" height="18" rx="5" fill="#eff6ff" stroke="#bfdbfe"/>
+  <text x="219" y="41" fill="#2563eb" font-family="ui-monospace, monospace" font-size="11" font-weight="700">v1.2</text>
+
+  <!-- 命令唤醒搜索条 -->
+  <rect x="266" y="24" width="240" height="26" rx="8" fill="#f1f5f9" stroke="#e2e8f0"/>
+  <text x="280" y="41" fill="#64748b" font-family="-apple-system, 'PingFang SC', sans-serif" font-size="12">⌘ K  搜索账号、验证码或命令…</text>
+
+  <!-- 右侧并发取件按钮 -->
+  <rect x="852" y="23" width="106" height="28" rx="9" fill="url(#primaryBtn)"/>
+  <text x="872" y="41" fill="#ffffff" font-family="-apple-system, 'PingFang SC', sans-serif" font-size="12.5" font-weight="700">▶ 并发取件</text>
+  <rect x="968" y="23" width="118" height="28" rx="9" fill="#ecfdf5" stroke="#a7f3d0"/>
+  <text x="982" y="41" fill="#059669" font-family="-apple-system, 'PingFang SC', sans-serif" font-size="11.5" font-weight="700">⚡ IDLE 守护 3</text>
+
+  <!-- 左侧窄导航栏 -->
+  <rect x="17" y="62" width="60" height="516" fill="#ffffff" fill-opacity="0.75"/>
+  <line x1="77" y1="62" x2="77" y2="578" stroke="#e2e8f0"/>
+  <rect x="25" y="76" width="44" height="42" rx="11" fill="#f1f5f9"/>
+  <text x="35" y="102" fill="#475569" font-family="-apple-system, 'PingFang SC', sans-serif" font-size="12" font-weight="600">概览</text>
+  <rect x="25" y="126" width="44" height="42" rx="11" fill="#dbeafe" stroke="#93c5fd"/>
+  <text x="35" y="152" fill="#1d4ed8" font-family="-apple-system, 'PingFang SC', sans-serif" font-size="12" font-weight="700">邮箱</text>
+
+  <!-- 上半部：虚拟滚动多邮箱账号矩阵表 -->
+  <rect x="92" y="74" width="996" height="172" rx="14" fill="#ffffff" stroke="#e2e8f0"/>
+  <rect x="93" y="75" width="994" height="34" rx="13" fill="#f8fafc"/>
+  <text x="116" y="96" fill="#475569" font-family="-apple-system, 'PingFang SC', sans-serif" font-size="12" font-weight="700">邮箱账号 (全部演示账号 3)</text>
+  <text x="366" y="96" fill="#475569" font-family="-apple-system, 'PingFang SC', sans-serif" font-size="12" font-weight="700">凭据 / Refresh Token (默认隐藏)</text>
+  <text x="612" y="96" fill="#475569" font-family="-apple-system, 'PingFang SC', sans-serif" font-size="12" font-weight="700">服务商与双栈通道</text>
+  <text x="822" y="96" fill="#475569" font-family="-apple-system, 'PingFang SC', sans-serif" font-size="12" font-weight="700">信箱统计</text>
+  <text x="978" y="96" fill="#475569" font-family="-apple-system, 'PingFang SC', sans-serif" font-size="12" font-weight="700">健康状态</text>
+
+  <!-- Row 1 -->
+  <rect x="98" y="114" width="984" height="38" rx="9" fill="#eff6ff"/>
+  <text x="116" y="137" fill="#0f172a" font-family="ui-monospace, monospace" font-size="12.5" font-weight="600">security-team@example.org</text>
+  <rect x="366" y="121" width="142" height="24" rx="7" fill="#ffffff" stroke="#cbd5e1"/>
+  <text x="378" y="137" fill="#64748b" font-family="ui-monospace, monospace" font-size="12">••••••••••••  👁</text>
+  <text x="612" y="137" fill="#2563eb" font-family="-apple-system, 'PingFang SC', sans-serif" font-size="12" font-weight="600">Gmail · OAuth2 XOAUTH2</text>
+  <text x="822" y="137" fill="#334155" font-family="-apple-system, 'PingFang SC', sans-serif" font-size="12">收件 18 · 垃圾箱 1 · 已发 6</text>
+  <rect x="978" y="121" width="76" height="24" rx="12" fill="#dcfce7"/>
+  <text x="994" y="137" fill="#15803d" font-family="-apple-system, 'PingFang SC', sans-serif" font-size="11.5" font-weight="700">● 正常</text>
+
+  <!-- Row 2 -->
+  <text x="116" y="177" fill="#0f172a" font-family="ui-monospace, monospace" font-size="12.5">ops-notify@example.net</text>
+  <rect x="366" y="161" width="154" height="24" rx="7" fill="#f8fafc" stroke="#e2e8f0"/>
+  <text x="378" y="177" fill="#0284c7" font-family="ui-monospace, monospace" font-size="11.5" font-weight="700">RT ••••••••••  👁</text>
+  <text x="612" y="177" fill="#0284c7" font-family="-apple-system, 'PingFang SC', sans-serif" font-size="12" font-weight="600">Outlook · Microsoft Graph</text>
+  <text x="822" y="177" fill="#334155" font-family="-apple-system, 'PingFang SC', sans-serif" font-size="12">收件 42 · 垃圾箱 2 · 已发 9</text>
+  <rect x="978" y="161" width="76" height="24" rx="12" fill="#dcfce7"/>
+  <text x="994" y="177" fill="#15803d" font-family="-apple-system, 'PingFang SC', sans-serif" font-size="11.5" font-weight="700">● 正常</text>
+
+  <!-- Row 3 -->
+  <text x="116" y="217" fill="#0f172a" font-family="ui-monospace, monospace" font-size="12.5">dev-release@example.com</text>
+  <rect x="366" y="201" width="142" height="24" rx="7" fill="#f8fafc" stroke="#e2e8f0"/>
+  <text x="378" y="217" fill="#64748b" font-family="ui-monospace, monospace" font-size="12">••••••••••••  👁</text>
+  <text x="612" y="217" fill="#475569" font-family="-apple-system, 'PingFang SC', sans-serif" font-size="12">Enterprise · IMAP SSL 993</text>
+  <text x="822" y="217" fill="#334155" font-family="-apple-system, 'PingFang SC', sans-serif" font-size="12">收件 15 · 垃圾箱 0 · 已发 4</text>
+  <rect x="978" y="201" width="76" height="24" rx="12" fill="#dcfce7"/>
+  <text x="994" y="217" fill="#15803d" font-family="-apple-system, 'PingFang SC', sans-serif" font-size="11.5" font-weight="700">● 正常</text>
+
+  <!-- 下半部左：邮件列表 + 自动提取验证码胶囊 -->
+  <rect x="92" y="258" width="356" height="310" rx="14" fill="#ffffff" stroke="#e2e8f0"/>
+  <text x="112" y="285" fill="#0f172a" font-family="-apple-system, 'PingFang SC', sans-serif" font-size="13" font-weight="700">全部信箱 · 75 封归档</text>
+  <rect x="104" y="300" width="332" height="82" rx="11" fill="#eff6ff" stroke="#93c5fd"/>
+  <text x="118" y="323" fill="#0f172a" font-family="-apple-system, 'PingFang SC', sans-serif" font-size="13" font-weight="700">安全登录一次性验证码</text>
+  <rect x="348" y="308" width="76" height="22" rx="11" fill="#d1fae5"/>
+  <text x="358" y="323" fill="#047857" font-family="ui-monospace, monospace" font-size="12" font-weight="800">849206 ⧉</text>
+  <text x="118" y="346" fill="#475569" font-family="-apple-system, 'PingFang SC', sans-serif" font-size="11.5">Acme Cloud &lt;no-reply@example.org&gt;</text>
+  <text x="118" y="366" fill="#64748b" font-family="-apple-system, 'PingFang SC', sans-serif" font-size="11">您的本次设备验证代码为 849206，10 分钟内有效…</text>
+
+  <rect x="104" y="392" width="332" height="76" rx="11" fill="#f8fafc" stroke="#e2e8f0"/>
+  <text x="118" y="415" fill="#0f172a" font-family="-apple-system, 'PingFang SC', sans-serif" font-size="12.5" font-weight="600">GitHub Actions Release Published</text>
+  <rect x="372" y="400" width="52" height="20" rx="6" fill="#e0f2fe"/>
+  <text x="380" y="414" fill="#0369a1" font-family="-apple-system, 'PingFang SC', sans-serif" font-size="10.5" font-weight="700">已发送</text>
+  <text x="118" y="438" fill="#64748b" font-family="-apple-system, 'PingFang SC', sans-serif" font-size="11.5">build-bot@example.net · 12-22 20:30</text>
+
+  <!-- 下半部右：沙箱隔离 HTML 阅读器（无损原样式翻译激活态） -->
+  <rect x="462" y="258" width="626" height="310" rx="14" fill="#ffffff" stroke="#e2e8f0"/>
+  <text x="484" y="287" fill="#0f172a" font-family="-apple-system, 'PingFang SC', sans-serif" font-size="14.5" font-weight="800">新设备登录安全提醒</text>
+  <rect x="626" y="272" width="38" height="20" rx="6" fill="#ede9fe"/>
+  <text x="634" y="286" fill="#6d28d9" font-family="-apple-system, 'PingFang SC', sans-serif" font-size="11" font-weight="700">译文</text>
+
+  <rect x="876" y="269" width="96" height="26" rx="8" fill="#f5f3ff" stroke="#c4b5fd"/>
+  <text x="891" y="286" fill="#6d28d9" font-family="-apple-system, 'PingFang SC', sans-serif" font-size="11.5" font-weight="700">文A 切换原文</text>
+  <rect x="980" y="269" width="92" height="26" rx="8" fill="#ecfdf5" stroke="#6ee7b7"/>
+  <text x="994" y="286" fill="#047857" font-family="ui-monospace, monospace" font-size="12" font-weight="800">849206 ⧉</text>
+  <line x1="463" y1="304" x2="1087" y2="304" stroke="#f1f5f9"/>
+
+  <!-- 保留原 HTML 卡片排版的邮件正文示意 -->
+  <rect x="504" y="324" width="542" height="222" rx="12" fill="#f8fafc" stroke="#e2e8f0"/>
+  <circle cx="542" cy="360" r="16" fill="#2563eb"/>
+  <text x="536" y="366" fill="#ffffff" font-family="sans-serif" font-size="15" font-weight="800">A</text>
+  <text x="570" y="357" fill="#0f172a" font-family="-apple-system, 'PingFang SC', sans-serif" font-size="14" font-weight="700">Acme Cloud 安全中心（100% 保留原 HTML 卡片与按钮样式）</text>
+  <text x="570" y="375" fill="#64748b" font-family="-apple-system, 'PingFang SC', sans-serif" font-size="11.5">DOM 文本节点原位翻译 · 自动跳过验证码、邮箱地址与独立 URL</text>
+  <rect x="532" y="396" width="486" height="58" rx="10" fill="#ffffff" stroke="#cbd5e1"/>
+  <text x="716" y="434" fill="#0f172a" font-family="ui-monospace, monospace" font-size="26" font-weight="800" letter-spacing="5">849206</text>
+  <rect x="694" y="472" width="162" height="34" rx="8" fill="#2563eb"/>
+  <text x="734" y="494" fill="#ffffff" font-family="-apple-system, 'PingFang SC', sans-serif" font-size="12.5" font-weight="700">检查账户活动</text>
+
+  <!-- 底部安全状态栏 -->
+  <line x1="17" y1="578" x2="1103" y2="578" stroke="#e2e8f0"/>
+  <text x="36" y="597" fill="#64748b" font-family="-apple-system, 'PingFang SC', sans-serif" font-size="11.5">账号：3   邮件：75（未读 4）   主题：极简晨光 · 12pt   快捷键：⌘ K 命令 · J/K 翻信 · C 复制码</text>
+  <text x="732" y="597" fill="#059669" font-family="-apple-system, 'PingFang SC', sans-serif" font-size="11.5" font-weight="600">🛡️ Windows DPAPI / macOS 钥匙串本地加密 · 读写分离 WAL · 沙箱隔离</text>
+</svg>

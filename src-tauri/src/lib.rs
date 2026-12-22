@@ -1820,6 +1820,232 @@ async fn download_app_update(
     Ok(path_str)
 }
 
+#[cfg(windows)]
+fn stage_and_spawn_windows_portable_updater(staged_zip: &Path, updates_dir: &Path) -> Result<(), String> {
+    use std::io::Read;
+    use std::os::windows::process::CommandExt;
+    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+
+    let current_exe = std::env::current_exe().map_err(|e| format!("无法获取当前程序路径: {e}"))?;
+    let file = std::fs::File::open(staged_zip).map_err(|e| format!("打开更新压缩包失败: {e}"))?;
+    let mut archive = zip::ZipArchive::new(file).map_err(|e| format!("解析更新 ZIP 结构失败: {e}"))?;
+
+    let mut exe_bytes: Option<Vec<u8>> = None;
+    for idx in 0..archive.len() {
+        let mut entry = archive.by_index(idx).map_err(|e| format!("读取 ZIP 条目失败: {e}"))?;
+        if entry.is_dir() {
+            continue;
+        }
+        let lower = entry.name().to_ascii_lowercase();
+        if lower.ends_with("maildesk.exe") && !lower.contains("unins") && !lower.contains("setup") {
+            let mut buf = Vec::with_capacity(entry.size() as usize);
+            entry
+                .read_to_end(&mut buf)
+                .map_err(|e| format!("解压新版主程序失败: {e}"))?;
+            exe_bytes = Some(buf);
+            break;
+        }
+    }
+
+    let bytes = exe_bytes.ok_or_else(|| "更新压缩包中未找到 MailDesk.exe 主程序".to_string())?;
+    if bytes.len() < 512 * 1024 || &bytes[..2] != b"MZ" {
+        return Err("解压出的新版可执行文件头或体积校验异常".to_string());
+    }
+
+    std::fs::create_dir_all(updates_dir).map_err(|e| format!("无法创建更新暂存目录: {e}"))?;
+    let staged_exe = updates_dir.join("MailDesk.staged.exe");
+    let backup_exe = updates_dir.join("MailDesk.prev.exe");
+    let script_path = updates_dir.join("apply-portable-update.ps1");
+
+    std::fs::write(&staged_exe, &bytes).map_err(|e| format!("写入暂存新版主程序失败: {e}"))?;
+
+    let ps_script = r#"param(
+  [int]$TargetPid,
+  [string]$CurrentExe,
+  [string]$StagedExe,
+  [string]$BackupExe
+)
+$ErrorActionPreference = "Stop"
+for ($i = 0; $i -lt 60; $i++) {
+  if (-not (Get-Process -Id $TargetPid -ErrorAction SilentlyContinue)) { break }
+  Start-Sleep -Milliseconds 300
+}
+$replaced = $false
+for ($try = 0; $try -lt 20; $try++) {
+  try {
+    if (Test-Path -LiteralPath $BackupExe) { Remove-Item -LiteralPath $BackupExe -Force -ErrorAction SilentlyContinue }
+    if (Test-Path -LiteralPath $CurrentExe) { Move-Item -LiteralPath $CurrentExe -Destination $BackupExe -Force }
+    Move-Item -LiteralPath $StagedExe -Destination $CurrentExe -Force
+    $replaced = $true
+    break
+  } catch {
+    if ((-not (Test-Path -LiteralPath $CurrentExe)) -and (Test-Path -LiteralPath $BackupExe)) {
+      Move-Item -LiteralPath $BackupExe -Destination $CurrentExe -Force -ErrorAction SilentlyContinue
+    }
+    Start-Sleep -Milliseconds 350
+  }
+}
+if ($replaced) {
+  Remove-Item -LiteralPath $BackupExe -Force -ErrorAction SilentlyContinue
+  Start-Process -FilePath $CurrentExe
+} elseif (Test-Path -LiteralPath $CurrentExe) {
+  Start-Process -FilePath $CurrentExe
+}
+"#;
+
+    std::fs::write(&script_path, ps_script).map_err(|e| format!("写入更新接管脚本失败: {e}"))?;
+
+    std::process::Command::new("powershell.exe")
+        .args([
+            "-NoProfile",
+            "-NonInteractive",
+            "-WindowStyle",
+            "Hidden",
+            "-ExecutionPolicy",
+            "Bypass",
+            "-File",
+            &script_path.to_string_lossy(),
+            "-TargetPid",
+            &std::process::id().to_string(),
+            "-CurrentExe",
+            &current_exe.to_string_lossy(),
+            "-StagedExe",
+            &staged_exe.to_string_lossy(),
+            "-BackupExe",
+            &backup_exe.to_string_lossy(),
+        ])
+        .creation_flags(CREATE_NO_WINDOW)
+        .spawn()
+        .map_err(|e| format!("启动后台原子更新助手失败: {e}"))?;
+    Ok(())
+}
+
+#[cfg(target_os = "macos")]
+fn stage_and_spawn_macos_app_updater(staged_zip: &Path, updates_dir: &Path) -> Result<bool, String> {
+    let current_exe = std::env::current_exe().map_err(|e| format!("无法获取当前程序路径: {e}"))?;
+    let current_app = current_exe
+        .ancestors()
+        .find(|p| {
+            p.file_name()
+                .and_then(|n| n.to_str())
+                .map(|s| s.len() > 4 && s.to_ascii_lowercase().ends_with(".app"))
+                .unwrap_or(false)
+        })
+        .map(Path::to_path_buf);
+
+    let Some(app_bundle) = current_app else {
+        return Ok(false);
+    };
+    let Some(parent_dir) = app_bundle.parent() else {
+        return Ok(false);
+    };
+    let parent_str = parent_dir.to_string_lossy();
+    if parent_str.starts_with("/Volumes/") || parent_str.contains("/AppTranslocation/") {
+        return Ok(false);
+    }
+    let write_probe = parent_dir.join(format!(".maildesk-upd-probe-{}", std::process::id()));
+    match std::fs::OpenOptions::new().write(true).create_new(true).open(&write_probe) {
+        Ok(_) => {
+            let _ = std::fs::remove_file(&write_probe);
+        }
+        Err(_) => return Ok(false),
+    }
+
+    let extract_dir = updates_dir.join("staged-macos-app");
+    if extract_dir.exists() {
+        let _ = std::fs::remove_dir_all(&extract_dir);
+    }
+    std::fs::create_dir_all(&extract_dir).map_err(|e| format!("创建 macOS 更新解压目录失败: {e}"))?;
+
+    let status = std::process::Command::new("/usr/bin/ditto")
+        .args([
+            "-x",
+            "-k",
+            &staged_zip.to_string_lossy(),
+            &extract_dir.to_string_lossy(),
+        ])
+        .status()
+        .map_err(|e| format!("调用 ditto 解压 macOS 更新包失败: {e}"))?;
+    if !status.success() {
+        return Err("ditto 解压 macOS 更新包返回非零状态".to_string());
+    }
+
+    // 兼容顶层直接为 MailDesk.app 或外层包裹一层版本文件夹两种目录形态
+    let mut staged_app: Option<PathBuf> = None;
+    let direct = extract_dir.join("MailDesk.app");
+    if direct.join("Contents/Info.plist").is_file() {
+        staged_app = Some(direct);
+    } else if let Ok(entries) = std::fs::read_dir(&extract_dir) {
+        for entry in entries.flatten() {
+            let p = entry.path();
+            if p.is_dir() {
+                if p.file_name()
+                    .and_then(|n| n.to_str())
+                    .map(|s| s.ends_with(".app"))
+                    .unwrap_or(false)
+                    && p.join("Contents/Info.plist").is_file()
+                {
+                    staged_app = Some(p);
+                    break;
+                }
+                let nested = p.join("MailDesk.app");
+                if nested.join("Contents/Info.plist").is_file() {
+                    staged_app = Some(nested);
+                    break;
+                }
+            }
+        }
+    }
+
+    let new_app = staged_app.ok_or_else(|| "更新压缩包内未找到有效的 MailDesk.app".to_string())?;
+    let backup_app = updates_dir.join("MailDesk.prev.app");
+    let script_path = updates_dir.join("apply-macos-update.sh");
+
+    let sh_script = r#"#!/bin/sh
+TARGET_PID="$1"
+CURRENT_APP="$2"
+NEW_APP="$3"
+BACKUP_APP="$4"
+
+i=0
+while [ $i -lt 60 ]; do
+  if ! kill -0 "$TARGET_PID" 2>/dev/null; then
+    break
+  fi
+  sleep 0.3
+  i=$((i + 1))
+done
+
+rm -rf "$BACKUP_APP" 2>/dev/null || true
+if mv "$CURRENT_APP" "$BACKUP_APP"; then
+  if mv "$NEW_APP" "$CURRENT_APP"; then
+    xattr -cr "$CURRENT_APP" 2>/dev/null || true
+    rm -rf "$BACKUP_APP" 2>/dev/null || true
+    /usr/bin/open "$CURRENT_APP"
+    exit 0
+  else
+    mv "$BACKUP_APP" "$CURRENT_APP" 2>/dev/null || true
+    /usr/bin/open "$CURRENT_APP"
+    exit 1
+  fi
+fi
+"#;
+
+    std::fs::write(&script_path, sh_script).map_err(|e| format!("写入 macOS 更新脚本失败: {e}"))?;
+    std::process::Command::new("/bin/sh")
+        .args([
+            &script_path.to_string_lossy().into_owned(),
+            &std::process::id().to_string(),
+            &app_bundle.to_string_lossy().into_owned(),
+            &new_app.to_string_lossy().into_owned(),
+            &backup_app.to_string_lossy().into_owned(),
+        ])
+        .spawn()
+        .map_err(|e| format!("启动 macOS 原子更新助手失败: {e}"))?;
+
+    Ok(true)
+}
+
 #[tauri::command]
 fn apply_staged_update_and_restart(
     app: AppHandle,
@@ -1834,18 +2060,45 @@ fn apply_staged_update_and_restart(
     if !staged.is_file() {
         return Err("更新安装包不存在".to_string());
     }
-    if staged
+
+    let ext = staged
         .extension()
         .and_then(|e| e.to_str())
-        .map(|s| s.eq_ignore_ascii_case("exe"))
-        .unwrap_or(false)
+        .unwrap_or("")
+        .to_ascii_lowercase();
+
+    #[cfg(windows)]
     {
-        std::process::Command::new(&staged)
-            .spawn()
-            .map_err(|e| format!("启动更新安装程序失败: {e}"))?;
-    } else {
+        if ext == "zip" {
+            stage_and_spawn_windows_portable_updater(&staged, &state.paths.updates_dir)?;
+        } else if ext == "exe" {
+            std::process::Command::new(&staged)
+                .spawn()
+                .map_err(|e| format!("启动更新安装程序失败: {e}"))?;
+        } else {
+            let _ = open::that(&staged);
+        }
+    }
+
+    #[cfg(target_os = "macos")]
+    {
+        if ext == "zip" {
+            let replaced = stage_and_spawn_macos_app_updater(&staged, &state.paths.updates_dir)?;
+            if !replaced {
+                let _ = open::that(&staged);
+            }
+        } else {
+            let _ = open::that(&staged);
+        }
+    }
+
+    #[cfg(not(any(windows, target_os = "macos")))]
+    {
+        let _ = ext;
         let _ = open::that(&staged);
     }
+
+    state.fetch_cancel.store(true, Ordering::SeqCst);
     state.force_exit.store(true, Ordering::SeqCst);
     app.exit(0);
     Ok(())

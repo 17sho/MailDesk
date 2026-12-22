@@ -2,9 +2,6 @@ name: macOS Build (Tauri v2)
 
 on:
   workflow_dispatch:
-  push:
-    tags:
-      - "v*"
 
 permissions:
   contents: write

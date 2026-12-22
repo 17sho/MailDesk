@@ -1,0 +1,39 @@
+name: 缺陷反馈 (Bug Report)
+description: 反馈程序异常、协议连接问题、翻译或界面排版缺陷
+title: "[Bug]: "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        感谢反馈！**请勿在截图中或日志中粘贴真实的邮箱密码、Refresh Token 或私人邮件内容**（可直接使用 MailDesk 左下角导出的自动脱敏日志）。
+  - type: dropdown
+    id: os
+    attributes:
+      label: 操作系统与架构
+      options:
+        - Windows 11 (x64)
+        - Windows 10 (x64)
+        - macOS Apple Silicon (M1/M2/M3/M4 - arm64)
+        - macOS Intel (x64)
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: MailDesk 版本号
+      placeholder: "例如 v1.2.0"
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: 复现步骤与现象描述
+      placeholder: "1. 打开...\n2. 点击...\n3. 出现提示..."
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: 脱敏日志或截图（可选）
+      placeholder: "粘贴左下角运行日志抽屉中的相关脱敏报错行，或拖入截图"

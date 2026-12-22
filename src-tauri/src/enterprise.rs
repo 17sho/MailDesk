@@ -1628,6 +1628,7 @@ const DEFAULT_REPO: &str = "17sho/MailDesk";
 const MANIFEST_ASSET: &str = "MailDesk-update-manifest-v1.json";
 const SIGNATURE_ASSET: &str = "MailDesk-update-manifest-v1.sig";
 const TRUSTED_PUBKEYS_B64: &[&str] = &[
+    "xZ00QQ7CYhZo/w9O1qn4cjW1kHTPKMKwssndumoNpQo=",
     "/mMJmCQYNZ58XMog58hjXRNZWEHCQjT+nnuISeotU4c=",
     "ZGx6G4ac2jh9UG+/NIEKLKKYTM8MdNt52IfHuNoiRts=",
 ];
@@ -1707,11 +1708,26 @@ pub fn compare_semver(a: &str, b: &str) -> std::cmp::Ordering {
     parse_parts(a).cmp(&parse_parts(b))
 }
 
-fn verify_manifest_ed25519(manifest_bytes: &[u8], sig_bytes: &[u8]) -> Result<(), String> {
-    if sig_bytes.len() != 64 {
+pub fn verify_manifest_ed25519(manifest_bytes: &[u8], sig_bytes: &[u8]) -> Result<(), String> {
+    let raw_sig: Vec<u8> = if sig_bytes.len() == 64 {
+        sig_bytes.to_vec()
+    } else if let Ok(text) = std::str::from_utf8(sig_bytes) {
+        let trimmed = text.trim();
+        if trimmed.len() == 128 {
+            hex::decode(trimmed).map_err(|_| "Ed25519 十六进制签名解析失败".to_string())?
+        } else {
+            BASE64_STD
+                .decode(trimmed)
+                .map_err(|_| "Ed25519 Base64 签名解析失败".to_string())?
+        }
+    } else {
         return Err("Ed25519 签名文件长度无效".to_string());
+    };
+
+    if raw_sig.len() != 64 {
+        return Err("Ed25519 签名字节长度必须为 64".to_string());
     }
-    let signature = Signature::from_slice(sig_bytes).map_err(|_| "签名结构损坏".to_string())?;
+    let signature = Signature::from_slice(&raw_sig).map_err(|_| "签名结构损坏".to_string())?;
     for key_b64 in TRUSTED_PUBKEYS_B64 {
         if let Ok(raw_key) = BASE64_STD.decode(key_b64) {
             if let Ok(arr) = <[u8; 32]>::try_from(raw_key.as_slice()) {
@@ -1960,7 +1976,7 @@ pub fn copy_plain_text_to_clipboard(text: &str) -> Result<(), String> {
         .map_err(|e| format!("写入剪贴板失败: {e}"))
 }
 
-/// 按操作系统与 CPU 架构自动挑选匹配的发行资产（支持 Windows x64/arm64 与 macOS arm64/x64/universal）
+/// 按操作系统、CPU 架构与安装形态自动挑选最适合应用内无缝自更新的发行包
 pub fn select_platform_release_asset<'a>(
     assets: &'a [Value],
     os: &str,
@@ -1968,6 +1984,12 @@ pub fn select_platform_release_asset<'a>(
 ) -> Option<&'a Value> {
     let os_lower = os.to_ascii_lowercase();
     let arch_lower = arch.to_ascii_lowercase();
+    let asset_name = |a: &'a Value| -> String {
+        a.get("name")
+            .and_then(|v| v.as_str())
+            .unwrap_or("")
+            .to_ascii_lowercase()
+    };
 
     if os_lower == "macos" || os_lower == "darwin" {
         let primary_archs: &[&str] = match arch_lower.as_str() {
@@ -1975,29 +1997,33 @@ pub fn select_platform_release_asset<'a>(
             "x86_64" | "x64" => &["x64", "x86_64"],
             _ => &[],
         };
-        let is_mac_pkg = |n: &str| {
-            (n.contains("macos") || n.contains("darwin") || n.ends_with(".dmg"))
-                && (n.ends_with(".dmg") || n.ends_with(".zip") || n.ends_with(".app.tar.gz"))
-        };
-        // 1. 优先匹配当前原生架构包 (arm64 或 x64)
+        let is_mac_tag = |n: &str| n.contains("macos") || n.contains("darwin");
+        // 1. 优先匹配当前架构 .zip（支持后台静默解压并原子替换 MailDesk.app 后自动重启）
         if let Some(found) = assets.iter().find(|a| {
-            let n = a
-                .get("name")
-                .and_then(|v| v.as_str())
-                .unwrap_or("")
-                .to_ascii_lowercase();
-            is_mac_pkg(&n) && primary_archs.iter().any(|tag| n.contains(tag))
+            let n = asset_name(a);
+            is_mac_tag(&n) && n.ends_with(".zip") && primary_archs.iter().any(|t| n.contains(t))
         }) {
             return Some(found);
         }
-        // 2. 次选 macOS Universal 双架构通用包
+        // 2. 次选 universal .zip
+        if let Some(found) = assets.iter().find(|a| {
+            let n = asset_name(a);
+            is_mac_tag(&n) && n.ends_with(".zip") && n.contains("universal")
+        }) {
+            return Some(found);
+        }
+        // 3. 回退匹配当前架构 .dmg 或 universal .dmg
+        if let Some(found) = assets.iter().find(|a| {
+            let n = asset_name(a);
+            (is_mac_tag(&n) || n.ends_with(".dmg"))
+                && n.ends_with(".dmg")
+                && primary_archs.iter().any(|t| n.contains(t))
+        }) {
+            return Some(found);
+        }
         return assets.iter().find(|a| {
-            let n = a
-                .get("name")
-                .and_then(|v| v.as_str())
-                .unwrap_or("")
-                .to_ascii_lowercase();
-            is_mac_pkg(&n) && n.contains("universal")
+            let n = asset_name(a);
+            (is_mac_tag(&n) || n.ends_with(".dmg")) && n.ends_with(".dmg") && n.contains("universal")
         });
     }
 
@@ -2006,12 +2032,30 @@ pub fn select_platform_release_asset<'a>(
     } else {
         "x64"
     };
+    let is_nsis_installed = std::env::current_exe()
+        .ok()
+        .and_then(|p| p.parent().map(|d| d.join("uninstall.exe").is_file() || d.join("unins000.exe").is_file()))
+        .unwrap_or(false);
+
+    if is_nsis_installed {
+        if let Some(found) = assets.iter().find(|a| {
+            let n = asset_name(a);
+            n.contains("windows") && n.contains(win_arch) && n.ends_with("-setup.exe")
+        }) {
+            return Some(found);
+        }
+    } else {
+        // 便携绿色版优先选择 portable.zip 实现无弹窗原位替换并自动重启（完好保留同级 MailDesk Data）
+        if let Some(found) = assets.iter().find(|a| {
+            let n = asset_name(a);
+            n.contains("windows") && n.contains(win_arch) && n.ends_with(".zip")
+        }) {
+            return Some(found);
+        }
+    }
+
     assets.iter().find(|a| {
-        let n = a
-            .get("name")
-            .and_then(|v| v.as_str())
-            .unwrap_or("")
-            .to_ascii_lowercase();
+        let n = asset_name(a);
         n.contains("windows")
             && n.contains(win_arch)
             && (n.ends_with(".exe") || n.ends_with(".zip") || n.ends_with(".7z"))

@@ -509,10 +509,12 @@ fn test_macos_app_bundle_container_plist_and_asset_selector() {
     assert!(plist.contains("MailDesk &amp; Co.app"));
     assert!(plist.contains("<string>--minimized</string>"));
 
-    // 3. 多平台与多架构发行包智能匹配
+    // 3. 多平台与多架构发行包智能匹配（便携与 macOS 自更新优先匹配 .zip，并兼容回退至 .dmg / .exe）
     let assets = vec![
         json!({ "name": "MailDesk-v1.2.0-windows-x64-setup.exe" }),
+        json!({ "name": "MailDesk-v1.2.0-windows-x64-portable.zip" }),
         json!({ "name": "MailDesk-v1.2.0-macos-arm64.dmg" }),
+        json!({ "name": "MailDesk-v1.2.0-macos-arm64.zip" }),
         json!({ "name": "MailDesk-v1.2.0-macos-x64.dmg" }),
         json!({ "name": "MailDesk-v1.2.0-macos-universal.dmg" }),
     ];
@@ -520,13 +522,13 @@ fn test_macos_app_bundle_container_plist_and_asset_selector() {
         select_platform_release_asset(&assets, "windows", "x86_64")
             .and_then(|v| v.get("name"))
             .and_then(|v| v.as_str()),
-        Some("MailDesk-v1.2.0-windows-x64-setup.exe")
+        Some("MailDesk-v1.2.0-windows-x64-portable.zip")
     );
     assert_eq!(
         select_platform_release_asset(&assets, "macos", "aarch64")
             .and_then(|v| v.get("name"))
             .and_then(|v| v.as_str()),
-        Some("MailDesk-v1.2.0-macos-arm64.dmg")
+        Some("MailDesk-v1.2.0-macos-arm64.zip")
     );
     assert_eq!(
         select_platform_release_asset(&assets, "macos", "x86_64")
@@ -543,4 +545,10 @@ fn test_macos_app_bundle_container_plist_and_asset_selector() {
             .and_then(|v| v.as_str()),
         Some("MailDesk-v1.2.0-macos-universal.dmg")
     );
+
+    // 4. Ed25519 签名校验应拒绝篡改内容与非法签名
+    use crate::enterprise::verify_manifest_ed25519;
+    let fake_manifest = br#"{"version":"1.2.0","assets":{}}"#;
+    let invalid_sig = [0u8; 64];
+    assert!(verify_manifest_ed25519(fake_manifest, &invalid_sig).is_err());
 }
