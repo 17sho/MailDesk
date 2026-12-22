@@ -865,6 +865,8 @@ pub struct EnterpriseSettings {
     pub global_hotkeys_enabled: bool,
     #[serde(default = "default_true")]
     pub tray_memory_saver: bool,
+    #[serde(default = "default_true")]
+    pub auto_update_enabled: bool,
 }
 
 fn default_true() -> bool {
@@ -911,6 +913,7 @@ impl Default for EnterpriseSettings {
             start_minimized: false,
             global_hotkeys_enabled: true,
             tray_memory_saver: true,
+            auto_update_enabled: true,
         }
     }
 }

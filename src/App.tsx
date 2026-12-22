@@ -134,6 +134,7 @@ const DEFAULT_ENTERPRISE: EnterpriseSettings = {
   startMinimized: false,
   globalHotkeysEnabled: true,
   trayMemorySaver: true,
+  autoUpdateEnabled: true,
 };
 
 const DEFAULT_UI: UiPreferences = {
@@ -336,6 +337,7 @@ export const App: React.FC = () => {
   // 初始化加载（首帧完整合成后再唤醒显示原生窗口，彻底杜绝冷启动闪黑框）
   useEffect(() => {
     (async () => {
+      let autoUpdateOn = true;
       try {
         const [prov, [ent, uiPref, hidden], recentLogs, running] =
           await Promise.all([
@@ -344,6 +346,7 @@ export const App: React.FC = () => {
             api.getRecentLogs(),
             api.isFetchRunning(),
           ]);
+        autoUpdateOn = ent.autoUpdateEnabled !== false;
         setPresets(prov);
         setEnterprise(ent);
         setUi(uiPref);
@@ -370,13 +373,44 @@ export const App: React.FC = () => {
       window.setTimeout(async () => {
         try {
           const up = await api.checkAppUpdate(false);
-          if (up.hasUpdate) setUpdateInfo(up);
+          if (!up.hasUpdate) return;
+          setUpdateInfo(up);
+          if (autoUpdateOn) {
+            setUpdateState("downloading");
+            setUpdateError("");
+            try {
+              await api.downloadAppUpdate(
+                up.assetName,
+                up.assetUrl,
+                up.assetSize,
+                up.expectedSha256,
+              );
+              setUpdateState("ready");
+              showToast(
+                `✨ 新版本 v${up.latestVersion} 已在后台自动准备就绪（免卸载无感升级）`,
+                {
+                  actionLabel: "立即重启生效",
+                  onAction: () => {
+                    api
+                      .applyStagedUpdateAndRestart()
+                      .catch((err) =>
+                        showToast(`启动更新失败：${String(err)}`),
+                      );
+                  },
+                  durationMs: 12000,
+                },
+              );
+            } catch (err) {
+              setUpdateState("available");
+              setUpdateError(String(err));
+            }
+          }
         } catch {
           // 静默忽略网络离线
         }
-      }, 1800);
+      }, 1500);
     })();
-  }, [reloadCoreData, reloadMessages]);
+  }, [reloadCoreData, reloadMessages, showToast]);
 
   useEffect(() => {
     reloadMessages(selectedAccountId, messageQuery);
@@ -968,9 +1002,14 @@ export const App: React.FC = () => {
   const handleManualCheckUpdate = async () => {
     try {
       const res = await api.checkAppUpdate(true);
+      const alreadyStaged =
+        updateInfo?.latestVersion === res.latestVersion &&
+        updateState === "ready";
       setUpdateInfo(res);
       if (res.hasUpdate) {
-        setUpdateState("available");
+        if (!alreadyStaged && updateState !== "downloading") {
+          setUpdateState("available");
+        }
         setUpdateModalOpen(true);
       } else {
         showToast(`当前已是最新版本 (v${res.currentVersion})`);
@@ -992,7 +1031,8 @@ export const App: React.FC = () => {
         updateInfo.expectedSha256,
       );
       setUpdateState("ready");
-      showToast("更新包下载完成并通过签名与 SHA-256 校验");
+      showToast("更新包校验通过，正在免卸载自动静默替换并重启…");
+      await api.applyStagedUpdateAndRestart();
     } catch (e) {
       setUpdateState("error");
       setUpdateError(String(e));
@@ -1042,7 +1082,15 @@ export const App: React.FC = () => {
         updateInfo={updateInfo}
         updateState={updateState}
         updatePercent={updateProgress?.percent}
-        onOpenUpdate={() => setUpdateModalOpen(true)}
+        onOpenUpdate={() => {
+          if (updateState === "ready") {
+            api
+              .applyStagedUpdateAndRestart()
+              .catch((e) => showToast(`启动更新失败：${String(e)}`));
+          } else {
+            setUpdateModalOpen(true);
+          }
+        }}
       />
 
       {/* 左侧精简导航栏 + 右侧主画布 */}

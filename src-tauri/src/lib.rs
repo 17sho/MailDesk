@@ -2072,12 +2072,35 @@ async fn download_app_update(
 }
 
 #[cfg(windows)]
-fn stage_and_spawn_windows_portable_updater(staged_zip: &Path, updates_dir: &Path) -> Result<(), String> {
+fn extract_version_from_filename(path: &Path) -> String {
+    let fname = path
+        .file_name()
+        .and_then(|s| s.to_str())
+        .unwrap_or("");
+    // 匹配 MailDesk-v1.3.2-... 中的语义化版本号
+    for part in fname.split('-') {
+        let trimmed = part.trim_start_matches(['v', 'V']);
+        if trimmed.chars().next().map(|c| c.is_ascii_digit()).unwrap_or(false)
+            && trimmed.contains('.')
+        {
+            return trimmed.to_string();
+        }
+    }
+    String::new()
+}
+
+#[cfg(windows)]
+pub(crate) fn stage_and_spawn_windows_portable_updater(
+    staged_zip: &Path,
+    updates_dir: &Path,
+    relaunch: bool,
+) -> Result<(), String> {
     use std::io::Read;
     use std::os::windows::process::CommandExt;
     const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
     let current_exe = std::env::current_exe().map_err(|e| format!("无法获取当前程序路径: {e}"))?;
+    let new_version = extract_version_from_filename(staged_zip);
     let file = std::fs::File::open(staged_zip).map_err(|e| format!("打开更新压缩包失败: {e}"))?;
     let mut archive = zip::ZipArchive::new(file).map_err(|e| format!("解析更新 ZIP 结构失败: {e}"))?;
 
@@ -2097,6 +2120,7 @@ fn stage_and_spawn_windows_portable_updater(staged_zip: &Path, updates_dir: &Pat
             break;
         }
     }
+    drop(archive);
 
     let bytes = exe_bytes.ok_or_else(|| "更新压缩包中未找到 MailDesk.exe 主程序".to_string())?;
     if bytes.len() < 512 * 1024 || &bytes[..2] != b"MZ" {
@@ -2114,15 +2138,18 @@ fn stage_and_spawn_windows_portable_updater(staged_zip: &Path, updates_dir: &Pat
   [int]$TargetPid,
   [string]$CurrentExe,
   [string]$StagedExe,
-  [string]$BackupExe
+  [string]$BackupExe,
+  [string]$StagedZip,
+  [string]$NewVersion,
+  [string]$Relaunch
 )
 $ErrorActionPreference = "Stop"
 for ($i = 0; $i -lt 60; $i++) {
   if (-not (Get-Process -Id $TargetPid -ErrorAction SilentlyContinue)) { break }
-  Start-Sleep -Milliseconds 300
+  Start-Sleep -Milliseconds 250
 }
 $replaced = $false
-for ($try = 0; $try -lt 20; $try++) {
+for ($try = 0; $try -lt 25; $try++) {
   try {
     if (Test-Path -LiteralPath $BackupExe) { Remove-Item -LiteralPath $BackupExe -Force -ErrorAction SilentlyContinue }
     if (Test-Path -LiteralPath $CurrentExe) { Move-Item -LiteralPath $CurrentExe -Destination $BackupExe -Force }
@@ -2133,13 +2160,24 @@ for ($try = 0; $try -lt 20; $try++) {
     if ((-not (Test-Path -LiteralPath $CurrentExe)) -and (Test-Path -LiteralPath $BackupExe)) {
       Move-Item -LiteralPath $BackupExe -Destination $CurrentExe -Force -ErrorAction SilentlyContinue
     }
-    Start-Sleep -Milliseconds 350
+    Start-Sleep -Milliseconds 300
   }
 }
 if ($replaced) {
   Remove-Item -LiteralPath $BackupExe -Force -ErrorAction SilentlyContinue
-  Start-Process -FilePath $CurrentExe
-} elseif (Test-Path -LiteralPath $CurrentExe) {
+  if ($StagedZip -and (Test-Path -LiteralPath $StagedZip)) {
+    Remove-Item -LiteralPath $StagedZip -Force -ErrorAction SilentlyContinue
+  }
+  if ($NewVersion) {
+    $regPath = "HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\MailDesk"
+    if (Test-Path $regPath) {
+      Set-ItemProperty -Path $regPath -Name "DisplayVersion" -Value $NewVersion -ErrorAction SilentlyContinue
+    }
+  }
+  if ($Relaunch -eq "1") {
+    Start-Process -FilePath $CurrentExe
+  }
+} elseif (($Relaunch -eq "1") -and (Test-Path -LiteralPath $CurrentExe)) {
   Start-Process -FilePath $CurrentExe
 }
 "#;
@@ -2164,6 +2202,12 @@ if ($replaced) {
             &staged_exe.to_string_lossy(),
             "-BackupExe",
             &backup_exe.to_string_lossy(),
+            "-StagedZip",
+            &staged_zip.to_string_lossy(),
+            "-NewVersion",
+            &new_version,
+            "-Relaunch",
+            if relaunch { "1" } else { "0" },
         ])
         .creation_flags(CREATE_NO_WINDOW)
         .spawn()
@@ -2171,8 +2215,70 @@ if ($replaced) {
     Ok(())
 }
 
+#[cfg(windows)]
+fn stage_and_spawn_windows_nsis_updater(
+    staged_setup: &Path,
+    updates_dir: &Path,
+    relaunch: bool,
+) -> Result<(), String> {
+    use std::os::windows::process::CommandExt;
+    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+
+    let current_exe = std::env::current_exe().map_err(|e| format!("无法获取当前程序路径: {e}"))?;
+    std::fs::create_dir_all(updates_dir).map_err(|e| format!("无法创建更新暂存目录: {e}"))?;
+    let script_path = updates_dir.join("apply-nsis-silent-update.ps1");
+
+    // 等待旧版进程完全退出后以 /UPDATE /S 全静默无窗口模式直接覆盖升级（跳过卸载向导与所有确认弹窗）
+    let ps_script = r#"param(
+  [int]$TargetPid,
+  [string]$StagedSetup,
+  [string]$CurrentExe,
+  [string]$Relaunch
+)
+for ($i = 0; $i -lt 60; $i++) {
+  if (-not (Get-Process -Id $TargetPid -ErrorAction SilentlyContinue)) { break }
+  Start-Sleep -Milliseconds 250
+}
+$p = Start-Process -FilePath $StagedSetup -ArgumentList @("/UPDATE", "/S") -WindowStyle Hidden -Wait -PassThru
+Remove-Item -LiteralPath $StagedSetup -Force -ErrorAction SilentlyContinue
+if (($Relaunch -eq "1") -and (Test-Path -LiteralPath $CurrentExe)) {
+  Start-Process -FilePath $CurrentExe
+}
+"#;
+
+    std::fs::write(&script_path, ps_script).map_err(|e| format!("写入 NSIS 静默升级脚本失败: {e}"))?;
+
+    std::process::Command::new("powershell.exe")
+        .args([
+            "-NoProfile",
+            "-NonInteractive",
+            "-WindowStyle",
+            "Hidden",
+            "-ExecutionPolicy",
+            "Bypass",
+            "-File",
+            &script_path.to_string_lossy(),
+            "-TargetPid",
+            &std::process::id().to_string(),
+            "-StagedSetup",
+            &staged_setup.to_string_lossy(),
+            "-CurrentExe",
+            &current_exe.to_string_lossy(),
+            "-Relaunch",
+            if relaunch { "1" } else { "0" },
+        ])
+        .creation_flags(CREATE_NO_WINDOW)
+        .spawn()
+        .map_err(|e| format!("启动 NSIS 后台静默升级助手失败: {e}"))?;
+    Ok(())
+}
+
 #[cfg(target_os = "macos")]
-fn stage_and_spawn_macos_app_updater(staged_zip: &Path, updates_dir: &Path) -> Result<bool, String> {
+fn stage_and_spawn_macos_app_updater(
+    staged_zip: &Path,
+    updates_dir: &Path,
+    relaunch: bool,
+) -> Result<bool, String> {
     let current_exe = std::env::current_exe().map_err(|e| format!("无法获取当前程序路径: {e}"))?;
     let current_app = current_exe
         .ancestors()
@@ -2257,6 +2363,7 @@ TARGET_PID="$1"
 CURRENT_APP="$2"
 NEW_APP="$3"
 BACKUP_APP="$4"
+RELAUNCH="$5"
 
 i=0
 while [ $i -lt 60 ]; do
@@ -2272,11 +2379,15 @@ if mv "$CURRENT_APP" "$BACKUP_APP"; then
   if mv "$NEW_APP" "$CURRENT_APP"; then
     xattr -cr "$CURRENT_APP" 2>/dev/null || true
     rm -rf "$BACKUP_APP" 2>/dev/null || true
-    /usr/bin/open "$CURRENT_APP"
+    if [ "$RELAUNCH" = "1" ]; then
+      /usr/bin/open "$CURRENT_APP"
+    fi
     exit 0
   else
     mv "$BACKUP_APP" "$CURRENT_APP" 2>/dev/null || true
-    /usr/bin/open "$CURRENT_APP"
+    if [ "$RELAUNCH" = "1" ]; then
+      /usr/bin/open "$CURRENT_APP"
+    fi
     exit 1
   fi
 fi
@@ -2290,6 +2401,7 @@ fi
             &app_bundle.to_string_lossy().into_owned(),
             &new_app.to_string_lossy().into_owned(),
             &backup_app.to_string_lossy().into_owned(),
+            if relaunch { "1" } else { "0" },
         ])
         .spawn()
         .map_err(|e| format!("启动 macOS 原子更新助手失败: {e}"))?;
@@ -2297,17 +2409,16 @@ fi
     Ok(true)
 }
 
-#[tauri::command]
-fn apply_staged_update_and_restart(
-    app: AppHandle,
-    state: State<'_, AppState>,
-) -> Result<(), String> {
-    let staged = state
+/// 执行已校验更新包的后台静默安装（relaunch=true 用于立即重启生效；relaunch=false 用于用户正常退出时静默自动升级）
+fn spawn_staged_update_installer(state: &AppState, relaunch: bool) -> Result<bool, String> {
+    let maybe_staged = state
         .staged_update_path
         .lock()
         .ok()
-        .and_then(|g| g.clone())
-        .ok_or_else(|| "没有已下载并校验通过的更新包".to_string())?;
+        .and_then(|mut g| g.take());
+    let Some(staged) = maybe_staged else {
+        return Ok(false);
+    };
     if !staged.is_file() {
         return Err("更新安装包不存在".to_string());
     }
@@ -2321,12 +2432,10 @@ fn apply_staged_update_and_restart(
     #[cfg(windows)]
     {
         if ext == "zip" {
-            stage_and_spawn_windows_portable_updater(&staged, &state.paths.updates_dir)?;
+            stage_and_spawn_windows_portable_updater(&staged, &state.paths.updates_dir, relaunch)?;
         } else if ext == "exe" {
-            std::process::Command::new(&staged)
-                .spawn()
-                .map_err(|e| format!("启动更新安装程序失败: {e}"))?;
-        } else {
+            stage_and_spawn_windows_nsis_updater(&staged, &state.paths.updates_dir, relaunch)?;
+        } else if relaunch {
             let _ = open::that(&staged);
         }
     }
@@ -2334,11 +2443,12 @@ fn apply_staged_update_and_restart(
     #[cfg(target_os = "macos")]
     {
         if ext == "zip" {
-            let replaced = stage_and_spawn_macos_app_updater(&staged, &state.paths.updates_dir)?;
-            if !replaced {
+            let replaced =
+                stage_and_spawn_macos_app_updater(&staged, &state.paths.updates_dir, relaunch)?;
+            if !replaced && relaunch {
                 let _ = open::that(&staged);
             }
-        } else {
+        } else if relaunch {
             let _ = open::that(&staged);
         }
     }
@@ -2346,9 +2456,29 @@ fn apply_staged_update_and_restart(
     #[cfg(not(any(windows, target_os = "macos")))]
     {
         let _ = ext;
-        let _ = open::that(&staged);
+        if relaunch {
+            let _ = open::that(&staged);
+        }
     }
 
+    Ok(true)
+}
+
+fn try_apply_staged_update_on_exit(state: &AppState) {
+    if state.db.load_enterprise_settings().auto_update_enabled {
+        let _ = spawn_staged_update_installer(state, false);
+    }
+}
+
+#[tauri::command]
+fn apply_staged_update_and_restart(
+    app: AppHandle,
+    state: State<'_, AppState>,
+) -> Result<(), String> {
+    let applied = spawn_staged_update_installer(&state, true)?;
+    if !applied {
+        return Err("没有已下载并校验通过的更新包".to_string());
+    }
     state.fetch_cancel.store(true, Ordering::SeqCst);
     state.force_exit.store(true, Ordering::SeqCst);
     app.exit(0);
@@ -2370,6 +2500,7 @@ fn confirm_close_window(
     if action == "tray" {
         hide_main_window_with_memory_saver(&app);
     } else {
+        try_apply_staged_update_on_exit(&state);
         state.fetch_cancel.store(true, Ordering::SeqCst);
         state.force_exit.store(true, Ordering::SeqCst);
         app.exit(0);
@@ -2889,6 +3020,7 @@ pub fn run() {
                     }
                     "quit" => {
                         let st = app_handle.state::<AppState>();
+                        try_apply_staged_update_on_exit(&st);
                         st.fetch_cancel.store(true, Ordering::SeqCst);
                         st.force_exit.store(true, Ordering::SeqCst);
                         app_handle.exit(0);
@@ -3016,6 +3148,7 @@ pub fn run() {
                             hide_main_window_with_memory_saver(ah);
                         }
                         "exit" => {
+                            try_apply_staged_update_on_exit(&st);
                             st.fetch_cancel.store(true, Ordering::SeqCst);
                             st.force_exit.store(true, Ordering::SeqCst);
                         }

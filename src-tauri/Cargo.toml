@@ -1,6 +1,6 @@
 [package]
 name = "maildesk"
-version = "1.3.0"
+version = "1.3.2"
 description = "MailDesk - 轻量级高性能多邮箱桌面工作台 (Tauri v2)"
 authors = ["17sho"]
 license = "MIT"

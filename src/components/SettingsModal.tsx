@@ -1592,7 +1592,26 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 
               {activeNav === "update" && (
                 <>
-                  <SettingGroup title="Ed25519 签名验证在线更新">
+                  <SettingGroup title="Ed25519 签名验证全自动在线更新">
+                    <SettingRow
+                      title="后台自动静默下载并在退出 / 重启时无感升级"
+                      desc="发现新版本后自动在后台完成下载与签名校验，无需手动卸载旧版、零安装向导弹窗，退出或点击重启时秒级替换生效"
+                      accentTone="emerald"
+                      onClickRow={() =>
+                        setEnt({
+                          ...ent,
+                          autoUpdateEnabled: !(ent.autoUpdateEnabled ?? true),
+                        })
+                      }
+                    >
+                      <UiSwitch
+                        checked={ent.autoUpdateEnabled ?? true}
+                        onChange={(on) =>
+                          setEnt({ ...ent, autoUpdateEnabled: on })
+                        }
+                      />
+                    </SettingRow>
+
                     <div className="p-3.5 space-y-2.5">
                       <div className="flex items-start gap-3">
                         <div className="md-active-pill md-text-accent flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border">
@@ -1600,10 +1619,10 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                         </div>
                         <div className="space-y-1">
                           <div className="font-bold text-slate-900 dark:text-white">
-                            MailDesk v1.3 · 双重加密验签保护
+                            MailDesk · 双重加密验签与原位热替换保护
                           </div>
                           <p className="md-fs-xs text-slate-500 dark:text-slate-400 leading-relaxed">
-                            仅信任通过内置 Ed25519 公钥签名校验且 SHA-256 摘要完全一致的 GitHub 官方发行包。原地无感热更新不会修改同级目录中的{" "}
+                            仅信任通过内置 Ed25519 公钥签名校验且 SHA-256 摘要完全一致的 GitHub 官方发行包。无论是安装版还是便携版均自动原位静默升级，绝不修改同级目录中的{" "}
                             <code className="rounded bg-slate-200/70 dark:bg-white/10 px-1.5 py-0.5 font-mono">
                               MailDesk Data
                             </code>{" "}

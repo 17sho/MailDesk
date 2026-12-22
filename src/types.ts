@@ -336,6 +336,7 @@ export interface EnterpriseSettings {
   startMinimized: boolean;
   globalHotkeysEnabled?: boolean;
   trayMemorySaver?: boolean;
+  autoUpdateEnabled?: boolean;
 }
 
 export interface StorageStats {

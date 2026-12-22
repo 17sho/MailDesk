@@ -2039,26 +2039,12 @@ pub fn select_platform_release_asset<'a>(
     } else {
         "x64"
     };
-    let is_nsis_installed = std::env::current_exe()
-        .ok()
-        .and_then(|p| p.parent().map(|d| d.join("uninstall.exe").is_file() || d.join("unins000.exe").is_file()))
-        .unwrap_or(false);
-
-    if is_nsis_installed {
-        if let Some(found) = assets.iter().find(|a| {
-            let n = asset_name(a);
-            n.contains("windows") && n.contains(win_arch) && n.ends_with("-setup.exe")
-        }) {
-            return Some(found);
-        }
-    } else {
-        // 便携绿色版优先选择 portable.zip 实现无弹窗原位替换并自动重启（完好保留同级 MailDesk Data）
-        if let Some(found) = assets.iter().find(|a| {
-            let n = asset_name(a);
-            n.contains("windows") && n.contains(win_arch) && n.ends_with(".zip")
-        }) {
-            return Some(found);
-        }
+    // 无论用户最初是绿色解压还是通过 NSIS 安装包安装，应用内在线更新一律优先选用 .zip 进行 0 弹窗后台静默原子替换（彻底免除手动卸载/下一步向导，并同步刷新注册表版本号）
+    if let Some(found) = assets.iter().find(|a| {
+        let n = asset_name(a);
+        n.contains("windows") && n.contains(win_arch) && n.ends_with(".zip")
+    }) {
+        return Some(found);
     }
 
     assets.iter().find(|a| {

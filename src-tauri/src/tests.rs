@@ -655,4 +655,12 @@ Content-Type: text/html; charset=utf-8\r\n\r\n\
     assert!(detail.summary.matched_values.contains(&"739184".to_string()));
     assert!(detail.uses_html);
     assert!(detail.sanitized_web_html.contains("739184"));
+
+    // 4. 后台全自动静默更新开关默认开启且支持持久化
+    assert!(ent.auto_update_enabled);
+    let mut custom_ent = db.load_enterprise_settings();
+    assert!(custom_ent.auto_update_enabled);
+    custom_ent.auto_update_enabled = false;
+    db.save_enterprise_settings(&custom_ent).unwrap();
+    assert!(!db.load_enterprise_settings().auto_update_enabled);
 }

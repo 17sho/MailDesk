@@ -2337,8 +2337,13 @@ export const UpdateModal: React.FC<{
           </button>
         </div>
 
-        <div className="text-slate-500">
-          当前版本：v{info.currentVersion} → 最新版本：v{info.latestVersion}
+        <div className="space-y-1">
+          <div className="text-slate-500">
+            当前版本：v{info.currentVersion} → 最新版本：v{info.latestVersion}
+          </div>
+          <div className="text-[11px] text-emerald-600 dark:text-emerald-400 font-medium">
+            免手动卸载 · 零安装向导弹窗：后台原位静默替换，本地账号与数据库 100% 保留
+          </div>
         </div>
 
         {info.releaseNotes && (
@@ -2347,17 +2352,17 @@ export const UpdateModal: React.FC<{
           </div>
         )}
 
-        {state === "downloading" && progress && (
+        {state === "downloading" && (
           <div className="space-y-1.5">
             <div className="h-2 w-full rounded-full bg-slate-100 dark:bg-white/10 overflow-hidden">
               <div
                 className="md-shimmer-bar h-full rounded-full transition-all duration-300"
-                style={{ width: `${progress.percent}%` }}
+                style={{ width: `${progress?.percent ?? 15}%` }}
               />
             </div>
             <div className="flex justify-between text-[11px] text-slate-500">
-              <span>正在下载并校验 SHA-256…</span>
-              <span>{progress.percent}%</span>
+              <span>正在下载并校验 Ed25519 / SHA-256，完成后将自动替换重启…</span>
+              <span>{progress ? `${progress.percent}%` : "准备中…"}</span>
             </div>
           </div>
         )}
@@ -2365,7 +2370,7 @@ export const UpdateModal: React.FC<{
         {state === "ready" && (
           <div className="flex items-center gap-2 rounded-xl border border-emerald-500/25 bg-emerald-500/10 p-3 text-emerald-700 dark:text-emerald-300 font-semibold">
             <CheckCircle2 className="h-4 w-4 shrink-0" />
-            更新包已通过 Ed25519 签名与 SHA-256 完整性校验！
+            更新包已在后台校验就绪！点击下方按钮或下次退出应用时将自动无感完成升级。
           </div>
         )}
 
@@ -2396,7 +2401,7 @@ export const UpdateModal: React.FC<{
                 onClick={onStartDownload}
                 className="inline-flex items-center gap-1 rounded-xl bg-gradient-to-r from-blue-600 to-indigo-600 px-4 py-1.5 font-semibold text-white shadow-sm cursor-pointer"
               >
-                <Download className="h-3.5 w-3.5" /> 立即更新
+                <Download className="h-3.5 w-3.5" /> 一键自动升级并重启
               </motion.button>
             </>
           )}
@@ -2414,14 +2419,14 @@ export const UpdateModal: React.FC<{
                 onClick={onClose}
                 className="rounded-xl px-3 py-1.5 text-slate-600 dark:text-slate-300 cursor-pointer"
               >
-                稍后重启
+                退出时自动生效
               </button>
               <motion.button
                 whileTap={{ scale: 0.96 }}
                 onClick={onInstallRestart}
                 className="rounded-xl bg-emerald-600 px-4 py-1.5 font-semibold text-white hover:bg-emerald-700 cursor-pointer"
               >
-                重启并安装
+                立即无感替换并重启
               </motion.button>
             </>
           )}

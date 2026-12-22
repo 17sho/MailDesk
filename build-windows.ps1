@@ -35,9 +35,13 @@ switch ($Mode) {
         cmd.exe /c "`"$Sysroot\bin\cargo.exe`" build --release --features tauri/custom-protocol"
         if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
+        $PkgVer = (& "E:\node\node.exe" -p "require('$($ProjectRoot -replace '\\','/')/package.json').version").Trim()
         $RelDir = "$ProjectRoot\release-artifacts"
         $PortableDir = "$RelDir\MailDesk-v1.0.0-windows-x64"
         New-Item -ItemType Directory -Force -Path $PortableDir | Out-Null
+
+        Get-Process -Name "MailDesk", "maildesk" -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
+        Start-Sleep -Milliseconds 350
 
         Copy-Item "target\release\maildesk.exe" "$PortableDir\MailDesk.exe" -Force
         $WvDll = Get-ChildItem "$ToolchainRoot\cargo-home\registry\src\*\webview2-com-sys-*\x64\WebView2Loader.dll" | Select-Object -First 1
@@ -47,10 +51,10 @@ switch ($Mode) {
         }
         Copy-Item "$ProjectRoot\README.md" "$PortableDir\README.md" -Force
 
-        $ZipPath = "$RelDir\MailDesk-v1.2.0-windows-x64-portable.zip"
-        $SevenZPath = "$RelDir\MailDesk-v1.2.0-windows-x64-portable.7z"
-        $SfxExePath = "$RelDir\MailDesk-v1.2.0-windows-x64-singlefile-sfx.exe"
-        Remove-Item -Force -ErrorAction SilentlyContinue $ZipPath, $SevenZPath, $SfxExePath, "$RelDir\MailDesk-v1.1.0-windows-x64-*"
+        $ZipPath = "$RelDir\MailDesk-v$PkgVer-windows-x64-portable.zip"
+        $SevenZPath = "$RelDir\MailDesk-v$PkgVer-windows-x64-portable.7z"
+        $SfxExePath = "$RelDir\MailDesk-v$PkgVer-windows-x64-singlefile-sfx.exe"
+        Remove-Item -Force -ErrorAction SilentlyContinue $ZipPath, $SevenZPath, $SfxExePath
 
         $CleanFiles = @("$PortableDir\MailDesk.exe", "$PortableDir\WebView2Loader.dll", "$PortableDir\README.md")
         if (Test-Path "D:\7-Zip\7z.exe") {

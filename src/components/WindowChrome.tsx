@@ -515,13 +515,24 @@ export const CustomTitlebar: React.FC<CustomTitlebarProps> = ({
             animate={{ scale: 1, opacity: 1 }}
             whileTap={{ scale: 0.95 }}
             onClick={onOpenUpdate}
-            className="md-accent-gradient md-fs-sm mr-2 inline-flex items-center gap-1 rounded-full px-2.5 py-1 font-bold text-white shadow-sm cursor-pointer whitespace-nowrap"
+            title={
+              updateState === "ready"
+                ? `新版本 v${updateInfo.latestVersion} 已在后台下载校验完毕，点击立即免卸载秒级重启升级`
+                : updateState === "downloading"
+                  ? `正在后台自动下载新版本 v${updateInfo.latestVersion}…`
+                  : `发现新版本 v${updateInfo.latestVersion}，点击一键自动升级`
+            }
+            className={`${
+              updateState === "ready"
+                ? "bg-gradient-to-r from-emerald-500 to-teal-600"
+                : "md-accent-gradient"
+            } md-fs-sm mr-2 inline-flex items-center gap-1 rounded-full px-2.5 py-1 font-bold text-white shadow-sm cursor-pointer whitespace-nowrap`}
           >
             <Sparkles className="h-3 w-3 shrink-0" />
             {updateState === "ready"
-              ? "重启更新"
+              ? `重启升级 v${updateInfo.latestVersion}`
               : updateState === "downloading"
-                ? `${updatePercent ?? 0}%`
+                ? `后台更新 ${updatePercent ?? 0}%`
                 : `v${updateInfo.latestVersion}`}
           </motion.button>
         )}
