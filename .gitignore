@@ -3,6 +3,7 @@ node_modules/
 dist/
 src-tauri/target/
 src-tauri/gen/
+.cargo/config.toml
 
 # 打包产物与运行期本地用户数据
 release-artifacts/
