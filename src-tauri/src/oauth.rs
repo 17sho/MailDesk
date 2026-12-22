@@ -1,0 +1,647 @@
+use crate::domain::{
+    DeviceCodeChallenge, EmailAccount, OAuthAuthorizationOutcome, ProxyConfig,
+};
+use crate::net_proxy::build_http_client;
+use base64::engine::general_purpose::{STANDARD as BASE64_STD, URL_SAFE_NO_PAD};
+use base64::Engine;
+use rand::RngCore;
+use serde_json::{json, Value};
+use sha2::{Digest, Sha256};
+use std::time::Duration;
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::net::TcpListener;
+use tokio::time::timeout;
+use url::Url;
+
+/// Thunderbird / 开源桌面邮件客户端常用公开 OAuth2 Client ID 预置（用户也可填写自有应用 ID）
+pub const DEFAULT_MICROSOFT_PUBLIC_CLIENT_ID: &str = "9e5f94bc-e8a4-4e73-b8be-63364c29d753";
+
+#[derive(Debug, Clone, Copy)]
+pub enum OAuthUsage {
+    Imap,
+    Smtp,
+    Graph,
+}
+
+/// 检测 3 段式 JWT Access Token 的受众 (aud) 是否明确仅属于 Exchange IMAP/SMTP 而非 Microsoft Graph
+pub fn is_jwt_strictly_exchange_imap_audience(access_token: &str) -> bool {
+    let mut parts = access_token.split('.');
+    let Some(_header) = parts.next() else {
+        return false;
+    };
+    let Some(payload_b64) = parts.next() else {
+        return false;
+    };
+    if parts.next().is_none() || parts.next().is_some() {
+        return false;
+    }
+    let clean = payload_b64.trim_end_matches('=');
+    let Ok(bytes) = URL_SAFE_NO_PAD.decode(clean.as_bytes()) else {
+        return false;
+    };
+    let Ok(val) = serde_json::from_slice::<Value>(&bytes) else {
+        return false;
+    };
+    let Some(aud) = val.get("aud").and_then(|v| v.as_str()) else {
+        return false;
+    };
+    let aud_low = aud.to_ascii_lowercase();
+    aud_low.contains("outlook.office.com")
+        || aud_low.contains("outlook.office365.com")
+        || aud_low == "00000002-0000-0ff1-ce00-000000000000"
+}
+
+async fn post_oauth_form_once(
+    client: &reqwest::Client,
+    url: &str,
+    params: &[(&str, &str)],
+    provider_label: &str,
+) -> Result<(String, u64), (u16, String, String)> {
+    let response = client.post(url).form(params).send().await.map_err(|e| {
+        (
+            0u16,
+            "network_error".to_string(),
+            format!("请求 {provider_label} OAuth 令牌失败: {e}"),
+        )
+    })?;
+    let status = response.status();
+    let payload: Value = response.json().await.unwrap_or_else(|_| json!({}));
+    if !status.is_success() {
+        let err_code = payload
+            .get("error")
+            .and_then(|v| v.as_str())
+            .unwrap_or("oauth_error")
+            .to_string();
+        let desc = payload
+            .get("error_description")
+            .and_then(|v| v.as_str())
+            .unwrap_or("")
+            .to_string();
+        let formatted = format!("OAuth 鉴权失败 ({status} {err_code}): {desc}");
+        return Err((status.as_u16(), err_code, formatted));
+    }
+
+    let token = payload
+        .get("access_token")
+        .and_then(|v| v.as_str())
+        .filter(|s| !s.is_empty())
+        .ok_or_else(|| {
+            (
+                status.as_u16(),
+                "empty_token".to_string(),
+                "OAuth 响应未包含有效的 access_token".to_string(),
+            )
+        })?
+        .to_string();
+
+    let expires_in = payload
+        .get("expires_in")
+        .and_then(|v| v.as_u64())
+        .unwrap_or(3600)
+        .clamp(60, 86_400);
+
+    Ok((token, expires_in))
+}
+
+fn is_hard_expired_grant(err_msg: &str) -> bool {
+    // AADSTS70000 / AADSTS700082 / AADSTS50173 代表 Refresh Token 本身已过期或用户改密吊销
+    err_msg.contains("AADSTS70000")
+        || err_msg.contains("AADSTS70008")
+        || err_msg.contains("AADSTS50173")
+        || err_msg.contains("AADSTS50076")
+}
+
+pub async fn exchange_refresh_token(
+    account: &EmailAccount,
+    usage: OAuthUsage,
+    proxy: Option<&ProxyConfig>,
+) -> Result<(String, u64), String> {
+    let cid = account.client_id.trim();
+    let rt = account.refresh_token.trim();
+    if cid.is_empty() || rt.is_empty() {
+        return Err("缺少 OAuth2 Client ID 或 Refresh Token".to_string());
+    }
+    let client = build_http_client(proxy, 20)?;
+    let is_google = account.oauth_provider.eq_ignore_ascii_case("google")
+        || cid.to_ascii_lowercase().ends_with(".apps.googleusercontent.com")
+        || account.provider.eq_ignore_ascii_case("gmail");
+
+    if is_google {
+        let params = [
+            ("client_id", cid),
+            ("refresh_token", rt),
+            ("grant_type", "refresh_token"),
+        ];
+        return post_oauth_form_once(
+            &client,
+            "https://oauth2.googleapis.com/token",
+            &params,
+            "Google",
+        )
+        .await
+        .map_err(|(_, _, msg)| msg);
+    }
+
+    let tenant = if account.tenant.trim().is_empty() {
+        "common"
+    } else {
+        account.tenant.trim()
+    };
+    let encoded_tenant: String = url::form_urlencoded::byte_serialize(tenant.as_bytes()).collect();
+    let v2_url = format!("https://login.microsoftonline.com/{encoded_tenant}/oauth2/v2.0/token");
+    let live_url = "https://login.live.com/oauth20_token.srf";
+
+    let base_params = [
+        ("client_id", cid),
+        ("refresh_token", rt),
+        ("grant_type", "refresh_token"),
+    ];
+
+    match usage {
+        OAuthUsage::Graph => {
+            let graph_params = [
+                ("client_id", cid),
+                ("refresh_token", rt),
+                ("grant_type", "refresh_token"),
+                ("scope", "https://graph.microsoft.com/.default offline_access"),
+            ];
+            let (token, exp) = match post_oauth_form_once(
+                &client,
+                &v2_url,
+                &graph_params,
+                "Microsoft",
+            )
+            .await
+            {
+                Ok(ok) => ok,
+                Err((code, _, primary_msg)) => {
+                    if code == 0 || is_hard_expired_grant(&primary_msg) {
+                        return Err(primary_msg);
+                    }
+                    // 部分旧版个人号应用不支持 `.default` scope，尝试无 scope 默认换票
+                    post_oauth_form_once(&client, &v2_url, &base_params, "Microsoft")
+                        .await
+                        .map_err(|_| primary_msg)?
+                }
+            };
+            if is_jwt_strictly_exchange_imap_audience(&token) {
+                return Err(
+                    "OAuth 令牌仅授权了 IMAP/SMTP 而未授权 Microsoft Graph (IMAP_ONLY_TOKEN)"
+                        .to_string(),
+                );
+            }
+            Ok((token, exp))
+        }
+        OAuthUsage::Imap | OAuthUsage::Smtp => {
+            let explicit_scope = match usage {
+                OAuthUsage::Imap => "https://outlook.office.com/IMAP.AccessAsUser.All offline_access",
+                OAuthUsage::Smtp => "https://outlook.office.com/SMTP.Send offline_access",
+                OAuthUsage::Graph => unreachable!(),
+            };
+            let scoped_params = [
+                ("client_id", cid),
+                ("refresh_token", rt),
+                ("grant_type", "refresh_token"),
+                ("scope", explicit_scope),
+            ];
+            // 策略 1：v2.0 显式 Exchange IMAP / SMTP Scope
+            match post_oauth_form_once(&client, &v2_url, &scoped_params, "Microsoft").await {
+                Ok(ok) => Ok(ok),
+                Err((code, _, primary_msg)) => {
+                    if code == 0 || is_hard_expired_grant(&primary_msg) {
+                        return Err(primary_msg);
+                    }
+                    // 策略 2：v2.0 无 Scope 默认授权（兼容 wl.imap / M.C5 / M.R3 号商令牌）
+                    if let Ok(ok) =
+                        post_oauth_form_once(&client, &v2_url, &base_params, "Microsoft").await
+                    {
+                        return Ok(ok);
+                    }
+                    // 策略 3：Microsoft Live 传统令牌端点兜底
+                    if let Ok(ok) =
+                        post_oauth_form_once(&client, live_url, &base_params, "Microsoft Live")
+                            .await
+                    {
+                        return Ok(ok);
+                    }
+                    Err(primary_msg)
+                }
+            }
+        }
+    }
+}
+
+pub fn build_xoauth2_string(user: &str, access_token: &str) -> String {
+    format!("user={user}\x01auth=Bearer {access_token}\x01\x01")
+}
+
+pub fn build_xoauth2_base64(user: &str, access_token: &str) -> String {
+    BASE64_STD.encode(build_xoauth2_string(user, access_token))
+}
+
+fn extract_email_from_id_token(id_token: &str) -> Option<String> {
+    let seg = id_token.split('.').nth(1)?;
+    let bytes = URL_SAFE_NO_PAD.decode(seg.as_bytes()).ok()?;
+    let val: Value = serde_json::from_slice(&bytes).ok()?;
+    for key in ["email", "preferred_username", "upn"] {
+        if let Some(s) = val.get(key).and_then(|v| v.as_str()) {
+            if s.contains('@') {
+                return Some(s.trim().to_lowercase());
+            }
+        }
+    }
+    None
+}
+
+async fn resolve_authorized_email(
+    client: &reqwest::Client,
+    is_google: bool,
+    access_token: &str,
+    id_token: Option<&str>,
+) -> String {
+    if let Some(idt) = id_token {
+        if let Some(em) = extract_email_from_id_token(idt) {
+            return em;
+        }
+    }
+    if is_google {
+        if let Ok(r) = client
+            .get("https://www.googleapis.com/oauth2/v3/userinfo")
+            .bearer_auth(access_token)
+            .send()
+            .await
+        {
+            if let Ok(v) = r.json::<Value>().await {
+                if let Some(em) = v.get("email").and_then(|x| x.as_str()) {
+                    if em.contains('@') {
+                        return em.trim().to_lowercase();
+                    }
+                }
+            }
+        }
+    } else if let Ok(r) = client
+        .get("https://graph.microsoft.com/v1.0/me")
+        .bearer_auth(access_token)
+        .send()
+        .await
+    {
+        if let Ok(v) = r.json::<Value>().await {
+            for k in ["mail", "userPrincipalName"] {
+                if let Some(em) = v.get(k).and_then(|x| x.as_str()) {
+                    if em.contains('@') {
+                        return em.trim().to_lowercase();
+                    }
+                }
+            }
+        }
+    }
+    String::new()
+}
+
+/// 添加邮箱时直接启动 Microsoft 设备码授权（无需预先保存账号）
+pub async fn start_standalone_microsoft_device_code(
+    client_id: &str,
+    tenant: &str,
+    proxy: Option<&ProxyConfig>,
+) -> Result<DeviceCodeChallenge, String> {
+    let cid = if client_id.trim().is_empty() {
+        DEFAULT_MICROSOFT_PUBLIC_CLIENT_ID
+    } else {
+        client_id.trim()
+    };
+    let t = if tenant.trim().is_empty() {
+        "common"
+    } else {
+        tenant.trim()
+    };
+    let client = build_http_client(proxy, 20)?;
+    let encoded_tenant: String = url::form_urlencoded::byte_serialize(t.as_bytes()).collect();
+    let url = format!("https://login.microsoftonline.com/{encoded_tenant}/oauth2/v2.0/devicecode");
+
+    let scopes = "offline_access openid email https://graph.microsoft.com/Mail.Read https://graph.microsoft.com/Mail.Send https://graph.microsoft.com/User.Read";
+    let resp = client
+        .post(&url)
+        .form(&[("client_id", cid), ("scope", scopes)])
+        .send()
+        .await
+        .map_err(|e| format!("请求 Microsoft 设备码失败: {e}"))?;
+    let status = resp.status();
+    let payload: Value = resp.json().await.unwrap_or_else(|_| json!({}));
+    if !status.is_success() {
+        let desc = payload
+            .get("error_description")
+            .or_else(|| payload.get("error"))
+            .and_then(|v| v.as_str())
+            .unwrap_or("设备码请求被拒绝");
+        return Err(format!("启动设备码授权失败: {desc}"));
+    }
+
+    let device_code = payload
+        .get("device_code")
+        .and_then(|v| v.as_str())
+        .filter(|s| !s.is_empty())
+        .ok_or_else(|| "响应缺少 device_code".to_string())?
+        .to_string();
+    let user_code = payload
+        .get("user_code")
+        .and_then(|v| v.as_str())
+        .filter(|s| !s.is_empty())
+        .ok_or_else(|| "响应缺少 user_code".to_string())?
+        .to_string();
+    let verification_uri = payload
+        .get("verification_uri")
+        .and_then(|v| v.as_str())
+        .unwrap_or("https://microsoft.com/devicelogin")
+        .to_string();
+    let verification_uri_complete = payload
+        .get("verification_uri_complete")
+        .and_then(|v| v.as_str())
+        .map(|s| s.to_string());
+    let expires_in = payload
+        .get("expires_in")
+        .and_then(|v| v.as_u64())
+        .unwrap_or(900);
+    let interval = payload
+        .get("interval")
+        .and_then(|v| v.as_u64())
+        .unwrap_or(5)
+        .max(3);
+    let message = payload
+        .get("message")
+        .and_then(|v| v.as_str())
+        .unwrap_or("")
+        .to_string();
+
+    if let Ok(mut cb) = arboard::Clipboard::new() {
+        let _ = cb.set_text(user_code.clone());
+    }
+    let open_url = verification_uri_complete
+        .as_deref()
+        .unwrap_or(&verification_uri);
+    let _ = open::that(open_url);
+
+    Ok(DeviceCodeChallenge {
+        device_code,
+        user_code,
+        verification_uri,
+        verification_uri_complete,
+        expires_in,
+        interval,
+        message,
+    })
+}
+
+pub async fn poll_standalone_microsoft_device_code(
+    client_id: &str,
+    tenant: &str,
+    device_code: &str,
+    proxy: Option<&ProxyConfig>,
+) -> Result<Option<OAuthAuthorizationOutcome>, String> {
+    let cid = if client_id.trim().is_empty() {
+        DEFAULT_MICROSOFT_PUBLIC_CLIENT_ID
+    } else {
+        client_id.trim()
+    };
+    let t = if tenant.trim().is_empty() {
+        "common"
+    } else {
+        tenant.trim()
+    };
+    let client = build_http_client(proxy, 20)?;
+    let encoded_tenant: String = url::form_urlencoded::byte_serialize(t.as_bytes()).collect();
+    let url = format!("https://login.microsoftonline.com/{encoded_tenant}/oauth2/v2.0/token");
+
+    let resp = client
+        .post(&url)
+        .form(&[
+            ("grant_type", "urn:ietf:params:oauth:grant-type:device_code"),
+            ("client_id", cid),
+            ("device_code", device_code.trim()),
+        ])
+        .send()
+        .await
+        .map_err(|e| format!("轮询设备码状态失败: {e}"))?;
+
+    let status = resp.status();
+    let payload: Value = resp.json().await.unwrap_or_else(|_| json!({}));
+    if !status.is_success() {
+        let err = payload
+            .get("error")
+            .and_then(|v| v.as_str())
+            .unwrap_or("");
+        if matches!(err, "authorization_pending" | "slow_down") {
+            return Ok(None);
+        }
+        let desc = payload
+            .get("error_description")
+            .and_then(|v| v.as_str())
+            .unwrap_or(err);
+        return Err(format!("设备码授权未完成: {desc}"));
+    }
+
+    let refresh_token = payload
+        .get("refresh_token")
+        .and_then(|v| v.as_str())
+        .filter(|s| !s.is_empty())
+        .ok_or_else(|| "授权响应未包含 refresh_token".to_string())?
+        .to_string();
+    let access_token = payload
+        .get("access_token")
+        .and_then(|v| v.as_str())
+        .unwrap_or("");
+    let id_token = payload.get("id_token").and_then(|v| v.as_str());
+    let email = resolve_authorized_email(&client, false, access_token, id_token).await;
+
+    Ok(Some(OAuthAuthorizationOutcome {
+        email,
+        refresh_token,
+        provider: "microsoft".to_string(),
+        client_id: cid.to_string(),
+        tenant: t.to_string(),
+    }))
+}
+
+/// 本地回环 PKCE 浏览器一键 OAuth2 登录（支持 Microsoft / Google）
+pub async fn authorize_oauth_pkce_browser(
+    provider: &str,
+    client_id: &str,
+    tenant: &str,
+    proxy: Option<&ProxyConfig>,
+) -> Result<OAuthAuthorizationOutcome, String> {
+    let is_google = provider.eq_ignore_ascii_case("google") || provider.eq_ignore_ascii_case("gmail");
+    let cid = if client_id.trim().is_empty() {
+        if is_google {
+            return Err("Google 浏览器 OAuth 登录需先填写您的桌面应用 Client ID (*.apps.googleusercontent.com)".to_string());
+        }
+        DEFAULT_MICROSOFT_PUBLIC_CLIENT_ID
+    } else {
+        client_id.trim()
+    };
+    let t = if tenant.trim().is_empty() {
+        "common"
+    } else {
+        tenant.trim()
+    };
+
+    let mut verifier_bytes = [0u8; 32];
+    let mut state_bytes = [0u8; 16];
+    rand::thread_rng().fill_bytes(&mut verifier_bytes);
+    rand::thread_rng().fill_bytes(&mut state_bytes);
+    let code_verifier = URL_SAFE_NO_PAD.encode(verifier_bytes);
+    let challenge_hash = Sha256::digest(code_verifier.as_bytes());
+    let code_challenge = URL_SAFE_NO_PAD.encode(challenge_hash);
+    let expected_state = hex::encode(state_bytes);
+
+    let listener = TcpListener::bind("127.0.0.1:0")
+        .await
+        .map_err(|e| format!("无法绑定本地授权回调端口: {e}"))?;
+    let port = listener
+        .local_addr()
+        .map_err(|e| e.to_string())?
+        .port();
+    let redirect_uri = format!("http://localhost:{port}");
+
+    let auth_url = if is_google {
+        let mut u = Url::parse("https://accounts.google.com/o/oauth2/v2/auth")
+            .map_err(|e| e.to_string())?;
+        u.query_pairs_mut()
+            .append_pair("client_id", cid)
+            .append_pair("redirect_uri", &redirect_uri)
+            .append_pair("response_type", "code")
+            .append_pair("scope", "https://mail.google.com/ openid email")
+            .append_pair("access_type", "offline")
+            .append_pair("prompt", "consent")
+            .append_pair("code_challenge", &code_challenge)
+            .append_pair("code_challenge_method", "S256")
+            .append_pair("state", &expected_state);
+        u.to_string()
+    } else {
+        let encoded_tenant: String = url::form_urlencoded::byte_serialize(t.as_bytes()).collect();
+        let mut u = Url::parse(&format!(
+            "https://login.microsoftonline.com/{encoded_tenant}/oauth2/v2.0/authorize"
+        ))
+        .map_err(|e| e.to_string())?;
+        u.query_pairs_mut()
+            .append_pair("client_id", cid)
+            .append_pair("redirect_uri", &redirect_uri)
+            .append_pair("response_type", "code")
+            .append_pair(
+                "scope",
+                "offline_access openid email https://graph.microsoft.com/Mail.Read https://graph.microsoft.com/Mail.Send https://graph.microsoft.com/User.Read",
+            )
+            .append_pair("prompt", "select_account")
+            .append_pair("code_challenge", &code_challenge)
+            .append_pair("code_challenge_method", "S256")
+            .append_pair("state", &expected_state);
+        u.to_string()
+    };
+
+    open::that(&auth_url).map_err(|e| format!("无法打开系统浏览器: {e}"))?;
+
+    let (mut socket, _) = timeout(Duration::from_secs(180), listener.accept())
+        .await
+        .map_err(|_| "等待浏览器 OAuth 回调超时（3 分钟）".to_string())?
+        .map_err(|e| format!("接收回调连接失败: {e}"))?;
+
+    let mut buf = vec![0u8; 8192];
+    let n = timeout(Duration::from_secs(10), socket.read(&mut buf))
+        .await
+        .map_err(|_| "读取浏览器回调请求超时".to_string())?
+        .map_err(|e| format!("读取回调数据失败: {e}"))?;
+    let req_text = String::from_utf8_lossy(&buf[..n]);
+    let req_path = req_text
+        .lines()
+        .next()
+        .and_then(|line| line.split_whitespace().nth(1))
+        .unwrap_or("/");
+
+    let parsed_cb = Url::parse(&format!("http://localhost{req_path}"))
+        .map_err(|_| "浏览器回调 URL 解析失败".to_string())?;
+    let mut code = String::new();
+    let mut state = String::new();
+    let mut err_msg = String::new();
+    for (k, v) in parsed_cb.query_pairs() {
+        match k.as_ref() {
+            "code" => code = v.into_owned(),
+            "state" => state = v.into_owned(),
+            "error_description" | "error" if err_msg.is_empty() => err_msg = v.into_owned(),
+            _ => {}
+        }
+    }
+
+    let ok_page = !code.is_empty() && state == expected_state;
+    let html_body = if ok_page {
+        "<!doctype html><html lang='zh-CN'><head><meta charset='utf-8'><title>MailDesk 授权成功</title><style>body{font-family:system-ui,sans-serif;background:#0b1120;color:#f8fafc;display:flex;align-items:center;justify-content:center;height:100vh;margin:0}.card{background:#131c31;border:1px solid rgba(255,255,255,.1);border-radius:18px;padding:32px 40px;text-align:center;box-shadow:0 20px 50px rgba(0,0,0,.4)}h2{color:#38bdf8;margin:0 0 10px}p{color:#94a3b8;font-size:14px;margin:0}</style></head><body><div class='card'><h2>✓ MailDesk 账号授权成功</h2><p>已安全获取令牌，您可以直接关闭此浏览器标签页返回 MailDesk。</p></div></body></html>"
+    } else {
+        "<!doctype html><html lang='zh-CN'><head><meta charset='utf-8'><title>MailDesk 授权未完成</title><style>body{font-family:system-ui,sans-serif;background:#0b1120;color:#f8fafc;display:flex;align-items:center;justify-content:center;height:100vh;margin:0}.card{background:#1f1625;border:1px solid rgba(248,113,113,.3);border-radius:18px;padding:32px 40px;text-align:center}h2{color:#f87171;margin:0 0 10px}p{color:#cbd5e1;font-size:14px;margin:0}</style></head><body><div class='card'><h2>授权未完成</h2><p>请返回 MailDesk 查看错误提示或改用设备码方式授权。</p></div></body></html>"
+    };
+    let http_resp = format!(
+        "HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+        html_body.len(),
+        html_body
+    );
+    let _ = socket.write_all(http_resp.as_bytes()).await;
+    let _ = socket.shutdown().await;
+
+    if !err_msg.is_empty() {
+        return Err(format!("浏览器授权被拒绝: {err_msg}"));
+    }
+    if state != expected_state {
+        return Err("OAuth 回调 State 校验不匹配，已拦截".to_string());
+    }
+    if code.is_empty() {
+        return Err("OAuth 回调未返回授权码".to_string());
+    }
+
+    let client = build_http_client(proxy, 25)?;
+    let token_url = if is_google {
+        "https://oauth2.googleapis.com/token".to_string()
+    } else {
+        let encoded_tenant: String = url::form_urlencoded::byte_serialize(t.as_bytes()).collect();
+        format!("https://login.microsoftonline.com/{encoded_tenant}/oauth2/v2.0/token")
+    };
+
+    let resp = client
+        .post(&token_url)
+        .form(&[
+            ("client_id", cid),
+            ("grant_type", "authorization_code"),
+            ("code", code.as_str()),
+            ("redirect_uri", redirect_uri.as_str()),
+            ("code_verifier", code_verifier.as_str()),
+        ])
+        .send()
+        .await
+        .map_err(|e| format!("使用授权码换取令牌失败: {e}"))?;
+    let status = resp.status();
+    let payload: Value = resp.json().await.unwrap_or_else(|_| json!({}));
+    if !status.is_success() {
+        let desc = payload
+            .get("error_description")
+            .or_else(|| payload.get("error"))
+            .and_then(|v| v.as_str())
+            .unwrap_or("换取令牌失败");
+        return Err(format!("OAuth 令牌交换失败: {desc}"));
+    }
+
+    let refresh_token = payload
+        .get("refresh_token")
+        .and_then(|v| v.as_str())
+        .filter(|s| !s.is_empty())
+        .ok_or_else(|| "授权响应未返回 refresh_token，请重试并允许离线访问权限".to_string())?
+        .to_string();
+    let access_token = payload
+        .get("access_token")
+        .and_then(|v| v.as_str())
+        .unwrap_or("");
+    let id_token = payload.get("id_token").and_then(|v| v.as_str());
+    let email = resolve_authorized_email(&client, is_google, access_token, id_token).await;
+
+    Ok(OAuthAuthorizationOutcome {
+        email,
+        refresh_token,
+        provider: if is_google { "google" } else { "microsoft" }.to_string(),
+        client_id: cid.to_string(),
+        tenant: t.to_string(),
+    })
+}

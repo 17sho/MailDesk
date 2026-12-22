@@ -1,0 +1,233 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024">
+  <defs>
+    <!-- 标准 macOS Sequoia / Win11 Fluent 挺拔直边 + 连续曲率四角 Squircle (x=56..968, y=56..968) -->
+    <clipPath id="squircleClip">
+      <path d="M 304,56 L 720,56 C 878,56 968,146 968,304 L 968,720 C 968,878 878,968 720,968 L 304,968 C 146,968 56,878 56,720 L 56,304 C 56,146 146,56 304,56 Z" />
+    </clipPath>
+
+    <!-- 信封圆角底框裁剪 -->
+    <clipPath id="envBodyClip">
+      <rect x="176" y="322" width="672" height="492" rx="78" ry="78" />
+    </clipPath>
+
+    <!-- 1. 底座主渐变：深海宝石蓝 -> 电光皇家蓝 -> 幻夜靛紫 -->
+    <linearGradient id="bgMain" x1="10%" y1="4%" x2="90%" y2="96%">
+      <stop offset="0%" stop-color="#0d2252" />
+      <stop offset="44%" stop-color="#1d4ed8" />
+      <stop offset="80%" stop-color="#3730a3" />
+      <stop offset="100%" stop-color="#1e1b4b" />
+    </linearGradient>
+
+    <!-- 2. 左上极光天青顶光漫射 -->
+    <radialGradient id="bgAuroraTop" cx="24%" cy="14%" r="68%">
+      <stop offset="0%" stop-color="#38bdf8" stop-opacity="0.76" />
+      <stop offset="48%" stop-color="#2563eb" stop-opacity="0.26" />
+      <stop offset="100%" stop-color="#1e3a8a" stop-opacity="0" />
+    </radialGradient>
+
+    <!-- 3. 右下紫晶环境反光 -->
+    <radialGradient id="bgAuroraBottom" cx="86%" cy="88%" r="56%">
+      <stop offset="0%" stop-color="#a855f7" stop-opacity="0.46" />
+      <stop offset="55%" stop-color="#6366f1" stop-opacity="0.16" />
+      <stop offset="100%" stop-color="#312e81" stop-opacity="0" />
+    </radialGradient>
+
+    <!-- 4. 玻璃内侧高光边缘 -->
+    <linearGradient id="rimStroke" x1="18%" y1="0%" x2="82%" y2="100%">
+      <stop offset="0%" stop-color="#e0f2fe" stop-opacity="0.78" />
+      <stop offset="38%" stop-color="#7dd3fc" stop-opacity="0.28" />
+      <stop offset="100%" stop-color="#c7d2fe" stop-opacity="0.18" />
+    </linearGradient>
+
+    <!-- 5. 信封内部深邃腔体 -->
+    <linearGradient id="envInterior" x1="50%" y1="0%" x2="50%" y2="100%">
+      <stop offset="0%" stop-color="#0ea5e9" />
+      <stop offset="45%" stop-color="#1d4ed8" />
+      <stop offset="100%" stop-color="#172554" />
+    </linearGradient>
+
+    <!-- 6. 探出信纸：高光瓷白 -->
+    <linearGradient id="letterGrad" x1="50%" y1="0%" x2="50%" y2="100%">
+      <stop offset="0%" stop-color="#ffffff" />
+      <stop offset="72%" stop-color="#f1f5f9" />
+      <stop offset="100%" stop-color="#cbd5e1" />
+    </linearGradient>
+
+    <!-- 7. 信纸上的极光验证码胶囊渐变 -->
+    <linearGradient id="pillCyan" x1="0%" y1="0%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#0ea5e9" />
+      <stop offset="100%" stop-color="#2563eb" />
+    </linearGradient>
+    <linearGradient id="pillIndigo" x1="0%" y1="0%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#3b82f6" stop-opacity="0.46" />
+      <stop offset="100%" stop-color="#6366f1" stop-opacity="0.24" />
+    </linearGradient>
+
+    <!-- 8. 立体折纸信封三面受光渐变 -->
+    <linearGradient id="flapLeft" x1="0%" y1="15%" x2="95%" y2="85%">
+      <stop offset="0%" stop-color="#ffffff" />
+      <stop offset="58%" stop-color="#e2e8f0" />
+      <stop offset="100%" stop-color="#cbd5e1" />
+    </linearGradient>
+
+    <linearGradient id="flapRight" x1="100%" y1="15%" x2="5%" y2="85%">
+      <stop offset="0%" stop-color="#f8fafc" />
+      <stop offset="55%" stop-color="#cbd5e1" />
+      <stop offset="100%" stop-color="#94a3b8" />
+    </linearGradient>
+
+    <linearGradient id="flapBottom" x1="50%" y1="0%" x2="50%" y2="100%">
+      <stop offset="0%" stop-color="#ffffff" />
+      <stop offset="65%" stop-color="#f1f5f9" />
+      <stop offset="100%" stop-color="#dbeafe" />
+    </linearGradient>
+
+    <!-- 9. 右下角极速接码琉璃闪电徽章渐变 -->
+    <linearGradient id="boltBadgeGrad" x1="16%" y1="8%" x2="86%" y2="92%">
+      <stop offset="0%" stop-color="#34d399" />
+      <stop offset="50%" stop-color="#10b981" />
+      <stop offset="100%" stop-color="#047857" />
+    </linearGradient>
+
+    <linearGradient id="boltRim" x1="20%" y1="0%" x2="80%" y2="100%">
+      <stop offset="0%" stop-color="#ffffff" stop-opacity="0.95" />
+      <stop offset="100%" stop-color="#a7f3d0" stop-opacity="0.38" />
+    </linearGradient>
+
+    <!-- 滤镜：底座外投影（严格收敛于 1024 安全画布内，零边缘截断） -->
+    <filter id="baseShadow" x="-10%" y="-8%" width="120%" height="122%">
+      <feDropShadow dx="0" dy="14" stdDeviation="16" flood-color="#060d24" flood-opacity="0.36" />
+    </filter>
+
+    <!-- 滤镜：信封主体悬浮深投影 -->
+    <filter id="envShadow" x="-16%" y="-14%" width="132%" height="136%">
+      <feDropShadow dx="0" dy="24" stdDeviation="24" flood-color="#07102b" flood-opacity="0.48" />
+    </filter>
+
+    <!-- 滤镜：信纸与折面柔和层次投影 -->
+    <filter id="softLayerShadow" x="-15%" y="-15%" width="130%" height="135%">
+      <feDropShadow dx="0" dy="8" stdDeviation="12" flood-color="#0f172a" flood-opacity="0.22" />
+    </filter>
+
+    <!-- 滤镜：右下闪电徽章立体投影 -->
+    <filter id="badgeShadow" x="-25%" y="-20%" width="150%" height="155%">
+      <feDropShadow dx="0" dy="14" stdDeviation="16" flood-color="#051029" flood-opacity="0.48" />
+    </filter>
+  </defs>
+
+  <!-- ==================== 1. 外部挺拔超椭圆琉璃底座 ==================== -->
+  <g filter="url(#baseShadow)">
+    <g clip-path="url(#squircleClip)">
+      <rect x="56" y="56" width="912" height="912" fill="url(#bgMain)" />
+      <rect x="56" y="56" width="912" height="912" fill="url(#bgAuroraTop)" />
+      <rect x="56" y="56" width="912" height="912" fill="url(#bgAuroraBottom)" />
+
+      <!-- 顶部玻璃反光弧面 -->
+      <ellipse cx="410" cy="66" rx="480" ry="215" fill="#ffffff" fill-opacity="0.095" />
+    </g>
+
+    <!-- 琉璃高光内边缘 -->
+    <path
+      d="M 304,59 L 720,59 C 876,59 965,148 965,304 L 965,720 C 965,876 876,965 720,965 L 304,965 C 148,965 59,876 59,720 L 59,304 C 59,148 148,59 304,59 Z"
+      fill="none"
+      stroke="url(#rimStroke)"
+      stroke-width="6"
+    />
+  </g>
+
+  <!-- ==================== 2. 多邮箱矩阵后景层叠琉璃卡 ==================== -->
+  <rect
+    x="306"
+    y="150"
+    width="412"
+    height="220"
+    rx="42"
+    fill="#7dd3fc"
+    fill-opacity="0.24"
+    stroke="#e0f2fe"
+    stroke-opacity="0.34"
+    stroke-width="3"
+  />
+  <rect
+    x="272"
+    y="184"
+    width="480"
+    height="240"
+    rx="46"
+    fill="#bae6fd"
+    fill-opacity="0.38"
+    stroke="#ffffff"
+    stroke-opacity="0.5"
+    stroke-width="3.5"
+  />
+
+  <!-- ==================== 3. 立体折纸信封与探出验证码信纸 ==================== -->
+  <g filter="url(#envShadow)">
+    <!-- 信封背板与深蓝内腔 -->
+    <rect x="176" y="322" width="672" height="492" rx="78" fill="url(#envInterior)" />
+
+    <!-- 从内腔向上探出的白玉信纸卡片 -->
+    <g filter="url(#softLayerShadow)">
+      <rect x="236" y="224" width="552" height="416" rx="50" fill="url(#letterGrad)" />
+      <!-- 信纸顶部精致的验证码胶囊与摘要指示条 -->
+      <rect x="298" y="284" width="208" height="36" rx="18" fill="url(#pillCyan)" />
+      <circle cx="550" cy="302" r="18" fill="#38bdf8" fill-opacity="0.38" />
+      <rect x="298" y="346" width="372" height="24" rx="12" fill="url(#pillIndigo)" />
+    </g>
+
+    <!-- 立体折纸信封前袋 -->
+    <g clip-path="url(#envBodyClip)">
+      <!-- 左折翼 -->
+      <polygon points="176,342 538,582 176,814" fill="url(#flapLeft)" />
+      <!-- 右折翼 -->
+      <polygon points="848,342 486,582 848,814" fill="url(#flapRight)" />
+
+      <!-- 底部主受光折面 -->
+      <g filter="url(#softLayerShadow)">
+        <path
+          d="M 176,814 L 466,562 C 493,539 531,539 558,562 L 848,814 Z"
+          fill="url(#flapBottom)"
+        />
+        <!-- 折棱高光丝线 -->
+        <path
+          d="M 184,810 L 466,562 C 493,539 531,539 558,562 L 840,810"
+          fill="none"
+          stroke="#ffffff"
+          stroke-opacity="0.92"
+          stroke-width="4.5"
+        />
+      </g>
+
+      <!-- 信封开口左右斜向高光棱边 -->
+      <line x1="178" y1="344" x2="480" y2="546" stroke="#ffffff" stroke-opacity="0.88" stroke-width="4.5" />
+      <line x1="846" y1="344" x2="544" y2="546" stroke="#f8fafc" stroke-opacity="0.68" stroke-width="4" />
+    </g>
+
+    <!-- 信封外轮廓丝滑微高光描边 -->
+    <rect
+      x="176"
+      y="322"
+      width="672"
+      height="492"
+      rx="78"
+      fill="none"
+      stroke="#ffffff"
+      stroke-opacity="0.58"
+      stroke-width="3.5"
+    />
+  </g>
+
+  <!-- ==================== 4. 右下角极光翠青秒级接码闪电徽章 ==================== -->
+  <g filter="url(#badgeShadow)">
+    <circle cx="780" cy="742" r="132" fill="url(#boltBadgeGrad)" />
+    <!-- 徽章顶部玻璃漫射高光 -->
+    <ellipse cx="754" cy="662" rx="80" ry="42" fill="#ffffff" fill-opacity="0.24" transform="rotate(-14 754 662)" />
+    <circle cx="780" cy="742" r="129" fill="none" stroke="url(#boltRim)" stroke-width="6.5" />
+
+    <!-- 饱满锐利的纯白立体闪电图标（16px/32px 下依然刀刻般清晰） -->
+    <path
+      d="M 800,646 L 716,750 C 711,756 715,764 723,764 L 773,764 L 757,836 C 755,844 765,848 770,842 L 854,736 C 859,730 855,722 847,722 L 797,722 L 813,654 C 815,646 805,641 800,646 Z"
+      fill="#ffffff"
+    />
+  </g>
+</svg>

@@ -1,0 +1,2517 @@
+import React, { useEffect, useMemo, useState } from "react";
+import { open as openDialog, save as saveDialog } from "@tauri-apps/plugin-dialog";
+import { motion } from "framer-motion";
+import {
+  AlertTriangle,
+  Bold,
+  CheckCircle2,
+  Code2,
+  Copy,
+  CornerUpLeft,
+  CornerUpRight,
+  Download,
+  ExternalLink,
+  Eye,
+  EyeOff,
+  Filter,
+  Image as ImageIcon,
+  Italic,
+  KeyRound,
+  Languages,
+  Link2,
+  LogOut,
+  Minimize2,
+  Moon,
+  Paperclip,
+  Play,
+  RefreshCw,
+  Search,
+  Send,
+  ShieldCheck,
+  Star,
+  Sun,
+  X,
+  Zap,
+} from "lucide-react";
+import { api } from "../api";
+import { PLATFORM_CREDENTIAL_PLACEHOLDER } from "../platform";
+import {
+  classifyFolderKind,
+  formatAccountCredentialLine,
+  type ComposeInitialSeed,
+  ContentFilterHit,
+  DeviceCodeChallenge,
+  EmailAccount,
+  EnterpriseSettings,
+  Group,
+  ImportPreviewRow,
+  MailAttachment,
+  MailMessageDetail,
+  MailMessageSummary,
+  OutgoingAttachment,
+  ProviderPreset,
+  ProtocolType,
+  SecurityAuditOutcome,
+  SecurityMode,
+  UpdateCheckOutcome,
+} from "../types";
+import type { TranslatedMailResult } from "../emailTranslator";
+import { IsolatedEmailFrame } from "./IsolatedEmailFrame";
+import {
+  AvatarBadge,
+  CopyChip,
+  ModalShell,
+  ProviderBadge,
+  SPRING_FAST,
+  UiRowSelector,
+  UiSelect,
+  UiSwitch,
+  useDialog,
+} from "./UiPrimitives";
+
+const INPUT_CLS =
+  "md-input w-full rounded-xl border border-slate-200/90 dark:border-white/10 bg-slate-50/90 dark:bg-white/[0.04] px-3 py-1.5 text-slate-900 dark:text-white";
+
+// ======================== 1. 添加 / 编辑邮箱账号弹窗 ========================
+
+export const AddAccountModal: React.FC<{
+  initial?: EmailAccount | null;
+  presets: ProviderPreset[];
+  groups: Group[];
+  onClose: () => void;
+  onSaved: () => void;
+  onToast: (msg: string) => void;
+}> = ({ initial, presets, groups, onClose, onSaved, onToast }) => {
+  const [email, setEmail] = useState(initial?.email ?? "");
+  const [provider, setProvider] = useState(initial?.provider ?? "auto");
+  const [authMode, setAuthMode] = useState<"password" | "oauth">(
+    initial?.hasOauth ? "oauth" : "password",
+  );
+  const [protocol, setProtocol] = useState<ProtocolType>(
+    initial?.protocol ?? "imap",
+  );
+  const [host, setHost] = useState(initial?.host ?? "");
+  const [port, setPort] = useState<number>(initial?.port ?? 993);
+  const [security, setSecurity] = useState<SecurityMode>(
+    initial?.security ?? "ssl",
+  );
+  const [secret, setSecret] = useState(initial?.secret ?? "");
+  const [clientId, setClientId] = useState(initial?.clientId ?? "");
+  const [refreshToken, setRefreshToken] = useState(initial?.refreshToken ?? "");
+  const [tenant, setTenant] = useState(initial?.tenant || "common");
+  const [totpSecret, setTotpSecret] = useState(initial?.totpSecret ?? "");
+  // 默认小眼睛隐藏所有密码、Refresh Token 与 2FA 密钥，点击小眼睛后再展开明文
+  const [revealCreds, setRevealCreds] = useState<boolean>(false);
+
+  const copyField = async (val: string, label: string) => {
+    if (!val.trim()) return;
+    try {
+      await navigator.clipboard.writeText(val.trim());
+      onToast(`${label}已复制到剪贴板`);
+    } catch {
+      onToast("复制失败");
+    }
+  };
+  const [smtpHost, setSmtpHost] = useState(initial?.smtpHost ?? "");
+  const [smtpPort, setSmtpPort] = useState<number>(initial?.smtpPort ?? 465);
+  const [smtpSecurity, setSmtpSecurity] = useState<SecurityMode>(
+    initial?.smtpSecurity ?? "ssl",
+  );
+  const [groupId, setGroupId] = useState<number | null>(
+    initial?.groupId ?? null,
+  );
+  const [realtimeIdle, setRealtimeIdle] = useState<boolean>(
+    Boolean(initial?.realtimeIdle),
+  );
+  const [oauthBusy, setOauthBusy] = useState(false);
+  const [deviceChallenge, setDeviceChallenge] =
+    useState<DeviceCodeChallenge | null>(null);
+  const [testing, setTesting] = useState(false);
+  const [saving, setSaving] = useState(false);
+
+  // 自动轮询添加账号弹窗内的 Microsoft 设备码授权结果
+  useEffect(() => {
+    if (!deviceChallenge) return;
+    let cancelled = false;
+    const timer = setInterval(async () => {
+      try {
+        const res = await api.pollOauthDeviceLogin(
+          clientId,
+          tenant,
+          deviceChallenge.deviceCode,
+          initial?.proxyId ?? null,
+        );
+        if (res && !cancelled) {
+          clearInterval(timer);
+          setDeviceChallenge(null);
+          if (res.email) setEmail(res.email);
+          setClientId(res.clientId);
+          setRefreshToken(res.refreshToken);
+          setTenant(res.tenant);
+          setProtocol("graph");
+          setProvider("outlook");
+          onToast(`Microsoft 授权成功：已自动填入 ${res.email || "令牌"}`);
+        }
+      } catch (e) {
+        if (!cancelled) {
+          clearInterval(timer);
+          setDeviceChallenge(null);
+          onToast(String(e));
+        }
+      }
+    }, Math.max(3, deviceChallenge.interval) * 1000);
+    return () => {
+      cancelled = true;
+      clearInterval(timer);
+    };
+  }, [deviceChallenge, clientId, tenant, initial?.proxyId, onToast]);
+
+  const handleBrowserPkceLogin = async (prov: "microsoft" | "google") => {
+    setOauthBusy(true);
+    try {
+      const res = await api.authorizeOauthBrowserPkce(
+        prov,
+        clientId,
+        tenant,
+        initial?.proxyId ?? null,
+      );
+      if (res.email) setEmail(res.email);
+      setClientId(res.clientId);
+      setRefreshToken(res.refreshToken);
+      setTenant(res.tenant);
+      if (prov === "google") {
+        setProvider("gmail");
+        setProtocol("imap");
+        setHost("imap.gmail.com");
+        setPort(993);
+      } else {
+        setProvider("outlook");
+        setProtocol("graph");
+        setHost("");
+        setPort(0);
+      }
+      onToast(`浏览器 OAuth2 授权成功：${res.email || "已获取令牌"}`);
+    } catch (e) {
+      onToast(String(e));
+    } finally {
+      setOauthBusy(false);
+    }
+  };
+
+  const handleStartDeviceCodeLogin = async () => {
+    setOauthBusy(true);
+    try {
+      const ch = await api.startOauthDeviceLogin(
+        clientId,
+        tenant,
+        initial?.proxyId ?? null,
+      );
+      setDeviceChallenge(ch);
+      onToast(`设备码 ${ch.userCode} 已复制，请在打开的浏览器中确认授权`);
+    } catch (e) {
+      onToast(String(e));
+    } finally {
+      setOauthBusy(false);
+    }
+  };
+
+  // 根据邮箱后缀自动填充预置服务商参数
+  useEffect(() => {
+    if (initial) return;
+    const domain = email.split("@")[1]?.trim().toLowerCase();
+    if (!domain) return;
+    const found = presets.find((p) => p.domain === domain);
+    if (found) {
+      setProvider(found.key);
+      if (authMode === "oauth" && found.key === "outlook") {
+        setProtocol("graph");
+        setHost("");
+        setPort(0);
+      } else {
+        setProtocol("imap");
+        setHost(found.imapHost);
+        setPort(found.imapPort);
+        setSecurity(found.imapSecurity);
+      }
+      setSmtpHost(found.smtpHost);
+      setSmtpPort(found.smtpPort);
+      setSmtpSecurity(found.smtpSecurity);
+    } else if (provider === "auto") {
+      setHost(`imap.${domain}`);
+      setPort(993);
+      setSecurity("ssl");
+      setSmtpHost(`smtp.${domain}`);
+      setSmtpPort(465);
+    }
+  }, [email, authMode, initial, presets, provider]);
+
+  const buildPayload = (): EmailAccount => {
+    const domain = email.split("@")[1]?.trim().toLowerCase() || "";
+    const found = presets.find((p) => p.domain === domain);
+    const resolvedProvider =
+      provider === "auto" ? (found ? found.key : "custom") : provider;
+    const isGraph = protocol === "graph";
+
+    return {
+      accountId: initial?.accountId ?? null,
+      email: email.trim().toLowerCase(),
+      provider: resolvedProvider,
+      protocol,
+      host: isGraph ? "" : host.trim(),
+      port: isGraph ? 0 : Number(port),
+      security,
+      username: email.trim().toLowerCase(),
+      secret: secret.trim(),
+      refreshToken: refreshToken.trim(),
+      clientId: clientId.trim(),
+      tenant: tenant.trim() || "common",
+      oauthProvider:
+        authMode === "oauth"
+          ? resolvedProvider === "gmail"
+            ? "google"
+            : "microsoft"
+          : "",
+      smtpHost: smtpHost.trim(),
+      smtpPort: smtpHost.trim() ? Number(smtpPort) : 0,
+      smtpSecurity,
+      proxyId: initial?.proxyId ?? null,
+      webAuthStatus: initial?.webAuthStatus ?? "not_configured",
+      totpSecret: totpSecret.trim(),
+      hasTotp: Boolean(totpSecret.trim()) || Boolean(initial?.hasTotp),
+      hasOauth: authMode === "oauth",
+      realtimeIdle: protocol === "imap" ? realtimeIdle : false,
+      groupId,
+      tags: initial?.tags ?? [],
+      status: initial?.status ?? "disconnected",
+      statusLabel: initial?.statusLabel ?? "未连接",
+      statusDetail: initial?.statusDetail ?? "",
+      lastFetchAt: initial?.lastFetchAt ?? null,
+      createdAt: initial?.createdAt ?? null,
+      updatedAt: initial?.updatedAt ?? null,
+    };
+  };
+
+  const handleTest = async () => {
+    setTesting(true);
+    try {
+      const msg = await api.testAccountConnection(buildPayload());
+      onToast(msg);
+    } catch (e) {
+      onToast(`连接测试失败：${String(e)}`);
+    } finally {
+      setTesting(false);
+    }
+  };
+
+  const handleSave = async () => {
+    setSaving(true);
+    try {
+      await api.addOrUpdateAccount(buildPayload());
+      onToast("邮箱账号已安全加密保存");
+      onSaved();
+      onClose();
+    } catch (e) {
+      onToast(`保存失败：${String(e)}`);
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  return (
+    <ModalShell onClose={onClose} maxWidthClass="max-w-xl">
+      <div className="flex items-center justify-between border-b border-slate-200/70 dark:border-white/[0.08] px-5 py-3.5">
+        <div className="flex items-center gap-2.5">
+          {email.trim() && (
+            <AvatarBadge seed={email.trim()} sizeClass="h-7 w-7 text-[11px]" />
+          )}
+          <h3 className="text-sm font-bold text-slate-900 dark:text-white">
+            {initial ? "编辑与查看邮箱凭据" : "添加邮箱账号"}
+          </h3>
+        </div>
+        <div className="flex items-center gap-1.5">
+          <button
+            type="button"
+            onClick={() => setRevealCreds((v) => !v)}
+            className="inline-flex items-center gap-1 rounded-lg border border-slate-200 dark:border-white/10 px-2 py-1 text-[11px] font-medium text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-white/8 transition cursor-pointer"
+          >
+            {revealCreds ? (
+              <Eye className="h-3.5 w-3.5" />
+            ) : (
+              <EyeOff className="h-3.5 w-3.5" />
+            )}
+            {revealCreds ? "明文显示中" : "显示明文"}
+          </button>
+          {email.trim() && (
+            <button
+              type="button"
+              onClick={() =>
+                copyField(
+                  formatAccountCredentialLine(buildPayload()),
+                  "完整账号凭据串",
+                )
+              }
+              className="md-active-pill inline-flex items-center gap-1 rounded-lg border px-2 py-1 text-[11px] font-semibold transition cursor-pointer"
+            >
+              <Copy className="h-3 w-3" />
+              复制整串
+            </button>
+          )}
+          <button
+            onClick={onClose}
+            className="rounded-lg p-1 text-slate-400 hover:bg-slate-100 dark:hover:bg-white/8 hover:text-slate-600 transition cursor-pointer"
+          >
+            <X className="h-4 w-4" />
+          </button>
+        </div>
+      </div>
+
+      <div className="max-h-[75vh] overflow-y-auto p-5 space-y-3.5 text-xs">
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          <div>
+            <label className="block mb-1 font-semibold text-slate-700 dark:text-slate-300">
+              邮箱地址
+            </label>
+            <input
+              autoFocus={!initial}
+              value={email}
+              onChange={(e) => setEmail(e.target.value)}
+              placeholder="example@outlook.com"
+              className={INPUT_CLS}
+            />
+          </div>
+          <div>
+            <label className="block mb-1 font-semibold text-slate-700 dark:text-slate-300">
+              所属分组
+            </label>
+            <UiSelect
+              className="w-full"
+              value={groupId != null ? String(groupId) : ""}
+              onChange={(val) => setGroupId(val ? Number(val) : null)}
+              options={[
+                { value: "", label: "未分组" },
+                ...groups.map((g) => ({
+                  value: String(g.groupId!),
+                  label: g.name,
+                })),
+              ]}
+            />
+          </div>
+        </div>
+
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          <div>
+            <label className="block mb-1 font-semibold text-slate-700 dark:text-slate-300">
+              认证方式
+            </label>
+            <UiSelect
+              className="w-full"
+              value={authMode}
+              onChange={(val) => {
+                const m = val as "password" | "oauth";
+                setAuthMode(m);
+                if (m === "oauth" && email.toLowerCase().includes("outlook")) {
+                  setProtocol("graph");
+                }
+              }}
+              options={[
+                { value: "password", label: "密码 / 应用专用授权码" },
+                { value: "oauth", label: "OAuth2 (Client ID + Refresh Token)" },
+              ]}
+            />
+          </div>
+          <div>
+            <label className="block mb-1 font-semibold text-slate-700 dark:text-slate-300">
+              收件协议
+            </label>
+            <UiSelect
+              className="w-full"
+              value={protocol}
+              onChange={(val) => {
+                const p = val as ProtocolType;
+                setProtocol(p);
+                if (p === "pop3" && port === 993) setPort(995);
+                if (p === "imap" && port === 995) setPort(993);
+              }}
+              options={[
+                { value: "imap", label: "IMAP" },
+                { value: "pop3", label: "POP3" },
+                { value: "graph", label: "Microsoft Graph" },
+              ]}
+            />
+          </div>
+        </div>
+
+        {authMode === "password" ? (
+          <div>
+            <div className="mb-1 flex items-center justify-between gap-2">
+              <label className="font-semibold text-slate-700 dark:text-slate-300">
+                密码 / 应用专用授权码
+              </label>
+              {secret.trim() && (
+                <button
+                  type="button"
+                  onClick={() => copyField(secret, "密码 / 授权码")}
+                  className="md-text-accent md-fs-sm inline-flex items-center gap-1 font-semibold hover:underline cursor-pointer"
+                >
+                  <Copy className="h-3 w-3" /> 复制密码
+                </button>
+              )}
+            </div>
+            <div className="relative">
+              <input
+                type={revealCreds ? "text" : "password"}
+                value={secret}
+                onChange={(e) => setSecret(e.target.value)}
+                placeholder={PLATFORM_CREDENTIAL_PLACEHOLDER}
+                className={`${INPUT_CLS} pr-9 font-mono`}
+              />
+              <button
+                type="button"
+                onClick={() => setRevealCreds((v) => !v)}
+                title={revealCreds ? "点击隐藏密码" : "点击小眼睛查看明文"}
+                className="absolute right-2.5 top-1/2 -translate-y-1/2 rounded-md p-1 text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 transition cursor-pointer"
+              >
+                {revealCreds ? (
+                  <Eye className="h-3.5 w-3.5" />
+                ) : (
+                  <EyeOff className="h-3.5 w-3.5" />
+                )}
+              </button>
+            </div>
+          </div>
+        ) : (
+          <div className="space-y-2.5 rounded-xl border border-slate-200/80 dark:border-white/10 bg-slate-50/50 dark:bg-white/[0.02] p-3">
+            {/* OAuth2 浏览器一键授权向导 */}
+            <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-blue-500/20 bg-blue-500/8 p-2.5">
+              <div className="text-[11px] font-semibold text-blue-700 dark:text-sky-300">
+                免手填令牌：一键拉起浏览器完成 OAuth2 登录
+              </div>
+              <div className="flex flex-wrap items-center gap-1.5">
+                <motion.button
+                  type="button"
+                  whileTap={{ scale: 0.96 }}
+                  disabled={oauthBusy}
+                  onClick={() => handleBrowserPkceLogin("microsoft")}
+                  className="inline-flex items-center gap-1 rounded-lg bg-blue-600 px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-blue-500 disabled:opacity-40 cursor-pointer"
+                >
+                  <ExternalLink className="h-3 w-3" />
+                  Microsoft 浏览器登录
+                </motion.button>
+                <motion.button
+                  type="button"
+                  whileTap={{ scale: 0.96 }}
+                  disabled={oauthBusy}
+                  onClick={handleStartDeviceCodeLogin}
+                  className="inline-flex items-center gap-1 rounded-lg border border-blue-500/30 bg-white/80 dark:bg-white/10 px-2.5 py-1 text-[11px] font-semibold text-blue-700 dark:text-sky-300 hover:bg-white disabled:opacity-40 cursor-pointer"
+                >
+                  <KeyRound className="h-3 w-3" />
+                  Microsoft 设备码
+                </motion.button>
+                <motion.button
+                  type="button"
+                  whileTap={{ scale: 0.96 }}
+                  disabled={oauthBusy}
+                  onClick={() => handleBrowserPkceLogin("google")}
+                  className="inline-flex items-center gap-1 rounded-lg border border-rose-500/30 bg-rose-500/10 px-2.5 py-1 text-[11px] font-semibold text-rose-700 dark:text-rose-300 hover:bg-rose-500/20 disabled:opacity-40 cursor-pointer"
+                >
+                  <ExternalLink className="h-3 w-3" />
+                  Google 浏览器登录
+                </motion.button>
+              </div>
+            </div>
+
+            {deviceChallenge && (
+              <div className="flex items-center justify-between gap-2 rounded-xl border border-emerald-500/25 bg-emerald-500/10 p-2.5">
+                <div className="flex items-center gap-2">
+                  <span className="font-semibold text-emerald-800 dark:text-emerald-300">
+                    等待浏览器输入设备码：
+                  </span>
+                  <CopyChip
+                    value={deviceChallenge.userCode}
+                    onCopied={(v) => onToast(`已复制设备码 ${v}`)}
+                  />
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setDeviceChallenge(null)}
+                  className="text-[11px] text-slate-500 hover:underline cursor-pointer"
+                >
+                  取消等待
+                </button>
+              </div>
+            )}
+
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+              <div className="sm:col-span-2">
+                <div className="mb-1 flex items-center justify-between gap-2">
+                  <label className="font-semibold">
+                    Client ID（留空默认使用 Microsoft 公共客户端 ID）
+                  </label>
+                  {clientId.trim() && (
+                    <button
+                      type="button"
+                      onClick={() => copyField(clientId, "Client ID")}
+                      className="md-text-accent md-fs-sm inline-flex items-center gap-1 font-semibold hover:underline cursor-pointer"
+                    >
+                      <Copy className="h-3 w-3" /> 复制
+                    </button>
+                  )}
+                </div>
+                <input
+                  value={clientId}
+                  onChange={(e) => setClientId(e.target.value)}
+                  placeholder="9e5f94bc-e8a4-4e73-b8be-63364c29d753"
+                  className={`${INPUT_CLS} font-mono`}
+                />
+              </div>
+              <div>
+                <label className="block mb-1 font-semibold">Tenant</label>
+                <input
+                  value={tenant}
+                  onChange={(e) => setTenant(e.target.value)}
+                  placeholder="common"
+                  className={INPUT_CLS}
+                />
+              </div>
+            </div>
+            <div>
+              <div className="mb-1 flex items-center justify-between gap-2">
+                <label className="font-semibold">Refresh Token</label>
+                {refreshToken.trim() && (
+                  <button
+                    type="button"
+                    onClick={() => copyField(refreshToken, "Refresh Token")}
+                    className="md-text-accent md-fs-sm inline-flex items-center gap-1 font-semibold hover:underline cursor-pointer"
+                  >
+                    <Copy className="h-3 w-3" /> 复制 Refresh Token
+                  </button>
+                )}
+              </div>
+              <div className="relative">
+                <input
+                  type={revealCreds ? "text" : "password"}
+                  value={refreshToken}
+                  onChange={(e) => setRefreshToken(e.target.value)}
+                  placeholder="OAuth2 Refresh Token"
+                  className={`${INPUT_CLS} pr-9 font-mono`}
+                />
+                <button
+                  type="button"
+                  onClick={() => setRevealCreds((v) => !v)}
+                  title={revealCreds ? "点击隐藏 Token" : "点击小眼睛查看明文"}
+                  className="absolute right-2.5 top-1/2 -translate-y-1/2 rounded-md p-1 text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 transition cursor-pointer"
+                >
+                  {revealCreds ? (
+                    <Eye className="h-3.5 w-3.5" />
+                  ) : (
+                    <EyeOff className="h-3.5 w-3.5" />
+                  )}
+                </button>
+              </div>
+            </div>
+            <div>
+              <div className="mb-1 flex items-center justify-between gap-2">
+                <label className="font-semibold text-slate-600 dark:text-slate-300">
+                  邮箱登录密码 / 备用密码（可选，随四件套自动保存与导出）
+                </label>
+                {secret.trim() && (
+                  <button
+                    type="button"
+                    onClick={() => copyField(secret, "邮箱登录密码")}
+                    className="md-text-accent md-fs-sm inline-flex items-center gap-1 font-semibold hover:underline cursor-pointer"
+                  >
+                    <Copy className="h-3 w-3" /> 复制密码
+                  </button>
+                )}
+              </div>
+              <div className="relative">
+                <input
+                  type={revealCreds ? "text" : "password"}
+                  value={secret}
+                  onChange={(e) => setSecret(e.target.value)}
+                  placeholder="可保存邮箱原始网页登录密码以便随时查看与完整导出"
+                  className={`${INPUT_CLS} pr-9 font-mono`}
+                />
+                <button
+                  type="button"
+                  onClick={() => setRevealCreds((v) => !v)}
+                  title={revealCreds ? "点击隐藏密码" : "点击小眼睛查看明文"}
+                  className="absolute right-2.5 top-1/2 -translate-y-1/2 rounded-md p-1 text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 transition cursor-pointer"
+                >
+                  {revealCreds ? (
+                    <Eye className="h-3.5 w-3.5" />
+                  ) : (
+                    <EyeOff className="h-3.5 w-3.5" />
+                  )}
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {protocol !== "graph" && (
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 rounded-xl border border-slate-200/80 dark:border-white/10 bg-slate-50/50 dark:bg-white/[0.02] p-3">
+            <div>
+              <label className="block mb-1 font-semibold">收件服务器</label>
+              <input
+                value={host}
+                onChange={(e) => setHost(e.target.value)}
+                placeholder="imap.example.com"
+                className={INPUT_CLS}
+              />
+            </div>
+            <div>
+              <label className="block mb-1 font-semibold">端口</label>
+              <input
+                type="number"
+                value={port}
+                onChange={(e) => setPort(Number(e.target.value))}
+                className={INPUT_CLS}
+              />
+            </div>
+            <div>
+              <label className="block mb-1 font-semibold">连接加密</label>
+              <UiSelect
+                className="w-full"
+                value={security}
+                onChange={(val) => setSecurity(val as SecurityMode)}
+                options={[
+                  { value: "ssl", label: "SSL / TLS" },
+                  { value: "starttls", label: "STARTTLS" },
+                  { value: "plain", label: "无加密" },
+                ]}
+              />
+            </div>
+          </div>
+        )}
+
+        <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 rounded-xl border border-slate-200/80 dark:border-white/10 bg-slate-50/50 dark:bg-white/[0.02] p-3">
+          <div>
+            <label className="block mb-1 font-semibold">SMTP 服务器（可选）</label>
+            <input
+              value={smtpHost}
+              onChange={(e) => setSmtpHost(e.target.value)}
+              placeholder="smtp.example.com"
+              className={INPUT_CLS}
+            />
+          </div>
+          <div>
+            <label className="block mb-1 font-semibold">SMTP 端口</label>
+            <input
+              type="number"
+              value={smtpPort}
+              onChange={(e) => setSmtpPort(Number(e.target.value))}
+              className={INPUT_CLS}
+            />
+          </div>
+          <div>
+            <label className="block mb-1 font-semibold">SMTP 加密</label>
+            <UiSelect
+              className="w-full"
+              value={smtpSecurity}
+              onChange={(val) => setSmtpSecurity(val as SecurityMode)}
+              options={[
+                { value: "ssl", label: "SSL / TLS (465)" },
+                { value: "starttls", label: "STARTTLS (587)" },
+                { value: "plain", label: "无加密" },
+              ]}
+            />
+          </div>
+        </div>
+
+        <div>
+          <div className="mb-1 flex items-center justify-between gap-2">
+            <label className="font-semibold text-slate-700 dark:text-slate-300">
+              2FA TOTP 密钥（可选，Base32）
+            </label>
+            {totpSecret.trim() && (
+              <button
+                type="button"
+                onClick={() => copyField(totpSecret, "2FA TOTP 密钥")}
+                className="md-text-accent md-fs-sm inline-flex items-center gap-1 font-semibold hover:underline cursor-pointer"
+              >
+                <Copy className="h-3 w-3" /> 复制密钥
+              </button>
+            )}
+          </div>
+          <div className="relative">
+            <input
+              type={revealCreds ? "text" : "password"}
+              value={totpSecret}
+              onChange={(e) => setTotpSecret(e.target.value)}
+              placeholder="配置后可右键一键复制 6 位动态码（30 秒自动清剪贴板）"
+              className={`${INPUT_CLS} pr-9 font-mono`}
+            />
+            <button
+              type="button"
+              onClick={() => setRevealCreds((v) => !v)}
+              title={revealCreds ? "点击隐藏密钥" : "点击小眼睛查看明文"}
+              className="absolute right-2.5 top-1/2 -translate-y-1/2 rounded-md p-1 text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 transition cursor-pointer"
+            >
+              {revealCreds ? (
+                <Eye className="h-3.5 w-3.5" />
+              ) : (
+                <EyeOff className="h-3.5 w-3.5" />
+              )}
+            </button>
+          </div>
+        </div>
+
+        {protocol === "imap" && (
+          <div
+            onClick={() => setRealtimeIdle((v) => !v)}
+            className="flex items-center justify-between gap-3 rounded-xl border border-emerald-500/20 bg-emerald-500/8 p-3 text-emerald-800 dark:text-emerald-300 font-medium cursor-pointer select-none"
+          >
+            <div className="flex items-center gap-2 min-w-0">
+              <Zap className="h-3.5 w-3.5 fill-current shrink-0" />
+              <span>
+                启用「秒级接码模式 (IMAP IDLE 长连接实时推送)」— 新验证码到达 1 秒内弹窗并自动复制
+              </span>
+            </div>
+            <UiSwitch checked={realtimeIdle} onChange={setRealtimeIdle} />
+          </div>
+        )}
+      </div>
+
+      <div className="flex items-center justify-between border-t border-slate-200/70 dark:border-white/[0.08] px-5 py-3 bg-slate-50/60 dark:bg-white/[0.02]">
+        <motion.button
+          whileTap={{ scale: 0.96 }}
+          disabled={testing || !email.trim()}
+          onClick={handleTest}
+          className="rounded-xl border border-slate-200 dark:border-white/10 px-3.5 py-1.5 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-white/8 disabled:opacity-40 transition cursor-pointer"
+        >
+          {testing ? "正在测试…" : "测试连接"}
+        </motion.button>
+        <div className="flex items-center gap-2">
+          <button
+            onClick={onClose}
+            className="rounded-xl px-3.5 py-1.5 text-xs font-medium text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-white/6 transition cursor-pointer"
+          >
+            取消
+          </button>
+          <motion.button
+            whileTap={{ scale: 0.96 }}
+            disabled={saving || !email.trim()}
+            onClick={handleSave}
+            className="rounded-xl bg-gradient-to-r from-blue-600 to-indigo-600 px-4 py-1.5 text-xs font-semibold text-white shadow-sm shadow-blue-500/20 hover:from-blue-500 hover:to-indigo-500 disabled:opacity-40 transition cursor-pointer"
+          >
+            {saving ? "保存中…" : "保存账号"}
+          </motion.button>
+        </div>
+      </div>
+    </ModalShell>
+  );
+};
+
+// ======================== 2. 粘贴与导入预览弹窗 ========================
+
+export const ImportModal: React.FC<{
+  initialRows?: ImportPreviewRow[] | null;
+  groups: Group[];
+  onClose: () => void;
+  onImported: () => void;
+  onToast: (msg: string) => void;
+}> = ({ initialRows, groups, onClose, onImported, onToast }) => {
+  const [pasteText, setPasteText] = useState("");
+  const [rows, setRows] = useState<ImportPreviewRow[] | null>(
+    initialRows ?? null,
+  );
+  const [selectedLines, setSelectedLines] = useState<Set<number>>(new Set());
+  const [targetGroup, setTargetGroup] = useState<string>("");
+  const [submitting, setSubmitting] = useState(false);
+
+  useEffect(() => {
+    if (rows) {
+      const valid = new Set<number>();
+      for (const r of rows) {
+        if (r.account && !r.error) valid.add(r.lineNumber);
+      }
+      setSelectedLines(valid);
+    }
+  }, [rows]);
+
+  const handleParseText = async () => {
+    try {
+      const parsed = await api.previewImportText(pasteText);
+      setRows(parsed);
+    } catch (e) {
+      onToast(`解析失败：${String(e)}`);
+    }
+  };
+
+  const handleConfirmImport = async () => {
+    if (!rows) return;
+    const chosen = rows
+      .filter((r) => r.account && !r.error && selectedLines.has(r.lineNumber))
+      .map((r) => r.account!);
+    if (chosen.length === 0) {
+      onToast("没有勾选可导入的有效账号");
+      return;
+    }
+    setSubmitting(true);
+    try {
+      const res = await api.confirmImportAccounts(
+        chosen,
+        targetGroup ? Number(targetGroup) : null,
+      );
+      onToast(
+        `导入成功：新增 ${res.inserted}，更新 ${res.updated}，重复跳过 ${res.duplicates}`,
+      );
+      onImported();
+      onClose();
+    } catch (e) {
+      onToast(`导入失败：${String(e)}`);
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  return (
+    <ModalShell onClose={onClose} maxWidthClass="max-w-4xl" heightClass="max-h-[84vh]">
+      <div className="flex items-center justify-between border-b border-slate-200/70 dark:border-white/[0.08] px-5 py-3.5 shrink-0">
+        <h3 className="text-sm font-bold text-slate-900 dark:text-white">
+          {rows ? `导入映射预览（共 ${rows.length} 行）` : "智能粘贴批量导入邮箱"}
+        </h3>
+        <button
+          onClick={onClose}
+          className="rounded-lg p-1 text-slate-400 hover:bg-slate-100 dark:hover:bg-white/8 hover:text-slate-600 transition cursor-pointer"
+        >
+          <X className="h-4 w-4" />
+        </button>
+      </div>
+
+      {!rows ? (
+        <div className="p-5 space-y-3 text-xs flex-1 flex flex-col">
+          <p className="text-slate-500 dark:text-slate-400 leading-relaxed">
+            支持 <code className="rounded bg-slate-100 dark:bg-white/8 px-1.5 py-0.5">邮箱----密码/授权码</code>、
+            <code className="rounded bg-slate-100 dark:bg-white/8 px-1.5 py-0.5">邮箱----密码----ClientID----RefreshToken</code>、
+            <code className="rounded bg-slate-100 dark:bg-white/8 px-1.5 py-0.5">邮箱----密码----服务器----端口</code> 或任意空格/逗号分隔自由文本：
+          </p>
+          <textarea
+            autoFocus
+            value={pasteText}
+            onChange={(e) => setPasteText(e.target.value)}
+            rows={12}
+            placeholder={
+              "user1@qq.com----abcd1234efgh5678\nuser2@outlook.com----pass----9e5f94bc-e8a4-4e73-b8be-63364c29d753----M.C510_BAY..."
+            }
+            className="md-input w-full flex-1 rounded-xl border border-slate-200/90 dark:border-white/10 bg-slate-50/90 dark:bg-white/[0.04] p-3.5 font-mono text-xs"
+          />
+          <div className="flex justify-end gap-2 pt-1">
+            <button
+              onClick={onClose}
+              className="rounded-xl px-3.5 py-1.5 font-medium text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-white/6 transition cursor-pointer"
+            >
+              取消
+            </button>
+            <motion.button
+              whileTap={{ scale: 0.96 }}
+              disabled={!pasteText.trim()}
+              onClick={handleParseText}
+              className="rounded-xl bg-gradient-to-r from-blue-600 to-indigo-600 px-4 py-1.5 font-semibold text-white shadow-sm hover:from-blue-500 hover:to-indigo-500 disabled:opacity-40 transition cursor-pointer"
+            >
+              解析预览
+            </motion.button>
+          </div>
+        </div>
+      ) : (
+        <>
+          <div className="flex-1 overflow-auto min-h-0">
+            <table className="w-full min-w-[40rem] text-left text-xs border-collapse">
+              <thead className="md-fs-sm sticky top-0 z-10 bg-slate-100/95 dark:bg-[#131b2e]/95 backdrop-blur text-slate-600 dark:text-slate-300 whitespace-nowrap">
+                <tr>
+                  <th className="p-2.5 w-10">导入</th>
+                  <th className="p-2.5 w-12">行</th>
+                  <th className="p-2.5">账号</th>
+                  <th className="p-2.5">服务商</th>
+                  <th className="p-2.5">认证方式</th>
+                  <th className="p-2.5">服务器</th>
+                  <th className="p-2.5 w-16">置信度</th>
+                  <th className="p-2.5">提示 / 错误</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100 dark:divide-white/[0.06]">
+                {rows.map((r) => {
+                  const checked = selectedLines.has(r.lineNumber);
+                  const acc = r.account;
+                  return (
+                    <tr
+                      key={r.lineNumber}
+                      className="hover:bg-slate-50/80 dark:hover:bg-white/[0.03] transition-colors"
+                    >
+                      <td className="p-2.5">
+                        <UiRowSelector
+                          disabled={!acc || Boolean(r.error)}
+                          checked={checked}
+                          onChange={() => {
+                            const next = new Set(selectedLines);
+                            if (checked) next.delete(r.lineNumber);
+                            else next.add(r.lineNumber);
+                            setSelectedLines(next);
+                          }}
+                        />
+                      </td>
+                      <td className="p-2.5 text-slate-400">{r.lineNumber}</td>
+                      <td className="p-2.5 font-medium">
+                        {acc ? acc.email : r.rawMasked}
+                      </td>
+                      <td className="p-2.5">
+                        {acc ? <ProviderBadge provider={acc.provider} /> : "—"}
+                      </td>
+                      <td className="p-2.5">{r.authLabel || "—"}</td>
+                      <td className="p-2.5 text-slate-500">
+                        {acc
+                          ? acc.protocol === "graph"
+                            ? "Microsoft Graph"
+                            : `${acc.host}:${acc.port}`
+                          : "—"}
+                      </td>
+                      <td className="p-2.5">
+                        <span
+                          className={`inline-block rounded px-1.5 py-0.5 text-[10px] font-semibold ${
+                            r.confidence === "high"
+                              ? "bg-emerald-500/12 text-emerald-700 dark:text-emerald-300"
+                              : r.confidence === "medium"
+                                ? "bg-amber-500/12 text-amber-700 dark:text-amber-300"
+                                : "bg-slate-500/12 text-slate-600 dark:text-slate-300"
+                          }`}
+                        >
+                          {r.confidence === "high"
+                            ? "高"
+                            : r.confidence === "medium"
+                              ? "中"
+                              : "低"}
+                        </span>
+                      </td>
+                      <td className="p-2.5">
+                        {r.error ? (
+                          <span className="text-red-600 dark:text-red-400 font-semibold">
+                            {r.error}
+                          </span>
+                        ) : r.warnings.length > 0 ? (
+                          <span className="text-amber-600 dark:text-amber-400">
+                            {r.warnings.join("；")}
+                          </span>
+                        ) : (
+                          <span className="text-emerald-600 dark:text-emerald-400 font-medium">
+                            校验通过
+                          </span>
+                        )}
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+
+          <div className="flex flex-wrap items-center justify-between gap-3 border-t border-slate-200/70 dark:border-white/[0.08] px-5 py-3 bg-slate-50/60 dark:bg-white/[0.02] text-xs shrink-0">
+            <div className="flex items-center gap-2">
+              <span>导入到分组：</span>
+              <UiSelect
+                size="sm"
+                className="w-40"
+                value={targetGroup}
+                onChange={setTargetGroup}
+                options={[
+                  { value: "", label: "未分组" },
+                  ...groups.map((g) => ({
+                    value: String(g.groupId!),
+                    label: g.name,
+                  })),
+                ]}
+              />
+              {!initialRows && (
+                <button
+                  onClick={() => setRows(null)}
+                  className="ml-2 font-medium text-blue-600 dark:text-sky-400 hover:underline cursor-pointer"
+                >
+                  返回重新编辑文本
+                </button>
+              )}
+            </div>
+            <div className="flex items-center gap-2">
+              <button
+                onClick={onClose}
+                className="rounded-xl px-3.5 py-1.5 font-medium text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-white/6 transition cursor-pointer"
+              >
+                取消
+              </button>
+              <motion.button
+                whileTap={{ scale: 0.96 }}
+                disabled={submitting || selectedLines.size === 0}
+                onClick={handleConfirmImport}
+                className="rounded-xl bg-gradient-to-r from-blue-600 to-indigo-600 px-4 py-1.5 font-semibold text-white shadow-sm hover:from-blue-500 hover:to-indigo-500 disabled:opacity-40 transition cursor-pointer"
+              >
+                {submitting
+                  ? "写入中…"
+                  : `确认导入 (${selectedLines.size} 个账号)`}
+              </motion.button>
+            </div>
+          </div>
+        </>
+      )}
+    </ModalShell>
+  );
+};
+
+// ======================== 3. 写邮件 / 批量发件弹窗 ========================
+
+export const ComposeModal: React.FC<{
+  senderAccounts: EmailAccount[];
+  initialSeed?: ComposeInitialSeed | null;
+  onSent?: () => void;
+  onClose: () => void;
+  onToast: (msg: string) => void;
+}> = ({ senderAccounts, initialSeed, onSent, onClose, onToast }) => {
+  const dialog = useDialog();
+  const [toInput, setToInput] = useState(initialSeed?.to ?? "");
+  const [ccInput, setCcInput] = useState("");
+  const [bccInput, setBccInput] = useState("");
+  const [subject, setSubject] = useState(initialSeed?.subject ?? "");
+  const [body, setBody] = useState(initialSeed?.textBody ?? "");
+  const [editorMode, setEditorMode] = useState<"plain" | "html">(
+    initialSeed?.htmlBody ? "html" : "plain",
+  );
+  const [previewHtml, setPreviewHtml] = useState(false);
+  const [attachments, setAttachments] = useState<OutgoingAttachment[]>([]);
+  const [batchConfirmed, setBatchConfirmed] = useState(
+    senderAccounts.length <= 1,
+  );
+  const [sending, setSending] = useState(false);
+
+  const insertHtmlSnippet = (openTag: string, closeTag: string) => {
+    setEditorMode("html");
+    setBody((prev) => `${prev}${openTag}内容${closeTag}`);
+  };
+
+  const buildEffectiveHtml = (): string => {
+    if (editorMode !== "html") return "";
+    if (body.includes("<p") || body.includes("<div") || body.includes("<br")) {
+      return body;
+    }
+    return body
+      .split("\n")
+      .map((line) => `<p style="margin:0 0 8px">${line || "&nbsp;"}</p>`)
+      .join("");
+  };
+
+  const splitAddrs = (raw: string) =>
+    raw
+      .split(/[,;，；\n]+/)
+      .map((s) => s.trim())
+      .filter(Boolean);
+
+  const handlePickAttachment = async () => {
+    const picked = await openDialog({ multiple: true });
+    if (!picked) return;
+    const paths = Array.isArray(picked) ? picked : [picked];
+    const next = [...attachments];
+    for (const p of paths) {
+      if (!p) continue;
+      const fname = p.split(/[\\/]/).pop() || "attachment.bin";
+      if (!next.some((a) => a.path === p)) {
+        next.push({
+          filename: fname,
+          contentType: "application/octet-stream",
+          path: p,
+          contentBase64: "",
+          size: 0,
+        });
+      }
+    }
+    setAttachments(next);
+  };
+
+  const handleSend = async () => {
+    const to = splitAddrs(toInput);
+    const cc = splitAddrs(ccInput);
+    const bcc = splitAddrs(bccInput);
+    if (to.length + cc.length + bcc.length === 0) {
+      onToast("请至少填写一个收件人地址");
+      return;
+    }
+    const confirmed = await dialog.confirm({
+      title: "确认发送邮件",
+      message: `即将使用 ${senderAccounts.length} 个发件邮箱，向 ${
+        to.length + cc.length + bcc.length
+      } 个收件地址发送此邮件（附件 ${attachments.length} 个）。是否立即发送？`,
+      confirmLabel: "立即发送",
+    });
+    if (!confirmed) return;
+
+    setSending(true);
+    try {
+      const htmlOut = buildEffectiveHtml();
+      const plainOut =
+        editorMode === "html"
+          ? body.replace(/<[^>]+>/g, "").trim() || body
+          : body;
+      const outcomes = await api.sendMailBatch(
+        senderAccounts.map((a) => a.accountId!),
+        {
+          to,
+          cc,
+          bcc,
+          subject,
+          textBody: plainOut,
+          htmlBody: htmlOut,
+          attachments,
+        },
+        true,
+      );
+      const okCount = outcomes.filter(
+        (o) => o.status === "success" || o.status === "partial_success",
+      ).length;
+      onToast(
+        `发件完成：成功 ${okCount} / ${outcomes.length}${
+          outcomes[0] && okCount === 0 ? `（${outcomes[0].detail}）` : ""
+        }`,
+      );
+      onSent?.();
+      if (okCount > 0) onClose();
+    } catch (e) {
+      onToast(`发件异常：${String(e)}`);
+    } finally {
+      setSending(false);
+    }
+  };
+
+  return (
+    <ModalShell onClose={onClose} maxWidthClass="max-w-2xl">
+      <div className="flex items-center justify-between border-b border-slate-200/70 dark:border-white/[0.08] px-5 py-3.5">
+        <div className="flex items-center gap-2.5">
+          {senderAccounts.length === 1 && (
+            <AvatarBadge
+              seed={senderAccounts[0].email}
+              sizeClass="h-7 w-7 text-[11px]"
+            />
+          )}
+          <h3 className="text-sm font-bold text-slate-900 dark:text-white">
+            {initialSeed?.modeLabel
+              ? `${initialSeed.modeLabel} · ${senderAccounts[0]?.email ?? ""}`
+              : senderAccounts.length > 1
+                ? `批量发件（共 ${senderAccounts.length} 个发件账号）`
+                : `写邮件 · ${senderAccounts[0]?.email ?? ""}`}
+          </h3>
+        </div>
+        <button
+          onClick={onClose}
+          className="rounded-lg p-1 text-slate-400 hover:bg-slate-100 dark:hover:bg-white/8 hover:text-slate-600 transition cursor-pointer"
+        >
+          <X className="h-4 w-4" />
+        </button>
+      </div>
+
+      <div className="p-5 space-y-3 text-xs max-h-[75vh] overflow-y-auto">
+        <div>
+          <label className="block mb-1 font-semibold">
+            收件人（支持逗号、分号或换行分隔）
+          </label>
+          <input
+            autoFocus
+            value={toInput}
+            onChange={(e) => setToInput(e.target.value)}
+            placeholder="recipient@example.com"
+            className={INPUT_CLS}
+          />
+        </div>
+        <div className="grid grid-cols-2 gap-3">
+          <div>
+            <label className="block mb-1 font-semibold">抄送 (Cc)</label>
+            <input
+              value={ccInput}
+              onChange={(e) => setCcInput(e.target.value)}
+              className={INPUT_CLS}
+            />
+          </div>
+          <div>
+            <label className="block mb-1 font-semibold">密送 (Bcc)</label>
+            <input
+              value={bccInput}
+              onChange={(e) => setBccInput(e.target.value)}
+              className={INPUT_CLS}
+            />
+          </div>
+        </div>
+        <div>
+          <label className="block mb-1 font-semibold">主题</label>
+          <input
+            value={subject}
+            onChange={(e) => setSubject(e.target.value)}
+            placeholder="输入邮件主题"
+            className={INPUT_CLS}
+          />
+        </div>
+        <div className="space-y-1.5">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <label className="font-semibold">正文</label>
+              <div className="inline-flex rounded-lg bg-slate-100 dark:bg-white/8 p-0.5 text-[11px]">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setEditorMode("plain");
+                    setPreviewHtml(false);
+                  }}
+                  className={`rounded-md px-2 py-0.5 font-semibold cursor-pointer ${
+                    editorMode === "plain"
+                      ? "bg-white dark:bg-slate-800 text-blue-600 dark:text-sky-400 shadow-2xs"
+                      : "text-slate-500"
+                  }`}
+                >
+                  纯文本
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setEditorMode("html")}
+                  className={`rounded-md px-2 py-0.5 font-semibold cursor-pointer ${
+                    editorMode === "html"
+                      ? "bg-white dark:bg-slate-800 text-blue-600 dark:text-sky-400 shadow-2xs"
+                      : "text-slate-500"
+                  }`}
+                >
+                  HTML 富文本
+                </button>
+              </div>
+            </div>
+
+            {editorMode === "html" && (
+              <div className="flex items-center gap-1">
+                <button
+                  type="button"
+                  onClick={() => insertHtmlSnippet("<b>", "</b>")}
+                  title="加粗"
+                  className="rounded-lg border border-slate-200 dark:border-white/10 p-1 hover:bg-slate-100 dark:hover:bg-white/8 cursor-pointer"
+                >
+                  <Bold className="h-3.5 w-3.5" />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => insertHtmlSnippet("<i>", "</i>")}
+                  title="斜体"
+                  className="rounded-lg border border-slate-200 dark:border-white/10 p-1 hover:bg-slate-100 dark:hover:bg-white/8 cursor-pointer"
+                >
+                  <Italic className="h-3.5 w-3.5" />
+                </button>
+                <button
+                  type="button"
+                  onClick={() =>
+                    insertHtmlSnippet(
+                      '<code style="background:#f1f5f9;padding:2px 6px;border-radius:4px">',
+                      "</code>",
+                    )
+                  }
+                  title="代码片段"
+                  className="rounded-lg border border-slate-200 dark:border-white/10 p-1 hover:bg-slate-100 dark:hover:bg-white/8 cursor-pointer"
+                >
+                  <Code2 className="h-3.5 w-3.5" />
+                </button>
+                <button
+                  type="button"
+                  onClick={() =>
+                    insertHtmlSnippet('<a href="https://example.com">', "</a>")
+                  }
+                  title="插入链接"
+                  className="rounded-lg border border-slate-200 dark:border-white/10 p-1 hover:bg-slate-100 dark:hover:bg-white/8 cursor-pointer"
+                >
+                  <Link2 className="h-3.5 w-3.5" />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setPreviewHtml((v) => !v)}
+                  className={`inline-flex items-center gap-1 rounded-lg border px-2 py-0.5 text-[11px] cursor-pointer ${
+                    previewHtml
+                      ? "border-blue-500/40 bg-blue-500/12 text-blue-600 dark:text-sky-300"
+                      : "border-slate-200 dark:border-white/10"
+                  }`}
+                >
+                  <Eye className="h-3 w-3" />
+                  {previewHtml ? "返回编辑" : "预览"}
+                </button>
+              </div>
+            )}
+          </div>
+
+          {previewHtml && editorMode === "html" ? (
+            <div
+              className="min-h-[180px] rounded-xl border border-slate-200 dark:border-white/10 bg-white text-slate-900 p-4 prose prose-sm max-w-none overflow-auto"
+              dangerouslySetInnerHTML={{ __html: buildEffectiveHtml() }}
+            />
+          ) : (
+            <textarea
+              rows={8}
+              value={body}
+              onChange={(e) => setBody(e.target.value)}
+              placeholder={
+                editorMode === "html"
+                  ? "支持输入 HTML 标签或使用右上角快捷格式按钮…"
+                  : "输入邮件正文…"
+              }
+              className={`${INPUT_CLS} p-3 ${editorMode === "html" ? "font-mono" : ""}`}
+            />
+          )}
+        </div>
+
+        <div className="space-y-1.5">
+          <div className="flex items-center justify-between">
+            <span className="font-semibold">附件 ({attachments.length}/20)</span>
+            <motion.button
+              whileTap={{ scale: 0.96 }}
+              onClick={handlePickAttachment}
+              className="inline-flex items-center gap-1 rounded-xl border border-slate-200 dark:border-white/10 px-2.5 py-1 hover:bg-slate-50 dark:hover:bg-white/6 transition cursor-pointer"
+            >
+              <Paperclip className="h-3.5 w-3.5" /> 添加附件
+            </motion.button>
+          </div>
+          {attachments.length > 0 && (
+            <div className="flex flex-wrap gap-1.5">
+              {attachments.map((a) => (
+                <span
+                  key={a.path}
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200/80 dark:border-white/10 bg-slate-100/80 dark:bg-white/[0.05] px-2.5 py-1"
+                >
+                  <Paperclip className="h-3 w-3 text-slate-400" />
+                  {a.filename}
+                  <button
+                    onClick={() =>
+                      setAttachments(attachments.filter((x) => x.path !== a.path))
+                    }
+                    className="text-slate-400 hover:text-red-500 cursor-pointer"
+                  >
+                    ×
+                  </button>
+                </span>
+              ))}
+            </div>
+          )}
+        </div>
+
+        {senderAccounts.length > 1 && (
+          <div
+            onClick={() => setBatchConfirmed((v) => !v)}
+            className="flex items-center justify-between gap-3 rounded-xl border border-amber-500/20 bg-amber-500/10 p-3 text-amber-800 dark:text-amber-300 font-medium cursor-pointer select-none"
+          >
+            <span>
+              我确认使用所选 {senderAccounts.length} 个邮箱分别发送这封邮件
+            </span>
+            <UiSwitch checked={batchConfirmed} onChange={setBatchConfirmed} />
+          </div>
+        )}
+      </div>
+
+      <div className="flex justify-end gap-2 border-t border-slate-200/70 dark:border-white/[0.08] px-5 py-3 bg-slate-50/60 dark:bg-white/[0.02]">
+        <button
+          onClick={onClose}
+          className="rounded-xl px-3.5 py-1.5 text-xs font-medium text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-white/6 transition cursor-pointer"
+        >
+          取消
+        </button>
+        <motion.button
+          whileTap={{ scale: 0.96 }}
+          disabled={sending || !batchConfirmed || !body.trim()}
+          onClick={handleSend}
+          className="inline-flex items-center gap-1.5 rounded-xl bg-gradient-to-r from-blue-600 to-indigo-600 px-4 py-1.5 text-xs font-semibold text-white shadow-sm hover:from-blue-500 hover:to-indigo-500 disabled:opacity-40 transition cursor-pointer"
+        >
+          <Send className="h-3.5 w-3.5" />
+          {sending ? "发送中…" : "确认发送"}
+        </motion.button>
+      </div>
+    </ModalShell>
+  );
+};
+
+// ======================== 4. 内容筛选与导出弹窗 ========================
+
+export const ContentFilterModal: React.FC<{
+  currentAccount: EmailAccount | null;
+  onClose: () => void;
+  onToast: (msg: string) => void;
+}> = ({ currentAccount, onClose, onToast }) => {
+  const [query, setQuery] = useState("");
+  const [mode, setMode] = useState<"literal" | "wildcard" | "regex">("literal");
+  const [scope, setScope] = useState<"all" | "current">(
+    currentAccount ? "current" : "all",
+  );
+  const [folderScope, setFolderScope] = useState<
+    "all" | "inbox" | "junk" | "sent"
+  >("all");
+  const [hits, setHits] = useState<ContentFilterHit[]>([]);
+  const [loading, setLoading] = useState(false);
+
+  const handleRun = async () => {
+    setLoading(true);
+    try {
+      const res = await api.runContentFilter(
+        query,
+        mode,
+        scope === "current" && currentAccount ? currentAccount.accountId : null,
+        folderScope,
+      );
+      setHits(res);
+      onToast(`筛选完成：共匹配 ${res.length} 条结果`);
+    } catch (e) {
+      onToast(`筛选失败：${String(e)}`);
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const handleCopyAll = async () => {
+    const lines = [
+      "邮箱账号\t文件夹\t邮件主题\t发件人\t匹配内容\t收件时间",
+      ...hits.map(
+        (h) =>
+          `${h.accountEmail}\t${h.folder || "INBOX"}\t${h.subject}\t${h.sender}\t${h.matchedContent}\t${h.receivedAt}`,
+      ),
+    ];
+    await navigator.clipboard.writeText(lines.join("\n"));
+    onToast(`已复制全部 ${hits.length} 条结果`);
+  };
+
+  const handleExport = async (fmt: "csv" | "txt") => {
+    const target = await saveDialog({
+      defaultPath: `maildesk-filter.${fmt}`,
+      filters: [{ name: fmt.toUpperCase(), extensions: [fmt] }],
+    });
+    if (!target) return;
+    try {
+      await api.exportContentFilterHits(target, fmt, hits);
+      onToast(`已导出到 ${target}`);
+    } catch (e) {
+      onToast(`导出失败：${String(e)}`);
+    }
+  };
+
+  return (
+    <ModalShell
+      onClose={onClose}
+      maxWidthClass="max-w-4xl"
+      heightClass="max-h-[84vh]"
+    >
+      <div className="flex items-center justify-between border-b border-slate-200/70 dark:border-white/[0.08] px-5 py-3.5 shrink-0">
+        <h3 className="text-sm font-bold text-slate-900 dark:text-white">
+          内容筛选与结果导出（支持文本片段与激活链接提取）
+        </h3>
+        <button
+          onClick={onClose}
+          className="rounded-lg p-1 text-slate-400 hover:bg-slate-100 dark:hover:bg-white/8 hover:text-slate-600 transition cursor-pointer"
+        >
+          <X className="h-4 w-4" />
+        </button>
+      </div>
+
+      <div className="flex flex-wrap items-center gap-2 border-b border-slate-200/70 dark:border-white/[0.08] p-3.5 text-xs shrink-0">
+        <input
+          autoFocus
+          value={query}
+          onChange={(e) => setQuery(e.target.value)}
+          onKeyDown={(e) => e.key === "Enter" && query.trim() && handleRun()}
+          placeholder="输入关键词、域名/URL（自动提取完整链接）或正则表达式…"
+          className="md-input flex-1 min-w-[220px] rounded-xl border border-slate-200 dark:border-white/10 bg-slate-50 dark:bg-white/[0.04] px-3 py-1.5"
+        />
+        <UiSelect
+          className="w-36"
+          value={mode}
+          onChange={(val) =>
+            setMode(val as "literal" | "wildcard" | "regex")
+          }
+          options={[
+            { value: "literal", label: "精确包含" },
+            { value: "wildcard", label: "通配符 (* / ?)" },
+            { value: "regex", label: "正则表达式" },
+          ]}
+        />
+        <UiSelect
+          className="min-w-[8.5rem]"
+          value={scope}
+          onChange={(val) => setScope(val as "all" | "current")}
+          options={[
+            { value: "all", label: "全部邮箱" },
+            ...(currentAccount
+              ? [
+                  {
+                    value: "current",
+                    label: `当前 · ${currentAccount.email}`,
+                  },
+                ]
+              : []),
+          ]}
+        />
+        <UiSelect
+          className="min-w-[11rem]"
+          value={folderScope}
+          onChange={(val) =>
+            setFolderScope(val as "all" | "inbox" | "junk" | "sent")
+          }
+          options={[
+            { value: "all", label: "全部文件夹（含垃圾箱与已发）" },
+            { value: "inbox", label: "仅收件箱", dotColor: "#3b82f6" },
+            { value: "junk", label: "仅垃圾箱 / 废件箱", dotColor: "#f59e0b" },
+            { value: "sent", label: "仅已发送 / 发件记录", dotColor: "#06b6d4" },
+          ]}
+        />
+        <motion.button
+          whileTap={{ scale: 0.96 }}
+          disabled={loading || !query.trim()}
+          onClick={handleRun}
+          className="inline-flex items-center gap-1.5 rounded-xl bg-gradient-to-r from-blue-600 to-indigo-600 px-3.5 py-1.5 font-semibold text-white shadow-sm hover:from-blue-500 hover:to-indigo-500 disabled:opacity-40 transition cursor-pointer"
+        >
+          <Filter className="h-3.5 w-3.5" />
+          {loading ? "筛选中…" : "开始筛选"}
+        </motion.button>
+      </div>
+
+      <div className="flex-1 overflow-auto min-h-0">
+        <table className="w-full min-w-[42rem] text-left text-xs border-collapse">
+          <thead className="md-fs-sm sticky top-0 z-10 bg-slate-100/95 dark:bg-[#131b2e]/95 backdrop-blur text-slate-600 dark:text-slate-300 whitespace-nowrap">
+            <tr>
+              <th className="p-2.5">邮箱账号</th>
+              <th className="p-2.5">文件夹</th>
+              <th className="p-2.5">邮件主题</th>
+              <th className="p-2.5">发件人</th>
+              <th className="p-2.5">匹配内容</th>
+              <th className="p-2.5">时间</th>
+            </tr>
+          </thead>
+          <tbody className="divide-y divide-slate-100 dark:divide-white/[0.06]">
+            {hits.length === 0 ? (
+              <tr>
+                <td colSpan={6} className="p-12 text-center text-slate-400">
+                  输入条件并点击“开始筛选”
+                </td>
+              </tr>
+            ) : (
+              hits.map((h, i) => (
+                <tr
+                  key={`${h.messageId}-${i}`}
+                  className="hover:bg-slate-50/80 dark:hover:bg-white/[0.03] select-text transition-colors"
+                >
+                  <td className="p-2.5 font-medium whitespace-nowrap">{h.accountEmail}</td>
+                  <td className="p-2.5 whitespace-nowrap">
+                    {classifyFolderKind(h.folder) === "junk" ? (
+                      <span className="md-fs-xs rounded bg-amber-500/15 px-1.5 py-0.5 font-bold text-amber-600 dark:text-amber-300">
+                        垃圾箱
+                      </span>
+                    ) : classifyFolderKind(h.folder) === "sent" ? (
+                      <span className="md-fs-xs rounded bg-cyan-500/15 px-1.5 py-0.5 font-bold text-cyan-700 dark:text-cyan-300">
+                        已发送
+                      </span>
+                    ) : (
+                      <span className="md-fs-sm text-slate-500">
+                        {h.folder || "INBOX"}
+                      </span>
+                    )}
+                  </td>
+                  <td className="p-2.5 max-w-[14rem] truncate">{h.subject}</td>
+                  <td className="p-2.5 max-w-[12rem] truncate">{h.sender}</td>
+                  <td className="p-2.5 font-mono text-blue-600 dark:text-sky-400 break-all">
+                    {h.matchedContent}
+                  </td>
+                  <td className="p-2.5 text-slate-400 whitespace-nowrap tabular-nums">
+                    {h.receivedAt.slice(0, 16).replace("T", " ")}
+                  </td>
+                </tr>
+              ))
+            )}
+          </tbody>
+        </table>
+      </div>
+
+      <div className="flex flex-wrap items-center justify-between gap-2 border-t border-slate-200/70 dark:border-white/[0.08] px-5 py-3 bg-slate-50/60 dark:bg-white/[0.02] text-xs shrink-0">
+        <span className="text-slate-500">共 {hits.length} 条结果</span>
+        <div className="flex items-center gap-2">
+          <motion.button
+            whileTap={{ scale: 0.96 }}
+            disabled={hits.length === 0}
+            onClick={handleCopyAll}
+            className="rounded-xl border border-slate-200 dark:border-white/10 px-3 py-1.5 hover:bg-slate-100 dark:hover:bg-white/6 disabled:opacity-40 transition cursor-pointer"
+          >
+            复制全部结果
+          </motion.button>
+          <motion.button
+            whileTap={{ scale: 0.96 }}
+            disabled={hits.length === 0}
+            onClick={() => handleExport("csv")}
+            className="rounded-xl border border-slate-200 dark:border-white/10 px-3 py-1.5 hover:bg-slate-100 dark:hover:bg-white/6 disabled:opacity-40 transition cursor-pointer"
+          >
+            导出 CSV
+          </motion.button>
+          <motion.button
+            whileTap={{ scale: 0.96 }}
+            disabled={hits.length === 0}
+            onClick={() => handleExport("txt")}
+            className="rounded-xl border border-slate-200 dark:border-white/10 px-3 py-1.5 hover:bg-slate-100 dark:hover:bg-white/6 disabled:opacity-40 transition cursor-pointer"
+          >
+            导出 TXT
+          </motion.button>
+          <button
+            onClick={onClose}
+            className="rounded-xl bg-slate-200/80 dark:bg-white/10 px-3.5 py-1.5 font-medium hover:bg-slate-300/70 dark:hover:bg-white/15 transition cursor-pointer"
+          >
+            关闭
+          </button>
+        </div>
+      </div>
+    </ModalShell>
+  );
+};
+
+// ======================== 5. 独立全屏级邮件阅读器窗口 ========================
+
+export const MailViewerModal: React.FC<{
+  account: EmailAccount;
+  initialMessageId?: number;
+  settings: EnterpriseSettings;
+  fontSize?: number;
+  isDarkTheme?: boolean;
+  emailDarkAdapt?: boolean;
+  onToggleEmailDarkAdapt?: () => void;
+  onReplyMessage?: (detail: MailMessageDetail) => void;
+  onForwardMessage?: (detail: MailMessageDetail) => void;
+  onFetchAccount: (accountId: number) => void;
+  onComposeAccount: (accountId: number) => void;
+  onOpenFilter: (accountId: number) => void;
+  onSaveAttachment: (att: MailAttachment) => void;
+  onTranslateDetail: (
+    detail: MailMessageDetail,
+  ) => Promise<TranslatedMailResult | null>;
+  onExternalLink: (url: string) => void;
+  onMessagesChanged?: () => void;
+  onToast?: (msg: string) => void;
+  onClose: () => void;
+}> = ({
+  account,
+  initialMessageId,
+  settings,
+  fontSize = 10,
+  isDarkTheme = false,
+  emailDarkAdapt = false,
+  onToggleEmailDarkAdapt,
+  onReplyMessage,
+  onForwardMessage,
+  onFetchAccount,
+  onComposeAccount,
+  onOpenFilter,
+  onSaveAttachment,
+  onTranslateDetail,
+  onExternalLink,
+  onMessagesChanged,
+  onToast,
+  onClose,
+}) => {
+  const [list, setList] = useState<MailMessageSummary[]>([]);
+  const [folderTab, setFolderTab] = useState<
+    "all" | "inbox" | "junk" | "sent"
+  >("all");
+  const [search, setSearch] = useState("");
+  const [detail, setDetail] = useState<MailMessageDetail | null>(null);
+  const [translatedCache, setTranslatedCache] = useState<{
+    cacheKey: string;
+    result: TranslatedMailResult;
+  } | null>(null);
+  const [showingTranslation, setShowingTranslation] = useState(false);
+  const [translating, setTranslating] = useState(false);
+
+  const loadList = async () => {
+    const msgs = await api.listMessages(account.accountId, search, 500);
+    setList(msgs);
+    const targetId = initialMessageId ?? msgs[0]?.messageId;
+    if (targetId) {
+      const d = await api.getMessageDetail(targetId, settings.autoLoadImages);
+      setDetail(d);
+    }
+  };
+
+  useEffect(() => {
+    loadList();
+  }, [account.accountId, search]);
+
+  const filteredByTab = useMemo(() => {
+    if (folderTab === "all") return list;
+    return list.filter((m) => classifyFolderKind(m.folder) === folderTab);
+  }, [list, folderTab]);
+
+  return (
+    <ModalShell
+      onClose={onClose}
+      maxWidthClass="max-w-6xl"
+      heightClass="h-[88vh]"
+    >
+      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200/70 dark:border-white/[0.08] px-5 py-3 shrink-0">
+        <div className="flex items-center gap-3 min-w-0">
+          <AvatarBadge seed={account.email} sizeClass="h-8 w-8 text-xs" />
+          <div className="min-w-0">
+            <div className="flex items-center gap-2">
+              <span className="text-sm font-bold text-slate-900 dark:text-white whitespace-nowrap">
+                沉浸式邮件阅读器
+              </span>
+              <ProviderBadge provider={account.provider} />
+            </div>
+            <div className="text-xs text-slate-500 truncate">{account.email}</div>
+          </div>
+        </div>
+        <div className="flex flex-wrap items-center gap-2 text-xs">
+          <motion.button
+            whileTap={{ scale: 0.96 }}
+            onClick={() => account.accountId && onFetchAccount(account.accountId)}
+            className="inline-flex items-center gap-1 rounded-xl bg-gradient-to-r from-blue-600 to-indigo-600 px-3 py-1.5 font-semibold text-white shadow-sm cursor-pointer"
+          >
+            <Play className="h-3.5 w-3.5 fill-current" /> 立即取件
+          </motion.button>
+          <motion.button
+            whileTap={{ scale: 0.96 }}
+            onClick={() =>
+              account.accountId && onComposeAccount(account.accountId)
+            }
+            className="rounded-xl border border-slate-200 dark:border-white/10 px-3 py-1.5 hover:bg-slate-50 dark:hover:bg-white/6 transition cursor-pointer"
+          >
+            写邮件
+          </motion.button>
+          <motion.button
+            whileTap={{ scale: 0.96 }}
+            onClick={() => account.accountId && onOpenFilter(account.accountId)}
+            className="rounded-xl border border-slate-200 dark:border-white/10 px-3 py-1.5 hover:bg-slate-50 dark:hover:bg-white/6 transition cursor-pointer"
+          >
+            筛选导出
+          </motion.button>
+          <motion.button
+            whileTap={{ scale: 0.92, rotate: 90 }}
+            onClick={loadList}
+            className="rounded-xl border border-slate-200 dark:border-white/10 p-1.5 hover:bg-slate-50 dark:hover:bg-white/6 transition cursor-pointer"
+            title="刷新列表"
+          >
+            <RefreshCw className="h-3.5 w-3.5" />
+          </motion.button>
+          <button
+            onClick={onClose}
+            className="rounded-xl bg-slate-100 dark:bg-white/10 px-3 py-1.5 font-medium hover:bg-slate-200 dark:hover:bg-white/15 transition cursor-pointer"
+          >
+            关闭
+          </button>
+        </div>
+      </div>
+
+      <div className="flex-1 flex min-h-0">
+        <div className="w-[min(21rem,38%)] min-w-[15rem] shrink-0 border-r border-slate-200/70 dark:border-white/[0.08] flex flex-col">
+          <div className="p-2.5 space-y-2 border-b border-slate-100 dark:border-white/[0.06]">
+            <div className="relative">
+              <Search className="absolute left-2.5 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-slate-400" />
+              <input
+                value={search}
+                onChange={(e) => setSearch(e.target.value)}
+                placeholder="搜索当前邮箱主题、发件人或正文…"
+                className="md-input w-full rounded-xl border border-slate-200 dark:border-white/10 bg-slate-50 dark:bg-white/[0.04] pl-8 pr-2.5 py-1.5 text-xs"
+              />
+            </div>
+            <div className="md-fs-sm relative grid grid-cols-4 gap-0.5 rounded-xl bg-slate-100 dark:bg-white/[0.05] p-1">
+              {(
+                [
+                  { id: "all", label: "全部" },
+                  { id: "inbox", label: "收件箱" },
+                  { id: "junk", label: "垃圾箱" },
+                  { id: "sent", label: "已发送" },
+                ] as const
+              ).map((tab) => {
+                const active = folderTab === tab.id;
+                return (
+                  <button
+                    key={tab.id}
+                    onClick={() => setFolderTab(tab.id)}
+                    className={`relative rounded-lg py-1 font-semibold transition cursor-pointer ${
+                      active
+                        ? "md-text-accent"
+                        : "text-slate-500 hover:text-slate-800 dark:hover:text-slate-200"
+                    }`}
+                  >
+                    {active && (
+                      <motion.div
+                        layoutId="viewerFolderTab"
+                        transition={SPRING_FAST}
+                        className="md-pane-1 absolute inset-0 rounded-lg shadow-2xs"
+                      />
+                    )}
+                    <span className="relative z-10">{tab.label}</span>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          <div className="flex-1 overflow-y-auto divide-y divide-slate-100 dark:divide-white/[0.05]">
+            {filteredByTab.map((m) => {
+              const selected = detail?.summary.messageId === m.messageId;
+              return (
+                <div
+                  key={m.messageId}
+                  onClick={async () => {
+                    setShowingTranslation(false);
+                    setTranslatedCache(null);
+                    const d = await api.getMessageDetail(
+                      m.messageId,
+                      settings.autoLoadImages,
+                    );
+                    setDetail(d);
+                    setList((prev) =>
+                      prev.map((x) =>
+                        x.messageId === m.messageId ? { ...x, isRead: true } : x,
+                      ),
+                    );
+                    onMessagesChanged?.();
+                  }}
+                  className={`flex items-start gap-2.5 p-3 transition cursor-pointer ${
+                    selected
+                      ? "md-selected-row border-l-2"
+                      : "hover:bg-slate-50 dark:hover:bg-white/[0.03]"
+                  }`}
+                >
+                  <AvatarBadge
+                    seed={m.sender || m.senderDisplay}
+                    label={m.senderName || m.senderDisplay}
+                    sizeClass="h-7 w-7 text-[11px] mt-0.5"
+                  />
+                  <div className="min-w-0 flex-1">
+                    <div className="flex items-center justify-between gap-1.5">
+                      <div className="flex items-center gap-1.5 min-w-0">
+                        {!m.isRead && (
+                          <span className="md-dot-accent h-2 w-2 shrink-0 rounded-full" />
+                        )}
+                        <div
+                          className={`truncate text-xs ${
+                            !m.isRead
+                              ? "font-extrabold text-slate-950 dark:text-white"
+                              : "font-semibold text-slate-800 dark:text-slate-200"
+                          }`}
+                        >
+                          {m.subject || "（无主题）"}
+                        </div>
+                      </div>
+                      {m.isStarred && (
+                        <Star className="h-3 w-3 shrink-0 fill-amber-400 text-amber-400" />
+                      )}
+                    </div>
+                    <div className="mt-0.5 truncate text-[11px] text-slate-500">
+                      {m.senderDisplay}
+                    </div>
+                    <div className="mt-1 flex items-center justify-between gap-1">
+                      <span className="text-[10px] text-slate-400">
+                        {(m.receivedAt || m.createdAt)
+                          .slice(0, 16)
+                          .replace("T", " ")}
+                      </span>
+                      {m.matchedValues.length > 0 && (
+                        <CopyChip
+                          compact
+                          value={m.matchedValues[0]}
+                          onCopied={(v) => onToast?.(`已复制提取码 ${v}`)}
+                        />
+                      )}
+                    </div>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        </div>
+
+        <div className="flex-1 flex flex-col min-w-0">
+          {detail ? (
+            (() => {
+              const viewerCacheKey = `${detail.summary.messageId}:${detail.sanitizedWebHtml.length}`;
+              const activeTr =
+                showingTranslation &&
+                translatedCache &&
+                translatedCache.cacheKey === viewerCacheKey
+                  ? translatedCache.result
+                  : null;
+              return (
+            <>
+              <div className="border-b border-slate-100 dark:border-white/[0.07] px-5 py-3.5 space-y-2">
+                <div className="flex flex-wrap items-start justify-between gap-2.5">
+                  <h4 className="min-w-[12rem] flex-1 text-base font-bold text-slate-900 dark:text-white select-text leading-snug break-words flex items-center gap-2">
+                    <span>
+                      {(activeTr ? activeTr.subject : detail.summary.subject) ||
+                        "（无主题）"}
+                    </span>
+                    {activeTr && (
+                      <span className="md-active-pill md-text-accent md-fs-2xs shrink-0 rounded-md border px-1.5 py-0.5 font-bold">
+                        译文
+                      </span>
+                    )}
+                  </h4>
+                  <div className="flex flex-wrap items-center gap-1.5 text-xs">
+                    <motion.button
+                      whileTap={{ scale: 0.92 }}
+                      onClick={async () => {
+                        const nextStar = !detail.summary.isStarred;
+                        await api.setMessageStarred(
+                          detail.summary.messageId,
+                          nextStar,
+                        );
+                        setDetail((prev) =>
+                          prev
+                            ? {
+                                ...prev,
+                                summary: { ...prev.summary, isStarred: nextStar },
+                              }
+                            : prev,
+                        );
+                        setList((prev) =>
+                          prev.map((x) =>
+                            x.messageId === detail.summary.messageId
+                              ? { ...x, isStarred: nextStar }
+                              : x,
+                          ),
+                        );
+                        onMessagesChanged?.();
+                      }}
+                      className={`inline-flex items-center gap-1 rounded-xl border px-2.5 py-1 transition cursor-pointer ${
+                        detail.summary.isStarred
+                          ? "border-amber-400/50 bg-amber-500/15 text-amber-600 dark:text-amber-300"
+                          : "border-slate-200 dark:border-white/10 hover:bg-slate-50 dark:hover:bg-white/6"
+                      }`}
+                    >
+                      <Star
+                        className={`h-3.5 w-3.5 ${
+                          detail.summary.isStarred
+                            ? "fill-amber-400 text-amber-400"
+                            : ""
+                        }`}
+                      />
+                      {detail.summary.isStarred ? "已星标" : "星标"}
+                    </motion.button>
+                    {detail.summary.matchedValues.map((code) => (
+                      <CopyChip
+                        key={code}
+                        value={code}
+                        onCopied={(v) => onToast?.(`已复制提取码 ${v}`)}
+                      />
+                    ))}
+                    {onReplyMessage && (
+                      <motion.button
+                        whileTap={{ scale: 0.96 }}
+                        onClick={() => onReplyMessage(detail)}
+                        className="inline-flex items-center gap-1 rounded-xl border border-slate-200 dark:border-white/10 px-2.5 py-1 hover:bg-slate-50 dark:hover:bg-white/6 transition cursor-pointer"
+                      >
+                        <CornerUpLeft className="h-3.5 w-3.5 text-blue-500" /> 回复
+                      </motion.button>
+                    )}
+                    {onForwardMessage && (
+                      <motion.button
+                        whileTap={{ scale: 0.96 }}
+                        onClick={() => onForwardMessage(detail)}
+                        className="inline-flex items-center gap-1 rounded-xl border border-slate-200 dark:border-white/10 px-2.5 py-1 hover:bg-slate-50 dark:hover:bg-white/6 transition cursor-pointer"
+                      >
+                        <CornerUpRight className="h-3.5 w-3.5 text-emerald-500" /> 转发
+                      </motion.button>
+                    )}
+                    {isDarkTheme && onToggleEmailDarkAdapt && (
+                      <motion.button
+                        whileTap={{ scale: 0.96 }}
+                        onClick={onToggleEmailDarkAdapt}
+                        className="inline-flex items-center gap-1 rounded-xl border border-slate-200 dark:border-white/10 px-2.5 py-1 hover:bg-slate-50 dark:hover:bg-white/6 transition cursor-pointer"
+                      >
+                        {emailDarkAdapt ? (
+                          <Moon className="h-3.5 w-3.5 text-indigo-400" />
+                        ) : (
+                          <Sun className="h-3.5 w-3.5 text-amber-400" />
+                        )}
+                        {emailDarkAdapt ? "护眼暗色" : "原色纸张"}
+                      </motion.button>
+                    )}
+                    {detail.remoteImageUrls.length > 0 && (
+                      <motion.button
+                        whileTap={{ scale: 0.96 }}
+                        onClick={async () => {
+                          const d = await api.getMessageDetail(
+                            detail.summary.messageId,
+                            true,
+                          );
+                          setDetail(d);
+                        }}
+                        className="inline-flex items-center gap-1 rounded-xl border border-slate-200 dark:border-white/10 px-2.5 py-1 hover:bg-slate-50 dark:hover:bg-white/6 transition cursor-pointer"
+                      >
+                        <ImageIcon className="h-3.5 w-3.5" /> 加载远程图
+                      </motion.button>
+                    )}
+                    <motion.button
+                      whileTap={{ scale: 0.96 }}
+                      disabled={translating}
+                      onClick={async () => {
+                        if (showingTranslation && activeTr) {
+                          setShowingTranslation(false);
+                          return;
+                        }
+                        if (
+                          translatedCache &&
+                          translatedCache.cacheKey === viewerCacheKey
+                        ) {
+                          setShowingTranslation(true);
+                          return;
+                        }
+                        setTranslating(true);
+                        try {
+                          const res = await onTranslateDetail(detail);
+                          if (res !== null) {
+                            setTranslatedCache({
+                              cacheKey: viewerCacheKey,
+                              result: res,
+                            });
+                            setShowingTranslation(true);
+                          }
+                        } finally {
+                          setTranslating(false);
+                        }
+                      }}
+                      className={`inline-flex items-center gap-1 rounded-xl border px-2.5 py-1 transition cursor-pointer ${
+                        activeTr
+                          ? "md-active-pill md-text-accent border"
+                          : "border-slate-200 dark:border-white/10 hover:bg-slate-50 dark:hover:bg-white/6"
+                      }`}
+                    >
+                      <Languages className="h-3.5 w-3.5" />
+                      {translating
+                        ? "翻译中…"
+                        : activeTr
+                          ? "切换原文"
+                          : translatedCache?.cacheKey === viewerCacheKey
+                            ? "查看译文"
+                            : "翻译"}
+                    </motion.button>
+                  </div>
+                </div>
+                <div className="flex items-center gap-2 text-xs text-slate-500 select-text">
+                  <AvatarBadge
+                    seed={detail.summary.sender}
+                    label={detail.summary.senderName || detail.summary.sender}
+                    sizeClass="h-5 w-5 text-[10px]"
+                  />
+                  <span>
+                    发件人：{detail.summary.senderName || detail.summary.sender} ·{" "}
+                    {detail.summary.sender}
+                  </span>
+                </div>
+                {detail.attachments.length > 0 && (
+                  <div className="flex flex-wrap gap-1.5 pt-0.5">
+                    {detail.attachments.map((att) => (
+                      <motion.button
+                        whileTap={{ scale: 0.96 }}
+                        key={att.attachmentId ?? att.filename}
+                        onClick={() => onSaveAttachment(att)}
+                        className="inline-flex items-center gap-1 rounded-lg border border-slate-200/80 dark:border-white/10 bg-slate-100/80 dark:bg-white/[0.05] px-2.5 py-1 text-[11px] hover:bg-blue-50 dark:hover:bg-white/10 transition cursor-pointer"
+                      >
+                        <Paperclip className="h-3 w-3 text-blue-500" />{" "}
+                        {att.filename}
+                      </motion.button>
+                    ))}
+                  </div>
+                )}
+              </div>
+
+              <div className="flex-1 min-h-0">
+                <IsolatedEmailFrame
+                  html={activeTr ? activeTr.html : detail.sanitizedWebHtml}
+                  plainText={activeTr ? activeTr.plainText : detail.textBody}
+                  usesHtml={activeTr ? activeTr.usesHtml : detail.usesHtml}
+                  fontSize={fontSize}
+                  darkAdapt={isDarkTheme && emailDarkAdapt}
+                  onExternalLink={onExternalLink}
+                />
+              </div>
+            </>
+              );
+            })()
+          ) : (
+            <div className="flex h-full items-center justify-center text-xs text-slate-400">
+              选择一封邮件阅读正文
+            </div>
+          )}
+        </div>
+      </div>
+    </ModalShell>
+  );
+};
+
+// ======================== 6. Outlook 只读安全审计与设备码重授权弹窗 ========================
+
+export const SecurityAuditModal: React.FC<{
+  account: EmailAccount;
+  onClose: () => void;
+  onToast: (msg: string) => void;
+}> = ({ account, onClose, onToast }) => {
+  const [outcome, setOutcome] = useState<SecurityAuditOutcome | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [challenge, setChallenge] = useState<DeviceCodeChallenge | null>(null);
+
+  const runAudit = async () => {
+    setLoading(true);
+    try {
+      const res = await api.runOutlookSecurityAudit(account.accountId!);
+      setOutcome(res);
+    } catch (e) {
+      setOutcome({ kind: "error", findings: [], message: String(e) });
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  useEffect(() => {
+    runAudit();
+  }, [account.accountId]);
+
+  useEffect(() => {
+    if (!challenge) return;
+    let cancelled = false;
+    const timer = setInterval(async () => {
+      try {
+        const done = await api.pollOutlookReauth(
+          account.accountId!,
+          challenge.deviceCode,
+        );
+        if (done && !cancelled) {
+          clearInterval(timer);
+          setChallenge(null);
+          onToast("Microsoft 授权已更新，正在重新检查收件规则…");
+          runAudit();
+        }
+      } catch (e) {
+        if (!cancelled) {
+          clearInterval(timer);
+          setChallenge(null);
+          onToast(String(e));
+        }
+      }
+    }, Math.max(3, challenge.interval) * 1000);
+    return () => {
+      cancelled = true;
+      clearInterval(timer);
+    };
+  }, [challenge]);
+
+  const handleStartReauth = async () => {
+    try {
+      const ch = await api.startOutlookReauth(account.accountId!);
+      setChallenge(ch);
+      onToast(`设备验证码 ${ch.userCode} 已复制，请在打开的浏览器中完成授权`);
+    } catch (e) {
+      onToast(String(e));
+    }
+  };
+
+  return (
+    <ModalShell onClose={onClose} maxWidthClass="max-w-lg">
+      <div className="p-5 space-y-4 text-xs">
+        <div className="flex items-center justify-between">
+          <div className="flex items-center gap-2">
+            <ShieldCheck className="h-4.5 w-4.5 text-sky-500" />
+            <h3 className="text-sm font-bold text-slate-900 dark:text-white">
+              Outlook 收件规则只读安全检查 · {account.email}
+            </h3>
+          </div>
+          <button
+            onClick={onClose}
+            className="rounded-lg p-1 text-slate-400 hover:bg-slate-100 dark:hover:bg-white/8 cursor-pointer"
+          >
+            <X className="h-4 w-4" />
+          </button>
+        </div>
+
+        {loading ? (
+          <div className="py-10 text-center text-slate-400">
+            正在只读检查 Microsoft Graph 收件箱转发 / 重定向 / 删除规则…
+          </div>
+        ) : challenge ? (
+          <div className="rounded-xl border border-blue-500/20 bg-blue-500/10 p-4 space-y-2.5">
+            <div className="font-bold text-blue-700 dark:text-sky-300">
+              等待浏览器完成 Microsoft 设备码授权…
+            </div>
+            <div className="flex items-center gap-2">
+              <span>设备验证码：</span>
+              <CopyChip
+                value={challenge.userCode}
+                onCopied={(v) => onToast(`已复制设备码 ${v}`)}
+              />
+            </div>
+            <p className="text-slate-500 dark:text-slate-400 leading-relaxed">
+              请在浏览器打开 <code>{challenge.verificationUri}</code> 并输入上述验证码。
+            </p>
+            <button
+              onClick={() => setChallenge(null)}
+              className="rounded-xl border border-slate-300 dark:border-white/15 px-3 py-1 cursor-pointer"
+            >
+              取消等待
+            </button>
+          </div>
+        ) : outcome ? (
+          <div className="space-y-3">
+            <div
+              className={`rounded-xl border p-3 font-medium ${
+                outcome.kind === "ok" && outcome.findings.length === 0
+                  ? "border-emerald-500/20 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300"
+                  : "border-amber-500/20 bg-amber-500/10 text-amber-700 dark:text-amber-300"
+              }`}
+            >
+              {outcome.message}
+            </div>
+
+            {outcome.findings.length > 0 && (
+              <div className="space-y-2 max-h-60 overflow-y-auto">
+                {outcome.findings.map((f) => (
+                  <div
+                    key={`${f.ruleId}-${f.findingType}`}
+                    className="rounded-xl border border-red-500/25 bg-red-500/8 p-3"
+                  >
+                    <div className="font-bold text-red-700 dark:text-red-300">
+                      [{f.findingType.toUpperCase()}] {f.ruleName}
+                    </div>
+                    <div className="mt-0.5 text-slate-600 dark:text-slate-300">
+                      {f.detail}
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+
+            {(outcome.kind === "permission_required" ||
+              outcome.kind === "auth_failed") && (
+              <motion.button
+                whileTap={{ scale: 0.96 }}
+                onClick={handleStartReauth}
+                className="rounded-xl bg-gradient-to-r from-blue-600 to-indigo-600 px-3.5 py-1.5 font-semibold text-white shadow-sm cursor-pointer"
+              >
+                通过 Microsoft 设备码重新授权
+              </motion.button>
+            )}
+          </div>
+        ) : null}
+
+        <div className="flex justify-end pt-1">
+          <button
+            onClick={onClose}
+            className="rounded-xl bg-slate-100 dark:bg-white/10 px-4 py-1.5 font-medium hover:bg-slate-200 dark:hover:bg-white/15 transition cursor-pointer"
+          >
+            关闭
+          </button>
+        </div>
+      </div>
+    </ModalShell>
+  );
+};
+
+// ======================== 7. 在线更新弹窗与关闭窗口确认弹窗 ========================
+
+export const UpdateModal: React.FC<{
+  info: UpdateCheckOutcome;
+  progress: { downloaded: number; total: number; percent: number } | null;
+  state: "available" | "downloading" | "ready" | "error";
+  errorMsg: string;
+  onStartDownload: () => void;
+  onInstallRestart: () => void;
+  onSkipVersion: () => void;
+  onClose: () => void;
+}> = ({
+  info,
+  progress,
+  state,
+  errorMsg,
+  onStartDownload,
+  onInstallRestart,
+  onSkipVersion,
+  onClose,
+}) => {
+  return (
+    <ModalShell onClose={onClose} maxWidthClass="max-w-md">
+      <div className="p-5 space-y-4 text-xs">
+        <div className="flex items-center justify-between">
+          <div className="flex items-center gap-2">
+            <ShieldCheck className="h-5 w-5 text-emerald-500" />
+            <h3 className="text-sm font-bold text-slate-900 dark:text-white">
+              发现新版本 v{info.latestVersion}（Ed25519 签名已验证）
+            </h3>
+          </div>
+          <button
+            onClick={onClose}
+            className="rounded-lg p-1 text-slate-400 hover:bg-slate-100 dark:hover:bg-white/8 cursor-pointer"
+          >
+            <X className="h-4 w-4" />
+          </button>
+        </div>
+
+        <div className="text-slate-500">
+          当前版本：v{info.currentVersion} → 最新版本：v{info.latestVersion}
+        </div>
+
+        {info.releaseNotes && (
+          <div className="max-h-48 overflow-y-auto rounded-xl border border-slate-200/70 dark:border-white/10 bg-slate-50/80 dark:bg-white/[0.04] p-3 whitespace-pre-wrap text-slate-700 dark:text-slate-200 leading-relaxed">
+            {info.releaseNotes}
+          </div>
+        )}
+
+        {state === "downloading" && progress && (
+          <div className="space-y-1.5">
+            <div className="h-2 w-full rounded-full bg-slate-100 dark:bg-white/10 overflow-hidden">
+              <div
+                className="md-shimmer-bar h-full rounded-full transition-all duration-300"
+                style={{ width: `${progress.percent}%` }}
+              />
+            </div>
+            <div className="flex justify-between text-[11px] text-slate-500">
+              <span>正在下载并校验 SHA-256…</span>
+              <span>{progress.percent}%</span>
+            </div>
+          </div>
+        )}
+
+        {state === "ready" && (
+          <div className="flex items-center gap-2 rounded-xl border border-emerald-500/25 bg-emerald-500/10 p-3 text-emerald-700 dark:text-emerald-300 font-semibold">
+            <CheckCircle2 className="h-4 w-4 shrink-0" />
+            更新包已通过 Ed25519 签名与 SHA-256 完整性校验！
+          </div>
+        )}
+
+        {state === "error" && (
+          <div className="flex items-center gap-2 rounded-xl border border-red-500/25 bg-red-500/10 p-3 text-red-600 dark:text-red-400">
+            <AlertTriangle className="h-4 w-4 shrink-0" />
+            {errorMsg}
+          </div>
+        )}
+
+        <div className="flex items-center justify-end gap-2 pt-1">
+          {state === "available" && (
+            <>
+              <button
+                onClick={onSkipVersion}
+                className="rounded-xl px-3 py-1.5 text-slate-500 hover:bg-slate-100 dark:hover:bg-white/6 cursor-pointer"
+              >
+                跳过此版本
+              </button>
+              <button
+                onClick={onClose}
+                className="rounded-xl px-3 py-1.5 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-white/6 cursor-pointer"
+              >
+                稍后
+              </button>
+              <motion.button
+                whileTap={{ scale: 0.96 }}
+                onClick={onStartDownload}
+                className="inline-flex items-center gap-1 rounded-xl bg-gradient-to-r from-blue-600 to-indigo-600 px-4 py-1.5 font-semibold text-white shadow-sm cursor-pointer"
+              >
+                <Download className="h-3.5 w-3.5" /> 立即更新
+              </motion.button>
+            </>
+          )}
+          {state === "downloading" && (
+            <button
+              onClick={onClose}
+              className="rounded-xl bg-slate-100 dark:bg-white/10 px-3.5 py-1.5 cursor-pointer"
+            >
+              后台运行
+            </button>
+          )}
+          {state === "ready" && (
+            <>
+              <button
+                onClick={onClose}
+                className="rounded-xl px-3 py-1.5 text-slate-600 dark:text-slate-300 cursor-pointer"
+              >
+                稍后重启
+              </button>
+              <motion.button
+                whileTap={{ scale: 0.96 }}
+                onClick={onInstallRestart}
+                className="rounded-xl bg-emerald-600 px-4 py-1.5 font-semibold text-white hover:bg-emerald-700 cursor-pointer"
+              >
+                重启并安装
+              </motion.button>
+            </>
+          )}
+          {state === "error" && (
+            <>
+              <button
+                onClick={onClose}
+                className="rounded-xl px-3 py-1.5 text-slate-600 dark:text-slate-300 cursor-pointer"
+              >
+                关闭
+              </button>
+              <motion.button
+                whileTap={{ scale: 0.96 }}
+                onClick={onStartDownload}
+                className="rounded-xl bg-blue-600 px-4 py-1.5 font-semibold text-white cursor-pointer"
+              >
+                重新下载
+              </motion.button>
+            </>
+          )}
+        </div>
+      </div>
+    </ModalShell>
+  );
+};
+
+export const CloseWindowModal: React.FC<{
+  onConfirm: (action: "tray" | "exit", remember: boolean) => void;
+  onCancel: () => void;
+}> = ({ onConfirm, onCancel }) => {
+  const [remember, setRemember] = useState(false);
+  return (
+    <ModalShell onClose={onCancel} maxWidthClass="max-w-md">
+      <div className="p-5 space-y-4 text-xs">
+        <div className="flex items-center justify-between">
+          <h3 className="text-sm font-bold text-slate-900 dark:text-white">
+            关闭 MailDesk 窗口
+          </h3>
+          <button
+            onClick={onCancel}
+            className="rounded-lg p-1 text-slate-400 hover:bg-slate-100 dark:hover:bg-white/8 hover:text-slate-600 transition cursor-pointer"
+          >
+            <X className="h-4 w-4" />
+          </button>
+        </div>
+
+        <div className="grid grid-cols-2 gap-3">
+          <motion.button
+            whileHover={{ y: -2 }}
+            whileTap={{ scale: 0.97 }}
+            onClick={() => onConfirm("tray", remember)}
+            className="group rounded-xl border border-slate-200/90 dark:border-white/10 bg-slate-50/50 dark:bg-white/[0.03] p-4 text-left hover:border-blue-500/60 hover:bg-blue-50/60 dark:hover:bg-blue-500/10 transition cursor-pointer"
+          >
+            <div className="mb-2 flex h-8 w-8 items-center justify-center rounded-lg bg-blue-500/12 text-blue-600 dark:text-sky-400">
+              <Minimize2 className="h-4 w-4" />
+            </div>
+            <div className="text-sm font-bold text-slate-900 dark:text-white">
+              最小化到托盘
+            </div>
+            <div className="mt-1 text-[11px] text-slate-500 leading-relaxed">
+              应用在后台继续静默运行并执行定时收件
+            </div>
+          </motion.button>
+
+          <motion.button
+            whileHover={{ y: -2 }}
+            whileTap={{ scale: 0.97 }}
+            onClick={() => onConfirm("exit", remember)}
+            className="group rounded-xl border border-slate-200/90 dark:border-white/10 bg-slate-50/50 dark:bg-white/[0.03] p-4 text-left hover:border-red-500/60 hover:bg-red-50/60 dark:hover:bg-red-500/10 transition cursor-pointer"
+          >
+            <div className="mb-2 flex h-8 w-8 items-center justify-center rounded-lg bg-red-500/12 text-red-600 dark:text-red-400">
+              <LogOut className="h-4 w-4" />
+            </div>
+            <div className="text-sm font-bold text-slate-900 dark:text-white">
+              退出应用
+            </div>
+            <div className="mt-1 text-[11px] text-slate-500 leading-relaxed">
+              停止所有后台任务并完全关闭应用程序
+            </div>
+          </motion.button>
+        </div>
+
+        <div
+          onClick={() => setRemember((v) => !v)}
+          className="flex items-center justify-between gap-3 rounded-xl border border-slate-200/75 dark:border-white/[0.08] bg-slate-50/50 dark:bg-white/[0.025] px-3 py-2 text-slate-600 dark:text-slate-300 cursor-pointer select-none"
+        >
+          <span>记住我的选择，不再询问（可在系统设置中随时修改）</span>
+          <UiSwitch size="sm" checked={remember} onChange={setRemember} />
+        </div>
+      </div>
+    </ModalShell>
+  );
+};

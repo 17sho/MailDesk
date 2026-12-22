@@ -1,0 +1,1579 @@
+import React, {
+  Suspense,
+  lazy,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
+import { listen } from "@tauri-apps/api/event";
+import { getCurrentWebview } from "@tauri-apps/api/webview";
+import { open as openDialog, save as saveDialog } from "@tauri-apps/plugin-dialog";
+import { sendNotification } from "@tauri-apps/plugin-notification";
+import { AnimatePresence, motion } from "framer-motion";
+import { FileUp, ShieldCheck, Terminal } from "lucide-react";
+import { api } from "./api";
+import { DashboardTab } from "./components/DashboardTab";
+import {
+  SPRING_FAST,
+  SPRING_SMOOTH,
+  ToastStack,
+  useDialog,
+  type ToastItem,
+} from "./components/UiPrimitives";
+import {
+  CustomTitlebar,
+  FramelessResizeGrips,
+  SlimNavRail,
+} from "./components/WindowChrome";
+import { modCombo, PLATFORM_CRYPTO_BADGE } from "./platform";
+import { WorkspaceTab } from "./components/WorkspaceTab";
+import {
+  translateMailDetailPreservingStyle,
+  type TranslatedMailResult,
+} from "./emailTranslator";
+import {
+  applyThemeToDom,
+  getThemeById,
+  runThemeRippleTransition,
+} from "./themes";
+import {
+  applyFontPreferencesToDom,
+  computeFontMetrics,
+  type ComposeInitialSeed,
+  type DashboardOverview,
+  type EmailAccount,
+  type EnterpriseSettings,
+  type FetchProgressBatchEvent,
+  type Group,
+  type IdleNewMailEvent,
+  type ImportPreviewRow,
+  type MailAttachment,
+  type MailMessageDetail,
+  type MailMessageSummary,
+  type ProviderPreset,
+  type ProxyConfig,
+  type Tag,
+  type ThemeId,
+  type UiPreferences,
+  type UpdateCheckOutcome,
+} from "./types";
+
+// 按需懒加载非首屏弹窗组件，加速冷启动首屏渲染
+const SettingsModal = lazy(() =>
+  import("./components/SettingsModal").then((m) => ({
+    default: m.SettingsModal,
+  })),
+);
+const CommandPaletteModal = lazy(() =>
+  import("./components/CommandPaletteModal").then((m) => ({
+    default: m.CommandPaletteModal,
+  })),
+);
+const AddAccountModal = lazy(() =>
+  import("./components/Dialogs").then((m) => ({ default: m.AddAccountModal })),
+);
+const ImportModal = lazy(() =>
+  import("./components/Dialogs").then((m) => ({ default: m.ImportModal })),
+);
+const ComposeModal = lazy(() =>
+  import("./components/Dialogs").then((m) => ({ default: m.ComposeModal })),
+);
+const ContentFilterModal = lazy(() =>
+  import("./components/Dialogs").then((m) => ({
+    default: m.ContentFilterModal,
+  })),
+);
+const MailViewerModal = lazy(() =>
+  import("./components/Dialogs").then((m) => ({ default: m.MailViewerModal })),
+);
+const SecurityAuditModal = lazy(() =>
+  import("./components/Dialogs").then((m) => ({
+    default: m.SecurityAuditModal,
+  })),
+);
+const UpdateModal = lazy(() =>
+  import("./components/Dialogs").then((m) => ({ default: m.UpdateModal })),
+);
+const CloseWindowModal = lazy(() =>
+  import("./components/Dialogs").then((m) => ({ default: m.CloseWindowModal })),
+);
+
+const DEFAULT_ENTERPRISE: EnterpriseSettings = {
+  folders: ["INBOX"],
+  maxMessages: 20,
+  includeSpecial: true,
+  includeSent: true,
+  autoLoadImages: true,
+  saveEml: false,
+  extractKeywords: ["verification code", "验证码", "reset password"],
+  extractPattern: "",
+  postAction: "none",
+  actionTarget: "",
+  confirmActions: false,
+  scheduleEnabled: false,
+  scheduleInterval: 5,
+  loginIntervalMin: 0,
+  loginIntervalMax: 0,
+  ipConcurrency: 2,
+  proxyType: "socks5",
+  proxyFetchEnabled: false,
+  webhookHosts: [],
+  translationLanguage: "zh-CN",
+  translationConfirm: true,
+  dashboardQuickActions: ["accounts", "fetch", "add_account", "content_filter"],
+  closeAction: "ask",
+  autoCopyCodeOnIdle: true,
+  autoStartEnabled: false,
+  startMinimized: false,
+};
+
+const DEFAULT_UI: UiPreferences = {
+  darkTheme: false,
+  themeId: "snow",
+  emailDarkMode: "auto",
+  fontFamily: "",
+  fontSize: 10,
+  fontWeight: 500,
+};
+
+export const App: React.FC = () => {
+  const dialog = useDialog();
+  const [activeTab, setActiveTab] = useState<"dashboard" | "workspace">(
+    "dashboard",
+  );
+  const [presets, setPresets] = useState<ProviderPreset[]>([]);
+  const [overview, setOverview] = useState<DashboardOverview | null>(null);
+  const [accounts, setAccounts] = useState<EmailAccount[]>([]);
+  const [groups, setGroups] = useState<Group[]>([]);
+  const [tags, setTags] = useState<Tag[]>([]);
+  const [proxies, setProxies] = useState<ProxyConfig[]>([]);
+  const [enterprise, setEnterprise] =
+    useState<EnterpriseSettings>(DEFAULT_ENTERPRISE);
+  const [ui, setUi] = useState<UiPreferences>(DEFAULT_UI);
+  const [hiddenColumns, setHiddenColumns] = useState<string[]>([]);
+
+  const [selectedAccountId, setSelectedAccountId] = useState<number | null>(
+    null,
+  );
+  const [messages, setMessages] = useState<MailMessageSummary[]>([]);
+  const [messageQuery, setMessageQuery] = useState("");
+  const [selectedMessageDetail, setSelectedMessageDetail] =
+    useState<MailMessageDetail | null>(null);
+
+  const [concurrency, setConcurrency] = useState(5);
+  const [fetchRunning, setFetchRunning] = useState(false);
+  const [fetchStopping, setFetchStopping] = useState(false);
+  const [fetchProgress, setFetchProgress] = useState<{
+    completed: number;
+    total: number;
+  } | null>(null);
+
+  const [logsOpen, setLogsOpen] = useState(false);
+  const [logs, setLogs] = useState<string[]>([]);
+  const [toasts, setToasts] = useState<ToastItem[]>([]);
+  const [isDraggingFile, setIsDraggingFile] = useState(false);
+  const toastTimers = useRef<Map<string, number>>(new Map());
+
+  // 各类业务弹窗与全局命令面板开关
+  const [commandPaletteOpen, setCommandPaletteOpen] = useState(false);
+  const [addAccountModal, setAddAccountModal] = useState<{
+    open: boolean;
+    editing: EmailAccount | null;
+  }>({ open: false, editing: null });
+  const [importModal, setImportModal] = useState<{
+    open: boolean;
+    rows: ImportPreviewRow[] | null;
+  }>({ open: false, rows: null });
+  const [composeState, setComposeState] = useState<{
+    senders: EmailAccount[];
+    seed?: ComposeInitialSeed | null;
+  } | null>(null);
+  const [filterAccountId, setFilterAccountId] = useState<
+    number | null | undefined
+  >(undefined);
+  const [viewerState, setViewerState] = useState<{
+    account: EmailAccount;
+    messageId?: number;
+  } | null>(null);
+  const [auditAccount, setAuditAccount] = useState<EmailAccount | null>(null);
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const [closeModalOpen, setCloseModalOpen] = useState(false);
+  const [externalStatusFilter, setExternalStatusFilter] = useState("");
+  const [externalMailFilter, setExternalMailFilter] = useState<
+    "all" | "unread" | "junk" | "sent" | "starred" | ""
+  >("");
+
+  // 在线更新状态
+  const [updateInfo, setUpdateInfo] = useState<UpdateCheckOutcome | null>(null);
+  const [updateModalOpen, setUpdateModalOpen] = useState(false);
+  const [updateState, setUpdateState] = useState<
+    "available" | "downloading" | "ready" | "error"
+  >("available");
+  const [updateProgress, setUpdateProgress] = useState<{
+    downloaded: number;
+    total: number;
+    percent: number;
+  } | null>(null);
+  const [updateError, setUpdateError] = useState("");
+
+  const dismissToast = useCallback((id: string) => {
+    const t = toastTimers.current.get(id);
+    if (t) {
+      window.clearTimeout(t);
+      toastTimers.current.delete(id);
+    }
+    setToasts((prev) => prev.filter((x) => x.id !== id));
+  }, []);
+
+  const showToast = useCallback(
+    (
+      msg: string,
+      opts?: {
+        code?: string;
+        actionLabel?: string;
+        onAction?: () => void;
+        durationMs?: number;
+      },
+    ) => {
+      const id = `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+      const durationMs = opts?.durationMs ?? 3800;
+      setToasts((prev) => [
+        ...prev.slice(-5),
+        {
+          id,
+          message: msg,
+          code: opts?.code,
+          actionLabel: opts?.actionLabel,
+          onAction: opts?.onAction,
+          durationMs,
+        },
+      ]);
+      const timer = window.setTimeout(() => {
+        toastTimers.current.delete(id);
+        setToasts((prev) => prev.filter((x) => x.id !== id));
+      }, durationMs);
+      toastTimers.current.set(id, timer);
+    },
+    [],
+  );
+
+  const currentTheme = useMemo(() => getThemeById(ui.themeId), [ui.themeId]);
+  const fontMetrics = useMemo(
+    () => computeFontMetrics(ui.fontSize),
+    [ui.fontSize],
+  );
+  const emailDarkAdapt = ui.emailDarkMode !== "light";
+
+  // 应用主题属性与字号层级变量
+  useEffect(() => {
+    applyThemeToDom(ui.themeId);
+    applyFontPreferencesToDom(ui);
+  }, [ui]);
+
+  // 触发带全屏圆形光圈扩散波纹的主题切换
+  const handleSelectThemeWithRipple = useCallback(
+    (nextThemeId: ThemeId, origin: { x: number; y: number }) => {
+      if (nextThemeId === ui.themeId) return;
+      runThemeRippleTransition(origin, nextThemeId, (themeDef) => {
+        const nextUi: UiPreferences = {
+          ...ui,
+          themeId: themeDef.id,
+          darkTheme: themeDef.isDark,
+        };
+        setUi(nextUi);
+        api.saveAllSettings(enterprise, nextUi, null).catch(() => {});
+      });
+    },
+    [enterprise, ui],
+  );
+
+  const handleToggleEmailDarkAdapt = useCallback(async () => {
+    const nextMode = ui.emailDarkMode === "light" ? "auto" : "light";
+    const nextUi: UiPreferences = { ...ui, emailDarkMode: nextMode };
+    setUi(nextUi);
+    await api.saveAllSettings(enterprise, nextUi, null).catch(() => {});
+    showToast(
+      nextMode === "auto"
+        ? "已开启 HTML 邮件智能护眼暗色适配"
+        : "已切换为 HTML 邮件原色白底纸张",
+    );
+  }, [enterprise, showToast, ui]);
+
+  const reloadCoreData = useCallback(async () => {
+    const [ov, accs, grps, tgs, prxs] = await Promise.all([
+      api.getDashboardOverview(),
+      api.listAccounts(),
+      api.listGroups(),
+      api.listTags(),
+      api.listProxies(),
+    ]);
+    setOverview(ov);
+    setAccounts(accs);
+    setGroups(grps);
+    setTags(tgs);
+    setProxies(prxs);
+  }, []);
+
+  const reloadMessages = useCallback(
+    async (accId: number | null, q: string) => {
+      const list = await api.listMessages(accId, q, 500);
+      setMessages(list);
+    },
+    [],
+  );
+
+  // 初始化加载（首帧完整合成后再唤醒显示原生窗口，彻底杜绝冷启动闪黑框）
+  useEffect(() => {
+    (async () => {
+      try {
+        const [prov, [ent, uiPref, hidden], recentLogs, running] =
+          await Promise.all([
+            api.getPresetProviders(),
+            api.getAllSettings(),
+            api.getRecentLogs(),
+            api.isFetchRunning(),
+          ]);
+        setPresets(prov);
+        setEnterprise(ent);
+        setUi(uiPref);
+        applyThemeToDom(uiPref.themeId);
+        setHiddenColumns(hidden);
+        setLogs(recentLogs);
+        setFetchRunning(running);
+        await reloadCoreData();
+        await reloadMessages(null, "");
+      } finally {
+        requestAnimationFrame(() => {
+          requestAnimationFrame(() => {
+            api.revealMainWindow().catch(() => {});
+          });
+        });
+      }
+
+      window.setTimeout(async () => {
+        try {
+          const up = await api.checkAppUpdate(false);
+          if (up.hasUpdate) setUpdateInfo(up);
+        } catch {
+          // 静默忽略网络离线
+        }
+      }, 1800);
+    })();
+  }, [reloadCoreData, reloadMessages]);
+
+  useEffect(() => {
+    reloadMessages(selectedAccountId, messageQuery);
+  }, [selectedAccountId, messageQuery, reloadMessages]);
+
+  const restoreEncryptedBackupFromPath = useCallback(
+    async (filePath: string) => {
+      const pw = await dialog.prompt({
+        title: "恢复跨设备全量加密迁移包 (.mdbak)",
+        message: `请输入备份包的主密码以解密并导入：\n${filePath}`,
+        placeholder: "请输入导出时设置的主密码…",
+        confirmLabel: "解密并恢复",
+        inputType: "password",
+      });
+      if (!pw?.value) return;
+      try {
+        const out = await api.importEncryptedBackup(filePath, pw.value);
+        const [ent, uiPref, hidden] = await api.getAllSettings();
+        setEnterprise(ent);
+        setUi(uiPref);
+        applyThemeToDom(uiPref.themeId);
+        setHiddenColumns(hidden);
+        await reloadCoreData();
+        await reloadMessages(selectedAccountId, messageQuery);
+        showToast(
+          `恢复成功：导入 ${out.accountsRestored} 个账号、${out.groupsRestored} 个分组、${out.proxiesRestored} 个代理`,
+          { durationMs: 5500 },
+        );
+      } catch (e) {
+        showToast(`恢复失败：${String(e)}`, { durationMs: 5200 });
+      }
+    },
+    [
+      dialog,
+      messageQuery,
+      reloadCoreData,
+      reloadMessages,
+      selectedAccountId,
+      showToast,
+    ],
+  );
+
+  // Tauri 后端事件订阅（100ms 批量进度合并 + IDLE 秒级接码推送 + 拖放导入）
+  useEffect(() => {
+    const unlisteners: Array<() => void> = [];
+
+    listen<FetchProgressBatchEvent>("fetch-progress-batch", (ev) => {
+      const { completed, total, summaries } = ev.payload;
+      setFetchProgress({ completed, total });
+      if (summaries.length === 0) return;
+
+      const patchMap = new Map(summaries.map((s) => [s.accountId, s]));
+      const nowIso = new Date().toISOString();
+      setAccounts((prev) =>
+        prev.map((a) => {
+          const hit = a.accountId != null ? patchMap.get(a.accountId) : undefined;
+          if (!hit) return a;
+          return {
+            ...a,
+            status: hit.status,
+            statusLabel: hit.statusLabel,
+            statusDetail: hit.detail,
+            lastFetchAt: hit.status === "success" ? nowIso : a.lastFetchAt,
+          };
+        }),
+      );
+    }).then((u) => unlisteners.push(u));
+
+    listen<{ total: number; newMessages: number }>(
+      "fetch-finished",
+      async (ev) => {
+        setFetchRunning(false);
+        setFetchStopping(false);
+        setFetchProgress(null);
+        await reloadCoreData();
+        await reloadMessages(selectedAccountId, messageQuery);
+        if (ev.payload.newMessages > 0) {
+          showToast(`收取完成：新增 ${ev.payload.newMessages} 封邮件`);
+          try {
+            sendNotification({
+              title: "MailDesk 新邮件",
+              body: `本次收件共收到 ${ev.payload.newMessages} 封新邮件`,
+            });
+          } catch {
+            // ignore
+          }
+        } else {
+          showToast("取件任务已完成");
+        }
+      },
+    ).then((u) => unlisteners.push(u));
+
+    listen<IdleNewMailEvent>("idle-new-mail", async (ev) => {
+      const p = ev.payload;
+      await reloadCoreData();
+      await reloadMessages(selectedAccountId, messageQuery);
+      const toastText = p.code
+        ? `⚡ 秒级接码 [${p.email}]${
+            p.autoCopied ? "（验证码已自动复制）" : ""
+          }`
+        : `⚡ 实时新邮件 [${p.email}]：${p.subject || "刚刚收到新邮件"}`;
+      showToast(toastText, {
+        code: p.code ?? undefined,
+        durationMs: 6500,
+        actionLabel: "查看",
+        onAction: () => {
+          setActiveTab("workspace");
+          setSelectedAccountId(p.accountId);
+        },
+      });
+      try {
+        sendNotification({
+          title: p.code ? `验证码 ${p.code} · MailDesk` : `新邮件 · ${p.email}`,
+          body: p.autoCopied
+            ? `已自动复制验证码 ${p.code}（${p.subject}）`
+            : p.subject || `新增 ${p.insertedCount} 封邮件`,
+        });
+      } catch {
+        // ignore
+      }
+    }).then((u) => unlisteners.push(u));
+
+    listen<string>("log-line", (ev) => {
+      setLogs((prev) => [...prev.slice(-1999), ev.payload]);
+    }).then((u) => unlisteners.push(u));
+
+    listen("window-close-requested", () => {
+      setCloseModalOpen(true);
+    }).then((u) => unlisteners.push(u));
+
+    listen<{ downloaded: number; total: number; percent: number }>(
+      "update-progress",
+      (ev) => {
+        setUpdateProgress(ev.payload);
+      },
+    ).then((u) => unlisteners.push(u));
+
+    getCurrentWebview()
+      .onDragDropEvent(async (event) => {
+        const kind = event.payload.type;
+        if (kind === "enter" || kind === "over") {
+          setIsDraggingFile(true);
+          return;
+        }
+        if (kind === "leave") {
+          setIsDraggingFile(false);
+          return;
+        }
+        if (kind === "drop") {
+          setIsDraggingFile(false);
+          const path = event.payload.paths[0];
+          if (!path) return;
+          const low = path.toLowerCase();
+          if (
+            low.endsWith(".txt") ||
+            low.endsWith(".csv") ||
+            low.endsWith(".json")
+          ) {
+            try {
+              const rows = await api.previewImportFile(path);
+              setImportModal({ open: true, rows });
+            } catch (e) {
+              showToast(`导入文件解析失败：${String(e)}`);
+            }
+          } else if (low.endsWith(".mdbak")) {
+            await restoreEncryptedBackupFromPath(path);
+          } else {
+            showToast("支持拖入 .txt / .csv / .json 账号文件或 .mdbak 加密迁移包");
+          }
+        }
+      })
+      .then((u) => unlisteners.push(u));
+
+    return () => {
+      for (const u of unlisteners) u();
+    };
+  }, [
+    messageQuery,
+    reloadCoreData,
+    reloadMessages,
+    restoreEncryptedBackupFromPath,
+    selectedAccountId,
+    showToast,
+  ]);
+
+  const handleExportEncryptedBackup = useCallback(async () => {
+    const pw = await dialog.prompt({
+      title: "导出跨设备全量加密迁移包 (.mdbak)",
+      message:
+        "将使用 PBKDF2-HMAC-SHA256 (210,000 次迭代) + AES-256-GCM 加密导出全部邮箱、密码、OAuth Token、2FA 密钥、分组标签、代理池与规则设置。请牢记主密码：",
+      placeholder: "请设置至少 6 位高强度主密码…",
+      confirmLabel: "下一步：选择保存位置",
+      inputType: "password",
+    });
+    if (!pw?.value) return;
+    if (pw.value.length < 6) {
+      showToast("主密码长度至少需要 6 位字符");
+      return;
+    }
+    const dateTag = new Date().toISOString().slice(0, 10);
+    const target = await saveDialog({
+      defaultPath: `MailDesk-Backup-${dateTag}.mdbak`,
+      filters: [{ name: "MailDesk 加密迁移包", extensions: ["mdbak"] }],
+    });
+    if (!target) return;
+    try {
+      const count = await api.exportEncryptedBackup(target, pw.value);
+      showToast(`已生成 AES-256-GCM 全量加密迁移包（含 ${count} 个邮箱账号）`, {
+        durationMs: 5000,
+      });
+    } catch (e) {
+      showToast(`加密备份导出失败：${String(e)}`);
+    }
+  }, [dialog, showToast]);
+
+  const handleImportEncryptedBackup = useCallback(async () => {
+    const picked = await openDialog({
+      multiple: false,
+      filters: [{ name: "MailDesk 加密迁移包", extensions: ["mdbak"] }],
+    });
+    if (!picked || Array.isArray(picked)) return;
+    await restoreEncryptedBackupFromPath(picked);
+  }, [restoreEncryptedBackupFromPath]);
+
+  const handleImportFromFile = useCallback(async () => {
+    const picked = await openDialog({
+      multiple: false,
+      filters: [{ name: "账号文件", extensions: ["txt", "csv", "json"] }],
+    });
+    if (!picked || Array.isArray(picked)) return;
+    try {
+      const rows = await api.previewImportFile(picked);
+      setImportModal({ open: true, rows });
+    } catch (e) {
+      showToast(`读取文件失败：${String(e)}`);
+    }
+  }, [showToast]);
+
+  const handleExportBundle = async (
+    kind: "accounts_csv" | "accounts_txt" | "messages_csv" | "audit_zip",
+    specificAccountIds: number[] | null = null,
+  ) => {
+    const defaults: Record<typeof kind, { name: string; ext: string }> = {
+      accounts_csv: { name: "maildesk-accounts-credentials.csv", ext: "csv" },
+      accounts_txt: { name: "maildesk-accounts-credentials.txt", ext: "txt" },
+      messages_csv: { name: "maildesk-messages.csv", ext: "csv" },
+      audit_zip: { name: "maildesk-audit-report.zip", ext: "zip" },
+    };
+    const cfg = defaults[kind];
+    const target = await saveDialog({
+      defaultPath: cfg.name,
+      filters: [{ name: cfg.ext.toUpperCase(), extensions: [cfg.ext] }],
+    });
+    if (!target) return;
+    try {
+      await api.exportDataBundle(
+        kind,
+        target,
+        selectedAccountId,
+        specificAccountIds,
+      );
+      showToast(`已导出至 ${target}`);
+    } catch (e) {
+      showToast(`导出失败：${String(e)}`);
+    }
+  };
+
+  const handleStartFetch = useCallback(
+    async (ids: number[] = []) => {
+      try {
+        await api.startBatchFetch(ids, concurrency);
+        setFetchRunning(true);
+        setFetchStopping(false);
+      } catch (e) {
+        showToast(String(e));
+      }
+    },
+    [concurrency, showToast],
+  );
+
+  const handleStopFetch = async () => {
+    setFetchStopping(true);
+    await api.stopBatchFetch();
+  };
+
+  const handleToggleGlobalProxy = useCallback(async () => {
+    const updated = await api.setGlobalProxyFetch(!enterprise.proxyFetchEnabled);
+    setEnterprise(updated);
+    showToast(
+      updated.proxyFetchEnabled
+        ? "已开启全局代理池取件"
+        : "已关闭全局代理池取件",
+    );
+  }, [enterprise.proxyFetchEnabled, showToast]);
+
+  // 全局键盘快捷键（含 Ctrl+K 命令面板）
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (!e.ctrlKey && !e.metaKey) return;
+      const k = e.key.toLowerCase();
+      if (k === "k") {
+        e.preventDefault();
+        setCommandPaletteOpen((v) => !v);
+      } else if (k === "n") {
+        e.preventDefault();
+        setAddAccountModal({ open: true, editing: null });
+      } else if (k === "i" && e.shiftKey) {
+        e.preventDefault();
+        setImportModal({ open: true, rows: null });
+      } else if (k === "i") {
+        e.preventDefault();
+        handleImportFromFile();
+      } else if (k === "m") {
+        e.preventDefault();
+        if (accounts.length > 0) {
+          const target =
+            accounts.find((a) => a.accountId === selectedAccountId) ??
+            accounts[0];
+          setComposeState({ senders: [target], seed: null });
+        }
+      } else if (k === "r") {
+        e.preventDefault();
+        if (!fetchRunning) handleStartFetch([]);
+      } else if (k === "l") {
+        e.preventDefault();
+        setLogsOpen((v) => !v);
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [
+    accounts,
+    fetchRunning,
+    handleImportFromFile,
+    handleStartFetch,
+    selectedAccountId,
+  ]);
+
+  const handleSelectMessage = async (
+    messageId: number,
+    forceRemote = false,
+  ) => {
+    try {
+      const d = await api.getMessageDetail(
+        messageId,
+        forceRemote || enterprise.autoLoadImages,
+      );
+      setSelectedMessageDetail(d);
+      setMessages((prev) =>
+        prev.map((m) =>
+          m.messageId === messageId ? { ...m, isRead: true } : m,
+        ),
+      );
+      api.getDashboardOverview().then(setOverview).catch(() => {});
+    } catch (e) {
+      showToast(`读取邮件失败：${String(e)}`);
+    }
+  };
+
+  const handleToggleMessageRead = useCallback(
+    async (messageId: number, isRead: boolean) => {
+      try {
+        await api.setMessageRead(messageId, isRead);
+        setMessages((prev) =>
+          prev.map((m) => (m.messageId === messageId ? { ...m, isRead } : m)),
+        );
+        setSelectedMessageDetail((prev) =>
+          prev && prev.summary.messageId === messageId
+            ? { ...prev, summary: { ...prev.summary, isRead } }
+            : prev,
+        );
+        api.getDashboardOverview().then(setOverview).catch(() => {});
+      } catch (e) {
+        showToast(String(e));
+      }
+    },
+    [showToast],
+  );
+
+  const handleMarkAllRead = useCallback(
+    async (accountId: number | null) => {
+      try {
+        const updated = await api.markAllMessagesRead(accountId);
+        setMessages((prev) =>
+          prev.map((m) =>
+            accountId == null || m.accountId === accountId
+              ? { ...m, isRead: true }
+              : m,
+          ),
+        );
+        setSelectedMessageDetail((prev) =>
+          prev &&
+          (accountId == null || prev.summary.accountId === accountId)
+            ? { ...prev, summary: { ...prev.summary, isRead: true } }
+            : prev,
+        );
+        api.getDashboardOverview().then(setOverview).catch(() => {});
+        showToast(`已将 ${updated} 封未读邮件标记为已读`);
+      } catch (e) {
+        showToast(String(e));
+      }
+    },
+    [showToast],
+  );
+
+  const handleToggleMessageStar = useCallback(
+    async (messageId: number, isStarred: boolean) => {
+      try {
+        await api.setMessageStarred(messageId, isStarred);
+        setMessages((prev) =>
+          prev.map((m) =>
+            m.messageId === messageId ? { ...m, isStarred } : m,
+          ),
+        );
+        setSelectedMessageDetail((prev) =>
+          prev && prev.summary.messageId === messageId
+            ? { ...prev, summary: { ...prev.summary, isStarred } }
+            : prev,
+        );
+        api.getDashboardOverview().then(setOverview).catch(() => {});
+      } catch (e) {
+        showToast(String(e));
+      }
+    },
+    [showToast],
+  );
+
+  // 一键回复 / 转发邮件构造器
+  const handleReplyMessage = useCallback(
+    (detail: MailMessageDetail) => {
+      const senderAcc =
+        accounts.find((a) => a.accountId === detail.summary.accountId) ??
+        accounts.find((a) => a.accountId === selectedAccountId) ??
+        accounts[0];
+      if (!senderAcc) return;
+      const origSub = detail.summary.subject || "";
+      const sub = /^re:/i.test(origSub) ? origSub : `Re: ${origSub}`;
+      const quoted = `\n\n--- 原始邮件 ---\n发件人: ${detail.summary.senderDisplay}\n时间: ${
+        detail.summary.receivedAt || detail.summary.createdAt
+      }\n主题: ${origSub}\n\n${detail.textBody}`;
+      setComposeState({
+        senders: [senderAcc],
+        seed: {
+          to: detail.summary.sender,
+          subject: sub,
+          textBody: quoted,
+          modeLabel: "回复邮件",
+        },
+      });
+    },
+    [accounts, selectedAccountId],
+  );
+
+  const handleForwardMessage = useCallback(
+    (detail: MailMessageDetail) => {
+      const senderAcc =
+        accounts.find((a) => a.accountId === detail.summary.accountId) ??
+        accounts.find((a) => a.accountId === selectedAccountId) ??
+        accounts[0];
+      if (!senderAcc) return;
+      const origSub = detail.summary.subject || "";
+      const sub = /^(fwd|fw):/i.test(origSub) ? origSub : `Fwd: ${origSub}`;
+      const quoted = `\n\n---------- 转发的邮件 ----------\n发件人: ${detail.summary.senderDisplay}\n时间: ${
+        detail.summary.receivedAt || detail.summary.createdAt
+      }\n主题: ${origSub}\n收件人: ${detail.summary.recipients.join(", ")}\n\n${
+        detail.textBody
+      }`;
+      setComposeState({
+        senders: [senderAcc],
+        seed: {
+          to: "",
+          subject: sub,
+          textBody: quoted,
+          modeLabel: "转发邮件",
+        },
+      });
+    },
+    [accounts, selectedAccountId],
+  );
+
+  const handleSaveAttachment = async (att: MailAttachment) => {
+    if (!att.attachmentId) return;
+    const target = await saveDialog({ defaultPath: att.filename });
+    if (!target) return;
+    try {
+      await api.saveAttachmentToDisk(att.attachmentId, target);
+      showToast(`附件已保存：${target}`);
+    } catch (e) {
+      showToast(`保存附件失败：${String(e)}`);
+    }
+  };
+
+  const handleExportEml = async (messageId: number) => {
+    const target = await saveDialog({
+      defaultPath: `message-${messageId}.eml`,
+      filters: [{ name: "EML", extensions: ["eml"] }],
+    });
+    if (!target) return;
+    try {
+      await api.exportMessageEml(messageId, target);
+      showToast(`EML 已导出：${target}`);
+    } catch (e) {
+      showToast(`导出 EML 失败：${String(e)}`);
+    }
+  };
+
+  const handleTranslateDetail = async (
+    detail: MailMessageDetail,
+  ): Promise<TranslatedMailResult | null> => {
+    if (enterprise.translationConfirm) {
+      const ok = await dialog.confirm({
+        title: "发送外部翻译请求",
+        message: `确认将当前邮件文本节点发送至翻译服务（目标语言：${enterprise.translationLanguage}，将无损保留原邮件排版样式）吗？`,
+        confirmLabel: "开始翻译",
+      });
+      if (!ok) return null;
+    }
+    try {
+      return await translateMailDetailPreservingStyle(
+        detail,
+        enterprise.translationLanguage,
+      );
+    } catch (e) {
+      showToast(`翻译失败：${String(e)}`);
+      return null;
+    }
+  };
+
+  const handleExternalLink = async (url: string) => {
+    const ok = await dialog.confirm({
+      title: "打开外部链接",
+      message: `将在系统默认浏览器中打开以下外部网址：\n${url}`,
+      confirmLabel: "在浏览器打开",
+    });
+    if (ok) {
+      try {
+        await api.openExternalUrl(url);
+      } catch (e) {
+        showToast(String(e));
+      }
+    }
+  };
+
+  const handleManualCheckUpdate = async () => {
+    try {
+      const res = await api.checkAppUpdate(true);
+      setUpdateInfo(res);
+      if (res.hasUpdate) {
+        setUpdateState("available");
+        setUpdateModalOpen(true);
+      } else {
+        showToast(`当前已是最新版本 (v${res.currentVersion})`);
+      }
+    } catch (e) {
+      showToast(`检查更新失败：${String(e)}`);
+    }
+  };
+
+  const handleStartUpdateDownload = async () => {
+    if (!updateInfo) return;
+    setUpdateState("downloading");
+    setUpdateError("");
+    try {
+      await api.downloadAppUpdate(
+        updateInfo.assetName,
+        updateInfo.assetUrl,
+        updateInfo.assetSize,
+        updateInfo.expectedSha256,
+      );
+      setUpdateState("ready");
+      showToast("更新包下载完成并通过签名与 SHA-256 校验");
+    } catch (e) {
+      setUpdateState("error");
+      setUpdateError(String(e));
+    }
+  };
+
+  const activeAccount = useMemo(
+    () => accounts.find((a) => a.accountId === selectedAccountId) ?? null,
+    [accounts, selectedAccountId],
+  );
+
+  const idleActiveCount = useMemo(
+    () => accounts.filter((a) => a.realtimeIdle).length,
+    [accounts],
+  );
+
+  return (
+    <div className="md-ambient-bg relative flex h-screen w-screen flex-col overflow-hidden text-slate-900 dark:text-slate-100 border border-slate-300/60 dark:border-white/[0.08]">
+      {/* 无边框窗口八向宽热区缩放手柄 */}
+      <FramelessResizeGrips />
+
+      {/* 一体化沉浸式无边框顶栏 */}
+      <CustomTitlebar
+        accountsCount={accounts.length}
+        idleActiveCount={idleActiveCount}
+        concurrency={concurrency}
+        onConcurrencyChange={setConcurrency}
+        fetchRunning={fetchRunning}
+        fetchStopping={fetchStopping}
+        fetchProgress={fetchProgress}
+        themeId={ui.themeId}
+        onSelectTheme={handleSelectThemeWithRipple}
+        onOpenCommandPalette={() => setCommandPaletteOpen(true)}
+        onAddAccount={() => setAddAccountModal({ open: true, editing: null })}
+        onImportFile={handleImportFromFile}
+        onImportPaste={() => setImportModal({ open: true, rows: null })}
+        onCompose={() => {
+          if (accounts.length > 0) {
+            setComposeState({
+              senders: [activeAccount ?? accounts[0]],
+              seed: null,
+            });
+          }
+        }}
+        onStartFetch={() => handleStartFetch([])}
+        onStopFetch={handleStopFetch}
+        updateInfo={updateInfo}
+        updateState={updateState}
+        updatePercent={updateProgress?.percent}
+        onOpenUpdate={() => setUpdateModalOpen(true)}
+      />
+
+      {/* 左侧精简导航栏 + 右侧主画布 */}
+      <div className="flex flex-1 min-h-0 overflow-hidden">
+        <SlimNavRail
+          activeTab={activeTab}
+          onSelectTab={setActiveTab}
+          accountsCount={accounts.length}
+          abnormalCount={overview?.abnormalAccounts ?? 0}
+          logsOpen={logsOpen}
+          onToggleLogs={() => setLogsOpen((v) => !v)}
+          onOpenFilter={() => setFilterAccountId(selectedAccountId)}
+          onExportBundle={handleExportBundle}
+          onExportEncryptedBackup={handleExportEncryptedBackup}
+          onImportEncryptedBackup={handleImportEncryptedBackup}
+          onOpenSettings={() => setSettingsOpen(true)}
+        />
+
+        <div className="flex flex-1 flex-col min-w-0 min-h-0 overflow-hidden">
+          <main className="flex-1 min-h-0 overflow-hidden">
+            <AnimatePresence mode="wait">
+              {activeTab === "dashboard" ? (
+                <motion.div
+                  key="dashboard-view"
+                  initial={{ opacity: 0, y: 6 }}
+                  animate={{ opacity: 1, y: 0 }}
+                  exit={{ opacity: 0, y: -4 }}
+                  transition={{ duration: 0.15 }}
+                  className="h-full w-full overflow-hidden"
+                >
+                  <DashboardTab
+                    overview={overview}
+                    settings={enterprise}
+                    onRefresh={reloadCoreData}
+                    onToggleGlobalProxy={handleToggleGlobalProxy}
+                    onQuickAction={(actionId) => {
+                      if (actionId === "accounts") setActiveTab("workspace");
+                      else if (actionId === "sent_messages") {
+                        setSelectedAccountId(null);
+                        setExternalMailFilter("sent");
+                        setActiveTab("workspace");
+                      } else if (actionId === "abnormal_accounts") {
+                        setExternalStatusFilter("abnormal");
+                        setActiveTab("workspace");
+                      } else if (actionId === "fetch") handleStartFetch([]);
+                      else if (actionId === "add_account")
+                        setAddAccountModal({ open: true, editing: null });
+                      else if (actionId === "content_filter")
+                        setFilterAccountId(null);
+                    }}
+                    onOpenRecentMessage={(msg) => {
+                      const acc = accounts.find(
+                        (a) => a.accountId === msg.accountId,
+                      );
+                      if (acc) {
+                        setViewerState({
+                          account: acc,
+                          messageId: msg.messageId,
+                        });
+                      }
+                    }}
+                    onToast={showToast}
+                  />
+                </motion.div>
+              ) : (
+                <motion.div
+                  key="workspace-view"
+                  initial={{ opacity: 0, y: 6 }}
+                  animate={{ opacity: 1, y: 0 }}
+                  exit={{ opacity: 0, y: -4 }}
+                  transition={{ duration: 0.15 }}
+                  className="h-full w-full overflow-hidden"
+                >
+                  <WorkspaceTab
+                    accounts={accounts}
+                    groups={groups}
+                    tags={tags}
+                    proxies={proxies}
+                    settings={enterprise}
+                    hiddenColumns={hiddenColumns}
+                    statusFilterExternal={externalStatusFilter}
+                    mailFilterExternal={externalMailFilter}
+                    onClearExternalFilter={() => {
+                      setExternalStatusFilter("");
+                      setExternalMailFilter("");
+                    }}
+                    onExportAccounts={(kind, ids) =>
+                      handleExportBundle(kind, ids)
+                    }
+                    onToggleHiddenColumn={async (col) => {
+                      const next = hiddenColumns.includes(col)
+                        ? hiddenColumns.filter((c) => c !== col)
+                        : [...hiddenColumns, col];
+                      setHiddenColumns(next);
+                      await api.saveHiddenColumns(next);
+                    }}
+                    onCreateGroup={async (name, parentId) => {
+                      try {
+                        await api.createGroup(name, parentId);
+                        reloadCoreData();
+                      } catch (e) {
+                        showToast(String(e));
+                      }
+                    }}
+                    onRenameGroup={async (gid, name) => {
+                      try {
+                        await api.renameGroup(gid, name);
+                        reloadCoreData();
+                      } catch (e) {
+                        showToast(String(e));
+                      }
+                    }}
+                    onDeleteGroup={async (gid) => {
+                      try {
+                        await api.deleteGroup(gid);
+                        reloadCoreData();
+                      } catch (e) {
+                        showToast(String(e));
+                      }
+                    }}
+                    onCreateTag={async (name, color) => {
+                      try {
+                        await api.createTag(name, color);
+                        reloadCoreData();
+                      } catch (e) {
+                        showToast(String(e));
+                      }
+                    }}
+                    onDeleteTag={async (tid) => {
+                      await api.deleteTag(tid);
+                      reloadCoreData();
+                    }}
+                    onAssignTag={async (aids, tid, assign) => {
+                      await api.assignTagToAccounts(aids, tid, assign);
+                      reloadCoreData();
+                    }}
+                    onMoveGroup={async (aids, gid) => {
+                      await api.moveAccountsToGroup(aids, gid);
+                      reloadCoreData();
+                      showToast("账号分组已更新");
+                    }}
+                    onBindProxy={async (aids, pid) => {
+                      await api.bindAccountsProxy(aids, pid);
+                      reloadCoreData();
+                      showToast(pid ? "已绑定固定代理" : "已解除代理绑定");
+                    }}
+                    onDeleteAccounts={async (aids) => {
+                      try {
+                        await api.deleteAccounts(aids);
+                        if (
+                          selectedAccountId &&
+                          aids.includes(selectedAccountId)
+                        ) {
+                          setSelectedAccountId(null);
+                          setSelectedMessageDetail(null);
+                        }
+                        await reloadCoreData();
+                        await reloadMessages(null, messageQuery);
+                        showToast("所选账号已删除");
+                      } catch (e) {
+                        showToast(String(e));
+                      }
+                    }}
+                    onFetchAccounts={(aids) => handleStartFetch(aids)}
+                    onEditAccount={(acc) =>
+                      setAddAccountModal({ open: true, editing: acc })
+                    }
+                    onComposeForAccounts={(aids) => {
+                      const chosen = accounts.filter(
+                        (a) => a.accountId && aids.includes(a.accountId),
+                      );
+                      if (chosen.length > 0) {
+                        setComposeState({ senders: chosen, seed: null });
+                      }
+                    }}
+                    onCopyTotp={async (aid) => {
+                      try {
+                        await api.copyAccountTotp(aid);
+                        showToast("2FA 动态码已复制，30 秒后自动清除");
+                      } catch (e) {
+                        showToast(String(e));
+                      }
+                    }}
+                    onDiscoverServer={async (aid) => {
+                      showToast("正在探测自定义域名 IMAP 服务器…");
+                      try {
+                        const msg = await api.discoverAccountServer(aid);
+                        await reloadCoreData();
+                        showToast(msg);
+                      } catch (e) {
+                        showToast(String(e));
+                      }
+                    }}
+                    onSmtpProbe={async (aid) => {
+                      const ok = await dialog.confirm({
+                        title: "SMTP 发件权限自检",
+                        message:
+                          "将向该邮箱自身地址发送一封带随机 UUID 的 SMTP 权限自检邮件，是否继续？",
+                        confirmLabel: "开始自检",
+                      });
+                      if (!ok) return;
+                      try {
+                        const out = await api.probeAccountSmtp(aid, true);
+                        showToast(`SMTP 自检：${out.detail}`);
+                      } catch (e) {
+                        showToast(String(e));
+                      }
+                    }}
+                    onSecurityAudit={(acc) => setAuditAccount(acc)}
+                    onOpenWebmail={async (aid) => {
+                      try {
+                        await api.openAccountWebmail(aid);
+                      } catch (e) {
+                        showToast(String(e));
+                      }
+                    }}
+                    onOpenStandaloneViewer={(acc, mid) =>
+                      setViewerState({ account: acc, messageId: mid })
+                    }
+                    onOpenContentFilter={(aid) => setFilterAccountId(aid)}
+                    messages={messages}
+                    selectedAccountId={selectedAccountId}
+                    onSelectAccount={(aid) => {
+                      setSelectedAccountId(aid);
+                      setSelectedMessageDetail(null);
+                    }}
+                    selectedMessageDetail={selectedMessageDetail}
+                    onSelectMessage={handleSelectMessage}
+                    messageQuery={messageQuery}
+                    onMessageQueryChange={setMessageQuery}
+                    onSaveAttachment={handleSaveAttachment}
+                    onExportEml={handleExportEml}
+                    onTranslateDetail={handleTranslateDetail}
+                    onExternalLink={handleExternalLink}
+                    isDarkTheme={currentTheme.isDark}
+                    emailDarkAdapt={emailDarkAdapt}
+                    onToggleEmailDarkAdapt={handleToggleEmailDarkAdapt}
+                    onToggleRealtimeIdle={async (aid, enabled) => {
+                      try {
+                        await api.toggleAccountRealtimeIdle(aid, enabled);
+                        await reloadCoreData();
+                        showToast(
+                          enabled
+                            ? "⚡ 已开启秒级接码监听 (IMAP IDLE)"
+                            : "已关闭秒级接码监听",
+                        );
+                      } catch (e) {
+                        showToast(String(e));
+                      }
+                    }}
+                    onReplyMessage={handleReplyMessage}
+                    onForwardMessage={handleForwardMessage}
+                    onToggleMessageRead={handleToggleMessageRead}
+                    onMarkAllRead={handleMarkAllRead}
+                    onToggleMessageStar={handleToggleMessageStar}
+                    fontSize={ui.fontSize}
+                    onToast={showToast}
+                  />
+                </motion.div>
+              )}
+            </AnimatePresence>
+          </main>
+
+          {/* 可折叠脱敏运行日志抽屉 */}
+          <AnimatePresence>
+            {logsOpen && (
+              <motion.section
+                initial={{ height: 0, opacity: 0 }}
+                animate={{
+                  height: Math.round(184 * fontMetrics.scale),
+                  opacity: 1,
+                }}
+                exit={{ height: 0, opacity: 0 }}
+                transition={SPRING_SMOOTH}
+                className="shrink-0 overflow-hidden border-t border-slate-200/80 dark:border-white/[0.08] bg-[#0b0f19]/95 backdrop-blur-xl text-slate-200 flex flex-col"
+              >
+                <div className="md-fs-sm flex items-center justify-between border-b border-white/[0.07] px-3.5 py-1.5 shrink-0">
+                  <div className="flex items-center gap-2">
+                    <Terminal className="h-3.5 w-3.5 text-emerald-400" />
+                    <span className="font-bold">运行日志</span>
+                    <span className="md-fs-xs rounded-md border border-emerald-500/25 bg-emerald-500/15 px-1.5 py-0.5 font-semibold text-emerald-300">
+                      凭据已自动脱敏
+                    </span>
+                  </div>
+                  <div className="flex items-center gap-3">
+                    <button
+                      onClick={async () => {
+                        await api.clearRecentLogs();
+                        setLogs([]);
+                      }}
+                      className="text-slate-400 hover:text-white transition cursor-pointer"
+                    >
+                      清空
+                    </button>
+                    <button
+                      onClick={() => setLogsOpen(false)}
+                      className="text-slate-400 hover:text-white transition cursor-pointer"
+                    >
+                      收起
+                    </button>
+                  </div>
+                </div>
+                <div className="md-fs-sm flex-1 overflow-y-auto p-2.5 font-mono space-y-0.5 select-text">
+                  {logs.length === 0 ? (
+                    <div className="text-slate-500">暂无运行日志</div>
+                  ) : (
+                    logs.map((line, i) => (
+                      <div key={i} className="leading-relaxed text-slate-300 break-all">
+                        {line}
+                      </div>
+                    ))
+                  )}
+                </div>
+              </motion.section>
+            )}
+          </AnimatePresence>
+
+          {/* 底部精致状态栏（自适应字号与窄宽溢出裁剪） */}
+          <footer className="md-chrome-surface md-fs-sm flex min-h-[1.75rem] items-center justify-between gap-3 border-t border-slate-200/80 dark:border-white/[0.07] backdrop-blur-xl px-3.5 py-0.5 text-slate-500 shrink-0 select-none overflow-hidden">
+            <div className="flex items-center gap-3 min-w-0 truncate">
+              <span className="shrink-0">账号：{accounts.length}</span>
+              <span className="shrink-0">
+                邮件：{overview?.totalMessages ?? 0}（未读{" "}
+                {overview?.unreadMessages ?? 0}）
+              </span>
+              <span className="hidden sm:inline shrink-0">
+                主题：{currentTheme.name} · {fontMetrics.pt}pt
+              </span>
+              <span className="hidden xl:inline truncate text-slate-400">
+                快捷键：{modCombo("K")} 命令 · J/K 翻信 · C 复制码 · S 星标 · R 回复
+              </span>
+            </div>
+
+            <div className="flex items-center gap-1.5 min-w-0 shrink-0">
+              <ShieldCheck className="h-3.5 w-3.5 shrink-0 text-emerald-500" />
+              {fetchStopping ? (
+                <span className="font-semibold text-amber-600 dark:text-amber-400 truncate">
+                  正在安全停止任务…
+                </span>
+              ) : fetchRunning ? (
+                <span className="font-semibold text-blue-600 dark:text-sky-400 truncate">
+                  后台多线程并发取件中…
+                </span>
+              ) : (
+                <span className="font-medium text-emerald-600 dark:text-emerald-400 truncate">
+                  {PLATFORM_CRYPTO_BADGE}
+                </span>
+              )}
+            </div>
+          </footer>
+        </div>
+      </div>
+
+      {/* 全屏毛玻璃呼吸拖放遮罩（拖入 .txt/.csv/.json 批量导入或 .mdbak 加密迁移包） */}
+      <AnimatePresence>
+        {isDraggingFile && (
+          <motion.div
+            key="drag-drop-overlay"
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            transition={{ duration: 0.16 }}
+            className="fixed inset-0 z-[80] flex items-center justify-center bg-slate-950/55 backdrop-blur-md p-8 pointer-events-none"
+          >
+            <motion.div
+              initial={{ scale: 0.92, y: 10 }}
+              animate={{ scale: 1, y: 0 }}
+              exit={{ scale: 0.95, y: 6 }}
+              transition={SPRING_FAST}
+              style={{ borderColor: "var(--md-accent)" }}
+              className="md-modal-surface flex max-w-md flex-col items-center gap-3 rounded-3xl border-2 border-dashed px-10 py-9 text-center shadow-2xl"
+            >
+              <div className="md-accent-gradient flex h-14 w-14 items-center justify-center rounded-2xl text-white shadow-lg animate-bounce">
+                <FileUp className="h-7 w-7" />
+              </div>
+              <div className="text-base font-extrabold text-slate-900 dark:text-white">
+                松开鼠标即可极速导入
+              </div>
+              <p className="text-xs text-slate-500 dark:text-slate-400 leading-relaxed">
+                支持 <span className="font-bold text-slate-700 dark:text-slate-200">.txt / .csv / .json</span> 批量账号清单自动识别，或拖入{" "}
+                <span className="md-text-accent font-bold">.mdbak</span> 全量加密迁移包一键解密恢复
+              </p>
+            </motion.div>
+          </motion.div>
+        )}
+      </AnimatePresence>
+
+      {/* 右下角 Sonner 风格堆叠式弹簧通知中心 */}
+      <ToastStack toasts={toasts} onDismiss={dismissToast} />
+
+      {/* 懒加载弹窗挂载区 */}
+      <Suspense fallback={null}>
+        <AnimatePresence>
+          {commandPaletteOpen && (
+            <CommandPaletteModal
+              key="modal-cmd-palette"
+              accounts={accounts}
+              messages={messages}
+              currentThemeId={ui.themeId}
+              proxyEnabled={enterprise.proxyFetchEnabled}
+              onClose={() => setCommandPaletteOpen(false)}
+              onNavigateTab={setActiveTab}
+              onSelectAccount={(aid) => {
+                setSelectedAccountId(aid);
+                setSelectedMessageDetail(null);
+              }}
+              onOpenMessage={(msg) => {
+                const acc = accounts.find((a) => a.accountId === msg.accountId);
+                if (acc) {
+                  setViewerState({ account: acc, messageId: msg.messageId });
+                } else {
+                  setActiveTab("workspace");
+                  handleSelectMessage(msg.messageId);
+                }
+              }}
+              onStartFetchAll={() => handleStartFetch([])}
+              onAddAccount={() =>
+                setAddAccountModal({ open: true, editing: null })
+              }
+              onImportPaste={() => setImportModal({ open: true, rows: null })}
+              onOpenFilter={() => setFilterAccountId(selectedAccountId)}
+              onToggleProxy={handleToggleGlobalProxy}
+              onToggleLogs={() => setLogsOpen((v) => !v)}
+              onOpenSettings={() => setSettingsOpen(true)}
+              onExportEncryptedBackup={handleExportEncryptedBackup}
+              onImportEncryptedBackup={handleImportEncryptedBackup}
+              onSelectTheme={handleSelectThemeWithRipple}
+              onToast={showToast}
+            />
+          )}
+        </AnimatePresence>
+
+        <AnimatePresence>
+          {addAccountModal.open && (
+            <AddAccountModal
+              key="modal-add-account"
+              initial={addAccountModal.editing}
+              presets={presets}
+              groups={groups}
+              onClose={() => setAddAccountModal({ open: false, editing: null })}
+              onSaved={reloadCoreData}
+              onToast={showToast}
+            />
+          )}
+        </AnimatePresence>
+
+        <AnimatePresence>
+          {importModal.open && (
+            <ImportModal
+              key="modal-import"
+              initialRows={importModal.rows}
+              groups={groups}
+              onClose={() => setImportModal({ open: false, rows: null })}
+              onImported={reloadCoreData}
+              onToast={showToast}
+            />
+          )}
+        </AnimatePresence>
+
+        <AnimatePresence>
+          {composeState && (
+            <ComposeModal
+              key="modal-compose"
+              senderAccounts={composeState.senders}
+              initialSeed={composeState.seed}
+              onSent={() => {
+                reloadCoreData();
+                reloadMessages(selectedAccountId, messageQuery);
+              }}
+              onClose={() => setComposeState(null)}
+              onToast={showToast}
+            />
+          )}
+        </AnimatePresence>
+
+        <AnimatePresence>
+          {filterAccountId !== undefined && (
+            <ContentFilterModal
+              key="modal-filter"
+              currentAccount={
+                accounts.find((a) => a.accountId === filterAccountId) ?? null
+              }
+              onClose={() => setFilterAccountId(undefined)}
+              onToast={showToast}
+            />
+          )}
+        </AnimatePresence>
+
+        <AnimatePresence>
+          {viewerState && (
+            <MailViewerModal
+              key="modal-viewer"
+              account={viewerState.account}
+              initialMessageId={viewerState.messageId}
+              settings={enterprise}
+              fontSize={ui.fontSize}
+              isDarkTheme={currentTheme.isDark}
+              emailDarkAdapt={emailDarkAdapt}
+              onToggleEmailDarkAdapt={handleToggleEmailDarkAdapt}
+              onReplyMessage={handleReplyMessage}
+              onForwardMessage={handleForwardMessage}
+              onFetchAccount={(aid) => handleStartFetch([aid])}
+              onComposeAccount={(aid) => {
+                const acc = accounts.find((a) => a.accountId === aid);
+                if (acc) setComposeState({ senders: [acc], seed: null });
+              }}
+              onOpenFilter={(aid) => setFilterAccountId(aid)}
+              onSaveAttachment={handleSaveAttachment}
+              onTranslateDetail={handleTranslateDetail}
+              onExternalLink={handleExternalLink}
+              onMessagesChanged={() => {
+                reloadCoreData();
+                reloadMessages(selectedAccountId, messageQuery);
+              }}
+              onToast={showToast}
+              onClose={() => setViewerState(null)}
+            />
+          )}
+        </AnimatePresence>
+
+        <AnimatePresence>
+          {auditAccount && (
+            <SecurityAuditModal
+              key="modal-audit"
+              account={auditAccount}
+              onClose={() => setAuditAccount(null)}
+              onToast={showToast}
+            />
+          )}
+        </AnimatePresence>
+
+        <AnimatePresence>
+          {settingsOpen && (
+            <SettingsModal
+              key="modal-settings"
+              initialEnterprise={enterprise}
+              initialUi={ui}
+              proxies={proxies}
+              onClose={() => {
+                applyFontPreferencesToDom(ui);
+                setSettingsOpen(false);
+              }}
+              onSaved={(newEnt, newUi) => {
+                setEnterprise(newEnt);
+                setUi(newUi);
+              }}
+              onSelectThemeLive={handleSelectThemeWithRipple}
+              onPreviewUiLive={(previewUi) =>
+                applyFontPreferencesToDom(previewUi)
+              }
+              onProxiesChanged={reloadCoreData}
+              onCheckUpdate={handleManualCheckUpdate}
+              onToast={showToast}
+            />
+          )}
+        </AnimatePresence>
+
+        <AnimatePresence>
+          {updateModalOpen && updateInfo && (
+            <UpdateModal
+              key="modal-update"
+              info={updateInfo}
+              progress={updateProgress}
+              state={updateState}
+              errorMsg={updateError}
+              onStartDownload={handleStartUpdateDownload}
+              onInstallRestart={() => api.applyStagedUpdateAndRestart()}
+              onSkipVersion={async () => {
+                await api.skipUpdateVersion(updateInfo.latestVersion);
+                setUpdateInfo(null);
+                setUpdateModalOpen(false);
+                showToast(`已跳过版本 v${updateInfo.latestVersion}`);
+              }}
+              onClose={() => setUpdateModalOpen(false)}
+            />
+          )}
+        </AnimatePresence>
+
+        <AnimatePresence>
+          {closeModalOpen && (
+            <CloseWindowModal
+              key="modal-close"
+              onConfirm={async (action, remember) => {
+                setCloseModalOpen(false);
+                await api.confirmCloseWindow(action, remember);
+              }}
+              onCancel={() => setCloseModalOpen(false)}
+            />
+          )}
+        </AnimatePresence>
+      </Suspense>
+    </div>
+  );
+};

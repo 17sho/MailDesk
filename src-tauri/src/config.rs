@@ -1,0 +1,316 @@
+use chrono::Utc;
+use regex::Regex;
+use std::collections::VecDeque;
+use std::env;
+use std::fs::{self, OpenOptions};
+use std::io::Write;
+use std::path::{Path, PathBuf};
+use std::sync::{Mutex, OnceLock};
+
+const MAX_LOG_BYTES: u64 = 5 * 1024 * 1024;
+const MAX_LOG_BACKUPS: usize = 5;
+const MAX_RING_LINES: usize = 2000;
+
+#[derive(Debug, Clone)]
+pub struct AppPaths {
+    pub root: PathBuf,
+    pub database: PathBuf,
+    pub key_file: PathBuf,
+    pub logs_dir: PathBuf,
+    pub log_file: PathBuf,
+    pub eml_dir: PathBuf,
+    pub updates_dir: PathBuf,
+    pub is_packaged: bool,
+}
+
+impl AppPaths {
+    pub fn resolve() -> Self {
+        if let Ok(explicit) = env::var("MAILDESK_DATA_DIR") {
+            let trimmed = explicit.trim();
+            if !trimmed.is_empty() {
+                let root = PathBuf::from(trimmed);
+                return Self::from_root(root.clone(), root.join("updates"), false);
+            }
+        }
+
+        let exe_path = env::current_exe().unwrap_or_else(|_| PathBuf::from("."));
+        let exe_dir = exe_path.parent().unwrap_or_else(|| Path::new("."));
+        let dir_str = exe_dir.to_string_lossy().to_ascii_lowercase();
+        // 开发模式下 cargo 运行于 target/debug 或 target/release，此时使用系统用户数据目录
+        let is_dev_target = dir_str.contains("\\target\\debug")
+            || dir_str.contains("\\target\\release")
+            || dir_str.contains("/target/debug")
+            || dir_str.contains("/target/release");
+
+        if !is_dev_target {
+            let container = resolve_application_container(&exe_path);
+            if should_fallback_to_user_data_dir(&container) {
+                let base = system_user_data_dir("MailDesk");
+                let updates = base.join("updates");
+                Self::from_root(base, updates, true)
+            } else {
+                let root = container.join("MailDesk Data");
+                let updates = container.join(".maildesk-update");
+                Self::from_root(root, updates, true)
+            }
+        } else {
+            let base = system_user_data_dir("MailDesk-Tauri");
+            let updates = base.join("updates");
+            Self::from_root(base, updates, false)
+        }
+    }
+
+    pub fn from_root(root: PathBuf, updates_dir: PathBuf, is_packaged: bool) -> Self {
+        let logs_dir = root.join("logs");
+        let log_file = logs_dir.join("app.log");
+        let database = root.join("maildesk.db");
+        let key_name = if cfg!(windows) {
+            "master.key.dpapi"
+        } else {
+            "master.key.keychain"
+        };
+        let key_file = root.join(key_name);
+        let eml_dir = root.join("eml");
+        Self {
+            root,
+            database,
+            key_file,
+            logs_dir,
+            log_file,
+            eml_dir,
+            updates_dir,
+            is_packaged,
+        }
+    }
+
+    pub fn ensure(&self) -> Result<(), String> {
+        for dir in [&self.root, &self.logs_dir, &self.eml_dir, &self.updates_dir] {
+            fs::create_dir_all(dir)
+                .map_err(|e| format!("无法创建应用数据目录 {}: {e}", dir.display()))?;
+        }
+        Ok(())
+    }
+}
+
+/// 解析应用所在外层容器目录：在 macOS `.app` 包内运行时定位到 `MailDesk.app` 同级目录
+pub fn resolve_application_container_for_os(exe_path: &Path, is_macos: bool) -> PathBuf {
+    if is_macos {
+        for anc in exe_path.ancestors() {
+            if let Some(name) = anc.file_name().and_then(|n| n.to_str()) {
+                if name.len() > 4 && name.to_ascii_lowercase().ends_with(".app") {
+                    if let Some(parent) = anc.parent() {
+                        return parent.to_path_buf();
+                    }
+                }
+            }
+        }
+    }
+    exe_path
+        .parent()
+        .unwrap_or_else(|| Path::new("."))
+        .to_path_buf()
+}
+
+fn resolve_application_container(exe_path: &Path) -> PathBuf {
+    resolve_application_container_for_os(exe_path, cfg!(target_os = "macos"))
+}
+
+fn system_user_data_dir(app_folder: &str) -> PathBuf {
+    #[cfg(windows)]
+    {
+        env::var("LOCALAPPDATA")
+            .map(PathBuf::from)
+            .unwrap_or_else(|_| env::temp_dir())
+            .join(app_folder)
+    }
+    #[cfg(target_os = "macos")]
+    {
+        env::var("HOME")
+            .map(PathBuf::from)
+            .unwrap_or_else(|_| env::temp_dir())
+            .join("Library")
+            .join("Application Support")
+            .join(app_folder)
+    }
+    #[cfg(not(any(windows, target_os = "macos")))]
+    {
+        env::var("XDG_DATA_HOME")
+            .map(PathBuf::from)
+            .or_else(|_| env::var("HOME").map(|h| PathBuf::from(h).join(".local/share")))
+            .unwrap_or_else(|_| env::temp_dir())
+            .join(app_folder)
+    }
+}
+
+fn should_fallback_to_user_data_dir(container: &Path) -> bool {
+    #[cfg(target_os = "macos")]
+    {
+        let s = container.to_string_lossy();
+        // 只读 DMG 挂载卷或 Gatekeeper App Translocation 沙盒目录无法持久写入同级数据
+        if s.starts_with("/Volumes/") || s == "/Volumes" || s.contains("/AppTranslocation/") {
+            return true;
+        }
+        let data_dir = container.join("MailDesk Data");
+        if data_dir.is_dir() {
+            return false;
+        }
+        let probe = container.join(format!(".maildesk-write-probe-{}", std::process::id()));
+        match OpenOptions::new().write(true).create_new(true).open(&probe) {
+            Ok(_) => {
+                let _ = fs::remove_file(&probe);
+                false
+            }
+            Err(_) => true,
+        }
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = container;
+        false
+    }
+}
+
+struct RedactionPatterns {
+    url_creds: Regex,
+    auth_header: Regex,
+    bearer: Regex,
+    secret_kv: Regex,
+    win_user_path: Regex,
+    unix_user_path: Regex,
+    email: Regex,
+}
+
+fn redaction_patterns() -> &'static RedactionPatterns {
+    static PATTERNS: OnceLock<RedactionPatterns> = OnceLock::new();
+    PATTERNS.get_or_init(|| RedactionPatterns {
+        url_creds: Regex::new(r"(?i)\b(https?|socks5h?)://[^/\s:@]+:[^/\s@]+@").unwrap(),
+        auth_header: Regex::new(
+            r"(?i)\b(authorization\s*:\s*)(?:(?:basic|bearer|digest)\s+[^\s,;'\x22]+|[^\s,;'\x22]+)",
+        )
+        .unwrap(),
+        bearer: Regex::new(r"(?i)\bBearer\s+[A-Za-z0-9._~+/=-]+").unwrap(),
+        secret_kv: Regex::new(
+            r"(?i)\b((?:password|passwd|secret|client_secret|refresh_token|access_token|id_token|api_key)\s*[:=]\s*)[^\s,;'\x22]+",
+        )
+        .unwrap(),
+        win_user_path: Regex::new(r"(?i)([A-Z]:\\Users\\)[^\\\s\x22']+").unwrap(),
+        unix_user_path: Regex::new(r"(/(?:Users|home)/)[^/\s\x22']+").unwrap(),
+        email: Regex::new(r"(?i)\b([A-Z0-9._%+-]{1,64})@([A-Z0-9.-]+\.[A-Z]{2,})\b").unwrap(),
+    })
+}
+
+/// 严格按原版 6 层安全规则脱敏所有日志和审计输出
+pub fn redact_text(input: &str) -> String {
+    let p = redaction_patterns();
+    let s = p.url_creds.replace_all(input, "$1://<redacted>:<redacted>@");
+    let s = p.auth_header.replace_all(&s, "${1}<redacted>");
+    let s = p.bearer.replace_all(&s, "Bearer <redacted>");
+    let s = p.secret_kv.replace_all(&s, "${1}<redacted>");
+    let s = p.win_user_path.replace_all(&s, "${1}<redacted>");
+    let s = p.unix_user_path.replace_all(&s, "${1}<redacted>");
+    p.email
+        .replace_all(&s, |caps: &regex::Captures| {
+            let local = &caps[1];
+            let domain = &caps[2];
+            let prefix: String = local.chars().take(2).collect();
+            format!("{prefix}***@{domain}")
+        })
+        .into_owned()
+}
+
+pub struct AppLogger {
+    log_file: PathBuf,
+    ring: Mutex<VecDeque<String>>,
+    file_lock: Mutex<()>,
+}
+
+impl AppLogger {
+    pub fn new(log_file: PathBuf) -> Self {
+        Self {
+            log_file,
+            ring: Mutex::new(VecDeque::with_capacity(MAX_RING_LINES)),
+            file_lock: Mutex::new(()),
+        }
+    }
+
+    pub fn log(&self, level: &str, message: &str) -> String {
+        let now = Utc::now().format("%Y-%m-%d %H:%M:%S").to_string();
+        let clean = redact_text(message);
+        let formatted = format!("[{now}] [{level}] {clean}");
+
+        if let Ok(mut guard) = self.ring.lock() {
+            if guard.len() >= MAX_RING_LINES {
+                guard.pop_front();
+            }
+            guard.push_back(formatted.clone());
+        }
+
+        if let Ok(_fguard) = self.file_lock.lock() {
+            self.rotate_if_needed();
+            if let Some(parent) = self.log_file.parent() {
+                let _ = fs::create_dir_all(parent);
+            }
+            if let Ok(mut file) = OpenOptions::new()
+                .create(true)
+                .append(true)
+                .open(&self.log_file)
+            {
+                let _ = writeln!(file, "{formatted}");
+            }
+        }
+        formatted
+    }
+
+    pub fn info(&self, message: impl AsRef<str>) -> String {
+        self.log("INFO", message.as_ref())
+    }
+
+    pub fn warn(&self, message: impl AsRef<str>) -> String {
+        self.log("WARN", message.as_ref())
+    }
+
+    pub fn error(&self, message: impl AsRef<str>) -> String {
+        self.log("ERROR", message.as_ref())
+    }
+
+    pub fn recent_lines(&self) -> Vec<String> {
+        self.ring
+            .lock()
+            .map(|g| g.iter().cloned().collect())
+            .unwrap_or_default()
+    }
+
+    pub fn clear_ring(&self) {
+        if let Ok(mut guard) = self.ring.lock() {
+            guard.clear();
+        }
+    }
+
+    pub fn read_redacted_log_file(&self) -> Option<String> {
+        fs::read_to_string(&self.log_file)
+            .ok()
+            .map(|content| redact_text(&content))
+    }
+
+    fn rotate_if_needed(&self) {
+        let size = fs::metadata(&self.log_file).map(|m| m.len()).unwrap_or(0);
+        if size < MAX_LOG_BYTES {
+            return;
+        }
+        for idx in (1..MAX_LOG_BACKUPS).rev() {
+            let src = self.backup_path(idx);
+            let dst = self.backup_path(idx + 1);
+            if src.exists() {
+                let _ = fs::rename(&src, &dst);
+            }
+        }
+        let first_backup = self.backup_path(1);
+        let _ = fs::rename(&self.log_file, &first_backup);
+    }
+
+    fn backup_path(&self, index: usize) -> PathBuf {
+        let mut p = self.log_file.as_os_str().to_os_string();
+        p.push(format!(".{index}"));
+        PathBuf::from(p)
+    }
+}

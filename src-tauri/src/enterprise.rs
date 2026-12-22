@@ -1,0 +1,2317 @@
+use crate::config::{redact_text, AppLogger};
+use crate::crypto::{decrypt_portable_backup, encrypt_portable_backup};
+use crate::db::Database;
+use crate::domain::{
+    AutomationRule, BackupRestoreOutcome, ContentFilterHit, DeviceCodeChallenge, EmailAccount,
+    EnterpriseSettings, Group, MailMessageSummary, ParsedMailMessage, ProxyConfig,
+    SecurityAuditOutcome, SecurityFinding, Tag, UiPreferences, UpdateCheckOutcome, WebhookConfig,
+};
+use crate::mail_parser::{extract_matches, validate_custom_regex};
+use crate::net_proxy::build_http_client;
+use crate::protocols_mail::forward_eml_via_smtp;
+use base64::engine::general_purpose::STANDARD as BASE64_STD;
+use base64::Engine;
+use chrono::Utc;
+use data_encoding::BASE32_NOPAD;
+use ed25519_dalek::{Signature, Verifier, VerifyingKey};
+use hmac::{Hmac, Mac};
+use lru::LruCache;
+use regex::Regex;
+use serde_json::{json, Value};
+use sha1::Sha1;
+use sha2::{Digest, Sha256};
+use std::collections::{HashMap, HashSet};
+use std::fs;
+use std::io::Write;
+use std::net::{IpAddr, ToSocketAddrs};
+use std::num::NonZeroUsize;
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use url::Url;
+
+type HmacSha256 = Hmac<Sha256>;
+type HmacSha1 = Hmac<Sha1>;
+
+// ======================== EML 原子存储 ========================
+
+pub fn save_eml_atomic(
+    eml_root: &Path,
+    account_id: i64,
+    folder: &str,
+    provider_message_id: &str,
+    raw_eml: &[u8],
+) -> Result<String, String> {
+    if raw_eml.is_empty() {
+        return Ok(String::new());
+    }
+    let dir = eml_root.join(account_id.to_string());
+    fs::create_dir_all(&dir).map_err(|e| format!("无法创建 EML 目录: {e}"))?;
+    let mut hasher = Sha256::new();
+    hasher.update(folder.as_bytes());
+    hasher.update(b"\0");
+    hasher.update(provider_message_id.as_bytes());
+    let hex_name = hex::encode(hasher.finalize());
+    let target = dir.join(format!("{hex_name}.eml"));
+    let tmp = dir.join(format!("{hex_name}.eml.tmp"));
+    fs::write(&tmp, raw_eml).map_err(|e| format!("写入临时 EML 失败: {e}"))?;
+    fs::rename(&tmp, &target).map_err(|e| format!("保存 EML 文件失败: {e}"))?;
+    Ok(target.to_string_lossy().into_owned())
+}
+
+// ======================== TOTP 动态码与剪贴板安全清理 ========================
+
+pub fn generate_totp_code(raw_secret: &str) -> Result<String, String> {
+    let cleaned: String = raw_secret
+        .trim()
+        .chars()
+        .filter(|c| !c.is_whitespace() && *c != '-')
+        .flat_map(|c| c.to_uppercase())
+        .collect();
+    let unpadded = cleaned.trim_end_matches('=');
+    if unpadded.is_empty() || unpadded.len() > 256 {
+        return Err("TOTP 密钥为空或超出长度限制".to_string());
+    }
+    let key_bytes = BASE32_NOPAD
+        .decode(unpadded.as_bytes())
+        .map_err(|_| "TOTP Base32 密钥格式无效".to_string())?;
+    if key_bytes.is_empty() {
+        return Err("TOTP 密钥解码后为空".to_string());
+    }
+
+    let secs = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_secs();
+    let counter = secs / 30;
+    let mut mac =
+        HmacSha1::new_from_slice(&key_bytes).map_err(|_| "TOTP HMAC 初始化失败".to_string())?;
+    mac.update(&counter.to_be_bytes());
+    let digest = mac.finalize().into_bytes();
+    let offset = (digest[19] & 0x0f) as usize;
+    let binary = (((digest[offset] & 0x7f) as u32) << 24)
+        | ((digest[offset + 1] as u32) << 16)
+        | ((digest[offset + 2] as u32) << 8)
+        | (digest[offset + 3] as u32);
+    let code = binary % 1_000_000;
+    Ok(format!("{code:06}"))
+}
+
+pub fn copy_totp_with_auto_clear(totp_secret: &str) -> Result<String, String> {
+    let code = generate_totp_code(totp_secret)?;
+    let mut cb = arboard::Clipboard::new().map_err(|e| format!("无法访问系统剪贴板: {e}"))?;
+    cb.set_text(code.clone())
+        .map_err(|e| format!("写入剪贴板失败: {e}"))?;
+
+    let expected = code.clone();
+    tokio::spawn(async move {
+        tokio::time::sleep(Duration::from_secs(30)).await;
+        if let Ok(mut clipboard) = arboard::Clipboard::new() {
+            if let Ok(current) = clipboard.get_text() {
+                if current == expected {
+                    let _ = clipboard.clear();
+                }
+            }
+        }
+    });
+    Ok(code)
+}
+
+// ======================== 公网 IP 校验（SSRF 防护） ========================
+
+pub fn is_public_ip(ip: &IpAddr) -> bool {
+    match ip {
+        IpAddr::V4(v4) => {
+            !v4.is_private()
+                && !v4.is_loopback()
+                && !v4.is_link_local()
+                && !v4.is_broadcast()
+                && !v4.is_documentation()
+                && !v4.is_unspecified()
+                && !v4.is_multicast()
+                // Carrier-grade NAT 100.64.0.0/10
+                && !(v4.octets()[0] == 100 && (64..=127).contains(&v4.octets()[1]))
+                // AWS/Cloud metadata 169.254.x.x covered by link_local
+                && v4.octets()[0] != 0
+        }
+        IpAddr::V6(v6) => {
+            !v6.is_loopback()
+                && !v6.is_unspecified()
+                && !v6.is_multicast()
+                // Unique local fc00::/7 & link-local fe80::/10
+                && (v6.segments()[0] & 0xfe00) != 0xfc00
+                && (v6.segments()[0] & 0xffc0) != 0xfe80
+        }
+    }
+}
+
+pub fn verify_host_resolves_public(host: &str, port: u16) -> Result<(), String> {
+    let low = host.trim().trim_end_matches('.').to_ascii_lowercase();
+    if low.is_empty() || low == "localhost" || low.ends_with(".localhost") {
+        return Err("安全策略禁止访问本地回环主机".to_string());
+    }
+    if let Ok(ip) = low.parse::<IpAddr>() {
+        if !is_public_ip(&ip) {
+            return Err("安全策略禁止访问私网或保留 IP 地址".to_string());
+        }
+        return Ok(());
+    }
+    let addrs: Vec<_> = (low.as_str(), port)
+        .to_socket_addrs()
+        .map_err(|e| format!("DNS 解析主机 {host} 失败: {e}"))?
+        .collect();
+    if addrs.is_empty() {
+        return Err(format!("主机 {host} 未解析到任何 IP 地址"));
+    }
+    for sa in addrs {
+        if !is_public_ip(&sa.ip()) {
+            return Err(format!("主机 {host} 解析到非公网地址，已阻断 SSRF 风险"));
+        }
+    }
+    Ok(())
+}
+
+// ======================== 远程图片安全下载与魔数嗅探 ========================
+
+const MAX_REMOTE_IMAGES: usize = 20;
+const MAX_REMOTE_IMAGE_BYTES: usize = 3 * 1024 * 1024;
+const MAX_REMOTE_TOTAL_BYTES: usize = 12 * 1024 * 1024;
+const CACHE_MAX_BYTES: usize = 24 * 1024 * 1024;
+
+pub struct RemoteImageCache {
+    lru: Mutex<(LruCache<String, (String, Vec<u8>)>, usize)>,
+}
+
+impl RemoteImageCache {
+    pub fn new() -> Self {
+        Self {
+            lru: Mutex::new((LruCache::new(NonZeroUsize::new(64).unwrap()), 0)),
+        }
+    }
+
+    pub fn get(&self, url: &str) -> Option<(String, Vec<u8>)> {
+        let mut guard = self.lru.lock().ok()?;
+        guard.0.get(url).cloned()
+    }
+
+    pub fn insert(&self, url: String, mime: String, data: Vec<u8>) {
+        if let Ok(mut guard) = self.lru.lock() {
+            let new_len = data.len();
+            if new_len > MAX_REMOTE_IMAGE_BYTES {
+                return;
+            }
+            if let Some((_, old)) = guard.0.pop(&url) {
+                guard.1 = guard.1.saturating_sub(old.len());
+            }
+            while guard.1 + new_len > CACHE_MAX_BYTES || guard.0.len() >= 64 {
+                if let Some((_, (_, evicted))) = guard.0.pop_lru() {
+                    guard.1 = guard.1.saturating_sub(evicted.len());
+                } else {
+                    break;
+                }
+            }
+            guard.1 += new_len;
+            guard.0.put(url, (mime, data));
+        }
+    }
+}
+
+pub fn sniff_image_magic(bytes: &[u8]) -> Option<&'static str> {
+    if bytes.starts_with(b"\x89PNG\r\n\x1a\n") {
+        Some("image/png")
+    } else if bytes.starts_with(b"\xff\xd8\xff") {
+        Some("image/jpeg")
+    } else if bytes.starts_with(b"GIF87a") || bytes.starts_with(b"GIF89a") {
+        Some("image/gif")
+    } else if bytes.len() >= 12 && &bytes[..4] == b"RIFF" && &bytes[8..12] == b"WEBP" {
+        Some("image/webp")
+    } else {
+        None
+    }
+}
+
+fn validate_safe_image_url(raw_url: &str) -> Result<Url, String> {
+    if raw_url.len() > 4096 || raw_url.chars().any(|c| c.is_control()) {
+        return Err("图片 URL 超长或含控制字符".to_string());
+    }
+    let parsed = Url::parse(raw_url).map_err(|_| "无效的图片 URL".to_string())?;
+    if !matches!(parsed.scheme(), "http" | "https") {
+        return Err("仅允许 http/https 图片协议".to_string());
+    }
+    if !parsed.username().is_empty() || parsed.password().is_some() {
+        return Err("禁止包含凭据的图片 URL".to_string());
+    }
+    let host = parsed.host_str().ok_or_else(|| "图片 URL 缺少主机名".to_string())?;
+    let port = parsed.port_or_known_default().unwrap_or(80);
+    verify_host_resolves_public(host, port)?;
+    Ok(parsed)
+}
+
+async fn download_one_remote_image(
+    client: &reqwest::Client,
+    initial_url: &str,
+) -> Option<(String, Vec<u8>)> {
+    let mut current = validate_safe_image_url(initial_url).ok()?;
+    for _hop in 0..=3 {
+        let mut resp = client
+            .get(current.as_str())
+            .header("User-Agent", "MailDesk/1.0 (email image viewer)")
+            .send()
+            .await
+            .ok()?;
+        let code = resp.status().as_u16();
+        if matches!(code, 301 | 302 | 303 | 307 | 308) {
+            let loc = resp.headers().get("location")?.to_str().ok()?;
+            let next_url = current.join(loc).ok()?;
+            current = validate_safe_image_url(next_url.as_str()).ok()?;
+            continue;
+        }
+        if !(200..300).contains(&code) {
+            return None;
+        }
+        if let Some(cl) = resp.content_length() {
+            if cl as usize > MAX_REMOTE_IMAGE_BYTES {
+                return None;
+            }
+        }
+        let mut buf = Vec::new();
+        while let Ok(Some(chunk)) = resp.chunk().await {
+            if buf.len() + chunk.len() > MAX_REMOTE_IMAGE_BYTES {
+                return None;
+            }
+            buf.extend_from_slice(&chunk);
+        }
+        let mime = sniff_image_magic(&buf)?;
+        return Some((mime.to_string(), buf));
+    }
+    None
+}
+
+pub async fn download_remote_images_for_html(
+    urls: &[String],
+    cache: &Arc<RemoteImageCache>,
+    proxy: Option<&ProxyConfig>,
+) -> HashMap<String, (String, Vec<u8>)> {
+    let mut result = HashMap::new();
+    let mut pending = Vec::new();
+    let mut total_bytes = 0usize;
+
+    for u in urls.iter().take(MAX_REMOTE_IMAGES) {
+        if let Some((mime, bytes)) = cache.get(u) {
+            if total_bytes + bytes.len() <= MAX_REMOTE_TOTAL_BYTES {
+                total_bytes += bytes.len();
+                result.insert(u.clone(), (mime, bytes));
+            }
+        } else {
+            pending.push(u.clone());
+        }
+    }
+    if pending.is_empty() {
+        return result;
+    }
+
+    let Ok(client) = build_http_client(proxy, 10) else {
+        return result;
+    };
+
+    // 每批 4 个并发请求
+    for chunk in pending.chunks(4) {
+        let mut handles = Vec::new();
+        for url in chunk {
+            let c = client.clone();
+            let u = url.clone();
+            handles.push(tokio::spawn(async move {
+                let got = download_one_remote_image(&c, &u).await;
+                (u, got)
+            }));
+        }
+        for h in handles {
+            if let Ok((u, Some((mime, bytes)))) = h.await {
+                if total_bytes + bytes.len() <= MAX_REMOTE_TOTAL_BYTES {
+                    total_bytes += bytes.len();
+                    cache.insert(u.clone(), mime.clone(), bytes.clone());
+                    result.insert(u, (mime, bytes));
+                }
+            }
+        }
+    }
+    result
+}
+
+// ======================== Webhook 安全校验与自动化规则 ========================
+
+pub fn validate_webhook_url(raw_url: &str, allowed_hosts: &[String]) -> Result<Url, String> {
+    let trimmed = raw_url.trim();
+    if trimmed.is_empty() || trimmed.len() > 2048 {
+        return Err("Webhook URL 不能为空且长度不超过 2048 字符".to_string());
+    }
+    let parsed = Url::parse(trimmed).map_err(|_| "Webhook URL 格式无效".to_string())?;
+    if parsed.scheme() != "https" {
+        return Err("安全策略仅允许 HTTPS 协议的 Webhook 地址".to_string());
+    }
+    if !parsed.username().is_empty() || parsed.password().is_some() || parsed.fragment().is_some() {
+        return Err("Webhook URL 严禁包含用户名、密码或 # 片段".to_string());
+    }
+    let host = parsed
+        .host_str()
+        .ok_or_else(|| "Webhook URL 缺少主机名".to_string())?
+        .trim_end_matches('.')
+        .to_ascii_lowercase();
+    let allow_set: HashSet<String> = allowed_hosts
+        .iter()
+        .map(|h| h.trim().trim_end_matches('.').to_ascii_lowercase())
+        .filter(|h| !h.is_empty())
+        .collect();
+    if !allow_set.contains(&host) {
+        return Err(format!(
+            "Webhook 主机 {host} 不在允许白名单中，请先在“Webhook 允许主机”中添加"
+        ));
+    }
+    verify_host_resolves_public(&host, parsed.port().unwrap_or(443))?;
+    Ok(parsed)
+}
+
+pub async fn push_webhook(
+    webhook: &WebhookConfig,
+    allowed_hosts: &[String],
+    payload: &Value,
+) -> Result<(), String> {
+    let valid_url = validate_webhook_url(&webhook.url, allowed_hosts)?;
+    let body_bytes = serde_json::to_vec(payload).map_err(|e| e.to_string())?;
+    if body_bytes.len() > 64 * 1024 {
+        return Err("Webhook 载荷超过 64 KiB 上限".to_string());
+    }
+    let client = build_http_client(None, 10)?;
+    let mut req = client
+        .post(valid_url.as_str())
+        .header("Content-Type", "application/json")
+        .header("User-Agent", "MailDesk/1.0");
+
+    if !webhook.secret.is_empty() {
+        let mut mac = HmacSha256::new_from_slice(webhook.secret.as_bytes())
+            .map_err(|_| "Webhook HMAC 初始化失败".to_string())?;
+        mac.update(&body_bytes);
+        let sig = hex::encode(mac.finalize().into_bytes());
+        req = req.header("X-MailDesk-Signature", format!("sha256={sig}"));
+    }
+
+    let resp = req
+        .body(body_bytes)
+        .send()
+        .await
+        .map_err(|e| format!("Webhook 推送请求失败: {e}"))?;
+    if !resp.status().is_success() {
+        return Err(format!("Webhook 服务返回非成功状态: HTTP {}", resp.status()));
+    }
+    Ok(())
+}
+
+pub async fn run_automation_for_messages(
+    db: &Database,
+    account: &EmailAccount,
+    messages: &[ParsedMailMessage],
+    proxy: Option<&ProxyConfig>,
+) {
+    let Ok(rules) = db.list_automation_rules() else {
+        return;
+    };
+    let active_rules: Vec<_> = rules.into_iter().filter(|r| r.enabled).collect();
+    if active_rules.is_empty() {
+        return;
+    }
+    let settings = db.load_enterprise_settings();
+    let webhooks = db.list_webhooks().unwrap_or_default();
+
+    for msg in messages {
+        let text = format!("{}\n{}", msg.subject, msg.text_body);
+        for rule in &active_rules {
+            let Ok(matches) = extract_matches(&text, &[], &rule.pattern) else {
+                continue;
+            };
+            if matches.is_empty() {
+                continue;
+            }
+
+            let mut rule_ok = true;
+            let mut detail_notes = Vec::new();
+
+            if let Some(wh_id) = rule.webhook_id {
+                if let Some(wh) = webhooks.iter().find(|w| w.webhook_id == Some(wh_id) && w.enabled)
+                {
+                    let code = matches
+                        .iter()
+                        .find(|m| m.chars().all(|c| c.is_ascii_digit()))
+                        .or_else(|| matches.first())
+                        .cloned()
+                        .unwrap_or_default();
+                    let payload = json!({
+                        "account": account.email,
+                        "sender": msg.sender,
+                        "code": code,
+                        "matches": matches,
+                        "extractedAt": Utc::now().to_rfc3339(),
+                    });
+                    if let Err(e) = push_webhook(wh, &settings.webhook_hosts, &payload).await {
+                        rule_ok = false;
+                        detail_notes.push(format!("webhook={e}"));
+                    } else {
+                        detail_notes.push("webhook=ok".to_string());
+                    }
+                }
+            }
+
+            if !rule.forward_to.trim().is_empty() {
+                if !settings.confirm_actions {
+                    rule_ok = false;
+                    detail_notes.push("forward=未勾选动作确认".to_string());
+                } else {
+                    let (st, det) = forward_eml_via_smtp(
+                        account,
+                        &rule.forward_to,
+                        &msg.raw_eml,
+                        &msg.eml_path,
+                        true,
+                        proxy,
+                    )
+                    .await;
+                    if !st.is_success() {
+                        rule_ok = false;
+                    }
+                    detail_notes.push(format!("forward={}({det})", st.as_str()));
+                }
+            }
+
+            db.record_audit(
+                "automation_rule",
+                if rule_ok { "success" } else { "failed" },
+                &format!("rule={} {}", rule.name, detail_notes.join(" ")),
+                account.account_id,
+            );
+        }
+    }
+}
+
+// ======================== Outlook 只读安全检查与设备码授权 ========================
+
+const SECURITY_CONSENT_SCOPES: &str =
+    "offline_access https://graph.microsoft.com/Mail.Read https://graph.microsoft.com/MailboxSettings.Read";
+
+pub async fn audit_outlook_security_rules(
+    account: &EmailAccount,
+    proxy: Option<&ProxyConfig>,
+) -> SecurityAuditOutcome {
+    if account.client_id.trim().is_empty() || account.refresh_token.trim().is_empty() {
+        return SecurityAuditOutcome {
+            kind: "error".to_string(),
+            findings: Vec::new(),
+            message: "当前账号未配置 Microsoft OAuth2 令牌，无法执行 Graph 规则安全检查".to_string(),
+        };
+    }
+    let Ok(client) = build_http_client(proxy, 20) else {
+        return SecurityAuditOutcome {
+            kind: "error".to_string(),
+            findings: Vec::new(),
+            message: "初始化网络客户端失败".to_string(),
+        };
+    };
+
+    let tenant = if account.tenant.trim().is_empty() {
+        "common"
+    } else {
+        account.tenant.trim()
+    };
+    let encoded_tenant: String =
+        url::form_urlencoded::byte_serialize(tenant.as_bytes()).collect();
+    let token_url = format!("https://login.microsoftonline.com/{encoded_tenant}/oauth2/v2.0/token");
+
+    let token_resp = match client
+        .post(&token_url)
+        .form(&[
+            ("client_id", account.client_id.as_str()),
+            ("refresh_token", account.refresh_token.as_str()),
+            ("grant_type", "refresh_token"),
+            (
+                "scope",
+                "https://graph.microsoft.com/MailboxSettings.Read offline_access",
+            ),
+        ])
+        .send()
+        .await
+    {
+        Ok(r) => r,
+        Err(e) => {
+            return SecurityAuditOutcome {
+                kind: "error".to_string(),
+                findings: Vec::new(),
+                message: format!("连接 Microsoft 授权服务失败: {e}"),
+            }
+        }
+    };
+
+    let status = token_resp.status();
+    let payload: Value = token_resp.json().await.unwrap_or_else(|_| json!({}));
+    if !status.is_success() {
+        let err = payload
+            .get("error")
+            .and_then(|v| v.as_str())
+            .unwrap_or("")
+            .to_lowercase();
+        let desc = payload
+            .get("error_description")
+            .and_then(|v| v.as_str())
+            .unwrap_or("")
+            .to_lowercase();
+        if matches!(
+            err.as_str(),
+            "invalid_scope" | "consent_required" | "interaction_required"
+        ) || desc.contains("aadsts65001")
+            || desc.contains("consent")
+            || desc.contains("permission")
+        {
+            return SecurityAuditOutcome {
+                kind: "permission_required".to_string(),
+                findings: Vec::new(),
+                message: "当前令牌缺少 MailboxSettings.Read 只读权限，可点击“重新授权”通过设备码补充授权".to_string(),
+            };
+        }
+        if matches!(
+            err.as_str(),
+            "invalid_grant" | "invalid_client" | "unauthorized_client"
+        ) {
+            return SecurityAuditOutcome {
+                kind: "auth_failed".to_string(),
+                findings: Vec::new(),
+                message: format!("Microsoft 令牌已失效 ({err})，请重新授权"),
+            };
+        }
+        return SecurityAuditOutcome {
+            kind: "error".to_string(),
+            findings: Vec::new(),
+            message: format!("获取安全检查令牌失败: {err}"),
+        };
+    }
+
+    let Some(access_token) = payload.get("access_token").and_then(|v| v.as_str()) else {
+        return SecurityAuditOutcome {
+            kind: "auth_failed".to_string(),
+            findings: Vec::new(),
+            message: "未返回有效的 access_token".to_string(),
+        };
+    };
+
+    let rules_resp = match client
+        .get("https://graph.microsoft.com/v1.0/me/mailFolders/inbox/messageRules")
+        .bearer_auth(access_token)
+        .send()
+        .await
+    {
+        Ok(r) => r,
+        Err(e) => {
+            return SecurityAuditOutcome {
+                kind: "error".to_string(),
+                findings: Vec::new(),
+                message: format!("读取收件箱规则失败: {e}"),
+            }
+        }
+    };
+
+    match rules_resp.status().as_u16() {
+        403 => {
+            return SecurityAuditOutcome {
+                kind: "permission_required".to_string(),
+                findings: Vec::new(),
+                message: "Microsoft Graph 拒绝读取收件箱规则 (403)，缺少 MailboxSettings.Read 权限"
+                    .to_string(),
+            }
+        }
+        401 => {
+            return SecurityAuditOutcome {
+                kind: "auth_failed".to_string(),
+                findings: Vec::new(),
+                message: "Microsoft Graph 认证失败 (401)".to_string(),
+            }
+        }
+        c if !(200..300).contains(&c) => {
+            return SecurityAuditOutcome {
+                kind: "error".to_string(),
+                findings: Vec::new(),
+                message: format!("读取收件箱规则返回 HTTP {c}"),
+            }
+        }
+        _ => {}
+    }
+
+    let rules_json: Value = rules_resp.json().await.unwrap_or_else(|_| json!({}));
+    let mut findings = Vec::new();
+    if let Some(arr) = rules_json.get("value").and_then(|v| v.as_array()) {
+        for rule in arr {
+            let rule_id = rule
+                .get("id")
+                .and_then(|v| v.as_str())
+                .unwrap_or("")
+                .to_string();
+            let rule_name = rule
+                .get("displayName")
+                .and_then(|v| v.as_str())
+                .unwrap_or("未命名规则")
+                .to_string();
+            let Some(actions) = rule.get("actions") else {
+                continue;
+            };
+
+            let extract_targets = |key: &str| -> Vec<String> {
+                actions
+                    .get(key)
+                    .and_then(|v| v.as_array())
+                    .map(|list| {
+                        list.iter()
+                            .map(|t| {
+                                t.get("emailAddress")
+                                    .and_then(|e| e.get("address"))
+                                    .and_then(|v| v.as_str())
+                                    .map(|s| s.to_lowercase())
+                                    .unwrap_or_else(|| "未知目标".to_string())
+                            })
+                            .collect()
+                    })
+                    .unwrap_or_default()
+            };
+
+            let fwd = extract_targets("forwardTo");
+            if !fwd.is_empty() {
+                findings.push(SecurityFinding {
+                    rule_id: rule_id.clone(),
+                    rule_name: rule_name.clone(),
+                    finding_type: "forward".to_string(),
+                    detail: format!("自动转发至: {}", fwd.join(", ")),
+                });
+            }
+            let redir = extract_targets("redirectTo");
+            if !redir.is_empty() {
+                findings.push(SecurityFinding {
+                    rule_id: rule_id.clone(),
+                    rule_name: rule_name.clone(),
+                    finding_type: "redirect".to_string(),
+                    detail: format!("自动重定向至: {}", redir.join(", ")),
+                });
+            }
+            if actions.get("delete").and_then(|v| v.as_bool()) == Some(true) {
+                findings.push(SecurityFinding {
+                    rule_id,
+                    rule_name,
+                    finding_type: "delete".to_string(),
+                    detail: "规则会自动删除收件箱邮件".to_string(),
+                });
+            }
+        }
+    }
+
+    let message = if findings.is_empty() {
+        "只读安全检查完成：未发现自动转发、重定向或静默删除规则".to_string()
+    } else {
+        format!(
+            "发现 {} 条高风险收件箱规则（只读报告，请前往 Outlook 官方设置核查）",
+            findings.len()
+        )
+    };
+    SecurityAuditOutcome {
+        kind: "ok".to_string(),
+        findings,
+        message,
+    }
+}
+
+pub async fn start_microsoft_device_code(
+    account: &EmailAccount,
+    proxy: Option<&ProxyConfig>,
+) -> Result<DeviceCodeChallenge, String> {
+    if account.client_id.trim().is_empty() {
+        return Err("当前账号缺少 Microsoft Client ID".to_string());
+    }
+    let client = build_http_client(proxy, 20)?;
+    let tenant = if account.tenant.trim().is_empty() {
+        "common"
+    } else {
+        account.tenant.trim()
+    };
+    let encoded_tenant: String =
+        url::form_urlencoded::byte_serialize(tenant.as_bytes()).collect();
+    let url =
+        format!("https://login.microsoftonline.com/{encoded_tenant}/oauth2/v2.0/devicecode");
+
+    let resp = client
+        .post(&url)
+        .form(&[
+            ("client_id", account.client_id.as_str()),
+            ("scope", SECURITY_CONSENT_SCOPES),
+        ])
+        .send()
+        .await
+        .map_err(|e| format!("请求 Microsoft 设备码失败: {e}"))?;
+    let status = resp.status();
+    let payload: Value = resp.json().await.unwrap_or_else(|_| json!({}));
+    if !status.is_success() {
+        let desc = payload
+            .get("error_description")
+            .or_else(|| payload.get("error"))
+            .and_then(|v| v.as_str())
+            .unwrap_or("设备码请求被拒绝");
+        return Err(format!("启动设备码授权失败: {desc}"));
+    }
+
+    let device_code = payload
+        .get("device_code")
+        .and_then(|v| v.as_str())
+        .filter(|s| !s.is_empty())
+        .ok_or_else(|| "响应缺少 device_code".to_string())?
+        .to_string();
+    let user_code = payload
+        .get("user_code")
+        .and_then(|v| v.as_str())
+        .filter(|s| !s.is_empty())
+        .ok_or_else(|| "响应缺少 user_code".to_string())?
+        .to_string();
+    let verification_uri = payload
+        .get("verification_uri")
+        .and_then(|v| v.as_str())
+        .unwrap_or("https://microsoft.com/devicelogin")
+        .to_string();
+    let verification_uri_complete = payload
+        .get("verification_uri_complete")
+        .and_then(|v| v.as_str())
+        .map(|s| s.to_string());
+    let expires_in = payload
+        .get("expires_in")
+        .and_then(|v| v.as_u64())
+        .unwrap_or(900)
+        .clamp(60, 1800);
+    let interval = payload
+        .get("interval")
+        .and_then(|v| v.as_u64())
+        .unwrap_or(5)
+        .clamp(1, 30);
+    let message = payload
+        .get("message")
+        .and_then(|v| v.as_str())
+        .unwrap_or("")
+        .to_string();
+
+    if let Ok(mut cb) = arboard::Clipboard::new() {
+        let _ = cb.set_text(user_code.clone());
+    }
+    let open_target = verification_uri_complete
+        .as_deref()
+        .unwrap_or(&verification_uri);
+    let _ = open::that(open_target);
+
+    Ok(DeviceCodeChallenge {
+        device_code,
+        user_code,
+        verification_uri,
+        verification_uri_complete,
+        expires_in,
+        interval,
+        message,
+    })
+}
+
+pub async fn poll_microsoft_device_code_once(
+    account: &EmailAccount,
+    device_code: &str,
+    proxy: Option<&ProxyConfig>,
+) -> Result<Option<String>, String> {
+    let client = build_http_client(proxy, 20)?;
+    let tenant = if account.tenant.trim().is_empty() {
+        "common"
+    } else {
+        account.tenant.trim()
+    };
+    let encoded_tenant: String =
+        url::form_urlencoded::byte_serialize(tenant.as_bytes()).collect();
+    let url = format!("https://login.microsoftonline.com/{encoded_tenant}/oauth2/v2.0/token");
+
+    let resp = client
+        .post(&url)
+        .form(&[
+            ("client_id", account.client_id.as_str()),
+            (
+                "grant_type",
+                "urn:ietf:params:oauth:grant-type:device_code",
+            ),
+            ("device_code", device_code),
+        ])
+        .send()
+        .await
+        .map_err(|e| format!("轮询授权状态失败: {e}"))?;
+
+    let status = resp.status();
+    let payload: Value = resp.json().await.unwrap_or_else(|_| json!({}));
+    if status.is_success() {
+        let rt = payload
+            .get("refresh_token")
+            .and_then(|v| v.as_str())
+            .filter(|s| !s.is_empty())
+            .ok_or_else(|| "授权成功但未返回 refresh_token".to_string())?;
+        return Ok(Some(rt.to_string()));
+    }
+
+    let err = payload
+        .get("error")
+        .and_then(|v| v.as_str())
+        .unwrap_or("unknown_error");
+    match err {
+        "authorization_pending" | "slow_down" => Ok(None),
+        "authorization_declined" => Err("用户拒绝了 Microsoft 授权".to_string()),
+        "expired_token" | "bad_verification_code" => Err("设备验证码已过期，请重新发起授权".to_string()),
+        "invalid_client" | "unauthorized_client" => {
+            Err("当前 Client ID 未启用公共客户端设备码流程".to_string())
+        }
+        _ => Err(format!("设备码授权失败: {err}")),
+    }
+}
+
+// ======================== 多源防限流邮件批量分段翻译服务（含 LRU 内存缓存） ========================
+
+const MAX_TRANSLATION_CHARS: usize = 100_000;
+const MAX_TRANSLATION_CHUNK: usize = 3_500;
+const MAX_BATCH_SEGMENTS_PER_REQ: usize = 45;
+const MAX_BATCH_CHARS_PER_REQ: usize = 3_800;
+const BROWSER_TRANSLATE_UA: &str = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
+
+fn translation_cache() -> &'static Mutex<LruCache<(String, String), String>> {
+    static CACHE: std::sync::OnceLock<Mutex<LruCache<(String, String), String>>> =
+        std::sync::OnceLock::new();
+    CACHE.get_or_init(|| Mutex::new(LruCache::new(NonZeroUsize::new(4096).unwrap())))
+}
+
+fn cache_get_segment(lang: &str, seg: &str) -> Option<String> {
+    let mut guard = translation_cache().lock().ok()?;
+    guard.get(&(lang.to_string(), seg.to_string())).cloned()
+}
+
+fn cache_put_segment(lang: &str, seg: &str, translated: &str) {
+    if seg.chars().count() > 4000 {
+        return;
+    }
+    if let Ok(mut guard) = translation_cache().lock() {
+        guard.put(
+            (lang.to_string(), seg.to_string()),
+            translated.to_string(),
+        );
+    }
+}
+
+pub fn parse_batch_translate_t_json(payload: &Value, expected_len: usize) -> Option<Vec<String>> {
+    if expected_len == 0 {
+        return Some(Vec::new());
+    }
+    let arr = payload.as_array()?;
+    // 标准多段返回: [["译文1","en"], ["译文2","en"]] 或 ["译文1", "译文2"]
+    if arr.len() == expected_len {
+        let mut out = Vec::with_capacity(expected_len);
+        for item in arr {
+            if let Some(s) = item.as_str() {
+                out.push(s.to_string());
+            } else if let Some(s) = item.get(0).and_then(|v| v.as_str()) {
+                out.push(s.to_string());
+            } else {
+                return None;
+            }
+        }
+        return Some(out);
+    }
+    // 兼容单段扁平返回: ["译文1", "en"]
+    if expected_len == 1 && arr.len() == 2 && arr[0].is_string() && arr[1].is_string() {
+        if let Some(s) = arr[0].as_str() {
+            return Some(vec![s.to_string()]);
+        }
+    }
+    None
+}
+
+async fn request_single_chunk_multi_source(
+    client: &reqwest::Client,
+    chunk: &str,
+    target_lang: &str,
+) -> Result<String, String> {
+    if let Some(cached) = cache_get_segment(target_lang, chunk) {
+        return Ok(cached);
+    }
+
+    // 通道 1 & 2: /translate_a/t (dict-chrome-ex 与 gtx)
+    let batch_endpoints = [
+        (
+            "https://clients5.google.com/translate_a/t",
+            "dict-chrome-ex",
+        ),
+        (
+            "https://translate.googleapis.com/translate_a/t",
+            "gtx",
+        ),
+    ];
+    let mut last_err = String::new();
+
+    for (url, client_id) in batch_endpoints {
+        match client
+            .post(url)
+            .query(&[("client", client_id), ("sl", "auto"), ("tl", target_lang)])
+            .header("User-Agent", BROWSER_TRANSLATE_UA)
+            .form(&[("q", chunk)])
+            .send()
+            .await
+        {
+            Ok(resp) if resp.status().is_success() => {
+                if let Ok(payload) = resp.json::<Value>().await {
+                    if let Some(mut parsed) = parse_batch_translate_t_json(&payload, 1) {
+                        if let Some(first) = parsed.pop() {
+                            cache_put_segment(target_lang, chunk, &first);
+                            return Ok(first);
+                        }
+                    }
+                }
+            }
+            Ok(resp) => {
+                last_err = format!("HTTP {}", resp.status().as_u16());
+            }
+            Err(e) => {
+                last_err = e.to_string();
+            }
+        }
+    }
+
+    // 通道 3 & 4: /translate_a/single (tw-ob 与 gtx)
+    for client_id in ["tw-ob", "gtx"] {
+        match client
+            .post("https://translate.googleapis.com/translate_a/single")
+            .query(&[
+                ("client", client_id),
+                ("sl", "auto"),
+                ("tl", target_lang),
+                ("dt", "t"),
+            ])
+            .header("User-Agent", BROWSER_TRANSLATE_UA)
+            .form(&[("q", chunk)])
+            .send()
+            .await
+        {
+            Ok(resp) if resp.status().is_success() => {
+                if let Ok(payload) = resp.json::<Value>().await {
+                    let mut seg_out = String::new();
+                    if let Some(arr) = payload.get(0).and_then(|v| v.as_array()) {
+                        for seg in arr {
+                            if let Some(s) = seg.get(0).and_then(|v| v.as_str()) {
+                                seg_out.push_str(s);
+                            }
+                        }
+                    }
+                    if !seg_out.is_empty() {
+                        cache_put_segment(target_lang, chunk, &seg_out);
+                        return Ok(seg_out);
+                    }
+                }
+            }
+            Ok(resp) => {
+                last_err = format!("HTTP {}", resp.status().as_u16());
+            }
+            Err(e) => {
+                last_err = e.to_string();
+            }
+        }
+    }
+
+    Err(format!("多源翻译通道均暂时不可用 ({last_err})，请检查网络或代理节点"))
+}
+
+async fn request_batch_segments_multi_source(
+    client: &reqwest::Client,
+    batch: &[String],
+    target_lang: &str,
+) -> Result<Vec<String>, String> {
+    if batch.is_empty() {
+        return Ok(Vec::new());
+    }
+    let form_body = {
+        let mut ser = url::form_urlencoded::Serializer::new(String::new());
+        for seg in batch {
+            ser.append_pair("q", seg);
+        }
+        ser.finish()
+    };
+
+    let batch_endpoints = [
+        (
+            "https://clients5.google.com/translate_a/t",
+            "dict-chrome-ex",
+        ),
+        (
+            "https://translate.googleapis.com/translate_a/t",
+            "gtx",
+        ),
+    ];
+
+    for (url, client_id) in batch_endpoints {
+        if let Ok(resp) = client
+            .post(url)
+            .query(&[("client", client_id), ("sl", "auto"), ("tl", target_lang)])
+            .header("User-Agent", BROWSER_TRANSLATE_UA)
+            .header(
+                "Content-Type",
+                "application/x-www-form-urlencoded; charset=utf-8",
+            )
+            .body(form_body.clone())
+            .send()
+            .await
+        {
+            if resp.status().is_success() {
+                if let Ok(payload) = resp.json::<Value>().await {
+                    if let Some(parsed) = parse_batch_translate_t_json(&payload, batch.len()) {
+                        for (src, dst) in batch.iter().zip(parsed.iter()) {
+                            cache_put_segment(target_lang, src, dst);
+                        }
+                        return Ok(parsed);
+                    }
+                }
+            }
+        }
+    }
+
+    // 若批量接口异常，降级为使用安全锚点拼接走 tw-ob / gtx 单段通道，仍保持 1 次请求完成
+    const SEP: &str = "\n⟦948271⟧\n";
+    let joined = batch.join(SEP);
+    if let Ok(joined_out) = request_single_chunk_multi_source(client, &joined, target_lang).await {
+        let parts: Vec<String> = joined_out
+            .split("⟦948271⟧")
+            .map(|s| s.trim_matches('\n').to_string())
+            .collect();
+        if parts.len() == batch.len() {
+            for (src, dst) in batch.iter().zip(parts.iter()) {
+                cache_put_segment(target_lang, src, dst);
+            }
+            return Ok(parts);
+        }
+    }
+
+    // 最终兜底：逐段请求
+    let mut fallback_out = Vec::with_capacity(batch.len());
+    for seg in batch {
+        let tr = request_single_chunk_multi_source(client, seg, target_lang).await?;
+        fallback_out.push(tr);
+    }
+    Ok(fallback_out)
+}
+
+pub async fn translate_email_segments_batch(
+    segments: &[String],
+    target_lang: &str,
+    proxy: Option<&ProxyConfig>,
+) -> Result<Vec<String>, String> {
+    if segments.is_empty() {
+        return Ok(Vec::new());
+    }
+    if segments.len() > 1500 {
+        return Err("邮件文本节点过多，请先筛选内容".to_string());
+    }
+    let total_chars: usize = segments.iter().map(|s| s.chars().count()).sum();
+    if total_chars > MAX_TRANSLATION_CHARS {
+        return Err("邮件正文超过 10 万字符，请先筛选需要翻译的内容".to_string());
+    }
+
+    let mut results: Vec<Option<String>> = vec![None; segments.len()];
+    let mut missing_indices: Vec<usize> = Vec::new();
+
+    for (idx, seg) in segments.iter().enumerate() {
+        let trimmed = seg.trim();
+        if trimmed.is_empty() {
+            results[idx] = Some(seg.clone());
+        } else if let Some(hit) = cache_get_segment(target_lang, seg) {
+            results[idx] = Some(hit);
+        } else {
+            missing_indices.push(idx);
+        }
+    }
+
+    if missing_indices.is_empty() {
+        return Ok(results
+            .into_iter()
+            .map(|o| o.unwrap_or_default())
+            .collect());
+    }
+
+    let client = build_http_client(proxy, 20)?;
+    let mut cur_batch_idxs: Vec<usize> = Vec::new();
+    let mut cur_batch_texts: Vec<String> = Vec::new();
+    let mut cur_chars = 0usize;
+
+    for idx in missing_indices {
+        let seg = &segments[idx];
+        let seg_chars = seg.chars().count();
+        if seg_chars > MAX_TRANSLATION_CHUNK {
+            if !cur_batch_texts.is_empty() {
+                let outs =
+                    request_batch_segments_multi_source(&client, &cur_batch_texts, target_lang)
+                        .await?;
+                for (b_idx, tr) in cur_batch_idxs.drain(..).zip(outs) {
+                    results[b_idx] = Some(tr);
+                }
+                cur_batch_texts.clear();
+                cur_chars = 0;
+            }
+            let long_tr = translate_email_text(seg, target_lang, proxy).await?;
+            results[idx] = Some(long_tr);
+            continue;
+        }
+
+        if !cur_batch_texts.is_empty()
+            && (cur_batch_texts.len() >= MAX_BATCH_SEGMENTS_PER_REQ
+                || cur_chars + seg_chars > MAX_BATCH_CHARS_PER_REQ)
+        {
+            let outs =
+                request_batch_segments_multi_source(&client, &cur_batch_texts, target_lang).await?;
+            for (b_idx, tr) in cur_batch_idxs.drain(..).zip(outs) {
+                results[b_idx] = Some(tr);
+            }
+            cur_batch_texts.clear();
+            cur_chars = 0;
+        }
+
+        cur_batch_idxs.push(idx);
+        cur_batch_texts.push(seg.clone());
+        cur_chars += seg_chars;
+    }
+
+    if !cur_batch_texts.is_empty() {
+        let outs =
+            request_batch_segments_multi_source(&client, &cur_batch_texts, target_lang).await?;
+        for (b_idx, tr) in cur_batch_idxs.drain(..).zip(outs) {
+            results[b_idx] = Some(tr);
+        }
+    }
+
+    Ok(results
+        .into_iter()
+        .enumerate()
+        .map(|(i, o)| o.unwrap_or_else(|| segments[i].clone()))
+        .collect())
+}
+
+pub async fn translate_email_text(
+    text: &str,
+    target_lang: &str,
+    proxy: Option<&ProxyConfig>,
+) -> Result<String, String> {
+    let trimmed = text.trim();
+    if trimmed.is_empty() {
+        return Ok(String::new());
+    }
+    if let Some(hit) = cache_get_segment(target_lang, trimmed) {
+        return Ok(hit);
+    }
+    let char_vec: Vec<char> = trimmed.chars().collect();
+    if char_vec.len() > MAX_TRANSLATION_CHARS {
+        return Err("邮件正文超过 10 万字符，请先筛选需要翻译的内容".to_string());
+    }
+
+    let client = build_http_client(proxy, 20)?;
+    let mut chunks = Vec::new();
+    let mut start = 0usize;
+    while start < char_vec.len() {
+        let end = (start + MAX_TRANSLATION_CHUNK).min(char_vec.len());
+        if end == char_vec.len() {
+            chunks.push(char_vec[start..end].iter().collect::<String>());
+            break;
+        }
+        let window: Vec<char> = char_vec[start..end].to_vec();
+        let half = MAX_TRANSLATION_CHUNK / 2;
+        let mut split_idx = window.len();
+        for idx in (half..window.len()).rev() {
+            let ch = window[idx];
+            if matches!(ch, '\n' | '。' | '！' | '？' | '.' | '!' | '?' | ' ') {
+                split_idx = idx + 1;
+                break;
+            }
+        }
+        chunks.push(window[..split_idx].iter().collect::<String>());
+        start += split_idx;
+    }
+
+    let mut translated_parts = Vec::with_capacity(chunks.len());
+    for chunk in chunks {
+        let seg_out = request_single_chunk_multi_source(&client, &chunk, target_lang).await?;
+        translated_parts.push(seg_out);
+    }
+
+    let final_out = translated_parts.join("");
+    cache_put_segment(target_lang, trimmed, &final_out);
+    Ok(final_out)
+}
+
+// ======================== 内容筛选与安全导出、脱敏审计报告 ZIP ========================
+
+pub fn sanitize_csv_cell(val: &str) -> String {
+    let trimmed = val.replace(['\r', '\n'], " ");
+    if let Some(first) = trimmed.chars().next() {
+        if matches!(first, '=' | '+' | '-' | '@' | '\t') {
+            return format!("'{trimmed}");
+        }
+    }
+    trimmed
+}
+
+pub fn filter_messages_content(
+    db: &Database,
+    query: &str,
+    mode: &str, // "literal" | "wildcard" | "regex"
+    account_id: Option<i64>,
+    folder_scope: Option<&str>, // None/"all" | "inbox" | "junk" | "sent"
+) -> Result<Vec<ContentFilterHit>, String> {
+    let q = query.trim();
+    if q.is_empty() || q.chars().count() > 500 {
+        return Err("筛选关键词不能为空且不超过 500 字符".to_string());
+    }
+
+    let compiled_re = match mode {
+        "literal" => Regex::new(&format!("(?i){}", regex::escape(q))).map_err(|e| e.to_string())?,
+        "wildcard" => {
+            if q.chars().all(|c| c == '*' || c == '?') {
+                return Err("通配符查询不能仅包含 * 或 ?".to_string());
+            }
+            let escaped = regex::escape(q)
+                .replace(r"\*", ".*?")
+                .replace(r"\?", ".");
+            Regex::new(&format!("(?i){escaped}")).map_err(|e| e.to_string())?
+        }
+        "regex" => validate_custom_regex(q)?
+            .ok_or_else(|| "正则表达式不能为空".to_string())?,
+        _ => return Err("不支持的匹配模式".to_string()),
+    };
+
+    let stripped_q: String = q.chars().filter(|&c| c != '*' && c != '?').collect();
+    let domain_probe =
+        Regex::new(r"(?i)^(?:https?://)?(?:[\w-]+\.)+[a-z]{2,}(?:[/:?].*)?$").unwrap();
+    let is_link_mode = stripped_q.contains("://") || domain_probe.is_match(&stripped_q);
+    let url_re = Regex::new(r#"https?://[^\s<>"']+"#).unwrap();
+    let href_re = Regex::new(r#"(?i)href\s*=\s*["'](https?://[^"']+)["']"#).unwrap();
+
+    let rows = db.iter_messages_for_filter(account_id, 5000)?;
+    let scope = folder_scope.unwrap_or("all").trim().to_ascii_lowercase();
+    let mut seen = HashSet::new();
+    let mut hits = Vec::new();
+
+    for (summary, text_body, html_body) in rows {
+        if !scope.is_empty() && scope != "all" {
+            let fkind = crate::domain::classify_folder_kind(&summary.folder);
+            if fkind != scope {
+                continue;
+            }
+        }
+        let received = summary
+            .received_at
+            .clone()
+            .unwrap_or_else(|| summary.created_at.clone());
+
+        if is_link_mode {
+            let mut candidate_urls = Vec::new();
+            for c in href_re.captures_iter(&html_body) {
+                candidate_urls.push(c[1].to_string());
+            }
+            let text_blob = format!("{}\n{}", summary.subject, text_body);
+            for m in url_re.find_iter(&text_blob) {
+                let u = m
+                    .as_str()
+                    .trim_end_matches(&['.', ',', ';', ':', '!', '?', ')', '）', ']', '}'][..]);
+                candidate_urls.push(u.to_string());
+            }
+            for u in candidate_urls {
+                if compiled_re.is_match(&u) {
+                    let clipped: String = u.chars().take(1000).collect();
+                    if seen.insert((summary.message_id, clipped.to_lowercase())) {
+                        hits.push(ContentFilterHit {
+                            message_id: summary.message_id,
+                            account_email: summary.account_email.clone(),
+                            folder: summary.folder.clone(),
+                            subject: summary.subject.clone(),
+                            sender: summary.sender.clone(),
+                            matched_content: clipped,
+                            received_at: received.clone(),
+                        });
+                        if hits.len() >= 2000 {
+                            return Ok(hits);
+                        }
+                    }
+                }
+            }
+        } else {
+            let mut lines_to_scan = vec![
+                summary.account_email.as_str(),
+                summary.subject.as_str(),
+                summary.sender.as_str(),
+            ];
+            for r in &summary.recipients {
+                lines_to_scan.push(r.as_str());
+            }
+            for l in text_body.lines() {
+                lines_to_scan.push(l);
+            }
+
+            for line in lines_to_scan {
+                if line.trim().is_empty() {
+                    continue;
+                }
+                let sample: String = line.chars().take(10_000).collect();
+                for m in compiled_re.find_iter(&sample).take(10) {
+                    let snippet = if mode == "regex" {
+                        m.as_str().chars().take(280).collect::<String>()
+                    } else {
+                        build_context_snippet(&sample, m.start(), m.end())
+                    };
+                    if !snippet.is_empty()
+                        && seen.insert((summary.message_id, snippet.to_lowercase()))
+                    {
+                        hits.push(ContentFilterHit {
+                            message_id: summary.message_id,
+                            account_email: summary.account_email.clone(),
+                            folder: summary.folder.clone(),
+                            subject: summary.subject.clone(),
+                            sender: summary.sender.clone(),
+                            matched_content: snippet,
+                            received_at: received.clone(),
+                        });
+                        if hits.len() >= 2000 {
+                            return Ok(hits);
+                        }
+                    }
+                }
+            }
+        }
+    }
+    Ok(hits)
+}
+
+fn build_context_snippet(line: &str, byte_start: usize, byte_end: usize) -> String {
+    let prefix_chars: Vec<char> = line[..byte_start].chars().collect();
+    let match_chars: Vec<char> = line[byte_start..byte_end].chars().collect();
+    let suffix_chars: Vec<char> = line[byte_end..].chars().collect();
+
+    let ctx = ((280usize.saturating_sub(match_chars.len())) / 2).max(30);
+    let mut out = String::new();
+    if prefix_chars.len() > ctx {
+        out.push('…');
+        out.extend(&prefix_chars[prefix_chars.len() - ctx..]);
+    } else {
+        out.extend(&prefix_chars);
+    }
+    out.extend(&match_chars);
+    if suffix_chars.len() > ctx {
+        out.extend(&suffix_chars[..ctx]);
+        out.push('…');
+    } else {
+        out.extend(&suffix_chars);
+    }
+    out.chars().take(280).collect()
+}
+
+pub fn format_filter_hits_tsv(hits: &[ContentFilterHit]) -> String {
+    let mut out = String::from("邮箱账号\t文件夹\t邮件主题\t发件人\t匹配内容\t收件时间\n");
+    for h in hits {
+        let clean = |s: &str| s.replace(['\t', '\r', '\n'], " ");
+        out.push_str(&format!(
+            "{}\t{}\t{}\t{}\t{}\t{}\n",
+            clean(&h.account_email),
+            clean(&h.folder),
+            clean(&h.subject),
+            clean(&h.sender),
+            clean(&h.matched_content),
+            clean(&h.received_at),
+        ));
+    }
+    out
+}
+
+pub fn write_filter_hits_csv(path: &Path, hits: &[ContentFilterHit]) -> Result<(), String> {
+    let mut buf = vec![0xEF, 0xBB, 0xBF];
+    {
+        let mut wtr = csv::Writer::from_writer(&mut buf);
+        wtr.write_record(["邮箱账号", "文件夹", "邮件主题", "发件人", "匹配内容", "收件时间"])
+            .map_err(|e| e.to_string())?;
+        for h in hits {
+            wtr.write_record([
+                sanitize_csv_cell(&h.account_email),
+                sanitize_csv_cell(&h.folder),
+                sanitize_csv_cell(&h.subject),
+                sanitize_csv_cell(&h.sender),
+                sanitize_csv_cell(&h.matched_content),
+                sanitize_csv_cell(&h.received_at),
+            ])
+            .map_err(|e| e.to_string())?;
+        }
+        wtr.flush().map_err(|e| e.to_string())?;
+    }
+    fs::write(path, buf).map_err(|e| format!("写入 CSV 文件失败: {e}"))
+}
+
+/// 组装单个账号的标准 `----` 明文凭据串（可直接再次导入本软件或通用批量工具）
+pub fn format_account_credential_line(a: &EmailAccount) -> String {
+    let mut cols = vec![a.email.trim().to_string()];
+    let has_oauth = !a.client_id.trim().is_empty() && !a.refresh_token.trim().is_empty();
+    if has_oauth {
+        if !a.secret.trim().is_empty() {
+            cols.push(a.secret.trim().to_string());
+        }
+        cols.push(a.client_id.trim().to_string());
+        cols.push(a.refresh_token.trim().to_string());
+        if !a.totp_secret.trim().is_empty() {
+            cols.push(a.totp_secret.trim().to_string());
+        }
+    } else {
+        cols.push(a.secret.trim().to_string());
+        if a.provider == "custom" && !a.host.trim().is_empty() && a.port > 0 {
+            cols.push(a.host.trim().to_string());
+            cols.push(a.port.to_string());
+        }
+        if !a.totp_secret.trim().is_empty() {
+            if cols.len() == 2 && !a.host.trim().is_empty() && a.port > 0 {
+                cols.push(a.host.trim().to_string());
+                cols.push(a.port.to_string());
+            }
+            cols.push(a.totp_secret.trim().to_string());
+        }
+    }
+    cols.join("----")
+}
+
+pub fn export_accounts_csv_file(path: &Path, accounts: &[EmailAccount]) -> Result<(), String> {
+    let mut buf = vec![0xEF, 0xBB, 0xBF];
+    {
+        let mut wtr = csv::Writer::from_writer(&mut buf);
+        wtr.write_record([
+            "email",
+            "password",
+            "client_id",
+            "refresh_token",
+            "totp_secret",
+            "provider",
+            "protocol",
+            "host",
+            "port",
+            "smtp_host",
+            "smtp_port",
+            "status",
+            "last_fetch_at",
+        ])
+        .map_err(|e| e.to_string())?;
+        for a in accounts {
+            wtr.write_record([
+                sanitize_csv_cell(&a.email),
+                sanitize_csv_cell(&a.secret),
+                sanitize_csv_cell(&a.client_id),
+                sanitize_csv_cell(&a.refresh_token),
+                sanitize_csv_cell(&a.totp_secret),
+                sanitize_csv_cell(&a.provider),
+                a.protocol.as_str().to_string(),
+                sanitize_csv_cell(&a.host),
+                a.port.to_string(),
+                sanitize_csv_cell(&a.smtp_host),
+                a.smtp_port.to_string(),
+                a.status.as_str().to_string(),
+                a.last_fetch_at.clone().unwrap_or_default(),
+            ])
+            .map_err(|e| e.to_string())?;
+        }
+        wtr.flush().map_err(|e| e.to_string())?;
+    }
+    fs::write(path, buf).map_err(|e| format!("导出账号 CSV 失败: {e}"))
+}
+
+pub fn export_accounts_txt_file(path: &Path, accounts: &[EmailAccount]) -> Result<(), String> {
+    let mut out = String::new();
+    for a in accounts {
+        out.push_str(&format_account_credential_line(a));
+        out.push('\n');
+    }
+    fs::write(path, out.as_bytes()).map_err(|e| format!("导出账号 TXT 失败: {e}"))
+}
+
+pub fn export_messages_csv_file(
+    path: &Path,
+    messages: &[MailMessageSummary],
+) -> Result<(), String> {
+    let mut buf = vec![0xEF, 0xBB, 0xBF];
+    {
+        let mut wtr = csv::Writer::from_writer(&mut buf);
+        wtr.write_record([
+            "folder",
+            "subject",
+            "sender",
+            "recipients",
+            "catch_all_recipient",
+            "received_at",
+            "matches",
+        ])
+        .map_err(|e| e.to_string())?;
+        for m in messages {
+            wtr.write_record([
+                sanitize_csv_cell(&m.folder),
+                sanitize_csv_cell(&m.subject),
+                sanitize_csv_cell(&m.sender),
+                sanitize_csv_cell(&m.recipients.join(";")),
+                sanitize_csv_cell(&m.catch_all_recipient),
+                m.received_at.clone().unwrap_or_default(),
+                sanitize_csv_cell(&m.matched_values.join(";")),
+            ])
+            .map_err(|e| e.to_string())?;
+        }
+        wtr.flush().map_err(|e| e.to_string())?;
+    }
+    fs::write(path, buf).map_err(|e| format!("导出邮件 CSV 失败: {e}"))
+}
+
+pub fn export_audit_report_zip(
+    path: &Path,
+    db: &Database,
+    logger: &AppLogger,
+) -> Result<(), String> {
+    let events = db.list_audit_events(5000)?;
+    let file = fs::File::create(path).map_err(|e| format!("创建审计报告 ZIP 失败: {e}"))?;
+    let mut zip = zip::ZipWriter::new(file);
+    let opts = zip::write::SimpleFileOptions::default()
+        .compression_method(zip::CompressionMethod::Deflated);
+
+    // 1. audit.csv (UTF-8 BOM)
+    let mut csv_buf = vec![0xEF, 0xBB, 0xBF];
+    {
+        let mut wtr = csv::Writer::from_writer(&mut csv_buf);
+        wtr.write_record(["occurred_at", "action", "account_id", "outcome", "detail"])
+            .map_err(|e| e.to_string())?;
+        for ev in events {
+            wtr.write_record([
+                ev.occurred_at,
+                ev.action,
+                ev.account_id.map(|i| i.to_string()).unwrap_or_default(),
+                ev.outcome,
+                sanitize_csv_cell(&redact_text(&ev.detail_redacted)),
+            ])
+            .map_err(|e| e.to_string())?;
+        }
+        wtr.flush().map_err(|e| e.to_string())?;
+    }
+    zip.start_file("audit.csv", opts)
+        .map_err(|e| e.to_string())?;
+    zip.write_all(&csv_buf).map_err(|e| e.to_string())?;
+
+    // 2. diagnostics.json
+    let diag = json!({
+        "platform": std::env::consts::OS,
+        "architecture": std::env::consts::ARCH,
+        "runtime": "Tauri v2 / Rust",
+        "version": env!("CARGO_PKG_VERSION"),
+        "note": "Credentials and message bodies are intentionally excluded."
+    });
+    zip.start_file("diagnostics.json", opts)
+        .map_err(|e| e.to_string())?;
+    zip.write_all(serde_json::to_string_pretty(&diag).unwrap().as_bytes())
+        .map_err(|e| e.to_string())?;
+
+    // 3. app.log (脱敏)
+    if let Some(redacted_log) = logger.read_redacted_log_file() {
+        zip.start_file("app.log", opts).map_err(|e| e.to_string())?;
+        zip.write_all(redacted_log.as_bytes())
+            .map_err(|e| e.to_string())?;
+    }
+
+    zip.finish().map_err(|e| format!("完成审计报告打包失败: {e}"))?;
+    Ok(())
+}
+
+// ======================== Ed25519 签名校验在线更新服务 ========================
+
+const DEFAULT_REPO: &str = "17sho/MailDesk";
+const MANIFEST_ASSET: &str = "MailDesk-update-manifest-v1.json";
+const SIGNATURE_ASSET: &str = "MailDesk-update-manifest-v1.sig";
+const TRUSTED_PUBKEYS_B64: &[&str] = &[
+    "/mMJmCQYNZ58XMog58hjXRNZWEHCQjT+nnuISeotU4c=",
+    "ZGx6G4ac2jh9UG+/NIEKLKKYTM8MdNt52IfHuNoiRts=",
+];
+const TRUSTED_GITHUB_HOSTS: &[&str] = &[
+    "api.github.com",
+    "github.com",
+    "github-releases.githubusercontent.com",
+    "objects.githubusercontent.com",
+    "release-assets.githubusercontent.com",
+];
+
+fn verify_trusted_github_url(raw_url: &str) -> Result<Url, String> {
+    let parsed = Url::parse(raw_url).map_err(|_| "无效的更新下载链接".to_string())?;
+    if parsed.scheme() != "https" || !parsed.username().is_empty() || parsed.password().is_some() {
+        return Err("更新链接必须为无凭据的 HTTPS 地址".to_string());
+    }
+    let host = parsed
+        .host_str()
+        .unwrap_or("")
+        .to_ascii_lowercase();
+    if !TRUSTED_GITHUB_HOSTS.contains(&host.as_str()) {
+        return Err(format!("不受信任的更新域名: {host}"));
+    }
+    Ok(parsed)
+}
+
+async fn fetch_trusted_bytes(raw_url: &str, max_bytes: usize) -> Result<Vec<u8>, String> {
+    let client = build_http_client(None, 30)?;
+    let mut current = verify_trusted_github_url(raw_url)?;
+    for _ in 0..=4 {
+        let mut resp = client
+            .get(current.as_str())
+            .header("User-Agent", "MailDesk-Updater/1.0")
+            .send()
+            .await
+            .map_err(|e| format!("下载更新资源失败: {e}"))?;
+        let code = resp.status().as_u16();
+        if matches!(code, 301 | 302 | 303 | 307 | 308) {
+            let loc = resp
+                .headers()
+                .get("location")
+                .and_then(|h| h.to_str().ok())
+                .ok_or_else(|| "更新重定向缺少 Location".to_string())?;
+            let next = current.join(loc).map_err(|_| "重定向地址无效".to_string())?;
+            current = verify_trusted_github_url(next.as_str())?;
+            continue;
+        }
+        if !(200..300).contains(&code) {
+            return Err(format!("更新服务器返回 HTTP {code}"));
+        }
+        let mut out = Vec::new();
+        while let Some(chunk) = resp
+            .chunk()
+            .await
+            .map_err(|e| format!("读取更新流失败: {e}"))?
+        {
+            if out.len() + chunk.len() > max_bytes {
+                return Err("下载体积超过安全上限".to_string());
+            }
+            out.extend_from_slice(&chunk);
+        }
+        return Ok(out);
+    }
+    Err("更新重定向次数过多".to_string())
+}
+
+pub fn compare_semver(a: &str, b: &str) -> std::cmp::Ordering {
+    let parse_parts = |s: &str| -> (u64, u64, u64) {
+        let clean = s.trim().trim_start_matches('v').split('-').next().unwrap_or("0.0.0");
+        let mut it = clean.split('.').map(|p| p.parse::<u64>().unwrap_or(0));
+        (
+            it.next().unwrap_or(0),
+            it.next().unwrap_or(0),
+            it.next().unwrap_or(0),
+        )
+    };
+    parse_parts(a).cmp(&parse_parts(b))
+}
+
+fn verify_manifest_ed25519(manifest_bytes: &[u8], sig_bytes: &[u8]) -> Result<(), String> {
+    if sig_bytes.len() != 64 {
+        return Err("Ed25519 签名文件长度无效".to_string());
+    }
+    let signature = Signature::from_slice(sig_bytes).map_err(|_| "签名结构损坏".to_string())?;
+    for key_b64 in TRUSTED_PUBKEYS_B64 {
+        if let Ok(raw_key) = BASE64_STD.decode(key_b64) {
+            if let Ok(arr) = <[u8; 32]>::try_from(raw_key.as_slice()) {
+                if let Ok(vk) = VerifyingKey::from_bytes(&arr) {
+                    if vk.verify(manifest_bytes, &signature).is_ok() {
+                        return Ok(());
+                    }
+                }
+            }
+        }
+    }
+    Err("更新清单 Ed25519 签名校验未通过，已拒绝不安全的更新".to_string())
+}
+
+pub async fn check_github_update(is_packaged: bool) -> Result<UpdateCheckOutcome, String> {
+    let current_ver = env!("CARGO_PKG_VERSION").to_string();
+    let api_url = format!("https://api.github.com/repos/{DEFAULT_REPO}/releases/latest");
+    let raw = fetch_trusted_bytes(&api_url, 2 * 1024 * 1024).await?;
+    let rel: Value =
+        serde_json::from_slice(&raw).map_err(|e| format!("解析 GitHub Release JSON 失败: {e}"))?;
+
+    if rel.get("draft").and_then(|v| v.as_bool()) == Some(true)
+        || rel.get("prerelease").and_then(|v| v.as_bool()) == Some(true)
+    {
+        return Ok(UpdateCheckOutcome {
+            has_update: false,
+            current_version: current_ver.clone(),
+            latest_version: current_ver,
+            release_name: String::new(),
+            release_notes: String::new(),
+            asset_name: String::new(),
+            asset_url: String::new(),
+            asset_size: 0,
+            expected_sha256: String::new(),
+            is_portable_or_installed: is_packaged,
+        });
+    }
+
+    let tag = rel
+        .get("tag_name")
+        .and_then(|v| v.as_str())
+        .unwrap_or("0.0.0");
+    let latest_ver = tag.trim_start_matches('v').to_string();
+    let has_update = compare_semver(&latest_ver, &current_ver) == std::cmp::Ordering::Greater;
+    if !has_update {
+        return Ok(UpdateCheckOutcome {
+            has_update: false,
+            current_version: current_ver,
+            latest_version: latest_ver,
+            release_name: rel
+                .get("name")
+                .and_then(|v| v.as_str())
+                .unwrap_or("")
+                .to_string(),
+            release_notes: rel
+                .get("body")
+                .and_then(|v| v.as_str())
+                .unwrap_or("")
+                .to_string(),
+            asset_name: String::new(),
+            asset_url: String::new(),
+            asset_size: 0,
+            expected_sha256: String::new(),
+            is_portable_or_installed: is_packaged,
+        });
+    }
+
+    let assets = rel
+        .get("assets")
+        .and_then(|v| v.as_array())
+        .ok_or_else(|| "Release 缺少资产列表".to_string())?;
+
+    let find_asset_url = |name: &str| -> Option<String> {
+        assets.iter().find_map(|a| {
+            if a.get("name").and_then(|v| v.as_str()) == Some(name) {
+                a.get("browser_download_url")
+                    .and_then(|v| v.as_str())
+                    .map(ToString::to_string)
+            } else {
+                None
+            }
+        })
+    };
+
+    let manifest_url = find_asset_url(MANIFEST_ASSET)
+        .ok_or_else(|| "Release 缺少 Ed25519 签名清单".to_string())?;
+    let sig_url =
+        find_asset_url(SIGNATURE_ASSET).ok_or_else(|| "Release 缺少 Ed25519 签名文件".to_string())?;
+
+    let manifest_bytes = fetch_trusted_bytes(&manifest_url, 256 * 1024).await?;
+    let sig_bytes = fetch_trusted_bytes(&sig_url, 1024).await?;
+    verify_manifest_ed25519(&manifest_bytes, &sig_bytes)?;
+
+    let manifest: Value =
+        serde_json::from_slice(&manifest_bytes).map_err(|_| "签名清单 JSON 无效".to_string())?;
+    if manifest.get("version").and_then(|v| v.as_str()) != Some(latest_ver.as_str()) {
+        return Err("签名清单版本号与 Release 标签不一致".to_string());
+    }
+
+    // 根据当前操作系统与 CPU 架构自动匹配对应的受信任签名发行包（Windows x64/arm64 与 macOS arm64/x64/universal）
+    let chosen_asset = select_platform_release_asset(assets, std::env::consts::OS, std::env::consts::ARCH)
+        .ok_or_else(|| {
+            format!(
+                "未找到适用于当前系统 ({}/{}) 的签名发行包",
+                std::env::consts::OS,
+                std::env::consts::ARCH
+            )
+        })?;
+
+    let asset_name = chosen_asset
+        .get("name")
+        .and_then(|v| v.as_str())
+        .unwrap_or("")
+        .to_string();
+    let asset_url = chosen_asset
+        .get("browser_download_url")
+        .and_then(|v| v.as_str())
+        .unwrap_or("")
+        .to_string();
+
+    let meta = manifest
+        .get("assets")
+        .and_then(|m| m.get(&asset_name))
+        .ok_or_else(|| "发行包未记录在受信任的 Ed25519 签名清单中".to_string())?;
+    let expected_sha256 = meta
+        .get("sha256")
+        .and_then(|v| v.as_str())
+        .unwrap_or("")
+        .to_lowercase();
+    let expected_size = meta.get("size").and_then(|v| v.as_u64()).unwrap_or(0);
+
+    Ok(UpdateCheckOutcome {
+        has_update: true,
+        current_version: current_ver,
+        latest_version: latest_ver,
+        release_name: rel
+            .get("name")
+            .and_then(|v| v.as_str())
+            .unwrap_or(&asset_name)
+            .to_string(),
+        release_notes: rel
+            .get("body")
+            .and_then(|v| v.as_str())
+            .unwrap_or("")
+            .to_string(),
+        asset_name,
+        asset_url,
+        asset_size: expected_size,
+        expected_sha256,
+        is_portable_or_installed: is_packaged,
+    })
+}
+
+pub async fn download_verified_update<F>(
+    updates_dir: &Path,
+    asset_name: &str,
+    asset_url: &str,
+    expected_size: u64,
+    expected_sha256: &str,
+    mut on_progress: F,
+) -> Result<PathBuf, String>
+where
+    F: FnMut(u64, u64),
+{
+    fs::create_dir_all(updates_dir).map_err(|e| format!("无法创建更新目录: {e}"))?;
+    let safe_name = asset_name
+        .rsplit(['/', '\\'])
+        .next()
+        .unwrap_or("update.pkg");
+    let target = updates_dir.join(safe_name);
+    let tmp = updates_dir.join(format!("{safe_name}.part"));
+
+    let client = build_http_client(None, 300)?;
+    let mut current = verify_trusted_github_url(asset_url)?;
+    let mut resp_opt = None;
+    for _ in 0..=4 {
+        let r = client
+            .get(current.as_str())
+            .header("User-Agent", "MailDesk-Updater/1.0")
+            .send()
+            .await
+            .map_err(|e| format!("连接下载服务器失败: {e}"))?;
+        let code = r.status().as_u16();
+        if matches!(code, 301 | 302 | 303 | 307 | 308) {
+            let loc = r
+                .headers()
+                .get("location")
+                .and_then(|h| h.to_str().ok())
+                .ok_or_else(|| "下载重定向无效".to_string())?;
+            let next = current.join(loc).map_err(|_| "重定向 URL 无效".to_string())?;
+            current = verify_trusted_github_url(next.as_str())?;
+            continue;
+        }
+        if !(200..300).contains(&code) {
+            return Err(format!("下载失败: HTTP {code}"));
+        }
+        resp_opt = Some(r);
+        break;
+    }
+    let mut resp = resp_opt.ok_or_else(|| "更新下载重定向过多".to_string())?;
+
+    let mut file = fs::File::create(&tmp).map_err(|e| format!("创建临时更新包失败: {e}"))?;
+    let mut hasher = Sha256::new();
+    let mut downloaded = 0u64;
+
+    while let Some(chunk) = resp
+        .chunk()
+        .await
+        .map_err(|e| format!("下载中断: {e}"))?
+    {
+        downloaded += chunk.len() as u64;
+        if expected_size > 0 && downloaded > expected_size {
+            let _ = fs::remove_file(&tmp);
+            return Err("下载字节数超出签名清单声明体积，已中止".to_string());
+        }
+        hasher.update(&chunk);
+        file.write_all(&chunk)
+            .map_err(|e| format!("写入更新包失败: {e}"))?;
+        on_progress(downloaded, expected_size);
+    }
+    file.flush().map_err(|e| e.to_string())?;
+    drop(file);
+
+    if expected_size > 0 && downloaded != expected_size {
+        let _ = fs::remove_file(&tmp);
+        return Err("下载文件大小与签名清单不一致".to_string());
+    }
+    let actual_sha = hex::encode(hasher.finalize());
+    if !actual_sha.eq_ignore_ascii_case(expected_sha256) {
+        let _ = fs::remove_file(&tmp);
+        return Err("更新包 SHA-256 完整性校验失败，文件可能已损坏".to_string());
+    }
+
+    fs::rename(&tmp, &target).map_err(|e| format!("保存已验证更新包失败: {e}"))?;
+    Ok(target)
+}
+
+/// 将提取到的验证码直接写入系统剪贴板（支持后台最小化托盘时的秒级自动复制）
+pub fn copy_plain_text_to_clipboard(text: &str) -> Result<(), String> {
+    let clean = text.trim();
+    if clean.is_empty() {
+        return Ok(());
+    }
+    let mut cb = arboard::Clipboard::new().map_err(|e| format!("无法访问系统剪贴板: {e}"))?;
+    cb.set_text(clean.to_string())
+        .map_err(|e| format!("写入剪贴板失败: {e}"))
+}
+
+/// 按操作系统与 CPU 架构自动挑选匹配的发行资产（支持 Windows x64/arm64 与 macOS arm64/x64/universal）
+pub fn select_platform_release_asset<'a>(
+    assets: &'a [Value],
+    os: &str,
+    arch: &str,
+) -> Option<&'a Value> {
+    let os_lower = os.to_ascii_lowercase();
+    let arch_lower = arch.to_ascii_lowercase();
+
+    if os_lower == "macos" || os_lower == "darwin" {
+        let primary_archs: &[&str] = match arch_lower.as_str() {
+            "aarch64" | "arm64" => &["arm64", "aarch64"],
+            "x86_64" | "x64" => &["x64", "x86_64"],
+            _ => &[],
+        };
+        let is_mac_pkg = |n: &str| {
+            (n.contains("macos") || n.contains("darwin") || n.ends_with(".dmg"))
+                && (n.ends_with(".dmg") || n.ends_with(".zip") || n.ends_with(".app.tar.gz"))
+        };
+        // 1. 优先匹配当前原生架构包 (arm64 或 x64)
+        if let Some(found) = assets.iter().find(|a| {
+            let n = a
+                .get("name")
+                .and_then(|v| v.as_str())
+                .unwrap_or("")
+                .to_ascii_lowercase();
+            is_mac_pkg(&n) && primary_archs.iter().any(|tag| n.contains(tag))
+        }) {
+            return Some(found);
+        }
+        // 2. 次选 macOS Universal 双架构通用包
+        return assets.iter().find(|a| {
+            let n = a
+                .get("name")
+                .and_then(|v| v.as_str())
+                .unwrap_or("")
+                .to_ascii_lowercase();
+            is_mac_pkg(&n) && n.contains("universal")
+        });
+    }
+
+    let win_arch = if arch_lower == "aarch64" || arch_lower == "arm64" {
+        "arm64"
+    } else {
+        "x64"
+    };
+    assets.iter().find(|a| {
+        let n = a
+            .get("name")
+            .and_then(|v| v.as_str())
+            .unwrap_or("")
+            .to_ascii_lowercase();
+        n.contains("windows")
+            && n.contains(win_arch)
+            && (n.ends_with(".exe") || n.ends_with(".zip") || n.ends_with(".7z"))
+    })
+}
+
+pub fn build_macos_launch_agent_plist(exe_str: &str, start_minimized: bool) -> String {
+    let escape_xml = |s: &str| {
+        s.replace('&', "&amp;")
+            .replace('<', "&lt;")
+            .replace('>', "&gt;")
+            .replace('"', "&quot;")
+            .replace('\'', "&apos;")
+    };
+    let escaped_exe = escape_xml(exe_str);
+    let minimized_arg = if start_minimized {
+        "\n    <string>--minimized</string>"
+    } else {
+        ""
+    };
+    format!(
+        r#"<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>Label</key>
+  <string>com.maildesk.app</string>
+  <key>ProgramArguments</key>
+  <array>
+    <string>{escaped_exe}</string>{minimized_arg}
+  </array>
+  <key>RunAtLoad</key>
+  <true/>
+  <key>ProcessType</key>
+  <string>Interactive</string>
+</dict>
+</plist>
+"#
+    )
+}
+
+/// 同步配置当前用户开机自启（Windows 注册表 HKCU\Run / macOS ~/Library/LaunchAgents，均无需管理员权限）
+pub fn sync_windows_autostart(enabled: bool, start_minimized: bool) -> Result<(), String> {
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        const RUN_KEY: &str = r"HKCU\Software\Microsoft\Windows\CurrentVersion\Run";
+
+        if enabled {
+            let exe = std::env::current_exe().map_err(|e| format!("无法获取当前程序路径: {e}"))?;
+            let value = if start_minimized {
+                format!("\"{}\" --minimized", exe.display())
+            } else {
+                format!("\"{}\"", exe.display())
+            };
+            let status = std::process::Command::new("reg")
+                .args([
+                    "add",
+                    RUN_KEY,
+                    "/v",
+                    "MailDesk",
+                    "/t",
+                    "REG_SZ",
+                    "/d",
+                    &value,
+                    "/f",
+                ])
+                .creation_flags(CREATE_NO_WINDOW)
+                .status()
+                .map_err(|e| format!("写入开机自启注册表失败: {e}"))?;
+            if !status.success() {
+                return Err("写入开机自启注册表项返回非零状态".to_string());
+            }
+        } else {
+            let _ = std::process::Command::new("reg")
+                .args(["delete", RUN_KEY, "/v", "MailDesk", "/f"])
+                .creation_flags(CREATE_NO_WINDOW)
+                .status();
+        }
+        Ok(())
+    }
+    #[cfg(target_os = "macos")]
+    {
+        let home = std::env::var("HOME")
+            .map(PathBuf::from)
+            .map_err(|_| "无法获取 macOS 用户主目录 HOME".to_string())?;
+        let agents_dir = home.join("Library").join("LaunchAgents");
+        let plist_path = agents_dir.join("com.maildesk.app.plist");
+        if enabled {
+            fs::create_dir_all(&agents_dir)
+                .map_err(|e| format!("无法创建 LaunchAgents 目录: {e}"))?;
+            let exe = std::env::current_exe().map_err(|e| format!("无法获取当前程序路径: {e}"))?;
+            let plist = build_macos_launch_agent_plist(&exe.to_string_lossy(), start_minimized);
+            fs::write(&plist_path, plist)
+                .map_err(|e| format!("写入 macOS 开机自启配置失败: {e}"))?;
+        } else if plist_path.exists() {
+            let _ = fs::remove_file(&plist_path);
+        }
+        Ok(())
+    }
+    #[cfg(not(any(windows, target_os = "macos")))]
+    {
+        let _ = (enabled, start_minimized);
+        Ok(())
+    }
+}
+
+// ======================== 跨设备全量主密码加密备份与无损恢复 (.mdbak) ========================
+
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct PortableBackupArchive {
+    version: String,
+    exported_at: String,
+    enterprise_settings: EnterpriseSettings,
+    ui_preferences: UiPreferences,
+    hidden_columns: Vec<String>,
+    groups: Vec<Group>,
+    tags: Vec<Tag>,
+    proxies: Vec<ProxyConfig>,
+    accounts: Vec<EmailAccount>,
+    webhooks: Vec<WebhookConfig>,
+    automation_rules: Vec<AutomationRule>,
+}
+
+pub fn export_encrypted_backup_file(
+    target_path: &Path,
+    passphrase: &str,
+    db: &Database,
+) -> Result<usize, String> {
+    let accounts = db.list_accounts()?;
+    let archive = PortableBackupArchive {
+        version: "1.2.0".to_string(),
+        exported_at: Utc::now().to_rfc3339(),
+        enterprise_settings: db.load_enterprise_settings(),
+        ui_preferences: db.load_ui_preferences(),
+        hidden_columns: db
+            .get_setting::<Vec<String>>("hidden_account_columns")?
+            .unwrap_or_default(),
+        groups: db.list_groups()?,
+        tags: db.list_tags()?,
+        proxies: db.list_proxies()?,
+        accounts: accounts.clone(),
+        webhooks: db.list_webhooks()?,
+        automation_rules: db.list_automation_rules()?,
+    };
+    let json_bytes = serde_json::to_vec(&archive)
+        .map_err(|e| format!("序列化加密备份数据失败: {e}"))?;
+    let encrypted = encrypt_portable_backup(&json_bytes, passphrase)?;
+
+    let tmp = target_path.with_extension("mdbak.tmp");
+    fs::write(&tmp, &encrypted).map_err(|e| format!("写入加密备份临时文件失败: {e}"))?;
+    fs::rename(&tmp, target_path).map_err(|e| format!("保存加密备份文件失败: {e}"))?;
+    Ok(accounts.len())
+}
+
+pub fn import_encrypted_backup_file(
+    source_path: &Path,
+    passphrase: &str,
+    db: &Database,
+) -> Result<BackupRestoreOutcome, String> {
+    let blob = fs::read(source_path).map_err(|e| format!("读取加密备份文件失败: {e}"))?;
+    let plain = decrypt_portable_backup(&blob, passphrase)?;
+    let archive: PortableBackupArchive = serde_json::from_slice(&plain)
+        .map_err(|e| format!("解析加密备份包结构失败: {e}"))?;
+
+    // 1. 恢复分组树并建立旧 ID -> 新 ID 映射
+    let mut group_id_map: HashMap<i64, i64> = HashMap::new();
+    let mut pending_groups = archive.groups.clone();
+    for _ in 0..=pending_groups.len() {
+        if pending_groups.is_empty() {
+            break;
+        }
+        let mut next_round = Vec::new();
+        let current_groups = db.list_groups().unwrap_or_default();
+        for g in pending_groups {
+            let Some(old_gid) = g.group_id else {
+                continue;
+            };
+            let mapped_parent = match g.parent_id {
+                None => Some(None),
+                Some(pid) => group_id_map.get(&pid).copied().map(Some),
+            };
+            let Some(new_parent) = mapped_parent else {
+                next_round.push(g);
+                continue;
+            };
+            if let Some(found) = current_groups
+                .iter()
+                .find(|cg| cg.parent_id == new_parent && cg.name == g.name)
+                .and_then(|cg| cg.group_id)
+            {
+                group_id_map.insert(old_gid, found);
+            } else if let Ok(created_id) = db.create_group(&g.name, new_parent) {
+                group_id_map.insert(old_gid, created_id);
+            }
+        }
+        pending_groups = next_round;
+    }
+
+    // 2. 恢复标签池并建立标签名 -> 新 ID 映射
+    let mut tag_name_map: HashMap<String, i64> = HashMap::new();
+    for t in db.list_tags().unwrap_or_default() {
+        if let Some(tid) = t.tag_id {
+            tag_name_map.insert(t.name, tid);
+        }
+    }
+    for t in &archive.tags {
+        if !tag_name_map.contains_key(&t.name) {
+            if let Ok(tid) = db.create_tag(&t.name, &t.color) {
+                tag_name_map.insert(t.name.clone(), tid);
+            }
+        }
+    }
+
+    // 3. 恢复代理池（使用当前机器的新 DPAPI 密钥重新加密保存）
+    let mut proxy_id_map: HashMap<i64, i64> = HashMap::new();
+    for p in &archive.proxies {
+        let _ = db.add_proxy(p);
+    }
+    let all_proxies = db.list_proxies().unwrap_or_default();
+    for p in &archive.proxies {
+        if let Some(old_pid) = p.proxy_id {
+            if let Some(found) = all_proxies.iter().find(|np| {
+                np.proxy_type == p.proxy_type
+                    && np.host.eq_ignore_ascii_case(&p.host)
+                    && np.port == p.port
+                    && np.username == p.username
+            }) {
+                if let Some(new_pid) = found.proxy_id {
+                    proxy_id_map.insert(old_pid, new_pid);
+                }
+            }
+        }
+    }
+
+    // 4. 恢复全部邮箱账号（包含密码、OAuth Refresh Token、2FA TOTP 与分组/代理/标签绑定）
+    let mut remapped_accounts = Vec::with_capacity(archive.accounts.len());
+    for mut acc in archive.accounts.clone() {
+        acc.account_id = None;
+        acc.group_id = acc.group_id.and_then(|gid| group_id_map.get(&gid).copied());
+        acc.proxy_id = acc.proxy_id.and_then(|pid| proxy_id_map.get(&pid).copied());
+        remapped_accounts.push(acc);
+    }
+    let _ = db.add_accounts(&remapped_accounts)?;
+
+    // 同步恢复账号标签关联
+    let saved_accounts = db.list_accounts().unwrap_or_default();
+    for orig in &archive.accounts {
+        if orig.tags.is_empty() {
+            continue;
+        }
+        if let Some(target_aid) = saved_accounts
+            .iter()
+            .find(|sa| {
+                sa.email.eq_ignore_ascii_case(&orig.email) && sa.protocol == orig.protocol
+            })
+            .and_then(|sa| sa.account_id)
+        {
+            for tg in &orig.tags {
+                if let Some(&tid) = tag_name_map.get(&tg.name) {
+                    let _ = db.assign_tag(&[target_aid], tid, true);
+                }
+            }
+        }
+    }
+
+    // 5. 恢复系统设置、外观偏好、Webhook 与自动化规则
+    let _ = db.save_enterprise_settings(&archive.enterprise_settings);
+    let _ = db.save_ui_preferences(&archive.ui_preferences);
+    let _ = db.set_setting("hidden_account_columns", &archive.hidden_columns);
+    let _ = db.upsert_schedule(
+        None,
+        archive.enterprise_settings.schedule_interval,
+        archive.enterprise_settings.schedule_enabled,
+    );
+
+    let mut webhook_id_map: HashMap<i64, i64> = HashMap::new();
+    for wh in &archive.webhooks {
+        if let Ok(new_wid) = db.upsert_webhook(wh) {
+            if let Some(old_wid) = wh.webhook_id {
+                webhook_id_map.insert(old_wid, new_wid);
+            }
+        }
+    }
+    let mut rules_restored = 0usize;
+    for mut rule in archive.automation_rules {
+        rule.webhook_id = rule
+            .webhook_id
+            .and_then(|wid| webhook_id_map.get(&wid).copied());
+        if db.upsert_automation_rule(&rule).is_ok() {
+            rules_restored += 1;
+        }
+    }
+
+    Ok(BackupRestoreOutcome {
+        accounts_restored: remapped_accounts.len(),
+        proxies_restored: archive.proxies.len(),
+        groups_restored: archive.groups.len(),
+        rules_restored,
+    })
+}

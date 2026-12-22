@@ -1,0 +1,252 @@
+import { invoke } from "@tauri-apps/api/core";
+import type {
+  AccountSendOutcome,
+  AddAccountsResult,
+  AutomationRule,
+  BackupRestoreOutcome,
+  ContentFilterHit,
+  DashboardOverview,
+  DeviceCodeChallenge,
+  EmailAccount,
+  EnterpriseSettings,
+  Group,
+  ImportPreviewRow,
+  MailMessageDetail,
+  MailMessageSummary,
+  OAuthAuthorizationOutcome,
+  OutgoingDraft,
+  ProviderPreset,
+  ProxyConfig,
+  ProxySpeedOutcome,
+  ProxyType,
+  SecurityAuditOutcome,
+  Tag,
+  UiPreferences,
+  UpdateCheckOutcome,
+  WebhookConfig,
+} from "./types";
+
+export const api = {
+  getPresetProviders: () => invoke<ProviderPreset[]>("get_preset_providers"),
+  getDashboardOverview: () => invoke<DashboardOverview>("get_dashboard_overview"),
+
+  listGroups: () => invoke<Group[]>("list_groups"),
+  createGroup: (name: string, parentId: number | null) =>
+    invoke<number>("create_group", { name, parentId }),
+  renameGroup: (groupId: number, name: string) =>
+    invoke<void>("rename_group", { groupId, name }),
+  deleteGroup: (groupId: number) => invoke<void>("delete_group", { groupId }),
+
+  listTags: () => invoke<Tag[]>("list_tags"),
+  createTag: (name: string, color: string) =>
+    invoke<number>("create_tag", { name, color }),
+  deleteTag: (tagId: number) => invoke<void>("delete_tag", { tagId }),
+  assignTagToAccounts: (accountIds: number[], tagId: number, assign: boolean) =>
+    invoke<void>("assign_tag_to_accounts", { accountIds, tagId, assign }),
+
+  listAccounts: () => invoke<EmailAccount[]>("list_accounts"),
+  addOrUpdateAccount: (account: EmailAccount) =>
+    invoke<AddAccountsResult>("add_or_update_account", { account }),
+  toggleAccountRealtimeIdle: (accountId: number, enabled: boolean) =>
+    invoke<void>("toggle_account_realtime_idle", { accountId, enabled }),
+  testAccountConnection: (account: EmailAccount) =>
+    invoke<string>("test_account_connection_cmd", { account }),
+
+  previewImportText: (text: string) =>
+    invoke<ImportPreviewRow[]>("preview_import_text", { text }),
+  previewImportFile: (path: string) =>
+    invoke<ImportPreviewRow[]>("preview_import_file", { path }),
+  confirmImportAccounts: (accounts: EmailAccount[], groupId: number | null) =>
+    invoke<AddAccountsResult>("confirm_import_accounts", { accounts, groupId }),
+
+  moveAccountsToGroup: (accountIds: number[], groupId: number | null) =>
+    invoke<void>("move_accounts_to_group", { accountIds, groupId }),
+  bindAccountsProxy: (accountIds: number[], proxyId: number | null) =>
+    invoke<void>("bind_accounts_proxy", { accountIds, proxyId }),
+  deleteAccounts: (accountIds: number[]) =>
+    invoke<number>("delete_accounts", { accountIds }),
+
+  startBatchFetch: (accountIds: number[], concurrency: number) =>
+    invoke<number>("start_batch_fetch", { accountIds, concurrency }),
+  stopBatchFetch: () => invoke<void>("stop_batch_fetch"),
+  isFetchRunning: () => invoke<boolean>("is_fetch_running"),
+
+  listMessages: (accountId: number | null, query?: string, limit?: number) =>
+    invoke<MailMessageSummary[]>("list_messages", { accountId, query, limit }),
+  getMessageDetail: (messageId: number, loadRemoteImages: boolean) =>
+    invoke<MailMessageDetail | null>("get_message_detail", {
+      messageId,
+      loadRemoteImages,
+    }),
+  setMessageRead: (messageId: number, isRead: boolean) =>
+    invoke<void>("set_message_read_cmd", { messageId, isRead }),
+  markAllMessagesRead: (accountId: number | null) =>
+    invoke<number>("mark_all_messages_read_cmd", { accountId }),
+  setMessageStarred: (messageId: number, isStarred: boolean) =>
+    invoke<void>("set_message_starred_cmd", { messageId, isStarred }),
+  exportEncryptedBackup: (path: string, passphrase: string) =>
+    invoke<number>("export_encrypted_backup_cmd", { path, passphrase }),
+  importEncryptedBackup: (path: string, passphrase: string) =>
+    invoke<BackupRestoreOutcome>("import_encrypted_backup_cmd", {
+      path,
+      passphrase,
+    }),
+  saveAttachmentToDisk: (attachmentId: number, targetPath: string) =>
+    invoke<void>("save_attachment_to_disk", { attachmentId, targetPath }),
+  exportMessageEml: (messageId: number, targetPath: string) =>
+    invoke<void>("export_message_eml", { messageId, targetPath }),
+
+  sendMailBatch: (accountIds: number[], draft: OutgoingDraft, confirmed: boolean) =>
+    invoke<AccountSendOutcome[]>("send_mail_batch", {
+      accountIds,
+      draft,
+      confirmed,
+    }),
+  probeAccountSmtp: (accountId: number, confirmedOwnedTarget: boolean) =>
+    invoke<AccountSendOutcome>("probe_account_smtp", {
+      accountId,
+      confirmedOwnedTarget,
+    }),
+  discoverAccountServer: (accountId: number) =>
+    invoke<string>("discover_account_server", { accountId }),
+  copyAccountTotp: (accountId: number) =>
+    invoke<string>("copy_account_totp", { accountId }),
+  openAccountWebmail: (accountId: number) =>
+    invoke<string>("open_account_webmail", { accountId }),
+  openExternalUrl: (url: string) => invoke<void>("open_external_url", { url }),
+
+  runOutlookSecurityAudit: (accountId: number) =>
+    invoke<SecurityAuditOutcome>("run_outlook_security_audit", { accountId }),
+  startOutlookReauth: (accountId: number) =>
+    invoke<DeviceCodeChallenge>("start_outlook_reauth", { accountId }),
+  pollOutlookReauth: (accountId: number, deviceCode: string) =>
+    invoke<boolean>("poll_outlook_reauth", { accountId, deviceCode }),
+
+  startOauthDeviceLogin: (
+    clientId: string,
+    tenant: string,
+    proxyId: number | null,
+  ) =>
+    invoke<DeviceCodeChallenge>("start_oauth_device_login", {
+      clientId,
+      tenant,
+      proxyId,
+    }),
+  pollOauthDeviceLogin: (
+    clientId: string,
+    tenant: string,
+    deviceCode: string,
+    proxyId: number | null,
+  ) =>
+    invoke<OAuthAuthorizationOutcome | null>("poll_oauth_device_login", {
+      clientId,
+      tenant,
+      deviceCode,
+      proxyId,
+    }),
+  authorizeOauthBrowserPkce: (
+    provider: string,
+    clientId: string,
+    tenant: string,
+    proxyId: number | null,
+  ) =>
+    invoke<OAuthAuthorizationOutcome>("authorize_oauth_browser_pkce", {
+      provider,
+      clientId,
+      tenant,
+      proxyId,
+    }),
+
+  translateMessageBody: (text: string, targetLanguage: string) =>
+    invoke<string>("translate_message_body", { text, targetLanguage }),
+  translateSegmentsBatch: (segments: string[], targetLanguage: string) =>
+    invoke<string[]>("translate_segments_batch", { segments, targetLanguage }),
+
+  runContentFilter: (
+    query: string,
+    mode: string,
+    accountId: number | null,
+    folderScope: string = "all",
+  ) =>
+    invoke<ContentFilterHit[]>("run_content_filter", {
+      query,
+      mode,
+      accountId,
+      folderScope,
+    }),
+  exportContentFilterHits: (
+    path: string,
+    format: "csv" | "txt",
+    hits: ContentFilterHit[],
+  ) => invoke<void>("export_content_filter_hits", { path, format, hits }),
+
+  exportDataBundle: (
+    kind: "accounts_csv" | "accounts_txt" | "messages_csv" | "audit_zip",
+    path: string,
+    accountId: number | null,
+    accountIds: number[] | null = null,
+  ) => invoke<void>("export_data_bundle", { kind, path, accountId, accountIds }),
+
+  listProxies: () => invoke<ProxyConfig[]>("list_proxies"),
+  addSingleProxy: (proxy: ProxyConfig) =>
+    invoke<number>("add_single_proxy", { proxy }),
+  importProxiesBatch: (text: string, proxyType: ProxyType) =>
+    invoke<number>("import_proxies_batch", { text, proxyType }),
+  toggleProxyEnabled: (proxyId: number, enabled: boolean) =>
+    invoke<void>("toggle_proxy_enabled", { proxyId, enabled }),
+  setDefaultProxy: (proxyId: number) =>
+    invoke<void>("set_default_proxy", { proxyId }),
+  deleteProxy: (proxyId: number) => invoke<void>("delete_proxy", { proxyId }),
+  testAllProxiesSpeed: () =>
+    invoke<ProxySpeedOutcome[]>("test_all_proxies_speed"),
+  disableDeadProxies: () => invoke<number>("disable_dead_proxies_cmd"),
+
+  listWebhooks: () => invoke<WebhookConfig[]>("list_webhooks"),
+  saveWebhook: (webhook: WebhookConfig) =>
+    invoke<number>("save_webhook", { webhook }),
+  deleteWebhook: (webhookId: number) =>
+    invoke<void>("delete_webhook", { webhookId }),
+
+  listAutomationRules: () => invoke<AutomationRule[]>("list_automation_rules"),
+  saveAutomationRule: (rule: AutomationRule) =>
+    invoke<number>("save_automation_rule", { rule }),
+  deleteAutomationRule: (ruleId: number) =>
+    invoke<void>("delete_automation_rule", { ruleId }),
+
+  getAllSettings: () =>
+    invoke<[EnterpriseSettings, UiPreferences, string[]]>("get_all_settings"),
+  saveAllSettings: (
+    enterprise: EnterpriseSettings,
+    ui: UiPreferences,
+    scheduleGroupId: number | null,
+  ) => invoke<void>("save_all_settings", { enterprise, ui, scheduleGroupId }),
+  saveHiddenColumns: (columns: string[]) =>
+    invoke<void>("save_hidden_columns", { columns }),
+  setGlobalProxyFetch: (enabled: boolean) =>
+    invoke<EnterpriseSettings>("set_global_proxy_fetch", { enabled }),
+
+  getRecentLogs: () => invoke<string[]>("get_recent_logs"),
+  clearRecentLogs: () => invoke<void>("clear_recent_logs"),
+
+  checkAppUpdate: (ignoreSkipped: boolean) =>
+    invoke<UpdateCheckOutcome>("check_app_update", { ignoreSkipped }),
+  skipUpdateVersion: (version: string) =>
+    invoke<void>("skip_update_version", { version }),
+  downloadAppUpdate: (
+    assetName: string,
+    assetUrl: string,
+    expectedSize: number,
+    expectedSha256: string,
+  ) =>
+    invoke<string>("download_app_update", {
+      assetName,
+      assetUrl,
+      expectedSize,
+      expectedSha256,
+    }),
+  applyStagedUpdateAndRestart: () =>
+    invoke<void>("apply_staged_update_and_restart"),
+  confirmCloseWindow: (action: "tray" | "exit", remember: boolean) =>
+    invoke<void>("confirm_close_window", { action, remember }),
+  revealMainWindow: () => invoke<void>("reveal_main_window"),
+};

@@ -1,0 +1,2246 @@
+use crate::config::redact_text;
+use crate::crypto::CredentialCipher;
+use crate::domain::{
+    format_sender_display, AccountStatus, AddAccountsResult, AuditEvent, AutomationRule,
+    DashboardOverview, EmailAccount, EnterpriseSettings, Group, HourlyMessagePoint, MailAttachment,
+    MailMessageDetail, MailMessageSummary, ParsedMailMessage, PostAction, ProtocolType,
+    ProxyConfig, ProxyType, ScheduleConfig, SecurityMode, Tag, UiPreferences, WebhookConfig,
+    WindowBoundsState,
+};
+use crate::mail_parser::{prepare_email_web_document, web_remote_image_urls};
+use chrono::Utc;
+use rusqlite::{params, params_from_iter, Connection, OpenFlags, OptionalExtension};
+use serde::de::DeserializeOwned;
+use serde::Serialize;
+use std::collections::{HashMap, HashSet};
+use std::fs;
+use std::ops::{Deref, DerefMut};
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex, MutexGuard};
+use uuid::Uuid;
+
+const SCHEMA_V1: &str = r#"
+CREATE TABLE IF NOT EXISTS groups (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    parent_id INTEGER REFERENCES groups(id) ON DELETE CASCADE,
+    name TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    UNIQUE(parent_id, name)
+);
+
+CREATE TABLE IF NOT EXISTS proxies (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    name TEXT NOT NULL DEFAULT '',
+    proxy_type TEXT NOT NULL,
+    host TEXT NOT NULL,
+    port INTEGER NOT NULL CHECK(port BETWEEN 1 AND 65535),
+    username TEXT NOT NULL DEFAULT '',
+    password_ciphertext TEXT NOT NULL DEFAULT '',
+    enabled INTEGER NOT NULL DEFAULT 1,
+    is_default INTEGER NOT NULL DEFAULT 0,
+    latency_ms INTEGER,
+    last_checked_at TEXT,
+    created_at TEXT NOT NULL,
+    UNIQUE(proxy_type, host, port, username)
+);
+CREATE INDEX IF NOT EXISTS idx_proxies_default ON proxies(is_default DESC, id ASC);
+
+CREATE TABLE IF NOT EXISTS accounts (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    email TEXT NOT NULL,
+    provider TEXT NOT NULL DEFAULT 'custom',
+    protocol TEXT NOT NULL DEFAULT 'imap',
+    host TEXT NOT NULL DEFAULT '',
+    port INTEGER NOT NULL DEFAULT 0 CHECK(port BETWEEN 0 AND 65535),
+    security TEXT NOT NULL DEFAULT 'ssl',
+    username TEXT NOT NULL DEFAULT '',
+    secret_ciphertext TEXT NOT NULL DEFAULT '',
+    refresh_token_ciphertext TEXT NOT NULL DEFAULT '',
+    client_id TEXT NOT NULL DEFAULT '',
+    tenant TEXT NOT NULL DEFAULT 'common',
+    oauth_provider TEXT NOT NULL DEFAULT '',
+    smtp_host TEXT NOT NULL DEFAULT '',
+    smtp_port INTEGER NOT NULL DEFAULT 0 CHECK(smtp_port BETWEEN 0 AND 65535),
+    smtp_security TEXT NOT NULL DEFAULT 'ssl',
+    proxy_id INTEGER REFERENCES proxies(id) ON DELETE SET NULL,
+    web_auth_status TEXT NOT NULL DEFAULT 'not_configured',
+    totp_ciphertext TEXT NOT NULL DEFAULT '',
+    realtime_idle INTEGER NOT NULL DEFAULT 0,
+    group_id INTEGER REFERENCES groups(id) ON DELETE SET NULL,
+    status TEXT NOT NULL DEFAULT 'disconnected',
+    status_detail TEXT NOT NULL DEFAULT '',
+    last_fetch_at TEXT,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL,
+    UNIQUE(email, protocol)
+);
+CREATE INDEX IF NOT EXISTS idx_accounts_group ON accounts(group_id);
+CREATE INDEX IF NOT EXISTS idx_accounts_status ON accounts(status);
+
+CREATE TABLE IF NOT EXISTS tags (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    name TEXT NOT NULL UNIQUE,
+    color TEXT NOT NULL DEFAULT '#64748b'
+);
+
+CREATE TABLE IF NOT EXISTS account_tags (
+    account_id INTEGER NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+    tag_id INTEGER NOT NULL REFERENCES tags(id) ON DELETE CASCADE,
+    PRIMARY KEY(account_id, tag_id)
+);
+
+CREATE TABLE IF NOT EXISTS messages (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    account_id INTEGER NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+    provider_message_id TEXT NOT NULL,
+    transport_id TEXT NOT NULL DEFAULT '',
+    folder TEXT NOT NULL,
+    subject TEXT NOT NULL DEFAULT '',
+    sender TEXT NOT NULL DEFAULT '',
+    sender_name TEXT NOT NULL DEFAULT '',
+    recipients_json TEXT NOT NULL DEFAULT '[]',
+    catch_all_recipient TEXT NOT NULL DEFAULT '',
+    received_at TEXT,
+    matched_values_json TEXT NOT NULL DEFAULT '[]',
+    has_html INTEGER NOT NULL DEFAULT 0,
+    attachment_count INTEGER NOT NULL DEFAULT 0,
+    eml_path TEXT NOT NULL DEFAULT '',
+    is_read INTEGER NOT NULL DEFAULT 0,
+    is_starred INTEGER NOT NULL DEFAULT 0,
+    created_at TEXT NOT NULL,
+    UNIQUE(account_id, provider_message_id, folder)
+);
+CREATE INDEX IF NOT EXISTS idx_messages_account_time
+    ON messages(account_id, COALESCE(received_at, created_at) DESC, id DESC);
+CREATE INDEX IF NOT EXISTS idx_messages_transport
+    ON messages(account_id, folder, transport_id);
+
+CREATE TABLE IF NOT EXISTS message_bodies (
+    message_id INTEGER PRIMARY KEY REFERENCES messages(id) ON DELETE CASCADE,
+    text_body TEXT NOT NULL DEFAULT '',
+    html_body TEXT NOT NULL DEFAULT '',
+    web_html_body TEXT NOT NULL DEFAULT ''
+);
+
+CREATE VIRTUAL TABLE IF NOT EXISTS messages_fts USING fts5(
+    subject,
+    sender,
+    sender_name,
+    recipients_text,
+    text_body,
+    tokenize = 'unicode61'
+);
+
+CREATE TABLE IF NOT EXISTS attachments (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    message_id INTEGER NOT NULL REFERENCES messages(id) ON DELETE CASCADE,
+    ordinal INTEGER NOT NULL,
+    provider_attachment_id TEXT NOT NULL DEFAULT '',
+    filename TEXT NOT NULL,
+    content_type TEXT NOT NULL DEFAULT 'application/octet-stream',
+    size_bytes INTEGER NOT NULL DEFAULT 0 CHECK(size_bytes >= 0),
+    content_id TEXT NOT NULL DEFAULT '',
+    disposition TEXT NOT NULL DEFAULT 'attachment',
+    content_blob BLOB,
+    is_truncated INTEGER NOT NULL DEFAULT 0,
+    created_at TEXT NOT NULL,
+    UNIQUE(message_id, ordinal)
+);
+CREATE INDEX IF NOT EXISTS idx_attachments_message_id ON attachments(message_id);
+
+CREATE TABLE IF NOT EXISTS folder_sync_state (
+    account_id INTEGER NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+    folder TEXT NOT NULL,
+    uidvalidity INTEGER NOT NULL DEFAULT 0,
+    max_uid INTEGER NOT NULL DEFAULT 0,
+    updated_at TEXT NOT NULL,
+    PRIMARY KEY(account_id, folder)
+);
+
+CREATE TABLE IF NOT EXISTS schedules (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    group_id INTEGER REFERENCES groups(id) ON DELETE CASCADE,
+    interval_minutes INTEGER NOT NULL CHECK(interval_minutes BETWEEN 1 AND 10080),
+    enabled INTEGER NOT NULL DEFAULT 1,
+    last_run_at TEXT,
+    next_run_at TEXT,
+    created_at TEXT NOT NULL
+);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_schedules_group ON schedules(COALESCE(group_id, -1));
+
+CREATE TABLE IF NOT EXISTS webhooks (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    name TEXT NOT NULL UNIQUE,
+    url TEXT NOT NULL,
+    secret_ciphertext TEXT NOT NULL DEFAULT '',
+    enabled INTEGER NOT NULL DEFAULT 1,
+    created_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS automation_rules (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    name TEXT NOT NULL UNIQUE,
+    pattern TEXT NOT NULL,
+    action TEXT NOT NULL DEFAULT 'none',
+    target_folder TEXT NOT NULL DEFAULT '',
+    webhook_id INTEGER REFERENCES webhooks(id) ON DELETE SET NULL,
+    forward_to TEXT NOT NULL DEFAULT '',
+    enabled INTEGER NOT NULL DEFAULT 1,
+    created_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS audit_events (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    occurred_at TEXT NOT NULL,
+    action TEXT NOT NULL,
+    account_id INTEGER REFERENCES accounts(id) ON DELETE SET NULL,
+    outcome TEXT NOT NULL,
+    detail_redacted TEXT NOT NULL DEFAULT ''
+);
+CREATE INDEX IF NOT EXISTS idx_audit_events_time ON audit_events(id DESC);
+
+CREATE TABLE IF NOT EXISTS settings (
+    key TEXT PRIMARY KEY,
+    value_json TEXT NOT NULL
+);
+"#;
+
+const MAX_READ_POOL_SIZE: usize = 6;
+
+#[derive(Clone)]
+pub struct Database {
+    path: PathBuf,
+    cipher: CredentialCipher,
+    /// 专用持久化写连接（WAL 模式下串行化进程内写入，彻底避免写锁竞争与重复建连开销）
+    writer: Arc<Mutex<Option<Connection>>>,
+    /// 只读查询连接池（多并发查询与后台批量写库完全零阻塞并行）
+    readers: Arc<Mutex<Vec<Connection>>>,
+}
+
+pub struct WriteConnGuard<'a> {
+    guard: MutexGuard<'a, Option<Connection>>,
+}
+
+impl Deref for WriteConnGuard<'_> {
+    type Target = Connection;
+    fn deref(&self) -> &Self::Target {
+        self.guard.as_ref().expect("writer connection initialized")
+    }
+}
+
+impl DerefMut for WriteConnGuard<'_> {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        self.guard.as_mut().expect("writer connection initialized")
+    }
+}
+
+pub struct ReadConnGuard {
+    conn: Option<Connection>,
+    pool: Arc<Mutex<Vec<Connection>>>,
+}
+
+impl Deref for ReadConnGuard {
+    type Target = Connection;
+    fn deref(&self) -> &Self::Target {
+        self.conn.as_ref().expect("reader connection active")
+    }
+}
+
+impl Drop for ReadConnGuard {
+    fn drop(&mut self) {
+        if let Some(c) = self.conn.take() {
+            if let Ok(mut pool) = self.pool.lock() {
+                if pool.len() < MAX_READ_POOL_SIZE {
+                    pool.push(c);
+                }
+            }
+        }
+    }
+}
+
+fn now_iso() -> String {
+    Utc::now().to_rfc3339()
+}
+
+fn truncate_chars(s: &str, max_chars: usize) -> String {
+    if s.chars().count() <= max_chars {
+        s.to_string()
+    } else {
+        s.chars().take(max_chars).collect()
+    }
+}
+
+impl Database {
+    pub fn new(path: PathBuf, cipher: CredentialCipher) -> Self {
+        Self {
+            path,
+            cipher,
+            writer: Arc::new(Mutex::new(None)),
+            readers: Arc::new(Mutex::new(Vec::with_capacity(MAX_READ_POOL_SIZE))),
+        }
+    }
+
+    pub fn path(&self) -> &Path {
+        &self.path
+    }
+
+    fn open_new_rw_connection(&self) -> Result<Connection, String> {
+        if let Some(parent) = self.path.parent() {
+            fs::create_dir_all(parent)
+                .map_err(|e| format!("无法创建数据库目录 {}: {e}", parent.display()))?;
+        }
+        let conn = Connection::open(&self.path)
+            .map_err(|e| format!("无法打开 SQLite 数据库 {}: {e}", self.path.display()))?;
+        conn.execute_batch(
+            "PRAGMA foreign_keys = ON;
+             PRAGMA busy_timeout = 10000;
+             PRAGMA journal_mode = WAL;
+             PRAGMA synchronous = NORMAL;
+             PRAGMA cache_size = -16000;",
+        )
+        .map_err(|e| format!("配置 SQLite 写连接 PRAGMA 失败: {e}"))?;
+        Ok(conn)
+    }
+
+    fn open_new_ro_connection(&self) -> Result<Connection, String> {
+        let flags = OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX;
+        match Connection::open_with_flags(&self.path, flags) {
+            Ok(conn) => {
+                let _ = conn.execute_batch(
+                    "PRAGMA busy_timeout = 10000;
+                     PRAGMA query_only = ON;
+                     PRAGMA cache_size = -8000;",
+                );
+                Ok(conn)
+            }
+            Err(_) => self.open_new_rw_connection(),
+        }
+    }
+
+    /// 获取专用持久化写连接
+    pub fn write_conn(&self) -> Result<WriteConnGuard<'_>, String> {
+        let mut guard = self
+            .writer
+            .lock()
+            .map_err(|_| "数据库写连接锁异常".to_string())?;
+        if guard.is_none() {
+            *guard = Some(self.open_new_rw_connection()?);
+        }
+        Ok(WriteConnGuard { guard })
+    }
+
+    /// 从只读连接池借出一条查询连接（与写连接 WAL 并发无锁）
+    pub fn read_conn(&self) -> Result<ReadConnGuard, String> {
+        let reused = self
+            .readers
+            .lock()
+            .ok()
+            .and_then(|mut pool| pool.pop());
+        let conn = match reused {
+            Some(c) => c,
+            None => self.open_new_ro_connection()?,
+        };
+        Ok(ReadConnGuard {
+            conn: Some(conn),
+            pool: self.readers.clone(),
+        })
+    }
+
+    pub fn initialize(&self) -> Result<(), String> {
+        let prev_ver: i32 = {
+            let conn = self.write_conn()?;
+            conn.execute_batch(SCHEMA_V1)
+                .map_err(|e| format!("初始化 v1.0 数据库表结构失败: {e}"))?;
+            // 兼容升级已存在的 maildesk.db，自动补齐新增列且不破坏既有数据
+            let _ = conn.execute(
+                "ALTER TABLE accounts ADD COLUMN realtime_idle INTEGER NOT NULL DEFAULT 0",
+                [],
+            );
+            let _ = conn.execute("ALTER TABLE proxies ADD COLUMN latency_ms INTEGER", []);
+            let _ = conn.execute("ALTER TABLE proxies ADD COLUMN last_checked_at TEXT", []);
+            let _ = conn.execute(
+                "ALTER TABLE messages ADD COLUMN is_read INTEGER NOT NULL DEFAULT 0",
+                [],
+            );
+            let _ = conn.execute(
+                "ALTER TABLE messages ADD COLUMN is_starred INTEGER NOT NULL DEFAULT 0",
+                [],
+            );
+            let v: i32 = conn
+                .query_row("PRAGMA user_version", [], |r| r.get(0))
+                .unwrap_or(0);
+            conn.execute_batch("PRAGMA user_version = 13;")
+                .map_err(|e| format!("写入数据库版本失败: {e}"))?;
+            v
+        };
+
+        // 首次从旧版 (<13) 升级时，自动将现有设置中的“同步垃圾箱”与“同步已发送”默认开启
+        if prev_ver > 0 && prev_ver < 13 {
+            if let Ok(Some(mut ent)) = self.get_setting::<EnterpriseSettings>("enterprise_ui") {
+                ent.include_special = true;
+                ent.include_sent = true;
+                let _ = self.set_setting("enterprise_ui", &ent);
+            }
+        }
+        Ok(())
+    }
+
+    // ======================== Settings ========================
+
+    pub fn get_setting<T: DeserializeOwned>(&self, key: &str) -> Result<Option<T>, String> {
+        let conn = self.read_conn()?;
+        let raw: Option<String> = conn
+            .query_row(
+                "SELECT value_json FROM settings WHERE key = ?1",
+                params![key],
+                |row| row.get(0),
+            )
+            .optional()
+            .map_err(|e| format!("读取设置 {key} 失败: {e}"))?;
+        match raw {
+            Some(json_str) => serde_json::from_str(&json_str)
+                .map(Some)
+                .map_err(|e| format!("解析设置 {key} JSON 失败: {e}")),
+            None => Ok(None),
+        }
+    }
+
+    pub fn set_setting<T: Serialize>(&self, key: &str, value: &T) -> Result<(), String> {
+        let json_str =
+            serde_json::to_string(value).map_err(|e| format!("序列化设置 {key} 失败: {e}"))?;
+        let conn = self.write_conn()?;
+        conn.execute(
+            "INSERT INTO settings(key, value_json) VALUES (?1, ?2)
+             ON CONFLICT(key) DO UPDATE SET value_json = excluded.value_json",
+            params![key, json_str],
+        )
+        .map_err(|e| format!("保存设置 {key} 失败: {e}"))?;
+        Ok(())
+    }
+
+    pub fn load_enterprise_settings(&self) -> EnterpriseSettings {
+        self.get_setting::<EnterpriseSettings>("enterprise_ui")
+            .ok()
+            .flatten()
+            .unwrap_or_default()
+    }
+
+    pub fn save_enterprise_settings(&self, settings: &EnterpriseSettings) -> Result<(), String> {
+        self.set_setting("enterprise_ui", settings)?;
+        self.set_setting("webhook_allowed_hosts", &settings.webhook_hosts)?;
+        Ok(())
+    }
+
+    pub fn load_ui_preferences(&self) -> UiPreferences {
+        self.get_setting::<UiPreferences>("ui_preferences")
+            .ok()
+            .flatten()
+            .unwrap_or_default()
+            .normalized()
+    }
+
+    pub fn save_ui_preferences(&self, prefs: &UiPreferences) -> Result<(), String> {
+        let norm = prefs.clone().normalized();
+        self.set_setting("ui_preferences", &norm)
+    }
+
+    pub fn load_window_bounds(&self) -> Option<WindowBoundsState> {
+        self.get_setting::<WindowBoundsState>("window_bounds")
+            .ok()
+            .flatten()
+    }
+
+    pub fn save_window_bounds(&self, bounds: &WindowBoundsState) -> Result<(), String> {
+        self.set_setting("window_bounds", bounds)
+    }
+
+    // ======================== Groups & Tags ========================
+
+    pub fn list_groups(&self) -> Result<Vec<Group>, String> {
+        let conn = self.read_conn()?;
+        let mut stmt = conn
+            .prepare("SELECT id, parent_id, name FROM groups ORDER BY id ASC")
+            .map_err(|e| e.to_string())?;
+        let rows = stmt
+            .query_map([], |row| {
+                Ok(Group {
+                    group_id: Some(row.get(0)?),
+                    parent_id: row.get(1)?,
+                    name: row.get(2)?,
+                })
+            })
+            .map_err(|e| e.to_string())?;
+        rows.collect::<Result<Vec<_>, _>>().map_err(|e| e.to_string())
+    }
+
+    pub fn create_group(&self, name: &str, parent_id: Option<i64>) -> Result<i64, String> {
+        let clean = name.trim();
+        if clean.is_empty() || clean.chars().count() > 100 {
+            return Err("分组名称必须为 1 到 100 个字符".to_string());
+        }
+        let conn = self.write_conn()?;
+        conn.execute(
+            "INSERT INTO groups(parent_id, name, created_at) VALUES (?1, ?2, ?3)",
+            params![parent_id, clean, now_iso()],
+        )
+        .map_err(|e| format!("创建分组失败（可能同级重名）: {e}"))?;
+        Ok(conn.last_insert_rowid())
+    }
+
+    pub fn rename_group(&self, group_id: i64, name: &str) -> Result<(), String> {
+        let clean = name.trim();
+        if clean.is_empty() || clean.chars().count() > 100 {
+            return Err("分组名称必须为 1 到 100 个字符".to_string());
+        }
+        let conn = self.write_conn()?;
+        conn.execute(
+            "UPDATE groups SET name = ?1 WHERE id = ?2",
+            params![clean, group_id],
+        )
+        .map_err(|e| format!("重命名分组失败: {e}"))?;
+        Ok(())
+    }
+
+    pub fn delete_group(&self, group_id: i64) -> Result<(), String> {
+        let conn = self.write_conn()?;
+        conn.execute("DELETE FROM groups WHERE id = ?1", params![group_id])
+            .map_err(|e| format!("删除分组失败: {e}"))?;
+        Ok(())
+    }
+
+    pub fn group_and_descendant_ids(&self, group_id: i64) -> Result<Vec<i64>, String> {
+        let groups = self.list_groups()?;
+        let mut children_map: HashMap<Option<i64>, Vec<i64>> = HashMap::new();
+        for g in groups {
+            if let Some(gid) = g.group_id {
+                children_map.entry(g.parent_id).or_default().push(gid);
+            }
+        }
+        let mut out = vec![group_id];
+        let mut queue = children_map.remove(&Some(group_id)).unwrap_or_default();
+        while let Some(cur) = queue.pop() {
+            out.push(cur);
+            if let Some(sub) = children_map.get(&Some(cur)) {
+                queue.extend(sub.iter().copied());
+            }
+        }
+        Ok(out)
+    }
+
+    pub fn list_tags(&self) -> Result<Vec<Tag>, String> {
+        let conn = self.read_conn()?;
+        let mut stmt = conn
+            .prepare("SELECT id, name, color FROM tags ORDER BY name ASC")
+            .map_err(|e| e.to_string())?;
+        let rows = stmt
+            .query_map([], |row| {
+                Ok(Tag {
+                    tag_id: Some(row.get(0)?),
+                    name: row.get(1)?,
+                    color: row.get(2)?,
+                })
+            })
+            .map_err(|e| e.to_string())?;
+        rows.collect::<Result<Vec<_>, _>>().map_err(|e| e.to_string())
+    }
+
+    pub fn create_tag(&self, name: &str, color: &str) -> Result<i64, String> {
+        let clean = name.trim();
+        if clean.is_empty() || clean.chars().count() > 50 {
+            return Err("标签名称必须为 1 到 50 个字符".to_string());
+        }
+        let col = if color.trim().is_empty() {
+            "#64748b"
+        } else {
+            color.trim()
+        };
+        let conn = self.write_conn()?;
+        conn.execute(
+            "INSERT INTO tags(name, color) VALUES (?1, ?2)",
+            params![clean, col],
+        )
+        .map_err(|e| format!("创建标签失败（名称已存在）: {e}"))?;
+        Ok(conn.last_insert_rowid())
+    }
+
+    pub fn delete_tag(&self, tag_id: i64) -> Result<(), String> {
+        let conn = self.write_conn()?;
+        conn.execute("DELETE FROM tags WHERE id = ?1", params![tag_id])
+            .map_err(|e| format!("删除标签失败: {e}"))?;
+        Ok(())
+    }
+
+    pub fn assign_tag(&self, account_ids: &[i64], tag_id: i64, assign: bool) -> Result<(), String> {
+        if account_ids.is_empty() {
+            return Ok(());
+        }
+        let mut conn = self.write_conn()?;
+        let tx = conn.transaction().map_err(|e| e.to_string())?;
+        for &aid in account_ids {
+            if assign {
+                tx.execute(
+                    "INSERT OR IGNORE INTO account_tags(account_id, tag_id) VALUES (?1, ?2)",
+                    params![aid, tag_id],
+                )
+                .map_err(|e| e.to_string())?;
+            } else {
+                tx.execute(
+                    "DELETE FROM account_tags WHERE account_id = ?1 AND tag_id = ?2",
+                    params![aid, tag_id],
+                )
+                .map_err(|e| e.to_string())?;
+            }
+        }
+        tx.commit().map_err(|e| e.to_string())
+    }
+
+    // ======================== Accounts ========================
+
+    pub fn add_accounts(&self, incoming: &[EmailAccount]) -> Result<AddAccountsResult, String> {
+        let mut inserted = 0usize;
+        let mut duplicates = 0usize;
+        let mut updated = 0usize;
+        let mut conn = self.write_conn()?;
+        let tx = conn.transaction().map_err(|e| e.to_string())?;
+
+        for orig in incoming {
+            let mut acc = orig.clone();
+            acc.email = acc.email.trim().to_lowercase();
+            acc.validate()?;
+            let now = now_iso();
+            let username = if acc.username.trim().is_empty() {
+                acc.email.clone()
+            } else {
+                acc.username.trim().to_string()
+            };
+
+            let mut existing_id: Option<i64> = tx
+                .query_row(
+                    "SELECT id FROM accounts WHERE email = ?1 AND protocol = ?2",
+                    params![acc.email, acc.protocol.as_str()],
+                    |r| r.get(0),
+                )
+                .optional()
+                .map_err(|e| e.to_string())?;
+
+            // Outlook 遗留 IMAP (UUID secret) 升级为 GRAPH 的兼容覆盖
+            if existing_id.is_none() && acc.protocol == ProtocolType::Graph {
+                let candidate: Option<(i64, String, String)> = tx
+                    .query_row(
+                        "SELECT id, provider, secret_ciphertext FROM accounts WHERE email = ?1 AND protocol = 'imap'",
+                        params![acc.email],
+                        |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+                    )
+                    .optional()
+                    .map_err(|e| e.to_string())?;
+                if let Some((cid, prov, sec_ct)) = candidate {
+                    if prov.eq_ignore_ascii_case("outlook") {
+                        if let Ok(sec_plain) = self.cipher.decrypt_text(&sec_ct) {
+                            if Uuid::parse_str(sec_plain.trim()).is_ok() {
+                                existing_id = Some(cid);
+                            }
+                        }
+                    }
+                }
+            }
+
+            if let Some(eid) = existing_id {
+                let existing = self.read_account_by_id(&tx, eid)?;
+                let expected_totp = if acc.totp_secret.is_empty() {
+                    existing.totp_secret.clone()
+                } else {
+                    acc.totp_secret.clone()
+                };
+                let expected_group = acc.group_id.or(existing.group_id);
+                let expected_proxy = acc.proxy_id.or(existing.proxy_id);
+
+                let same = existing.provider == acc.provider
+                    && existing.protocol == acc.protocol
+                    && existing.host == acc.host
+                    && existing.port == acc.port
+                    && existing.security == acc.security
+                    && existing.username == username
+                    && existing.secret == acc.secret
+                    && existing.refresh_token == acc.refresh_token
+                    && existing.client_id == acc.client_id
+                    && existing.tenant == acc.tenant
+                    && existing.oauth_provider == acc.oauth_provider
+                    && existing.smtp_host == acc.smtp_host
+                    && existing.smtp_port == acc.smtp_port
+                    && existing.smtp_security == acc.smtp_security
+                    && existing.proxy_id == expected_proxy
+                    && existing.totp_secret == expected_totp
+                    && existing.realtime_idle == acc.realtime_idle
+                    && existing.group_id == expected_group;
+
+                if same {
+                    duplicates += 1;
+                } else {
+                    tx.execute(
+                        "UPDATE accounts SET
+                            provider = ?1, protocol = ?2, host = ?3, port = ?4, security = ?5,
+                            username = ?6, secret_ciphertext = ?7, refresh_token_ciphertext = ?8,
+                            client_id = ?9, tenant = ?10, oauth_provider = ?11, smtp_host = ?12,
+                            smtp_port = ?13, smtp_security = ?14, proxy_id = ?15, web_auth_status = ?16,
+                            totp_ciphertext = ?17, group_id = ?18, status = 'disconnected',
+                            status_detail = '配置已更新，等待重新连接', updated_at = ?19,
+                            realtime_idle = ?21
+                         WHERE id = ?20",
+                        params![
+                            acc.provider,
+                            acc.protocol.as_str(),
+                            acc.host,
+                            acc.port,
+                            acc.security.as_str(),
+                            username,
+                            self.cipher.encrypt_text(&acc.secret)?,
+                            self.cipher.encrypt_text(&acc.refresh_token)?,
+                            acc.client_id,
+                            if acc.tenant.is_empty() { "common" } else { &acc.tenant },
+                            acc.oauth_provider,
+                            acc.smtp_host,
+                            acc.smtp_port,
+                            acc.smtp_security.as_str(),
+                            expected_proxy,
+                            acc.web_auth_status,
+                            self.cipher.encrypt_text(&expected_totp)?,
+                            expected_group,
+                            now,
+                            eid,
+                            acc.realtime_idle as i32,
+                        ],
+                    )
+                    .map_err(|e| format!("更新邮箱账号配置失败: {e}"))?;
+                    updated += 1;
+                }
+                continue;
+            }
+
+            let changed = tx
+                .execute(
+                    "INSERT OR IGNORE INTO accounts (
+                        email, provider, protocol, host, port, security, username,
+                        secret_ciphertext, refresh_token_ciphertext, client_id, tenant,
+                        oauth_provider, smtp_host, smtp_port, smtp_security, proxy_id,
+                        web_auth_status, totp_ciphertext, realtime_idle, group_id, status, status_detail,
+                        last_fetch_at, created_at, updated_at
+                    ) VALUES (
+                        ?1, ?2, ?3, ?4, ?5, ?6, ?7,
+                        ?8, ?9, ?10, ?11,
+                        ?12, ?13, ?14, ?15, ?16,
+                        ?17, ?18, ?19, ?20, ?21, ?22,
+                        ?23, ?24, ?25
+                    )",
+                    params![
+                        acc.email,
+                        acc.provider,
+                        acc.protocol.as_str(),
+                        acc.host,
+                        acc.port,
+                        acc.security.as_str(),
+                        username,
+                        self.cipher.encrypt_text(&acc.secret)?,
+                        self.cipher.encrypt_text(&acc.refresh_token)?,
+                        acc.client_id,
+                        if acc.tenant.is_empty() { "common" } else { &acc.tenant },
+                        acc.oauth_provider,
+                        acc.smtp_host,
+                        acc.smtp_port,
+                        acc.smtp_security.as_str(),
+                        acc.proxy_id,
+                        if acc.web_auth_status.is_empty() {
+                            "not_configured"
+                        } else {
+                            &acc.web_auth_status
+                        },
+                        self.cipher.encrypt_text(&acc.totp_secret)?,
+                        acc.realtime_idle as i32,
+                        acc.group_id,
+                        acc.status.as_str(),
+                        acc.status_detail,
+                        acc.last_fetch_at,
+                        now,
+                        now,
+                    ],
+                )
+                .map_err(|e| format!("插入账号失败: {e}"))?;
+            if changed > 0 {
+                inserted += 1;
+            } else {
+                duplicates += 1;
+            }
+        }
+        tx.commit().map_err(|e| e.to_string())?;
+        Ok(AddAccountsResult {
+            inserted,
+            duplicates,
+            updated,
+        })
+    }
+
+    fn read_account_by_id(&self, conn: &Connection, account_id: i64) -> Result<EmailAccount, String> {
+        let mut acc = conn
+            .query_row(
+                "SELECT id, email, provider, protocol, host, port, security, username,
+                        secret_ciphertext, refresh_token_ciphertext, client_id, tenant,
+                        oauth_provider, smtp_host, smtp_port, smtp_security, proxy_id,
+                        web_auth_status, totp_ciphertext, group_id, status, status_detail,
+                        last_fetch_at, created_at, updated_at, COALESCE(realtime_idle, 0)
+                 FROM accounts WHERE id = ?1",
+                params![account_id],
+                |row| self.row_to_account(row),
+            )
+            .map_err(|e| format!("查询账号 {account_id} 失败: {e}"))??;
+        let mut tag_stmt = conn
+            .prepare(
+                "SELECT t.id, t.name, t.color
+                 FROM tags t JOIN account_tags at ON at.tag_id = t.id
+                 WHERE at.account_id = ?1 ORDER BY t.name ASC",
+            )
+            .map_err(|e| e.to_string())?;
+        let tags = tag_stmt
+            .query_map(params![account_id], |r| {
+                Ok(Tag {
+                    tag_id: Some(r.get(0)?),
+                    name: r.get(1)?,
+                    color: r.get(2)?,
+                })
+            })
+            .map_err(|e| e.to_string())?
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(|e| e.to_string())?;
+        acc.tags = tags;
+        Ok(acc)
+    }
+
+    fn row_to_account(&self, row: &rusqlite::Row<'_>) -> rusqlite::Result<Result<EmailAccount, String>> {
+        let id: i64 = row.get(0)?;
+        let email: String = row.get(1)?;
+        let provider: String = row.get(2)?;
+        let protocol_s: String = row.get(3)?;
+        let host: String = row.get(4)?;
+        let port: u16 = row.get(5)?;
+        let security_s: String = row.get(6)?;
+        let username: String = row.get(7)?;
+        let secret_ct: String = row.get(8)?;
+        let refresh_ct: String = row.get(9)?;
+        let client_id: String = row.get(10)?;
+        let tenant: String = row.get(11)?;
+        let oauth_provider: String = row.get(12)?;
+        let smtp_host: String = row.get(13)?;
+        let smtp_port: u16 = row.get(14)?;
+        let smtp_sec_s: String = row.get(15)?;
+        let proxy_id: Option<i64> = row.get(16)?;
+        let web_auth_status: String = row.get(17)?;
+        let totp_ct: String = row.get(18)?;
+        let group_id: Option<i64> = row.get(19)?;
+        let status_s: String = row.get(20)?;
+        let status_detail: String = row.get(21)?;
+        let last_fetch_at: Option<String> = row.get(22)?;
+        let created_at: Option<String> = row.get(23)?;
+        let updated_at: Option<String> = row.get(24)?;
+        let realtime_idle: bool = row.get::<_, i32>(25).unwrap_or(0) != 0;
+
+        let secret = match self.cipher.decrypt_text(&secret_ct) {
+            Ok(v) => v,
+            Err(e) => return Ok(Err(e)),
+        };
+        let refresh_token = match self.cipher.decrypt_text(&refresh_ct) {
+            Ok(v) => v,
+            Err(e) => return Ok(Err(e)),
+        };
+        let totp_secret = match self.cipher.decrypt_text(&totp_ct) {
+            Ok(v) => v,
+            Err(e) => return Ok(Err(e)),
+        };
+        let status = AccountStatus::from_str_lossy(&status_s);
+        let has_totp = !totp_secret.trim().is_empty();
+        let has_oauth = !refresh_token.trim().is_empty() && !client_id.trim().is_empty();
+
+        Ok(Ok(EmailAccount {
+            account_id: Some(id),
+            email,
+            provider,
+            protocol: ProtocolType::from_str_lossy(&protocol_s),
+            host,
+            port,
+            security: SecurityMode::from_str_with_port(&security_s, port),
+            username,
+            secret,
+            refresh_token,
+            client_id,
+            tenant,
+            oauth_provider,
+            smtp_host,
+            smtp_port,
+            smtp_security: SecurityMode::from_str_with_port(&smtp_sec_s, smtp_port),
+            proxy_id,
+            web_auth_status,
+            totp_secret,
+            has_totp,
+            has_oauth,
+            realtime_idle,
+            group_id,
+            tags: Vec::new(),
+            status,
+            status_label: status.label().to_string(),
+            status_detail,
+            last_fetch_at,
+            created_at,
+            updated_at,
+        }))
+    }
+
+    pub fn get_account(&self, account_id: i64) -> Result<Option<EmailAccount>, String> {
+        let conn = self.read_conn()?;
+        let exists: Option<i64> = conn
+            .query_row("SELECT id FROM accounts WHERE id = ?1", params![account_id], |r| r.get(0))
+            .optional()
+            .map_err(|e| e.to_string())?;
+        if exists.is_none() {
+            return Ok(None);
+        }
+        self.read_account_by_id(&conn, account_id).map(Some)
+    }
+
+    pub fn list_accounts(&self) -> Result<Vec<EmailAccount>, String> {
+        let conn = self.read_conn()?;
+        let mut tag_map: HashMap<i64, Vec<Tag>> = HashMap::new();
+        {
+            let mut ts = conn
+                .prepare(
+                    "SELECT at.account_id, t.id, t.name, t.color
+                     FROM account_tags at JOIN tags t ON t.id = at.tag_id
+                     ORDER BY t.name ASC",
+                )
+                .map_err(|e| e.to_string())?;
+            let rows = ts
+                .query_map([], |r| {
+                    Ok((
+                        r.get::<_, i64>(0)?,
+                        Tag {
+                            tag_id: Some(r.get(1)?),
+                            name: r.get(2)?,
+                            color: r.get(3)?,
+                        },
+                    ))
+                })
+                .map_err(|e| e.to_string())?;
+            for pair in rows {
+                let (aid, tag) = pair.map_err(|e| e.to_string())?;
+                tag_map.entry(aid).or_default().push(tag);
+            }
+        }
+
+        let mut stmt = conn
+            .prepare(
+                "SELECT id, email, provider, protocol, host, port, security, username,
+                        secret_ciphertext, refresh_token_ciphertext, client_id, tenant,
+                        oauth_provider, smtp_host, smtp_port, smtp_security, proxy_id,
+                        web_auth_status, totp_ciphertext, group_id, status, status_detail,
+                        last_fetch_at, created_at, updated_at, COALESCE(realtime_idle, 0)
+                 FROM accounts ORDER BY id ASC",
+            )
+            .map_err(|e| e.to_string())?;
+        let mapped = stmt
+            .query_map([], |row| self.row_to_account(row))
+            .map_err(|e| e.to_string())?;
+        let mut out = Vec::new();
+        for item in mapped {
+            let mut acc = item.map_err(|e| e.to_string())??;
+            if let Some(aid) = acc.account_id {
+                if let Some(tags) = tag_map.remove(&aid) {
+                    acc.tags = tags;
+                }
+            }
+            out.push(acc);
+        }
+        Ok(out)
+    }
+
+    pub fn set_account_realtime_idle(&self, account_id: i64, enabled: bool) -> Result<(), String> {
+        let conn = self.write_conn()?;
+        conn.execute(
+            "UPDATE accounts SET realtime_idle = ?1, updated_at = ?2 WHERE id = ?3",
+            params![enabled as i32, now_iso(), account_id],
+        )
+        .map_err(|e| format!("切换实时监听开关失败: {e}"))?;
+        Ok(())
+    }
+
+    pub fn list_realtime_idle_accounts(&self) -> Result<Vec<EmailAccount>, String> {
+        Ok(self
+            .list_accounts()?
+            .into_iter()
+            .filter(|a| a.realtime_idle && a.protocol == ProtocolType::Imap)
+            .collect())
+    }
+
+    pub fn update_account_status(
+        &self,
+        account_id: i64,
+        status: AccountStatus,
+        detail: &str,
+    ) -> Result<(), String> {
+        let now = now_iso();
+        let last_fetch = if status == AccountStatus::Success {
+            Some(now.clone())
+        } else {
+            None
+        };
+        let detail_trimmed = truncate_chars(detail, 500);
+        let conn = self.write_conn()?;
+        conn.execute(
+            "UPDATE accounts
+             SET status = ?1, status_detail = ?2,
+                 last_fetch_at = COALESCE(?3, last_fetch_at), updated_at = ?4
+             WHERE id = ?5",
+            params![status.as_str(), detail_trimmed, last_fetch, now, account_id],
+        )
+        .map_err(|e| format!("更新账号状态失败: {e}"))?;
+        Ok(())
+    }
+
+    pub fn update_accounts_group(
+        &self,
+        account_ids: &[i64],
+        group_id: Option<i64>,
+    ) -> Result<(), String> {
+        if account_ids.is_empty() {
+            return Ok(());
+        }
+        let mut conn = self.write_conn()?;
+        let tx = conn.transaction().map_err(|e| e.to_string())?;
+        let now = now_iso();
+        for &aid in account_ids {
+            tx.execute(
+                "UPDATE accounts SET group_id = ?1, updated_at = ?2 WHERE id = ?3",
+                params![group_id, now, aid],
+            )
+            .map_err(|e| e.to_string())?;
+        }
+        tx.commit().map_err(|e| e.to_string())
+    }
+
+    pub fn bind_accounts_proxy(
+        &self,
+        account_ids: &[i64],
+        proxy_id: Option<i64>,
+    ) -> Result<(), String> {
+        if account_ids.is_empty() {
+            return Ok(());
+        }
+        let mut conn = self.write_conn()?;
+        let tx = conn.transaction().map_err(|e| e.to_string())?;
+        let now = now_iso();
+        for &aid in account_ids {
+            tx.execute(
+                "UPDATE accounts SET proxy_id = ?1, updated_at = ?2 WHERE id = ?3",
+                params![proxy_id, now, aid],
+            )
+            .map_err(|e| e.to_string())?;
+        }
+        tx.commit().map_err(|e| e.to_string())
+    }
+
+    pub fn update_account_connection(
+        &self,
+        account_id: i64,
+        host: &str,
+        port: u16,
+        security: SecurityMode,
+        protocol: ProtocolType,
+    ) -> Result<(), String> {
+        if host.trim().is_empty() || port == 0 {
+            return Err("服务器或端口不正确".to_string());
+        }
+        let conn = self.write_conn()?;
+        conn.execute(
+            "UPDATE accounts SET host = ?1, port = ?2, security = ?3, protocol = ?4, updated_at = ?5 WHERE id = ?6",
+            params![host.trim(), port, security.as_str(), protocol.as_str(), now_iso(), account_id],
+        )
+        .map_err(|e| e.to_string())?;
+        Ok(())
+    }
+
+    /// Outlook OAuth2 双栈（Graph ⇄ IMAP/SMTP XOAUTH2）自适应成功后的传输协议持久化自愈
+    pub fn heal_account_transport(&self, account_id: i64, healed: &EmailAccount) -> Result<(), String> {
+        if account_id <= 0 {
+            return Ok(());
+        }
+        let conn = self.write_conn()?;
+        conn.execute(
+            "UPDATE accounts
+             SET protocol = ?1, host = ?2, port = ?3, security = ?4,
+                 smtp_host = ?5, smtp_port = ?6, smtp_security = ?7, updated_at = ?8
+             WHERE id = ?9",
+            params![
+                healed.protocol.as_str(),
+                healed.host.trim(),
+                healed.port,
+                healed.security.as_str(),
+                healed.smtp_host.trim(),
+                healed.smtp_port,
+                healed.smtp_security.as_str(),
+                now_iso(),
+                account_id
+            ],
+        )
+        .map_err(|e| format!("自愈更新账号协议失败: {e}"))?;
+        Ok(())
+    }
+
+    pub fn update_refresh_token(&self, account_id: i64, refresh_token: &str) -> Result<(), String> {
+        if account_id <= 0 || refresh_token.trim().is_empty() {
+            return Err("账号或 Refresh Token 无效".to_string());
+        }
+        let enc = self.cipher.encrypt_text(refresh_token.trim())?;
+        let conn = self.write_conn()?;
+        let n = conn
+            .execute(
+                "UPDATE accounts
+                 SET refresh_token_ciphertext = ?1, status = 'disconnected',
+                     status_detail = 'Microsoft 权限已更新，等待重新连接', updated_at = ?2
+                 WHERE id = ?3",
+                params![enc, now_iso(), account_id],
+            )
+            .map_err(|e| e.to_string())?;
+        if n == 0 {
+            return Err("找不到需要更新的账号".to_string());
+        }
+        Ok(())
+    }
+
+    pub fn delete_accounts(&self, account_ids: &[i64], eml_root: &Path) -> Result<usize, String> {
+        let unique: Vec<i64> = account_ids
+            .iter()
+            .copied()
+            .filter(|&id| id > 0)
+            .collect::<HashSet<_>>()
+            .into_iter()
+            .collect();
+        if unique.is_empty() {
+            return Ok(0);
+        }
+        let mut conn = self.write_conn()?;
+        let tx = conn.transaction().map_err(|e| e.to_string())?;
+        let mut deleted = 0usize;
+        for aid in &unique {
+            // 同步清理 FTS5 索引行
+            tx.execute(
+                "DELETE FROM messages_fts WHERE rowid IN (SELECT id FROM messages WHERE account_id = ?1)",
+                params![aid],
+            )
+            .map_err(|e| e.to_string())?;
+            deleted += tx
+                .execute("DELETE FROM accounts WHERE id = ?1", params![aid])
+                .map_err(|e| e.to_string())?;
+        }
+        tx.commit().map_err(|e| e.to_string())?;
+        for aid in unique {
+            let dir = eml_root.join(aid.to_string());
+            if dir.is_dir() {
+                let _ = fs::remove_dir_all(dir);
+            }
+        }
+        Ok(deleted)
+    }
+
+    // ======================== Messages & FTS5 & Attachments ========================
+
+    pub fn known_transport_ids(&self, account_id: i64) -> Result<HashSet<(String, String)>, String> {
+        let conn = self.read_conn()?;
+        let mut stmt = conn
+            .prepare(
+                "SELECT folder, transport_id FROM messages
+                 WHERE account_id = ?1 AND transport_id <> ''",
+            )
+            .map_err(|e| e.to_string())?;
+        let rows = stmt
+            .query_map(params![account_id], |r| {
+                Ok((r.get::<_, String>(0)?.to_lowercase(), r.get::<_, String>(1)?))
+            })
+            .map_err(|e| e.to_string())?;
+        let mut set = HashSet::new();
+        for item in rows {
+            set.insert(item.map_err(|e| e.to_string())?);
+        }
+        Ok(set)
+    }
+
+    pub fn get_folder_sync_state(&self, account_id: i64, folder: &str) -> Result<(u32, u32), String> {
+        let conn = self.read_conn()?;
+        let res: Option<(i64, i64)> = conn
+            .query_row(
+                "SELECT uidvalidity, max_uid FROM folder_sync_state WHERE account_id = ?1 AND folder = ?2",
+                params![account_id, folder.to_lowercase()],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .optional()
+            .map_err(|e| e.to_string())?;
+        Ok(res.map(|(uv, mu)| (uv as u32, mu as u32)).unwrap_or((0, 0)))
+    }
+
+    pub fn save_folder_sync_state(
+        &self,
+        account_id: i64,
+        folder: &str,
+        uidvalidity: u32,
+        max_uid: u32,
+    ) -> Result<(), String> {
+        let conn = self.write_conn()?;
+        conn.execute(
+            "INSERT INTO folder_sync_state(account_id, folder, uidvalidity, max_uid, updated_at)
+             VALUES (?1, ?2, ?3, ?4, ?5)
+             ON CONFLICT(account_id, folder) DO UPDATE SET
+                 uidvalidity = excluded.uidvalidity,
+                 max_uid = excluded.max_uid,
+                 updated_at = excluded.updated_at",
+            params![account_id, folder.to_lowercase(), uidvalidity as i64, max_uid as i64, now_iso()],
+        )
+        .map_err(|e| e.to_string())?;
+        Ok(())
+    }
+
+    pub fn save_messages(
+        &self,
+        account_id: i64,
+        messages: &[ParsedMailMessage],
+    ) -> Result<usize, String> {
+        if messages.is_empty() {
+            return Ok(0);
+        }
+        let mut conn = self.write_conn()?;
+        let tx = conn.transaction().map_err(|e| e.to_string())?;
+        let mut inserted = 0usize;
+
+        for msg in messages {
+            let existing_id: Option<i64> = tx
+                .query_row(
+                    "SELECT id FROM messages WHERE account_id = ?1 AND provider_message_id = ?2 AND folder = ?3",
+                    params![account_id, msg.provider_message_id, msg.folder],
+                    |r| r.get(0),
+                )
+                .optional()
+                .map_err(|e| e.to_string())?;
+
+            let subject = truncate_chars(&msg.subject, 2000);
+            let sender_name = truncate_chars(&msg.sender_name, 500);
+            let recipients_json = serde_json::to_string(&msg.recipients).unwrap_or_else(|_| "[]".into());
+            let matched_json =
+                serde_json::to_string(&msg.matched_values).unwrap_or_else(|_| "[]".into());
+            let text_body = truncate_chars(&msg.text_body, 500_000);
+            let html_body = truncate_chars(&msg.html_body, 8 * 1024 * 1024);
+            let web_html_body = truncate_chars(&msg.web_html_body, 8 * 1024 * 1024);
+            let has_html = (!html_body.trim().is_empty() || !web_html_body.trim().is_empty()) as i32;
+            let visible_attach_count = msg
+                .attachments
+                .iter()
+                .filter(|a| a.disposition == "attachment" || a.content_id.is_empty())
+                .count();
+            let now = now_iso();
+
+            tx.execute(
+                "INSERT INTO messages (
+                    account_id, provider_message_id, transport_id, folder,
+                    subject, sender, sender_name, recipients_json, catch_all_recipient,
+                    received_at, matched_values_json, has_html, attachment_count, eml_path, created_at
+                ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15)
+                ON CONFLICT(account_id, provider_message_id, folder) DO UPDATE SET
+                    transport_id = CASE WHEN excluded.transport_id <> '' THEN excluded.transport_id ELSE messages.transport_id END,
+                    subject = excluded.subject,
+                    sender = excluded.sender,
+                    sender_name = excluded.sender_name,
+                    recipients_json = excluded.recipients_json,
+                    catch_all_recipient = excluded.catch_all_recipient,
+                    received_at = excluded.received_at,
+                    matched_values_json = excluded.matched_values_json,
+                    has_html = CASE WHEN excluded.has_html = 1 THEN 1 ELSE messages.has_html END,
+                    attachment_count = excluded.attachment_count,
+                    eml_path = CASE WHEN excluded.eml_path <> '' THEN excluded.eml_path ELSE messages.eml_path END",
+                params![
+                    account_id,
+                    msg.provider_message_id,
+                    msg.transport_id,
+                    msg.folder,
+                    subject,
+                    msg.sender,
+                    sender_name,
+                    recipients_json,
+                    msg.catch_all_recipient,
+                    msg.received_at,
+                    matched_json,
+                    has_html,
+                    visible_attach_count as i64,
+                    msg.eml_path,
+                    now,
+                ],
+            )
+            .map_err(|e| format!("写入邮件摘要失败: {e}"))?;
+
+            let message_id: i64 = tx
+                .query_row(
+                    "SELECT id FROM messages WHERE account_id = ?1 AND provider_message_id = ?2 AND folder = ?3",
+                    params![account_id, msg.provider_message_id, msg.folder],
+                    |r| r.get(0),
+                )
+                .map_err(|e| e.to_string())?;
+
+            tx.execute(
+                "INSERT INTO message_bodies(message_id, text_body, html_body, web_html_body)
+                 VALUES (?1, ?2, ?3, ?4)
+                 ON CONFLICT(message_id) DO UPDATE SET
+                     text_body = excluded.text_body,
+                     html_body = CASE WHEN excluded.html_body <> '' THEN excluded.html_body ELSE message_bodies.html_body END,
+                     web_html_body = CASE WHEN excluded.web_html_body <> '' THEN excluded.web_html_body ELSE message_bodies.web_html_body END",
+                params![message_id, text_body, html_body, web_html_body],
+            )
+            .map_err(|e| format!("写入邮件正文失败: {e}"))?;
+
+            // 更新 FTS5 全文检索索引（仅索引纯文本与元数据，绝不索引 Base64 图片）
+            let recipients_text = msg.recipients.join(" ");
+            tx.execute("DELETE FROM messages_fts WHERE rowid = ?1", params![message_id])
+                .map_err(|e| e.to_string())?;
+            tx.execute(
+                "INSERT INTO messages_fts(rowid, subject, sender, sender_name, recipients_text, text_body)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+                params![message_id, subject, msg.sender, sender_name, recipients_text, text_body],
+            )
+            .map_err(|e| e.to_string())?;
+
+            if !msg.attachments.is_empty() {
+                for (ordinal, att) in msg.attachments.iter().enumerate() {
+                    tx.execute(
+                        "INSERT INTO attachments (
+                            message_id, ordinal, provider_attachment_id, filename, content_type,
+                            size_bytes, content_id, disposition, content_blob, is_truncated, created_at
+                        ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)
+                        ON CONFLICT(message_id, ordinal) DO UPDATE SET
+                            provider_attachment_id = excluded.provider_attachment_id,
+                            filename = excluded.filename,
+                            content_type = excluded.content_type,
+                            size_bytes = excluded.size_bytes,
+                            content_id = excluded.content_id,
+                            disposition = excluded.disposition,
+                            content_blob = COALESCE(excluded.content_blob, attachments.content_blob),
+                            is_truncated = excluded.is_truncated",
+                        params![
+                            message_id,
+                            ordinal as i64,
+                            att.provider_attachment_id,
+                            att.filename,
+                            att.content_type,
+                            att.size as i64,
+                            att.content_id,
+                            att.disposition,
+                            att.content,
+                            att.is_truncated as i32,
+                            now,
+                        ],
+                    )
+                    .map_err(|e| format!("写入邮件附件失败: {e}"))?;
+                }
+                tx.execute(
+                    "DELETE FROM attachments WHERE message_id = ?1 AND ordinal >= ?2",
+                    params![message_id, msg.attachments.len() as i64],
+                )
+                .map_err(|e| e.to_string())?;
+            }
+
+            if existing_id.is_none() {
+                inserted += 1;
+            }
+        }
+
+        tx.commit().map_err(|e| e.to_string())?;
+        Ok(inserted)
+    }
+
+    fn row_to_message_summary(row: &rusqlite::Row<'_>) -> rusqlite::Result<MailMessageSummary> {
+        let recipients_json: String = row.get(8)?;
+        let matched_json: String = row.get(11)?;
+        let sender: String = row.get(6)?;
+        let sender_name: String = row.get(7)?;
+        let sender_display = format_sender_display(&sender_name, &sender);
+        let recipients: Vec<String> = serde_json::from_str(&recipients_json).unwrap_or_default();
+        let matched_values: Vec<String> = serde_json::from_str(&matched_json).unwrap_or_default();
+
+        Ok(MailMessageSummary {
+            message_id: row.get(0)?,
+            account_id: row.get(1)?,
+            account_email: row.get(2)?,
+            provider_message_id: row.get(3)?,
+            transport_id: row.get(4)?,
+            folder: row.get(5)?,
+            sender,
+            sender_name,
+            sender_display,
+            recipients,
+            catch_all_recipient: row.get(9)?,
+            received_at: row.get(10)?,
+            matched_values,
+            has_html: row.get::<_, i32>(12)? != 0,
+            attachment_count: row.get::<_, i64>(13)?.max(0) as usize,
+            eml_path: row.get(14)?,
+            created_at: row.get(15)?,
+            subject: row.get(16)?,
+            is_read: row.get::<_, i32>(17).unwrap_or(0) != 0,
+            is_starred: row.get::<_, i32>(18).unwrap_or(0) != 0,
+        })
+    }
+
+    pub fn set_message_read(&self, message_id: i64, is_read: bool) -> Result<(), String> {
+        let conn = self.write_conn()?;
+        conn.execute(
+            "UPDATE messages SET is_read = ?1 WHERE id = ?2",
+            params![is_read as i32, message_id],
+        )
+        .map_err(|e| e.to_string())?;
+        Ok(())
+    }
+
+    pub fn mark_all_messages_read(&self, account_id: Option<i64>) -> Result<usize, String> {
+        let conn = self.write_conn()?;
+        if let Some(aid) = account_id {
+            conn.execute(
+                "UPDATE messages SET is_read = 1 WHERE account_id = ?1 AND is_read = 0",
+                params![aid],
+            )
+            .map_err(|e| e.to_string())
+        } else {
+            conn.execute("UPDATE messages SET is_read = 1 WHERE is_read = 0", [])
+                .map_err(|e| e.to_string())
+        }
+    }
+
+    pub fn set_message_starred(&self, message_id: i64, is_starred: bool) -> Result<(), String> {
+        let conn = self.write_conn()?;
+        conn.execute(
+            "UPDATE messages SET is_starred = ?1 WHERE id = ?2",
+            params![is_starred as i32, message_id],
+        )
+        .map_err(|e| e.to_string())?;
+        Ok(())
+    }
+
+    pub fn list_messages(
+        &self,
+        account_id: Option<i64>,
+        limit: usize,
+    ) -> Result<Vec<MailMessageSummary>, String> {
+        let bounded = limit.clamp(1, 5000) as i64;
+        let conn = self.read_conn()?;
+        let sql_base = "SELECT m.id, m.account_id, a.email, m.provider_message_id, m.transport_id,
+                               m.folder, m.sender, m.sender_name, m.recipients_json, m.catch_all_recipient,
+                               m.received_at, m.matched_values_json, m.has_html, m.attachment_count,
+                               m.eml_path, m.created_at, m.subject,
+                               COALESCE(m.is_read, 0), COALESCE(m.is_starred, 0)
+                        FROM messages m
+                        JOIN accounts a ON a.id = m.account_id";
+        if let Some(aid) = account_id {
+            let sql = format!(
+                "{sql_base} WHERE m.account_id = ?1
+                 ORDER BY COALESCE(m.received_at, m.created_at) DESC, m.id DESC LIMIT ?2"
+            );
+            let mut stmt = conn.prepare(&sql).map_err(|e| e.to_string())?;
+            let rows = stmt
+                .query_map(params![aid, bounded], Self::row_to_message_summary)
+                .map_err(|e| e.to_string())?;
+            rows.collect::<Result<Vec<_>, _>>().map_err(|e| e.to_string())
+        } else {
+            let sql = format!(
+                "{sql_base}
+                 ORDER BY COALESCE(m.received_at, m.created_at) DESC, m.id DESC LIMIT ?1"
+            );
+            let mut stmt = conn.prepare(&sql).map_err(|e| e.to_string())?;
+            let rows = stmt
+                .query_map(params![bounded], Self::row_to_message_summary)
+                .map_err(|e| e.to_string())?;
+            rows.collect::<Result<Vec<_>, _>>().map_err(|e| e.to_string())
+        }
+    }
+
+    pub fn search_messages(
+        &self,
+        query: &str,
+        account_id: Option<i64>,
+        limit: usize,
+    ) -> Result<Vec<MailMessageSummary>, String> {
+        let q = query.trim();
+        if q.is_empty() {
+            return self.list_messages(account_id, limit);
+        }
+        let bounded = limit.clamp(1, 5000) as i64;
+        let conn = self.read_conn()?;
+
+        // 优先尝试 FTS5 短语匹配，失败或无分词时回退参数化 LIKE（仅搜纯文本与头信息，不扫 HTML Base64）
+        let escaped_like = format!(
+            "%{}%",
+            q.replace('\\', "\\\\").replace('%', "\\%").replace('_', "\\_")
+        );
+        let mut sql = String::from(
+            "SELECT m.id, m.account_id, a.email, m.provider_message_id, m.transport_id,
+                    m.folder, m.sender, m.sender_name, m.recipients_json, m.catch_all_recipient,
+                    m.received_at, m.matched_values_json, m.has_html, m.attachment_count,
+                    m.eml_path, m.created_at, m.subject,
+                    COALESCE(m.is_read, 0), COALESCE(m.is_starred, 0)
+             FROM messages m
+             JOIN accounts a ON a.id = m.account_id
+             LEFT JOIN message_bodies mb ON mb.message_id = m.id
+             WHERE (
+                 m.subject LIKE ?1 ESCAPE '\\' COLLATE NOCASE
+                 OR m.sender LIKE ?1 ESCAPE '\\' COLLATE NOCASE
+                 OR m.sender_name LIKE ?1 ESCAPE '\\' COLLATE NOCASE
+                 OR m.recipients_json LIKE ?1 ESCAPE '\\' COLLATE NOCASE
+                 OR mb.text_body LIKE ?1 ESCAPE '\\' COLLATE NOCASE
+             )",
+        );
+        if let Some(aid) = account_id {
+            sql.push_str(
+                " AND m.account_id = ?2 ORDER BY COALESCE(m.received_at, m.created_at) DESC, m.id DESC LIMIT ?3",
+            );
+            let mut stmt = conn.prepare(&sql).map_err(|e| e.to_string())?;
+            let rows = stmt
+                .query_map(params![escaped_like, aid, bounded], Self::row_to_message_summary)
+                .map_err(|e| e.to_string())?;
+            rows.collect::<Result<Vec<_>, _>>().map_err(|e| e.to_string())
+        } else {
+            sql.push_str(" ORDER BY COALESCE(m.received_at, m.created_at) DESC, m.id DESC LIMIT ?2");
+            let mut stmt = conn.prepare(&sql).map_err(|e| e.to_string())?;
+            let rows = stmt
+                .query_map(params![escaped_like, bounded], Self::row_to_message_summary)
+                .map_err(|e| e.to_string())?;
+            rows.collect::<Result<Vec<_>, _>>().map_err(|e| e.to_string())
+        }
+    }
+
+    pub fn get_message_detail(
+        &self,
+        message_id: i64,
+        remote_images: &HashMap<String, (String, Vec<u8>)>,
+    ) -> Result<Option<MailMessageDetail>, String> {
+        let conn = self.read_conn()?;
+        let summary: Option<MailMessageSummary> = conn
+            .query_row(
+                "SELECT m.id, m.account_id, a.email, m.provider_message_id, m.transport_id,
+                        m.folder, m.sender, m.sender_name, m.recipients_json, m.catch_all_recipient,
+                        m.received_at, m.matched_values_json, m.has_html, m.attachment_count,
+                        m.eml_path, m.created_at, m.subject,
+                        COALESCE(m.is_read, 0), COALESCE(m.is_starred, 0)
+                 FROM messages m JOIN accounts a ON a.id = m.account_id
+                 WHERE m.id = ?1",
+                params![message_id],
+                Self::row_to_message_summary,
+            )
+            .optional()
+            .map_err(|e| e.to_string())?;
+        let Some(summary) = summary else {
+            return Ok(None);
+        };
+
+        let (text_body, html_body, web_html_body): (String, String, String) = conn
+            .query_row(
+                "SELECT text_body, html_body, web_html_body FROM message_bodies WHERE message_id = ?1",
+                params![message_id],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+            )
+            .optional()
+            .map_err(|e| e.to_string())?
+            .unwrap_or_default();
+
+        // 读取所有附件元数据，同时加载 inline CID 图片以按需拼装 HTML（数据库不再存 3 份图片副本）
+        let mut att_stmt = conn
+            .prepare(
+                "SELECT id, message_id, filename, content_type, size_bytes, content_id,
+                        disposition, provider_attachment_id, is_truncated,
+                        CASE WHEN content_id <> '' THEN content_blob ELSE NULL END
+                 FROM attachments WHERE message_id = ?1 ORDER BY ordinal ASC, id ASC",
+            )
+            .map_err(|e| e.to_string())?;
+        let mut visible_attachments = Vec::new();
+        let mut inline_images: HashMap<String, (String, Vec<u8>)> = HashMap::new();
+        let att_rows = att_stmt
+            .query_map(params![message_id], |r| {
+                let cid: String = r.get(5)?;
+                let ctype: String = r.get(3)?;
+                let blob: Option<Vec<u8>> = r.get(9)?;
+                Ok((
+                    MailAttachment {
+                        attachment_id: Some(r.get(0)?),
+                        message_id: Some(r.get(1)?),
+                        filename: r.get(2)?,
+                        content_type: ctype.clone(),
+                        size: r.get::<_, i64>(4)?.max(0) as usize,
+                        content_id: cid.clone(),
+                        disposition: r.get(6)?,
+                        provider_attachment_id: r.get(7)?,
+                        content: None,
+                        is_truncated: r.get::<_, i32>(8)? != 0,
+                    },
+                    blob,
+                ))
+            })
+            .map_err(|e| e.to_string())?;
+
+        for item in att_rows {
+            let (att, inline_blob) = item.map_err(|e| e.to_string())?;
+            if !att.content_id.is_empty() {
+                if let Some(bytes) = inline_blob {
+                    inline_images.insert(
+                        att.content_id.trim().trim_matches(&['<', '>'][..]).to_lowercase(),
+                        (att.content_type.clone(), bytes),
+                    );
+                }
+            }
+            if att.disposition == "attachment" || att.content_id.is_empty() {
+                visible_attachments.push(att);
+            }
+        }
+
+        let source_html = if !web_html_body.trim().is_empty() {
+            &web_html_body
+        } else {
+            &html_body
+        };
+        let remote_urls = if source_html.trim().is_empty() {
+            Vec::new()
+        } else {
+            web_remote_image_urls(source_html)
+        };
+        let uses_html = !source_html.trim().is_empty();
+        let sanitized_web_html = if uses_html {
+            prepare_email_web_document(source_html, &inline_images, remote_images)
+        } else {
+            String::new()
+        };
+
+        Ok(Some(MailMessageDetail {
+            summary,
+            text_body,
+            sanitized_web_html,
+            uses_html,
+            remote_image_urls: remote_urls,
+            attachments: visible_attachments,
+        }))
+    }
+
+    pub fn get_attachment_blob(&self, attachment_id: i64) -> Result<Option<(String, Vec<u8>)>, String> {
+        let conn = self.read_conn()?;
+        conn.query_row(
+            "SELECT filename, content_blob FROM attachments WHERE id = ?1",
+            params![attachment_id],
+            |r| {
+                let name: String = r.get(0)?;
+                let blob: Option<Vec<u8>> = r.get(1)?;
+                Ok(blob.map(|b| (name, b)))
+            },
+        )
+        .optional()
+        .map_err(|e| e.to_string())
+        .map(|opt| opt.flatten())
+    }
+
+    pub fn iter_messages_for_filter(
+        &self,
+        account_id: Option<i64>,
+        limit: usize,
+    ) -> Result<Vec<(MailMessageSummary, String, String)>, String> {
+        let bounded = limit.clamp(1, 5000) as i64;
+        let conn = self.read_conn()?;
+        let base = "SELECT m.id, m.account_id, a.email, m.provider_message_id, m.transport_id,
+                           m.folder, m.sender, m.sender_name, m.recipients_json, m.catch_all_recipient,
+                           m.received_at, m.matched_values_json, m.has_html, m.attachment_count,
+                           m.eml_path, m.created_at, m.subject,
+                           COALESCE(m.is_read, 0), COALESCE(m.is_starred, 0),
+                           COALESCE(mb.text_body, ''), COALESCE(mb.html_body, '')
+                    FROM messages m
+                    JOIN accounts a ON a.id = m.account_id
+                    LEFT JOIN message_bodies mb ON mb.message_id = m.id";
+        let mut out = Vec::new();
+        if let Some(aid) = account_id {
+            let sql = format!(
+                "{base} WHERE m.account_id = ?1
+                 ORDER BY COALESCE(m.received_at, m.created_at) DESC, m.id DESC LIMIT ?2"
+            );
+            let mut stmt = conn.prepare(&sql).map_err(|e| e.to_string())?;
+            let rows = stmt
+                .query_map(params![aid, bounded], |r| {
+                    Ok((Self::row_to_message_summary(r)?, r.get::<_, String>(19)?, r.get::<_, String>(20)?))
+                })
+                .map_err(|e| e.to_string())?;
+            for r in rows {
+                out.push(r.map_err(|e| e.to_string())?);
+            }
+        } else {
+            let sql = format!(
+                "{base} ORDER BY COALESCE(m.received_at, m.created_at) DESC, m.id DESC LIMIT ?1"
+            );
+            let mut stmt = conn.prepare(&sql).map_err(|e| e.to_string())?;
+            let rows = stmt
+                .query_map(params![bounded], |r| {
+                    Ok((Self::row_to_message_summary(r)?, r.get::<_, String>(19)?, r.get::<_, String>(20)?))
+                })
+                .map_err(|e| e.to_string())?;
+            for r in rows {
+                out.push(r.map_err(|e| e.to_string())?);
+            }
+        }
+        Ok(out)
+    }
+
+    // ======================== Proxies ========================
+
+    pub fn list_proxies(&self) -> Result<Vec<ProxyConfig>, String> {
+        let conn = self.read_conn()?;
+        let mut stmt = conn
+            .prepare(
+                "SELECT id, name, proxy_type, host, port, username, password_ciphertext, enabled, is_default,
+                        latency_ms, last_checked_at
+                 FROM proxies ORDER BY is_default DESC, id ASC",
+            )
+            .map_err(|e| e.to_string())?;
+        let rows = stmt
+            .query_map([], |r| {
+                let pw_ct: String = r.get(6)?;
+                let username: String = r.get(5)?;
+                Ok((
+                    r.get::<_, i64>(0)?,
+                    r.get::<_, String>(1)?,
+                    r.get::<_, String>(2)?,
+                    r.get::<_, String>(3)?,
+                    r.get::<_, u16>(4)?,
+                    username,
+                    pw_ct,
+                    r.get::<_, i32>(7)? != 0,
+                    r.get::<_, i32>(8)? != 0,
+                    r.get::<_, Option<i64>>(9)?,
+                    r.get::<_, Option<String>>(10)?,
+                ))
+            })
+            .map_err(|e| e.to_string())?;
+        let mut out = Vec::new();
+        for item in rows {
+            let (
+                id,
+                name,
+                ptype,
+                host,
+                port,
+                username,
+                pw_ct,
+                enabled,
+                is_default,
+                latency_ms,
+                last_checked_at,
+            ) = item.map_err(|e| e.to_string())?;
+            let password = self.cipher.decrypt_text(&pw_ct)?;
+            out.push(ProxyConfig {
+                proxy_id: Some(id),
+                name,
+                proxy_type: ProxyType::from_str_lossy(&ptype),
+                host,
+                port,
+                has_auth: !username.is_empty(),
+                username,
+                password,
+                enabled,
+                is_default,
+                latency_ms,
+                last_checked_at,
+            });
+        }
+        Ok(out)
+    }
+
+    pub fn get_proxy(&self, proxy_id: i64) -> Result<Option<ProxyConfig>, String> {
+        Ok(self
+            .list_proxies()?
+            .into_iter()
+            .find(|p| p.proxy_id == Some(proxy_id)))
+    }
+
+    pub fn add_proxy(&self, proxy: &ProxyConfig) -> Result<i64, String> {
+        let host = proxy.host.trim();
+        if host.is_empty()
+            || host.len() > 253
+            || host.chars().any(|c| c.is_whitespace() || c == '/' || c == ':')
+        {
+            return Err("代理主机格式无效".to_string());
+        }
+        if proxy.port == 0 {
+            return Err("代理端口必须在 1-65535 之间".to_string());
+        }
+        if proxy.username.is_empty() != proxy.password.is_empty() {
+            return Err("代理用户名和密码必须同时提供".to_string());
+        }
+        let mut conn = self.write_conn()?;
+        let tx = conn.transaction().map_err(|e| e.to_string())?;
+        if proxy.is_default {
+            tx.execute("UPDATE proxies SET is_default = 0", [])
+                .map_err(|e| e.to_string())?;
+        }
+        let pw_ct = self.cipher.encrypt_text(&proxy.password)?;
+        tx.execute(
+            "INSERT INTO proxies(name, proxy_type, host, port, username, password_ciphertext, enabled, is_default, created_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)
+             ON CONFLICT(proxy_type, host, port, username) DO UPDATE SET
+                 name = CASE WHEN excluded.name <> '' THEN excluded.name ELSE proxies.name END,
+                 password_ciphertext = excluded.password_ciphertext,
+                 enabled = excluded.enabled,
+                 is_default = CASE WHEN excluded.is_default = 1 THEN 1 ELSE proxies.is_default END",
+            params![
+                truncate_chars(proxy.name.trim(), 100),
+                proxy.proxy_type.as_str(),
+                host,
+                proxy.port,
+                proxy.username.trim(),
+                pw_ct,
+                proxy.enabled as i32,
+                proxy.is_default as i32,
+                now_iso(),
+            ],
+        )
+        .map_err(|e| format!("保存代理失败: {e}"))?;
+        let id = tx.last_insert_rowid();
+        tx.commit().map_err(|e| e.to_string())?;
+        Ok(id)
+    }
+
+    pub fn set_proxy_enabled(&self, proxy_id: i64, enabled: bool) -> Result<(), String> {
+        let conn = self.write_conn()?;
+        conn.execute(
+            "UPDATE proxies SET enabled = ?1 WHERE id = ?2",
+            params![enabled as i32, proxy_id],
+        )
+        .map_err(|e| e.to_string())?;
+        Ok(())
+    }
+
+    pub fn update_proxy_latency(&self, proxy_id: i64, latency_ms: Option<i64>) -> Result<(), String> {
+        let conn = self.write_conn()?;
+        conn.execute(
+            "UPDATE proxies SET latency_ms = ?1, last_checked_at = ?2 WHERE id = ?3",
+            params![latency_ms, now_iso(), proxy_id],
+        )
+        .map_err(|e| e.to_string())?;
+        Ok(())
+    }
+
+    pub fn disable_dead_proxies(&self) -> Result<usize, String> {
+        let conn = self.write_conn()?;
+        conn.execute(
+            "UPDATE proxies SET enabled = 0 WHERE enabled = 1 AND last_checked_at IS NOT NULL AND latency_ms IS NULL",
+            [],
+        )
+        .map_err(|e| e.to_string())
+    }
+
+    pub fn set_default_proxy(&self, proxy_id: i64) -> Result<(), String> {
+        let mut conn = self.write_conn()?;
+        let tx = conn.transaction().map_err(|e| e.to_string())?;
+        tx.execute("UPDATE proxies SET is_default = 0", [])
+            .map_err(|e| e.to_string())?;
+        tx.execute(
+            "UPDATE proxies SET is_default = 1 WHERE id = ?1",
+            params![proxy_id],
+        )
+        .map_err(|e| e.to_string())?;
+        tx.commit().map_err(|e| e.to_string())
+    }
+
+    pub fn delete_proxy(&self, proxy_id: i64) -> Result<(), String> {
+        let conn = self.write_conn()?;
+        conn.execute("DELETE FROM proxies WHERE id = ?1", params![proxy_id])
+            .map_err(|e| e.to_string())?;
+        Ok(())
+    }
+
+    // ======================== Webhooks, Rules & Schedules ========================
+
+    pub fn list_webhooks(&self) -> Result<Vec<WebhookConfig>, String> {
+        let conn = self.read_conn()?;
+        let mut stmt = conn
+            .prepare("SELECT id, name, url, secret_ciphertext, enabled FROM webhooks ORDER BY id ASC")
+            .map_err(|e| e.to_string())?;
+        let rows = stmt
+            .query_map([], |r| {
+                Ok((
+                    r.get::<_, i64>(0)?,
+                    r.get::<_, String>(1)?,
+                    r.get::<_, String>(2)?,
+                    r.get::<_, String>(3)?,
+                    r.get::<_, i32>(4)? != 0,
+                ))
+            })
+            .map_err(|e| e.to_string())?;
+        let mut out = Vec::new();
+        for item in rows {
+            let (id, name, url, sec_ct, enabled) = item.map_err(|e| e.to_string())?;
+            let secret = self.cipher.decrypt_text(&sec_ct)?;
+            out.push(WebhookConfig {
+                webhook_id: Some(id),
+                name,
+                url,
+                has_secret: !secret.is_empty(),
+                secret,
+                enabled,
+            });
+        }
+        Ok(out)
+    }
+
+    pub fn upsert_webhook(&self, wh: &WebhookConfig) -> Result<i64, String> {
+        let name = wh.name.trim();
+        if name.is_empty() {
+            return Err("Webhook 名称不能为空".to_string());
+        }
+        let sec_ct = self.cipher.encrypt_text(&wh.secret)?;
+        let conn = self.write_conn()?;
+        conn.execute(
+            "INSERT INTO webhooks(name, url, secret_ciphertext, enabled, created_at)
+             VALUES (?1, ?2, ?3, ?4, ?5)
+             ON CONFLICT(name) DO UPDATE SET
+                 url = excluded.url,
+                 secret_ciphertext = CASE WHEN excluded.secret_ciphertext <> '' THEN excluded.secret_ciphertext ELSE webhooks.secret_ciphertext END,
+                 enabled = excluded.enabled",
+            params![name, wh.url.trim(), sec_ct, wh.enabled as i32, now_iso()],
+        )
+        .map_err(|e| format!("保存 Webhook 失败: {e}"))?;
+        let id: i64 = conn
+            .query_row("SELECT id FROM webhooks WHERE name = ?1", params![name], |r| r.get(0))
+            .map_err(|e| e.to_string())?;
+        Ok(id)
+    }
+
+    pub fn delete_webhook(&self, webhook_id: i64) -> Result<(), String> {
+        let conn = self.write_conn()?;
+        conn.execute("DELETE FROM webhooks WHERE id = ?1", params![webhook_id])
+            .map_err(|e| e.to_string())?;
+        Ok(())
+    }
+
+    pub fn list_automation_rules(&self) -> Result<Vec<AutomationRule>, String> {
+        let conn = self.read_conn()?;
+        let mut stmt = conn
+            .prepare(
+                "SELECT id, name, pattern, action, target_folder, webhook_id, forward_to, enabled
+                 FROM automation_rules ORDER BY id ASC",
+            )
+            .map_err(|e| e.to_string())?;
+        let rows = stmt
+            .query_map([], |r| {
+                let act: String = r.get(3)?;
+                Ok(AutomationRule {
+                    rule_id: Some(r.get(0)?),
+                    name: r.get(1)?,
+                    pattern: r.get(2)?,
+                    action: PostAction::from_str_lossy(&act),
+                    target_folder: r.get(4)?,
+                    webhook_id: r.get(5)?,
+                    forward_to: r.get(6)?,
+                    enabled: r.get::<_, i32>(7)? != 0,
+                })
+            })
+            .map_err(|e| e.to_string())?;
+        rows.collect::<Result<Vec<_>, _>>().map_err(|e| e.to_string())
+    }
+
+    pub fn upsert_automation_rule(&self, rule: &AutomationRule) -> Result<i64, String> {
+        let name = rule.name.trim();
+        let pattern = rule.pattern.trim();
+        if name.is_empty() || pattern.is_empty() || pattern.chars().count() > 500 {
+            return Err("自动化规则名称和匹配模式（<=500字符）不能为空".to_string());
+        }
+        if rule.action == PostAction::Move && rule.target_folder.trim().is_empty() {
+            return Err("移动邮件动作必须填写目标文件夹".to_string());
+        }
+        let conn = self.write_conn()?;
+        conn.execute(
+            "INSERT INTO automation_rules(name, pattern, action, target_folder, webhook_id, forward_to, enabled, created_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)
+             ON CONFLICT(name) DO UPDATE SET
+                 pattern = excluded.pattern,
+                 action = excluded.action,
+                 target_folder = excluded.target_folder,
+                 webhook_id = excluded.webhook_id,
+                 forward_to = excluded.forward_to,
+                 enabled = excluded.enabled",
+            params![
+                name,
+                pattern,
+                rule.action.as_str(),
+                rule.target_folder.trim(),
+                rule.webhook_id,
+                rule.forward_to.trim(),
+                rule.enabled as i32,
+                now_iso(),
+            ],
+        )
+        .map_err(|e| format!("保存自动化规则失败: {e}"))?;
+        let id: i64 = conn
+            .query_row("SELECT id FROM automation_rules WHERE name = ?1", params![name], |r| r.get(0))
+            .map_err(|e| e.to_string())?;
+        Ok(id)
+    }
+
+    pub fn delete_automation_rule(&self, rule_id: i64) -> Result<(), String> {
+        let conn = self.write_conn()?;
+        conn.execute("DELETE FROM automation_rules WHERE id = ?1", params![rule_id])
+            .map_err(|e| e.to_string())?;
+        Ok(())
+    }
+
+    pub fn upsert_schedule(
+        &self,
+        group_id: Option<i64>,
+        interval_minutes: u32,
+        enabled: bool,
+    ) -> Result<(), String> {
+        let interval = interval_minutes.clamp(1, 10080);
+        let now = Utc::now();
+        let next = (now + chrono::Duration::minutes(interval as i64)).to_rfc3339();
+        let conn = self.write_conn()?;
+        conn.execute(
+            "DELETE FROM schedules WHERE COALESCE(group_id, -1) = COALESCE(?1, -1)",
+            params![group_id],
+        )
+        .map_err(|e| e.to_string())?;
+        conn.execute(
+            "INSERT INTO schedules(group_id, interval_minutes, enabled, last_run_at, next_run_at, created_at)
+             VALUES (?1, ?2, ?3, NULL, ?4, ?5)",
+            params![group_id, interval, enabled as i32, next, now.to_rfc3339()],
+        )
+        .map_err(|e| e.to_string())?;
+        Ok(())
+    }
+
+    pub fn due_schedules(&self) -> Result<Vec<ScheduleConfig>, String> {
+        let now = now_iso();
+        let conn = self.read_conn()?;
+        let mut stmt = conn
+            .prepare(
+                "SELECT id, group_id, interval_minutes, enabled, last_run_at, next_run_at
+                 FROM schedules WHERE enabled = 1 AND (next_run_at IS NULL OR next_run_at <= ?1)",
+            )
+            .map_err(|e| e.to_string())?;
+        let rows = stmt
+            .query_map(params![now], |r| {
+                Ok(ScheduleConfig {
+                    schedule_id: Some(r.get(0)?),
+                    group_id: r.get(1)?,
+                    interval_minutes: r.get(2)?,
+                    enabled: r.get::<_, i32>(3)? != 0,
+                    last_run_at: r.get(4)?,
+                    next_run_at: r.get(5)?,
+                })
+            })
+            .map_err(|e| e.to_string())?;
+        rows.collect::<Result<Vec<_>, _>>().map_err(|e| e.to_string())
+    }
+
+    pub fn mark_schedule_ran(&self, schedule_id: i64, interval_minutes: u32) -> Result<(), String> {
+        let now = Utc::now();
+        let next = (now + chrono::Duration::minutes(interval_minutes.max(1) as i64)).to_rfc3339();
+        let conn = self.write_conn()?;
+        conn.execute(
+            "UPDATE schedules SET last_run_at = ?1, next_run_at = ?2 WHERE id = ?3",
+            params![now.to_rfc3339(), next, schedule_id],
+        )
+        .map_err(|e| e.to_string())?;
+        Ok(())
+    }
+
+    // ======================== Audit & Dashboard ========================
+
+    pub fn record_audit(
+        &self,
+        action: &str,
+        outcome: &str,
+        detail: &str,
+        account_id: Option<i64>,
+    ) {
+        if let Ok(conn) = self.write_conn() {
+            let clean = truncate_chars(&redact_text(detail), 1000);
+            let _ = conn.execute(
+                "INSERT INTO audit_events(occurred_at, action, account_id, outcome, detail_redacted)
+                 VALUES (?1, ?2, ?3, ?4, ?5)",
+                params_from_iter([
+                    rusqlite::types::Value::Text(now_iso()),
+                    rusqlite::types::Value::Text(action.to_string()),
+                    account_id
+                        .map(rusqlite::types::Value::Integer)
+                        .unwrap_or(rusqlite::types::Value::Null),
+                    rusqlite::types::Value::Text(outcome.to_string()),
+                    rusqlite::types::Value::Text(clean),
+                ]),
+            );
+        }
+    }
+
+    pub fn list_audit_events(&self, limit: usize) -> Result<Vec<AuditEvent>, String> {
+        let conn = self.read_conn()?;
+        let mut stmt = conn
+            .prepare(
+                "SELECT id, occurred_at, action, account_id, outcome, detail_redacted
+                 FROM audit_events ORDER BY id DESC LIMIT ?1",
+            )
+            .map_err(|e| e.to_string())?;
+        let rows = stmt
+            .query_map(params![limit.clamp(1, 5000) as i64], |r| {
+                Ok(AuditEvent {
+                    event_id: r.get(0)?,
+                    occurred_at: r.get(1)?,
+                    action: r.get(2)?,
+                    account_id: r.get(3)?,
+                    outcome: r.get(4)?,
+                    detail_redacted: r.get(5)?,
+                })
+            })
+            .map_err(|e| e.to_string())?;
+        rows.collect::<Result<Vec<_>, _>>().map_err(|e| e.to_string())
+    }
+
+    pub fn dashboard_overview(&self) -> Result<DashboardOverview, String> {
+        let conn = self.read_conn()?;
+        let mut status_counts: HashMap<String, usize> = HashMap::new();
+        let mut total_accounts = 0usize;
+        let mut healthy_accounts = 0usize;
+        let mut abnormal_accounts = 0usize;
+
+        {
+            let mut stmt = conn
+                .prepare("SELECT status, COUNT(*) FROM accounts GROUP BY status")
+                .map_err(|e| e.to_string())?;
+            let rows = stmt
+                .query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?)))
+                .map_err(|e| e.to_string())?;
+            for item in rows {
+                let (st_str, cnt) = item.map_err(|e| e.to_string())?;
+                let count = cnt.max(0) as usize;
+                let st = AccountStatus::from_str_lossy(&st_str);
+                total_accounts += count;
+                if st == AccountStatus::Success {
+                    healthy_accounts += count;
+                } else if st.is_abnormal() {
+                    abnormal_accounts += count;
+                }
+                *status_counts.entry(st.as_str().to_string()).or_insert(0) += count;
+            }
+        }
+
+        let total_messages: usize = conn
+            .query_row("SELECT COUNT(*) FROM messages", [], |r| r.get::<_, i64>(0))
+            .map(|n| n.max(0) as usize)
+            .unwrap_or(0);
+
+        let unread_messages: usize = conn
+            .query_row(
+                "SELECT COUNT(*) FROM messages WHERE COALESCE(is_read, 0) = 0",
+                [],
+                |r| r.get::<_, i64>(0),
+            )
+            .map(|n| n.max(0) as usize)
+            .unwrap_or(0);
+
+        let starred_messages: usize = conn
+            .query_row(
+                "SELECT COUNT(*) FROM messages WHERE COALESCE(is_starred, 0) = 1",
+                [],
+                |r| r.get::<_, i64>(0),
+            )
+            .map(|n| n.max(0) as usize)
+            .unwrap_or(0);
+
+        let mut special_folder_messages = 0usize;
+        let mut sent_messages = 0usize;
+        {
+            let mut f_stmt = conn
+                .prepare("SELECT folder, COUNT(*) FROM messages GROUP BY folder")
+                .map_err(|e| e.to_string())?;
+            let f_rows = f_stmt
+                .query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?)))
+                .map_err(|e| e.to_string())?;
+            for item in f_rows {
+                let (fname, cnt) = item.map_err(|e| e.to_string())?;
+                let c = cnt.max(0) as usize;
+                match crate::domain::classify_folder_kind(&fname) {
+                    "junk" => special_folder_messages += c,
+                    "sent" => sent_messages += c,
+                    _ => {}
+                }
+            }
+        }
+
+        let outbound_sent_ok: usize = conn
+            .query_row(
+                "SELECT COUNT(*) FROM audit_events
+                 WHERE action = 'send' AND outcome IN ('success', 'partial_success')",
+                [],
+                |r| r.get::<_, i64>(0),
+            )
+            .map(|n| n.max(0) as usize)
+            .unwrap_or(0);
+
+        let outbound_sent_failed: usize = conn
+            .query_row(
+                "SELECT COUNT(*) FROM audit_events
+                 WHERE action = 'send' AND outcome NOT IN ('success', 'partial_success')",
+                [],
+                |r| r.get::<_, i64>(0),
+            )
+            .map(|n| n.max(0) as usize)
+            .unwrap_or(0);
+
+        let enabled_proxies: usize = conn
+            .query_row(
+                "SELECT COUNT(*) FROM proxies WHERE enabled = 1",
+                [],
+                |r| r.get::<_, i64>(0),
+            )
+            .map(|n| n.max(0) as usize)
+            .unwrap_or(0);
+
+        let mut messages_per_hour = Vec::new();
+        {
+            let mut stmt = conn
+                .prepare(
+                    "SELECT substr(created_at, 1, 13) AS hr, COUNT(*)
+                     FROM messages
+                     GROUP BY hr
+                     ORDER BY hr DESC
+                     LIMIT 24",
+                )
+                .map_err(|e| e.to_string())?;
+            let rows = stmt
+                .query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?)))
+                .map_err(|e| e.to_string())?;
+            for item in rows {
+                let (hr, c) = item.map_err(|e| e.to_string())?;
+                messages_per_hour.push(HourlyMessagePoint {
+                    hour: hr,
+                    count: c.max(0) as usize,
+                });
+            }
+            messages_per_hour.reverse();
+        }
+
+        let recent_messages = self.list_messages(None, 6)?;
+
+        Ok(DashboardOverview {
+            total_accounts,
+            healthy_accounts,
+            abnormal_accounts,
+            total_messages,
+            unread_messages,
+            starred_messages,
+            special_folder_messages,
+            sent_messages,
+            outbound_sent_ok,
+            outbound_sent_failed,
+            enabled_proxies,
+            status_counts,
+            messages_per_hour,
+            recent_messages,
+        })
+    }
+}

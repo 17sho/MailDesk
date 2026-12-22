@@ -1,0 +1,1489 @@
+use crate::db::Database;
+use crate::domain::{
+    AccountStatus, EmailAccount, FetchRequest, MailFolder, OutgoingDraft, ParsedMailMessage,
+    PostAction, ProxyConfig, SecurityMode, SendStatus,
+};
+use crate::mail_parser::{html_escape, parse_raw_email, MAX_RAW_MESSAGE_SIZE};
+use crate::net_proxy::{connect_mail_stream, upgrade_stream_starttls, MailStream};
+use crate::oauth::{build_xoauth2_base64, exchange_refresh_token, OAuthUsage};
+use base64::engine::general_purpose::STANDARD as BASE64_STD;
+use base64::Engine;
+use chrono::Utc;
+use regex::Regex;
+use std::collections::HashSet;
+use std::fs;
+use std::path::Path;
+use std::sync::OnceLock;
+use std::time::Duration;
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::time::timeout;
+use uuid::Uuid;
+
+const CONNECT_TIMEOUT: Duration = Duration::from_secs(20);
+const IMAP_CMD_TIMEOUT: Duration = Duration::from_secs(90);
+const IMAP_BATCH_SIZE: usize = 25;
+
+// ======================== 缓冲行/字节读取器 ========================
+
+struct ProtoConn {
+    stream: MailStream,
+    buf: Vec<u8>,
+}
+
+impl ProtoConn {
+    fn new(stream: MailStream) -> Self {
+        Self {
+            stream,
+            buf: Vec::with_capacity(8192),
+        }
+    }
+
+    async fn upgrade_tls(&mut self, host: &str, dur: Duration) -> Result<(), String> {
+        let placeholder = TcpPlaceholder::take(&mut self.stream, host, dur).await?;
+        self.stream = placeholder;
+        self.buf.clear();
+        Ok(())
+    }
+
+    async fn write_line(&mut self, line: &str, dur: Duration) -> Result<(), String> {
+        let mut bytes = Vec::with_capacity(line.len() + 2);
+        bytes.extend_from_slice(line.as_bytes());
+        bytes.extend_from_slice(b"\r\n");
+        timeout(dur, self.stream.write_all(&bytes))
+            .await
+            .map_err(|_| "发送协议指令超时".to_string())?
+            .map_err(|e| format!("发送协议指令失败: {e}"))?;
+        timeout(dur, self.stream.flush())
+            .await
+            .map_err(|_| "刷新网络缓冲超时".to_string())?
+            .map_err(|e| format!("刷新网络缓冲失败: {e}"))
+    }
+
+    async fn read_line_bytes(&mut self, dur: Duration) -> Result<Vec<u8>, String> {
+        loop {
+            if let Some(pos) = self.buf.windows(2).position(|w| w == b"\r\n") {
+                let line = self.buf[..pos].to_vec();
+                self.buf.drain(..pos + 2);
+                return Ok(line);
+            }
+            if self.buf.len() > 2 * 1024 * 1024 {
+                return Err("协议单行响应超出安全上限".to_string());
+            }
+            let mut tmp = [0u8; 8192];
+            let n = timeout(dur, self.stream.read(&mut tmp))
+                .await
+                .map_err(|_| "等待服务器响应超时".to_string())?
+                .map_err(|e| format!("读取服务器响应失败: {e}"))?;
+            if n == 0 {
+                return Err("服务器提前关闭了连接".to_string());
+            }
+            self.buf.extend_from_slice(&tmp[..n]);
+        }
+    }
+
+    async fn read_line(&mut self, dur: Duration) -> Result<String, String> {
+        let bytes = self.read_line_bytes(dur).await?;
+        Ok(String::from_utf8_lossy(&bytes).into_owned())
+    }
+
+    async fn read_exact_bytes(&mut self, len: usize, dur: Duration) -> Result<Vec<u8>, String> {
+        if len > MAX_RAW_MESSAGE_SIZE + 1024 * 1024 {
+            return Err("邮件数据体超过 25 MiB 上限".to_string());
+        }
+        while self.buf.len() < len {
+            let mut tmp = [0u8; 16384];
+            let n = timeout(dur, self.stream.read(&mut tmp))
+                .await
+                .map_err(|_| "下载邮件数据超时".to_string())?
+                .map_err(|e| format!("读取邮件数据失败: {e}"))?;
+            if n == 0 {
+                return Err("下载邮件时连接意外中断".to_string());
+            }
+            self.buf.extend_from_slice(&tmp[..n]);
+        }
+        let out = self.buf[..len].to_vec();
+        self.buf.drain(..len);
+        Ok(out)
+    }
+}
+
+struct TcpPlaceholder;
+impl TcpPlaceholder {
+    async fn take(slot: &mut MailStream, host: &str, dur: Duration) -> Result<MailStream, String> {
+        // 仅在 STARTTLS / STLS 升级时使用临时空替换安全移动所有权
+        let dummy_listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+            .await
+            .map_err(|e| e.to_string())?;
+        let addr = dummy_listener.local_addr().map_err(|e| e.to_string())?;
+        let dummy_stream = tokio::net::TcpStream::connect(addr)
+            .await
+            .map_err(|e| e.to_string())?;
+        let old = std::mem::replace(slot, MailStream::Plain(dummy_stream));
+        upgrade_stream_starttls(old, host, dur).await
+    }
+}
+
+pub fn classify_protocol_error(err: &str) -> (AccountStatus, String) {
+    let low = err.to_lowercase();
+    if low.contains("超时") || low.contains("timed out") || low.contains("timeout") {
+        (AccountStatus::Timeout, err.to_string())
+    } else if low.contains("auth")
+        || low.contains("login")
+        || low.contains("credentials")
+        || low.contains("password")
+        || low.contains("鉴权")
+        || low.contains("认证")
+        || low.contains("535")
+    {
+        (AccountStatus::AuthFailed, err.to_string())
+    } else if low.contains("rate")
+        || low.contains("throttle")
+        || low.contains("too many")
+        || low.contains("429")
+        || low.contains("421")
+        || low.contains("限流")
+    {
+        (AccountStatus::RateLimited, err.to_string())
+    } else if low.contains("blocked")
+        || low.contains("denied")
+        || low.contains("unsafe")
+        || low.contains("forbidden")
+        || low.contains("拒绝")
+    {
+        (AccountStatus::Blocked, err.to_string())
+    } else if low.contains("代理")
+        || low.contains("proxy")
+        || low.contains("tcp")
+        || low.contains("tls")
+        || low.contains("dns")
+        || low.contains("连接")
+    {
+        (AccountStatus::NetworkError, err.to_string())
+    } else {
+        (AccountStatus::UnknownError, err.to_string())
+    }
+}
+
+// ======================== IMAP 协议客户端 ========================
+
+fn imap_quote(val: &str) -> String {
+    let escaped = val
+        .replace('\r', "")
+        .replace('\n', "")
+        .replace('\\', "\\\\")
+        .replace('"', "\\\"");
+    format!("\"{escaped}\"")
+}
+
+/// RFC 3501 Section 5.1.3 IMAP Modified UTF-7 文件夹名称解码器（例如 `[Gmail]/&V4NXPpCuTvY-` -> `[Gmail]/垃圾邮件`）
+pub fn decode_imap_utf7(raw: &str) -> String {
+    if !raw.contains('&') {
+        return raw.to_string();
+    }
+    let mut out = String::with_capacity(raw.len());
+    let mut chars = raw.chars().peekable();
+    while let Some(ch) = chars.next() {
+        if ch != '&' {
+            out.push(ch);
+            continue;
+        }
+        if chars.peek() == Some(&'-') {
+            chars.next();
+            out.push('&');
+            continue;
+        }
+        let mut encoded = String::new();
+        let mut closed = false;
+        while let Some(c) = chars.next() {
+            if c == '-' {
+                closed = true;
+                break;
+            }
+            encoded.push(if c == ',' { '/' } else { c });
+        }
+        if !closed {
+            out.push('&');
+            out.push_str(&encoded);
+            break;
+        }
+        while encoded.len() % 4 != 0 {
+            encoded.push('=');
+        }
+        if let Ok(bytes) = BASE64_STD.decode(encoded.as_bytes()) {
+            if bytes.len() % 2 == 0 {
+                let u16s: Vec<u16> = bytes
+                    .chunks_exact(2)
+                    .map(|pair| u16::from_be_bytes([pair[0], pair[1]]))
+                    .collect();
+                out.push_str(&String::from_utf16_lossy(&u16s));
+                continue;
+            }
+        }
+        out.push('&');
+        out.push_str(&encoded);
+        out.push('-');
+    }
+    out
+}
+
+fn is_special_folder(folder: &MailFolder) -> bool {
+    let special_flags = ["\\junk", "\\spam", "\\trash"];
+    if folder
+        .flags
+        .iter()
+        .any(|f| special_flags.contains(&f.to_ascii_lowercase().as_str()))
+    {
+        return true;
+    }
+    crate::domain::classify_folder_kind(&folder.name) == "junk"
+        || crate::domain::classify_folder_kind(&folder.display_name) == "junk"
+}
+
+fn is_sent_folder(folder: &MailFolder) -> bool {
+    if folder
+        .flags
+        .iter()
+        .any(|f| f.eq_ignore_ascii_case("\\sent"))
+    {
+        return true;
+    }
+    crate::domain::classify_folder_kind(&folder.name) == "sent"
+        || crate::domain::classify_folder_kind(&folder.display_name) == "sent"
+}
+
+struct ImapSession {
+    conn: ProtoConn,
+    seq: u32,
+}
+
+impl ImapSession {
+    async fn connect(account: &EmailAccount, proxy: Option<&ProxyConfig>) -> Result<Self, String> {
+        let stream = connect_mail_stream(
+            &account.host,
+            account.port,
+            account.security,
+            proxy,
+            CONNECT_TIMEOUT,
+        )
+        .await?;
+        let mut session = Self {
+            conn: ProtoConn::new(stream),
+            seq: 0,
+        };
+        let greeting = session.conn.read_line(CONNECT_TIMEOUT).await?;
+        if !greeting.starts_with("* OK") && !greeting.starts_with("* PREAUTH") {
+            return Err(format!("IMAP 服务器拒绝连接: {greeting}"));
+        }
+
+        if account.security == SecurityMode::Starttls {
+            session.simple_cmd("STARTTLS", CONNECT_TIMEOUT).await?;
+            session
+                .conn
+                .upgrade_tls(&account.host, CONNECT_TIMEOUT)
+                .await?;
+        }
+
+        let user = if account.username.trim().is_empty() {
+            account.email.as_str()
+        } else {
+            account.username.as_str()
+        };
+
+        if !account.refresh_token.trim().is_empty() && !account.client_id.trim().is_empty() {
+            let (access_token, _) = exchange_refresh_token(account, OAuthUsage::Imap, proxy).await?;
+            let xoauth_b64 = build_xoauth2_base64(user, &access_token);
+            session
+                .authenticate_xoauth2(&xoauth_b64, CONNECT_TIMEOUT)
+                .await?;
+        } else {
+            let cmd = format!("LOGIN {} {}", imap_quote(user), imap_quote(&account.secret));
+            session
+                .simple_cmd(&cmd, CONNECT_TIMEOUT)
+                .await
+                .map_err(|e| format!("IMAP 登录鉴权失败: {e}"))?;
+        }
+
+        // 网易 163/126/yeah 邮箱要求登录后发送 IMAP ID 扩展声明，否则 SELECT 会报 Unsafe Login
+        if matches!(
+            account.provider.as_str(),
+            "163" | "126" | "yeah"
+        ) || account.host.contains("163.com")
+            || account.host.contains("126.com")
+            || account.host.contains("yeah.net")
+        {
+            let _ = session
+                .simple_cmd(
+                    "ID (\"name\" \"MailDesk\" \"version\" \"1.0.0\" \"vendor\" \"MailDesk\")",
+                    CONNECT_TIMEOUT,
+                )
+                .await;
+        }
+
+        Ok(session)
+    }
+
+    fn next_tag(&mut self) -> String {
+        self.seq += 1;
+        format!("A{:04}", self.seq)
+    }
+
+    async fn authenticate_xoauth2(&mut self, b64: &str, dur: Duration) -> Result<(), String> {
+        let tag = self.next_tag();
+        self.conn
+            .write_line(&format!("{tag} AUTHENTICATE XOAUTH2 {b64}"), dur)
+            .await?;
+        loop {
+            let line = self.conn.read_line(dur).await?;
+            if line.starts_with("+ ") || line == "+" {
+                // 服务器返回错误挑战 JSON，发送空行结束挑战以获取最终 NO 响应
+                self.conn.write_line("", dur).await?;
+                continue;
+            }
+            if let Some(rest) = line.strip_prefix(&format!("{tag} ")) {
+                if rest.to_ascii_uppercase().starts_with("OK") {
+                    return Ok(());
+                }
+                return Err(format!("IMAP XOAUTH2 认证失败: {rest}"));
+            }
+        }
+    }
+
+    async fn simple_cmd(&mut self, cmd: &str, dur: Duration) -> Result<Vec<String>, String> {
+        let tag = self.next_tag();
+        self.conn.write_line(&format!("{tag} {cmd}"), dur).await?;
+        let mut untagged = Vec::new();
+        loop {
+            let line = self.conn.read_line(dur).await?;
+            if let Some(rest) = line.strip_prefix(&format!("{tag} ")) {
+                if rest.to_ascii_uppercase().starts_with("OK") {
+                    return Ok(untagged);
+                }
+                return Err(rest.to_string());
+            }
+            untagged.push(line);
+        }
+    }
+
+    async fn list_folders(&mut self) -> Result<Vec<MailFolder>, String> {
+        static LIST_RE: OnceLock<Regex> = OnceLock::new();
+        let re = LIST_RE.get_or_init(|| {
+            Regex::new(r#"^\*\s+LIST\s+\(([^)]*)\)\s+(?:"[^"]*"|NIL)\s+(?:"([^"]+)"|([^\s]+))$"#)
+                .unwrap()
+        });
+
+        let lines = self.simple_cmd("LIST \"\" \"*\"", IMAP_CMD_TIMEOUT).await?;
+        let mut folders = Vec::new();
+        for line in lines {
+            if let Some(caps) = re.captures(line.trim()) {
+                let flags: Vec<String> = caps[1]
+                    .split_whitespace()
+                    .map(|s| s.to_string())
+                    .collect();
+                let name = caps
+                    .get(2)
+                    .or_else(|| caps.get(3))
+                    .map(|m| m.as_str().to_string())
+                    .unwrap_or_default();
+                if !name.is_empty()
+                    && !flags
+                        .iter()
+                        .any(|f| f.eq_ignore_ascii_case("\\noselect"))
+                {
+                    let display_name = decode_imap_utf7(&name);
+                    folders.push(MailFolder {
+                        display_name,
+                        name,
+                        flags,
+                    });
+                }
+            }
+        }
+        Ok(folders)
+    }
+
+    /// SELECT / EXAMINE 文件夹并解析 UIDVALIDITY
+    async fn select_folder(&mut self, folder: &str, readonly: bool) -> Result<u32, String> {
+        static UV_RE: OnceLock<Regex> = OnceLock::new();
+        let re = UV_RE.get_or_init(|| Regex::new(r"(?i)\[UIDVALIDITY\s+(\d+)\]").unwrap());
+        let verb = if readonly { "EXAMINE" } else { "SELECT" };
+        let lines = self
+            .simple_cmd(&format!("{verb} {}", imap_quote(folder)), IMAP_CMD_TIMEOUT)
+            .await?;
+        let mut uidvalidity = 0u32;
+        for line in lines {
+            if let Some(c) = re.captures(&line) {
+                uidvalidity = c[1].parse().unwrap_or(0);
+            }
+        }
+        Ok(uidvalidity)
+    }
+
+    async fn uid_search(&mut self, criteria: &str) -> Result<Vec<u32>, String> {
+        let lines = self
+            .simple_cmd(&format!("UID SEARCH {criteria}"), IMAP_CMD_TIMEOUT)
+            .await?;
+        let mut uids = Vec::new();
+        for line in lines {
+            if let Some(rest) = line.strip_prefix("* SEARCH") {
+                for tok in rest.split_whitespace() {
+                    if let Ok(uid) = tok.parse::<u32>() {
+                        if uid > 0 {
+                            uids.push(uid);
+                        }
+                    }
+                }
+            }
+        }
+        uids.sort_unstable();
+        uids.dedup();
+        Ok(uids)
+    }
+
+    /// 批量拉取 UID 原始邮件（支持 IMAP Literal `{size}\r\n` 精确读取）
+    async fn fetch_uid_batch(&mut self, batch: &[u32]) -> Result<Vec<(u32, Vec<u8>)>, String> {
+        if batch.is_empty() {
+            return Ok(Vec::new());
+        }
+        static UID_RE: OnceLock<Regex> = OnceLock::new();
+        static LIT_RE: OnceLock<Regex> = OnceLock::new();
+        let uid_re = UID_RE.get_or_init(|| Regex::new(r"(?i)\bUID\s+(\d+)\b").unwrap());
+        let lit_re = LIT_RE.get_or_init(|| Regex::new(r"\{(\d+)\}$").unwrap());
+
+        let seq_set = batch
+            .iter()
+            .map(|u| u.to_string())
+            .collect::<Vec<_>>()
+            .join(",");
+        let tag = self.next_tag();
+        self.conn
+            .write_line(
+                &format!("{tag} UID FETCH {seq_set} (UID BODY.PEEK[])"),
+                IMAP_CMD_TIMEOUT,
+            )
+            .await?;
+
+        let mut results = Vec::with_capacity(batch.len());
+        loop {
+            let line_bytes = self.conn.read_line_bytes(IMAP_CMD_TIMEOUT).await?;
+            let line = String::from_utf8_lossy(&line_bytes);
+            if let Some(rest) = line.strip_prefix(&format!("{tag} ")) {
+                if rest.to_ascii_uppercase().starts_with("OK") {
+                    break;
+                }
+                return Err(format!("UID FETCH 失败: {rest}"));
+            }
+            if line.starts_with("* ") && line.to_ascii_uppercase().contains("FETCH") {
+                let mut found_uid = uid_re
+                    .captures(&line)
+                    .and_then(|c| c[1].parse::<u32>().ok())
+                    .unwrap_or(0);
+                if let Some(lc) = lit_re.captures(line.trim_end()) {
+                    let lit_len: usize = lc[1].parse().unwrap_or(0);
+                    let raw = self.conn.read_exact_bytes(lit_len, IMAP_CMD_TIMEOUT).await?;
+                    // 读取同一 FETCH 响应的尾部行（可能包含置后的 UID 字段，例如 `) UID 123)`）
+                    let tail = self.conn.read_line(IMAP_CMD_TIMEOUT).await?;
+                    if found_uid == 0 {
+                        found_uid = uid_re
+                            .captures(&tail)
+                            .and_then(|c| c[1].parse::<u32>().ok())
+                            .unwrap_or(0);
+                    }
+                    if found_uid > 0 {
+                        results.push((found_uid, raw));
+                    }
+                }
+            }
+        }
+        Ok(results)
+    }
+
+    async fn apply_post_action(
+        &mut self,
+        uid: u32,
+        action: PostAction,
+        target_folder: &str,
+    ) -> Result<(), String> {
+        match action {
+            PostAction::None => Ok(()),
+            PostAction::MarkRead => {
+                self.simple_cmd(
+                    &format!("UID STORE {uid} +FLAGS.SILENT (\\Seen)"),
+                    IMAP_CMD_TIMEOUT,
+                )
+                .await?;
+                Ok(())
+            }
+            PostAction::Move => {
+                self.simple_cmd(
+                    &format!("UID COPY {uid} {}", imap_quote(target_folder)),
+                    IMAP_CMD_TIMEOUT,
+                )
+                .await?;
+                self.simple_cmd(
+                    &format!("UID STORE {uid} +FLAGS.SILENT (\\Deleted)"),
+                    IMAP_CMD_TIMEOUT,
+                )
+                .await?;
+                let _ = self.simple_cmd("EXPUNGE", IMAP_CMD_TIMEOUT).await;
+                Ok(())
+            }
+            PostAction::Delete => {
+                self.simple_cmd(
+                    &format!("UID STORE {uid} +FLAGS.SILENT (\\Deleted)"),
+                    IMAP_CMD_TIMEOUT,
+                )
+                .await?;
+                let _ = self.simple_cmd("EXPUNGE", IMAP_CMD_TIMEOUT).await;
+                Ok(())
+            }
+        }
+    }
+
+    async fn logout(mut self) {
+        let _ = self.simple_cmd("LOGOUT", Duration::from_secs(5)).await;
+    }
+}
+
+pub async fn test_imap_connection(
+    account: &EmailAccount,
+    proxy: Option<&ProxyConfig>,
+) -> Result<String, String> {
+    let session = ImapSession::connect(account, proxy).await?;
+    session.logout().await;
+    Ok("IMAP 连接成功".to_string())
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ImapIdleSignal {
+    NewMail,
+    Heartbeat,
+    Stopped,
+}
+
+/// 建立 IMAP IDLE 实时推送监听长连接（若服务端不支持 IDLE 则在同一 TLS 会话上优雅降级为轻量 NOOP 保活）
+pub async fn wait_imap_idle_signal(
+    account: &EmailAccount,
+    proxy: Option<&ProxyConfig>,
+    mut stop_rx: tokio::sync::watch::Receiver<bool>,
+) -> Result<ImapIdleSignal, String> {
+    if *stop_rx.borrow() {
+        return Ok(ImapIdleSignal::Stopped);
+    }
+    let mut session = ImapSession::connect(account, proxy).await?;
+    session.select_folder("INBOX", true).await?;
+
+    session.seq += 1;
+    let tag = format!("A{:04}", session.seq);
+    session
+        .conn
+        .write_line(&format!("{tag} IDLE"), CONNECT_TIMEOUT)
+        .await?;
+
+    let first = session.conn.read_line(CONNECT_TIMEOUT).await?;
+    if first.starts_with('+') {
+        // 标准 RFC 2177 IMAP IDLE 推送等待（13 分钟心跳重刷，新邮件到达 <1s 立即唤醒）
+        let signal = loop {
+            tokio::select! {
+                biased;
+                _ = stop_rx.changed() => {
+                    if *stop_rx.borrow() {
+                        break ImapIdleSignal::Stopped;
+                    }
+                }
+                res = session.conn.read_line(Duration::from_secs(780)) => {
+                    match res {
+                        Ok(line) => {
+                            let up = line.to_ascii_uppercase();
+                            if up.starts_with("* ") && (up.contains(" EXISTS") || up.contains(" RECENT")) {
+                                break ImapIdleSignal::NewMail;
+                            }
+                            if line.starts_with(&tag) {
+                                break ImapIdleSignal::Heartbeat;
+                            }
+                        }
+                        Err(e) if e.contains("超时") => {
+                            break ImapIdleSignal::Heartbeat;
+                        }
+                        Err(e) => {
+                            return Err(e);
+                        }
+                    }
+                }
+            }
+        };
+
+        let _ = session.conn.write_line("DONE", Duration::from_secs(5)).await;
+        for _ in 0..6 {
+            match session.conn.read_line(Duration::from_secs(3)).await {
+                Ok(l) if l.starts_with(&tag) => break,
+                Ok(_) => continue,
+                Err(_) => break,
+            }
+        }
+        session.logout().await;
+        return Ok(signal);
+    }
+
+    // 服务端不支持 IDLE：在同一长连接上每 18 秒发送一次 NOOP 检查 EXISTS 变化
+    for _ in 0..15 {
+        tokio::select! {
+            biased;
+            _ = stop_rx.changed() => {
+                if *stop_rx.borrow() {
+                    session.logout().await;
+                    return Ok(ImapIdleSignal::Stopped);
+                }
+            }
+            _ = tokio::time::sleep(Duration::from_secs(18)) => {}
+        }
+        let lines = session.simple_cmd("NOOP", CONNECT_TIMEOUT).await?;
+        if lines.iter().any(|l| {
+            let up = l.to_ascii_uppercase();
+            up.starts_with("* ") && (up.contains(" EXISTS") || up.contains(" RECENT"))
+        }) {
+            session.logout().await;
+            return Ok(ImapIdleSignal::NewMail);
+        }
+    }
+
+    session.logout().await;
+    Ok(ImapIdleSignal::Heartbeat)
+}
+
+pub async fn fetch_imap_account(
+    db: &Database,
+    account: &EmailAccount,
+    request: &FetchRequest,
+    known_ids: &HashSet<(String, String)>,
+    proxy: Option<&ProxyConfig>,
+) -> Result<Vec<ParsedMailMessage>, String> {
+    let attempts = if request.post_action == PostAction::None {
+        2
+    } else {
+        1
+    };
+    let mut last_err = String::new();
+    for attempt in 0..attempts {
+        match fetch_imap_once(db, account, request, known_ids, proxy).await {
+            Ok(msgs) => return Ok(msgs),
+            Err(e) => {
+                let is_timeout = e.contains("超时") || e.to_lowercase().contains("timeout");
+                if is_timeout && attempt + 1 < attempts {
+                    last_err = format!("{e}，自动重试后仍未完成");
+                    continue;
+                }
+                return Err(if last_err.is_empty() { e } else { last_err });
+            }
+        }
+    }
+    Err(last_err)
+}
+
+async fn fetch_imap_once(
+    db: &Database,
+    account: &EmailAccount,
+    request: &FetchRequest,
+    known_ids: &HashSet<(String, String)>,
+    proxy: Option<&ProxyConfig>,
+) -> Result<Vec<ParsedMailMessage>, String> {
+    let account_id = account.account_id.unwrap_or(0);
+    let mut session = ImapSession::connect(account, proxy).await?;
+    let base_names = if request.folders.is_empty() {
+        vec!["INBOX".to_string()]
+    } else {
+        request.folders.clone()
+    };
+    let mut target_folders: Vec<(String, String)> = base_names
+        .into_iter()
+        .map(|raw| {
+            let disp = decode_imap_utf7(&raw);
+            (raw, disp)
+        })
+        .collect();
+
+    if request.include_special_folders || request.include_sent_folders {
+        if let Ok(server_folders) = session.list_folders().await {
+            for f in server_folders {
+                let want = (request.include_special_folders && is_special_folder(&f))
+                    || (request.include_sent_folders && is_sent_folder(&f));
+                if want
+                    && !target_folders.iter().any(|(raw, disp)| {
+                        raw.eq_ignore_ascii_case(&f.name)
+                            || disp.eq_ignore_ascii_case(&f.display_name)
+                    })
+                {
+                    target_folders.push((f.name, f.display_name));
+                }
+            }
+        }
+    }
+
+    let unlimited = request.max_messages == 0;
+    let readonly = request.post_action == PostAction::None;
+    let mut collected = Vec::new();
+
+    for (raw_folder, display_folder) in target_folders {
+        // 每个文件夹独立享有 max_messages 配额，避免 INBOX 邮件多时把垃圾箱和已发送配额耗尽
+        let mut folder_remaining = request.max_messages;
+        let Ok(uidvalidity) = session.select_folder(&raw_folder, readonly).await else {
+            continue;
+        };
+
+        let (stored_uv, stored_max_uid) = if account_id > 0 {
+            db.get_folder_sync_state(account_id, &raw_folder)
+                .unwrap_or((0, 0))
+        } else {
+            (0, 0)
+        };
+
+        // UIDVALIDITY 一致时仅向服务端检索 > max_uid 的新邮件（O(1) 增量带宽）
+        let search_criteria = if uidvalidity > 0 && uidvalidity == stored_uv && stored_max_uid > 0 {
+            format!("UID {}:*", stored_max_uid + 1)
+        } else {
+            "ALL".to_string()
+        };
+
+        let Ok(all_uids) = session.uid_search(&search_criteria).await else {
+            continue;
+        };
+        let highest_seen = all_uids.last().copied().unwrap_or(stored_max_uid);
+
+        let raw_lower = raw_folder.to_lowercase();
+        let disp_lower = display_folder.to_lowercase();
+        let mut candidate_uids: Vec<u32> = all_uids
+            .into_iter()
+            .filter(|u| {
+                let uid_str = u.to_string();
+                !(uidvalidity == stored_uv && *u <= stored_max_uid && stored_max_uid > 0)
+                    && !known_ids.contains(&(raw_lower.clone(), uid_str.clone()))
+                    && !known_ids.contains(&(disp_lower.clone(), uid_str))
+            })
+            .collect();
+
+        if !unlimited && candidate_uids.len() > folder_remaining {
+            candidate_uids = candidate_uids[candidate_uids.len() - folder_remaining..].to_vec();
+        }
+        // 最新邮件优先
+        candidate_uids.reverse();
+
+        for batch in candidate_uids.chunks(IMAP_BATCH_SIZE) {
+            let mut fetched_pairs = session.fetch_uid_batch(batch).await?;
+            // 按批次内倒序保持最新优先
+            fetched_pairs.sort_by(|a, b| b.0.cmp(&a.0));
+
+            for (uid, raw) in fetched_pairs {
+                let Ok(mut msg) = parse_raw_email(
+                    &raw,
+                    &display_folder,
+                    &request.keywords,
+                    &request.custom_pattern,
+                    request.include_raw,
+                ) else {
+                    continue;
+                };
+                msg.transport_id = uid.to_string();
+                if !msg.matched_values.is_empty()
+                    && request.post_action != PostAction::None
+                    && request.confirmed_actions
+                {
+                    let _ = session
+                        .apply_post_action(uid, request.post_action, &request.action_target_folder)
+                        .await;
+                }
+                collected.push(msg);
+                if !unlimited {
+                    folder_remaining = folder_remaining.saturating_sub(1);
+                    if folder_remaining == 0 {
+                        break;
+                    }
+                }
+            }
+            if !unlimited && folder_remaining == 0 {
+                break;
+            }
+        }
+
+        if account_id > 0 && uidvalidity > 0 && highest_seen >= stored_max_uid {
+            let _ = db.save_folder_sync_state(account_id, &raw_folder, uidvalidity, highest_seen);
+        }
+    }
+
+    session.logout().await;
+    Ok(collected)
+}
+
+/// 自定义域名 IMAP 服务器探测：依次尝试 imap/mail × 993(SSL)/143(STARTTLS)，单次超时 8 秒
+pub async fn discover_custom_imap(
+    account: &EmailAccount,
+    proxy: Option<&ProxyConfig>,
+) -> Result<(String, u16, SecurityMode), String> {
+    if account.secret.trim().is_empty() {
+        return Err("探测服务器前请先提供邮箱密码或授权码".to_string());
+    }
+    let domain = account
+        .email
+        .rsplit_once('@')
+        .map(|(_, d)| d.trim().to_lowercase())
+        .filter(|d| d.contains('.'))
+        .ok_or_else(|| "邮箱域名格式无效".to_string())?;
+
+    let candidates = [
+        (format!("imap.{domain}"), 993u16, SecurityMode::Ssl),
+        (format!("imap.{domain}"), 143u16, SecurityMode::Starttls),
+        (format!("mail.{domain}"), 993u16, SecurityMode::Ssl),
+        (format!("mail.{domain}"), 143u16, SecurityMode::Starttls),
+    ];
+
+    let probe_timeout = Duration::from_secs(8);
+    for (host, port, sec) in candidates {
+        let mut probe_acc = account.clone();
+        probe_acc.host = host.clone();
+        probe_acc.port = port;
+        probe_acc.security = sec;
+
+        let res = timeout(probe_timeout, ImapSession::connect(&probe_acc, proxy)).await;
+        if let Ok(Ok(sess)) = res {
+            sess.logout().await;
+            return Ok((host, port, sec));
+        }
+    }
+    Err("未能探测到可用的 IMAP 服务器配置，请手动填写服务器与端口".to_string())
+}
+
+// ======================== POP3 协议客户端 ========================
+
+pub async fn fetch_pop3_account(
+    account: &EmailAccount,
+    request: &FetchRequest,
+    known_ids: &HashSet<(String, String)>,
+    proxy: Option<&ProxyConfig>,
+) -> Result<Vec<ParsedMailMessage>, String> {
+    let stream = connect_mail_stream(
+        &account.host,
+        account.port,
+        account.security,
+        proxy,
+        CONNECT_TIMEOUT,
+    )
+    .await?;
+    let mut conn = ProtoConn::new(stream);
+    let banner = conn.read_line(CONNECT_TIMEOUT).await?;
+    if !banner.starts_with("+OK") {
+        return Err(format!("POP3 服务器拒绝连接: {banner}"));
+    }
+
+    if account.security == SecurityMode::Starttls {
+        conn.write_line("STLS", CONNECT_TIMEOUT).await?;
+        let stls_resp = conn.read_line(CONNECT_TIMEOUT).await?;
+        if !stls_resp.starts_with("+OK") {
+            return Err(format!("POP3 STLS 升级失败: {stls_resp}"));
+        }
+        conn.upgrade_tls(&account.host, CONNECT_TIMEOUT).await?;
+    }
+
+    let user = if account.username.trim().is_empty() {
+        account.email.as_str()
+    } else {
+        account.username.as_str()
+    };
+    conn.write_line(&format!("USER {user}"), CONNECT_TIMEOUT)
+        .await?;
+    let u_resp = conn.read_line(CONNECT_TIMEOUT).await?;
+    if !u_resp.starts_with("+OK") {
+        return Err(format!("POP3 用户名被拒绝: {u_resp}"));
+    }
+    conn.write_line(&format!("PASS {}", account.secret), CONNECT_TIMEOUT)
+        .await?;
+    let p_resp = conn.read_line(CONNECT_TIMEOUT).await?;
+    if !p_resp.starts_with("+OK") {
+        return Err(format!("POP3 密码鉴权失败: {p_resp}"));
+    }
+
+    conn.write_line("STAT", CONNECT_TIMEOUT).await?;
+    let stat_line = conn.read_line(CONNECT_TIMEOUT).await?;
+    if !stat_line.starts_with("+OK") {
+        return Err(format!("POP3 STAT 失败: {stat_line}"));
+    }
+    let count: usize = stat_line
+        .split_whitespace()
+        .nth(1)
+        .and_then(|s| s.parse().ok())
+        .unwrap_or(0);
+    if count == 0 {
+        let _ = conn.write_line("QUIT", Duration::from_secs(5)).await;
+        return Ok(Vec::new());
+    }
+
+    // 优先执行 UIDL 获取持久邮件标识
+    let mut items: Vec<(usize, String)> = Vec::new();
+    conn.write_line("UIDL", IMAP_CMD_TIMEOUT).await?;
+    let uidl_head = conn.read_line(IMAP_CMD_TIMEOUT).await?;
+    if uidl_head.starts_with("+OK") {
+        loop {
+            let line = conn.read_line(IMAP_CMD_TIMEOUT).await?;
+            if line == "." {
+                break;
+            }
+            let mut sp = line.split_whitespace();
+            if let (Some(num_s), Some(uidl_s)) = (sp.next(), sp.next()) {
+                if let Ok(num) = num_s.parse::<usize>() {
+                    items.push((num, uidl_s.to_string()));
+                }
+            }
+        }
+    } else {
+        items = (1..=count).map(|n| (n, n.to_string())).collect();
+    }
+
+    items.reverse(); // 最新优先
+    let unlimited = request.max_messages == 0;
+    let mut candidates: Vec<(usize, String)> = items
+        .into_iter()
+        .filter(|(_, tid)| !known_ids.contains(&("inbox".to_string(), tid.clone())))
+        .collect();
+    if !unlimited && candidates.len() > request.max_messages {
+        candidates.truncate(request.max_messages);
+    }
+
+    let mut out = Vec::with_capacity(candidates.len());
+    for (msg_num, tid) in candidates {
+        conn.write_line(&format!("RETR {msg_num}"), IMAP_CMD_TIMEOUT)
+            .await?;
+        let head = conn.read_line(IMAP_CMD_TIMEOUT).await?;
+        if !head.starts_with("+OK") {
+            continue;
+        }
+        let mut raw_eml = Vec::with_capacity(16384);
+        loop {
+            let line = conn.read_line_bytes(IMAP_CMD_TIMEOUT).await?;
+            if line == b"." {
+                break;
+            }
+            let unstuffed = line.strip_prefix(b".").unwrap_or(&line);
+            raw_eml.extend_from_slice(unstuffed);
+            raw_eml.extend_from_slice(b"\r\n");
+            if raw_eml.len() > MAX_RAW_MESSAGE_SIZE {
+                break;
+            }
+        }
+        if let Ok(mut parsed) = parse_raw_email(
+            &raw_eml,
+            "INBOX",
+            &request.keywords,
+            &request.custom_pattern,
+            request.include_raw,
+        ) {
+            parsed.transport_id = tid;
+            if !parsed.matched_values.is_empty()
+                && request.post_action == PostAction::Delete
+                && request.confirmed_actions
+            {
+                let _ = conn
+                    .write_line(&format!("DELE {msg_num}"), CONNECT_TIMEOUT)
+                    .await;
+                let _ = conn.read_line(CONNECT_TIMEOUT).await;
+            }
+            out.push(parsed);
+        }
+    }
+
+    let _ = conn.write_line("QUIT", Duration::from_secs(5)).await;
+    let _ = conn.read_line(Duration::from_secs(5)).await;
+    Ok(out)
+}
+
+// ======================== SMTP 发信、自检与 EML 转发 ========================
+
+pub struct ValidatedDraft {
+    pub recipients: Vec<String>,
+    pub raw_mime: Vec<u8>,
+}
+
+pub fn validate_and_build_mime(
+    from_email: &str,
+    draft: &OutgoingDraft,
+) -> Result<ValidatedDraft, (SendStatus, String)> {
+    if draft.subject.contains('\r') || draft.subject.contains('\n') || draft.subject.chars().count() > 998
+    {
+        return Err((
+            SendStatus::ValidationError,
+            "邮件主题不能包含换行且长度不能超过 998 字符".to_string(),
+        ));
+    }
+    let body_chars = draft.text_body.chars().count() + draft.html_body.chars().count();
+    if draft.text_body.trim().is_empty() && draft.html_body.trim().is_empty() {
+        return Err((SendStatus::ValidationError, "邮件正文不能为空".to_string()));
+    }
+    if body_chars > 2_000_000 {
+        return Err((
+            SendStatus::ValidationError,
+            "邮件正文不能超过 200 万字符".to_string(),
+        ));
+    }
+    if draft.attachments.len() > 20 {
+        return Err((
+            SendStatus::ValidationError,
+            "单封邮件最多添加 20 个附件".to_string(),
+        ));
+    }
+
+    let mut seen_rcpt = HashSet::new();
+    let mut clean_to = Vec::new();
+    let mut clean_cc = Vec::new();
+    let mut all_rcpts = Vec::new();
+
+    for (src, bucket) in [
+        (&draft.to, Some(&mut clean_to)),
+        (&draft.cc, Some(&mut clean_cc)),
+        (&draft.bcc, None),
+    ] {
+        let mut temp_vec = Vec::new();
+        let target_vec = bucket.unwrap_or(&mut temp_vec);
+        for raw_addr in src {
+            let addr = raw_addr.trim().to_lowercase();
+            if addr.is_empty() {
+                continue;
+            }
+            if addr.len() > 320 || addr.chars().any(|c| c.is_whitespace()) || !addr.contains('@') {
+                return Err((
+                    SendStatus::ValidationError,
+                    format!("收件人地址格式无效: {raw_addr}"),
+                ));
+            }
+            if seen_rcpt.insert(addr.clone()) {
+                target_vec.push(addr.clone());
+                all_rcpts.push(addr);
+            }
+        }
+    }
+    if all_rcpts.is_empty() || all_rcpts.len() > 100 {
+        return Err((
+            SendStatus::ValidationError,
+            "收件人总数必须在 1 到 100 之间".to_string(),
+        ));
+    }
+
+    // 读取并校验附件体积（单附件 <= 20 MiB，总计 <= 25 MiB）
+    let mut loaded_attachments: Vec<(String, String, Vec<u8>)> = Vec::new();
+    let mut total_bytes = 0usize;
+    for att in &draft.attachments {
+        let fname = att
+            .filename
+            .rsplit(['/', '\\'])
+            .next()
+            .unwrap_or("attachment.bin")
+            .trim();
+        if fname.is_empty() || fname.chars().count() > 255 || fname.chars().any(|c| c.is_control()) {
+            return Err((SendStatus::ValidationError, "附件文件名不合法".to_string()));
+        }
+        let bytes = if !att.content_base64.is_empty() {
+            BASE64_STD.decode(&att.content_base64).map_err(|_| {
+                (
+                    SendStatus::ValidationError,
+                    format!("附件 {fname} Base64 解码失败"),
+                )
+            })?
+        } else if !att.path.trim().is_empty() {
+            fs::read(att.path.trim()).map_err(|e| {
+                (
+                    SendStatus::ValidationError,
+                    format!("读取附件 {fname} 失败: {e}"),
+                )
+            })?
+        } else {
+            Vec::new()
+        };
+
+        if bytes.len() > 20 * 1024 * 1024 {
+            return Err((
+                SendStatus::AttachmentTooLarge,
+                format!("附件 {fname} 超过 20 MB 上限"),
+            ));
+        }
+        total_bytes += bytes.len();
+        if total_bytes > 25 * 1024 * 1024 {
+            return Err((
+                SendStatus::AttachmentTooLarge,
+                "附件总大小不能超过 25 MB".to_string(),
+            ));
+        }
+        let ctype = if att.content_type.contains('/') {
+            att.content_type.trim().to_string()
+        } else {
+            "application/octet-stream".to_string()
+        };
+        loaded_attachments.push((fname.to_string(), ctype, bytes));
+    }
+
+    let msg_id = format!("<{}@maildesk.local>", Uuid::new_v4());
+    let date_hdr = Utc::now().to_rfc2822();
+    let subj_b64 = format!("=?UTF-8?B?{}?=", BASE64_STD.encode(draft.subject.as_bytes()));
+
+    let mut mime = String::with_capacity(4096);
+    mime.push_str(&format!("From: <{from_email}>\r\n"));
+    if !clean_to.is_empty() {
+        mime.push_str(&format!("To: {}\r\n", clean_to.join(", ")));
+    }
+    if !clean_cc.is_empty() {
+        mime.push_str(&format!("Cc: {}\r\n", clean_cc.join(", ")));
+    }
+    mime.push_str(&format!("Subject: {subj_b64}\r\n"));
+    mime.push_str(&format!("Date: {date_hdr}\r\n"));
+    mime.push_str(&format!("Message-ID: {msg_id}\r\n"));
+    mime.push_str("MIME-Version: 1.0\r\n");
+
+    let mixed_boundary = format!("=_MailDesk_Mixed_{}", Uuid::new_v4().simple());
+    let alt_boundary = format!("=_MailDesk_Alt_{}", Uuid::new_v4().simple());
+
+    let plain_text = if !draft.text_body.trim().is_empty() {
+        draft.text_body.clone()
+    } else {
+        draft.html_body.clone()
+    };
+
+    if loaded_attachments.is_empty() && draft.html_body.trim().is_empty() {
+        mime.push_str("Content-Type: text/plain; charset=\"utf-8\"\r\n");
+        mime.push_str("Content-Transfer-Encoding: base64\r\n\r\n");
+        append_wrapped_b64(&mut mime, plain_text.as_bytes());
+    } else {
+        mime.push_str(&format!(
+            "Content-Type: multipart/mixed; boundary=\"{mixed_boundary}\"\r\n\r\n"
+        ));
+        mime.push_str(&format!("--{mixed_boundary}\r\n"));
+        mime.push_str(&format!(
+            "Content-Type: multipart/alternative; boundary=\"{alt_boundary}\"\r\n\r\n"
+        ));
+
+        // Plain part
+        mime.push_str(&format!("--{alt_boundary}\r\n"));
+        mime.push_str("Content-Type: text/plain; charset=\"utf-8\"\r\n");
+        mime.push_str("Content-Transfer-Encoding: base64\r\n\r\n");
+        append_wrapped_b64(&mut mime, plain_text.as_bytes());
+
+        // HTML part
+        let html_doc = if !draft.html_body.trim().is_empty() {
+            draft.html_body.clone()
+        } else {
+            format!(
+                "<div>{}</div>",
+                html_escape(&plain_text).replace('\n', "<br>")
+            )
+        };
+        mime.push_str(&format!("--{alt_boundary}\r\n"));
+        mime.push_str("Content-Type: text/html; charset=\"utf-8\"\r\n");
+        mime.push_str("Content-Transfer-Encoding: base64\r\n\r\n");
+        append_wrapped_b64(&mut mime, html_doc.as_bytes());
+        mime.push_str(&format!("--{alt_boundary}--\r\n"));
+
+        for (fname, ctype, bytes) in loaded_attachments {
+            let fn_b64 = format!("=?UTF-8?B?{}?=", BASE64_STD.encode(fname.as_bytes()));
+            mime.push_str(&format!("--{mixed_boundary}\r\n"));
+            mime.push_str(&format!("Content-Type: {ctype}; name=\"{fn_b64}\"\r\n"));
+            mime.push_str(&format!(
+                "Content-Disposition: attachment; filename=\"{fn_b64}\"\r\n"
+            ));
+            mime.push_str("Content-Transfer-Encoding: base64\r\n\r\n");
+            append_wrapped_b64(&mut mime, &bytes);
+        }
+        mime.push_str(&format!("--{mixed_boundary}--\r\n"));
+    }
+
+    Ok(ValidatedDraft {
+        recipients: all_rcpts,
+        raw_mime: mime.into_bytes(),
+    })
+}
+
+fn append_wrapped_b64(out: &mut String, data: &[u8]) {
+    let encoded = BASE64_STD.encode(data);
+    for chunk in encoded.as_bytes().chunks(76) {
+        out.push_str(&String::from_utf8_lossy(chunk));
+        out.push_str("\r\n");
+    }
+}
+
+async fn read_smtp_response(conn: &mut ProtoConn, dur: Duration) -> Result<(u16, String), String> {
+    let mut full = Vec::new();
+    loop {
+        let line = conn.read_line(dur).await?;
+        let code: u16 = line.get(..3).and_then(|s| s.parse().ok()).unwrap_or(0);
+        let cont = line.as_bytes().get(3).copied() == Some(b'-');
+        full.push(line);
+        if !cont {
+            return Ok((code, full.join("\n")));
+        }
+    }
+}
+
+fn classify_smtp_code(code: u16, msg: &str) -> (SendStatus, String) {
+    match code {
+        421 | 450 | 451 | 452 => (SendStatus::RateLimited, format!("SMTP 服务限流 ({code}): {msg}")),
+        530 | 534 | 535 | 538 => (SendStatus::AuthFailed, format!("SMTP 认证失败 ({code}): {msg}")),
+        552 => (
+            SendStatus::AttachmentTooLarge,
+            format!("服务器拒绝过大的邮件 ({code}): {msg}"),
+        ),
+        550 | 551 | 553 => (
+            SendStatus::RecipientRejected,
+            format!("收件人被拒绝 ({code}): {msg}"),
+        ),
+        c if c >= 500 => (SendStatus::Blocked, format!("SMTP 服务拒绝 ({code}): {msg}")),
+        _ => (SendStatus::UnknownError, format!("SMTP 错误 ({code}): {msg}")),
+    }
+}
+
+pub async fn send_via_smtp(
+    account: &EmailAccount,
+    draft: &OutgoingDraft,
+    proxy: Option<&ProxyConfig>,
+) -> (SendStatus, String) {
+    if account.smtp_host.trim().is_empty() || account.smtp_port == 0 {
+        return (
+            SendStatus::ConfigError,
+            "当前账号未配置 SMTP 服务器与端口".to_string(),
+        );
+    }
+    let validated = match validate_and_build_mime(&account.email, draft) {
+        Ok(v) => v,
+        Err(e) => return e,
+    };
+
+    match send_smtp_inner(account, &validated, proxy).await {
+        Ok(res) => res,
+        Err(err_msg) => {
+            let low = err_msg.to_lowercase();
+            if low.contains("超时") || low.contains("timeout") {
+                (SendStatus::Timeout, err_msg)
+            } else if low.contains("oauth") || low.contains("鉴权") {
+                (SendStatus::AuthFailed, err_msg)
+            } else {
+                (SendStatus::NetworkError, err_msg)
+            }
+        }
+    }
+}
+
+async fn send_smtp_inner(
+    account: &EmailAccount,
+    validated: &ValidatedDraft,
+    proxy: Option<&ProxyConfig>,
+) -> Result<(SendStatus, String), String> {
+    let stream = connect_mail_stream(
+        &account.smtp_host,
+        account.smtp_port,
+        account.smtp_security,
+        proxy,
+        CONNECT_TIMEOUT,
+    )
+    .await?;
+    let mut conn = ProtoConn::new(stream);
+    let (code, msg) = read_smtp_response(&mut conn, CONNECT_TIMEOUT).await?;
+    if code != 220 {
+        return Ok(classify_smtp_code(code, &msg));
+    }
+
+    conn.write_line("EHLO maildesk.local", CONNECT_TIMEOUT)
+        .await?;
+    let (code, msg) = read_smtp_response(&mut conn, CONNECT_TIMEOUT).await?;
+    if code != 250 {
+        return Ok(classify_smtp_code(code, &msg));
+    }
+
+    if account.smtp_security == SecurityMode::Starttls {
+        conn.write_line("STARTTLS", CONNECT_TIMEOUT).await?;
+        let (code, msg) = read_smtp_response(&mut conn, CONNECT_TIMEOUT).await?;
+        if code != 220 {
+            return Ok(classify_smtp_code(code, &msg));
+        }
+        conn.upgrade_tls(&account.smtp_host, CONNECT_TIMEOUT)
+            .await?;
+        conn.write_line("EHLO maildesk.local", CONNECT_TIMEOUT)
+            .await?;
+        let (code, msg) = read_smtp_response(&mut conn, CONNECT_TIMEOUT).await?;
+        if code != 250 {
+            return Ok(classify_smtp_code(code, &msg));
+        }
+    }
+
+    let user = if account.username.trim().is_empty() {
+        account.email.as_str()
+    } else {
+        account.username.as_str()
+    };
+
+    if !account.refresh_token.trim().is_empty() && !account.client_id.trim().is_empty() {
+        let (token, _) = exchange_refresh_token(account, OAuthUsage::Smtp, proxy).await?;
+        let xoauth = build_xoauth2_base64(user, &token);
+        conn.write_line(&format!("AUTH XOAUTH2 {xoauth}"), CONNECT_TIMEOUT)
+            .await?;
+        let (mut code, mut msg) = read_smtp_response(&mut conn, CONNECT_TIMEOUT).await?;
+        if code == 334 {
+            conn.write_line("", CONNECT_TIMEOUT).await?;
+            (code, msg) = read_smtp_response(&mut conn, CONNECT_TIMEOUT).await?;
+        }
+        if code != 235 && code != 250 {
+            return Ok(classify_smtp_code(code, &msg));
+        }
+    } else {
+        conn.write_line("AUTH LOGIN", CONNECT_TIMEOUT).await?;
+        let (code, msg) = read_smtp_response(&mut conn, CONNECT_TIMEOUT).await?;
+        if code != 334 {
+            return Ok(classify_smtp_code(code, &msg));
+        }
+        conn.write_line(&BASE64_STD.encode(user.as_bytes()), CONNECT_TIMEOUT)
+            .await?;
+        let (code, msg) = read_smtp_response(&mut conn, CONNECT_TIMEOUT).await?;
+        if code != 334 {
+            return Ok(classify_smtp_code(code, &msg));
+        }
+        conn.write_line(
+            &BASE64_STD.encode(account.secret.as_bytes()),
+            CONNECT_TIMEOUT,
+        )
+        .await?;
+        let (code, msg) = read_smtp_response(&mut conn, CONNECT_TIMEOUT).await?;
+        if code != 235 && code != 250 {
+            return Ok(classify_smtp_code(code, &msg));
+        }
+    }
+
+    conn.write_line(&format!("MAIL FROM:<{}>", account.email), CONNECT_TIMEOUT)
+        .await?;
+    let (code, msg) = read_smtp_response(&mut conn, CONNECT_TIMEOUT).await?;
+    if code != 250 {
+        return Ok(classify_smtp_code(code, &msg));
+    }
+
+    let mut accepted = 0usize;
+    let mut rejected = Vec::new();
+    for rcpt in &validated.recipients {
+        conn.write_line(&format!("RCPT TO:<{rcpt}>"), CONNECT_TIMEOUT)
+            .await?;
+        let (code, msg) = read_smtp_response(&mut conn, CONNECT_TIMEOUT).await?;
+        if code == 250 || code == 251 {
+            accepted += 1;
+        } else {
+            rejected.push(format!("{rcpt} ({code} {msg})"));
+        }
+    }
+    if accepted == 0 {
+        let _ = conn.write_line("QUIT", Duration::from_secs(3)).await;
+        return Ok((
+            SendStatus::RecipientRejected,
+            format!("全部收件人被拒绝: {}", rejected.join("; ")),
+        ));
+    }
+
+    conn.write_line("DATA", CONNECT_TIMEOUT).await?;
+    let (code, msg) = read_smtp_response(&mut conn, CONNECT_TIMEOUT).await?;
+    if code != 354 {
+        return Ok(classify_smtp_code(code, &msg));
+    }
+
+    // Dot-stuffing 发送原始 MIME
+    for raw_line in validated.raw_mime.split(|&b| b == b'\n') {
+        let clean = raw_line.strip_suffix(b"\r").unwrap_or(raw_line);
+        let mut out_line = Vec::with_capacity(clean.len() + 3);
+        if clean.starts_with(b".") {
+            out_line.push(b'.');
+        }
+        out_line.extend_from_slice(clean);
+        out_line.extend_from_slice(b"\r\n");
+        timeout(IMAP_CMD_TIMEOUT, conn.stream.write_all(&out_line))
+            .await
+            .map_err(|_| "发送邮件内容超时".to_string())?
+            .map_err(|e| format!("写入邮件内容失败: {e}"))?;
+    }
+    conn.write_line(".", IMAP_CMD_TIMEOUT).await?;
+    let (code, msg) = read_smtp_response(&mut conn, IMAP_CMD_TIMEOUT).await?;
+    let _ = conn.write_line("QUIT", Duration::from_secs(3)).await;
+
+    if code != 250 {
+        return Ok(classify_smtp_code(code, &msg));
+    }
+    if !rejected.is_empty() {
+        Ok((
+            SendStatus::PartialSuccess,
+            format!("部分发送成功，被拒收件人: {}", rejected.join("; ")),
+        ))
+    } else {
+        Ok((SendStatus::Success, "邮件已成功提交发送".to_string()))
+    }
+}
+
+pub async fn send_smtp_probe(
+    account: &EmailAccount,
+    recipient: &str,
+    confirmed_owned_target: bool,
+    proxy: Option<&ProxyConfig>,
+) -> (SendStatus, String) {
+    if !confirmed_owned_target {
+        return (
+            SendStatus::ValidationError,
+            "必须确认探测收件地址归属于您本人".to_string(),
+        );
+    }
+    let probe_id = Uuid::new_v4().to_string();
+    let draft = OutgoingDraft {
+        to: vec![recipient.trim().to_lowercase()],
+        cc: Vec::new(),
+        bcc: Vec::new(),
+        subject: format!("MailDesk SMTP Probe {probe_id}"),
+        text_body: format!("MailDesk SMTP permission probe. ID: {probe_id}"),
+        html_body: String::new(),
+        attachments: Vec::new(),
+    };
+    send_via_smtp(account, &draft, proxy).await
+}
+
+pub async fn forward_eml_via_smtp(
+    account: &EmailAccount,
+    forward_to: &str,
+    raw_eml: &[u8],
+    eml_path: &str,
+    confirmed_forwarding: bool,
+    proxy: Option<&ProxyConfig>,
+) -> (SendStatus, String) {
+    if !confirmed_forwarding {
+        return (
+            SendStatus::ValidationError,
+            "自动转发邮件前必须在设置中勾选确认".to_string(),
+        );
+    }
+    let eml_bytes = if !raw_eml.is_empty() {
+        raw_eml.to_vec()
+    } else if !eml_path.is_empty() && Path::new(eml_path).is_file() {
+        match fs::read(eml_path) {
+            Ok(b) if b.len() <= MAX_RAW_MESSAGE_SIZE => b,
+            _ => {
+                return (
+                    SendStatus::ValidationError,
+                    "无法读取本地 EML 原件或文件超过 25 MB".to_string(),
+                )
+            }
+        }
+    } else {
+        return (
+            SendStatus::ValidationError,
+            "匹配邮件没有可转发的 EML 原件".to_string(),
+        );
+    };
+
+    let fwd_id = Uuid::new_v4().to_string();
+    let draft = OutgoingDraft {
+        to: vec![forward_to.trim().to_lowercase()],
+        cc: Vec::new(),
+        bcc: Vec::new(),
+        subject: format!("Fwd: MailDesk matched message [{fwd_id}]"),
+        text_body: "Forwarded by a user-confirmed MailDesk automation rule.".to_string(),
+        html_body: String::new(),
+        attachments: vec![crate::domain::OutgoingAttachment {
+            filename: "forwarded.eml".to_string(),
+            content_type: "message/rfc822".to_string(),
+            path: String::new(),
+            content_base64: BASE64_STD.encode(&eml_bytes),
+            size: eml_bytes.len(),
+        }],
+    };
+    send_via_smtp(account, &draft, proxy).await
+}

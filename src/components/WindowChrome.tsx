@@ -1,0 +1,1004 @@
+import React, { useEffect, useState } from "react";
+import { getCurrentWindow } from "@tauri-apps/api/window";
+import { AnimatePresence, motion } from "framer-motion";
+import {
+  ChevronDown,
+  Command,
+  Copy as RestoreIcon,
+  Download,
+  FileUp,
+  Filter,
+  Inbox,
+  LayoutDashboard,
+  MailPlus,
+  Minus,
+  Moon,
+  Palette,
+  Play,
+  Send,
+  Settings,
+  ShieldCheck,
+  Sparkles,
+  Square,
+  Square as MaxIcon,
+  Sun,
+  Terminal,
+  X,
+} from "lucide-react";
+import { getThemeById, THEMES } from "../themes";
+import { IS_MAC, modCombo } from "../platform";
+import type { ThemeId, UpdateCheckOutcome } from "../types";
+import { SPRING_FAST } from "./UiPrimitives";
+
+type ResizeDir =
+  | "East"
+  | "North"
+  | "NorthEast"
+  | "NorthWest"
+  | "South"
+  | "SouthEast"
+  | "SouthWest"
+  | "West";
+
+/**
+ * 无边框窗口四周与四角 8 向原生缩放宽热区（最大化时自动隐藏，彻底解决无边框边缘难拖拽缩放问题）
+ */
+export const FramelessResizeGrips: React.FC = () => {
+  const [maximized, setMaximized] = useState(false);
+  const appWindow = getCurrentWindow();
+
+  useEffect(() => {
+    appWindow.isMaximized().then(setMaximized).catch(() => {});
+    const unlisten = appWindow.onResized(async () => {
+      try {
+        setMaximized(await appWindow.isMaximized());
+      } catch {
+        // ignore
+      }
+    });
+    return () => {
+      unlisten.then((u) => u());
+    };
+  }, []);
+
+  if (IS_MAC || maximized) return null;
+
+  const startResize = (dir: ResizeDir) => (e: React.MouseEvent) => {
+    if (e.button !== 0) return;
+    e.preventDefault();
+    e.stopPropagation();
+    appWindow.startResizeDragging(dir).catch(() => {});
+  };
+
+  return (
+    <>
+      <div
+        onMouseDown={startResize("North")}
+        className="fixed top-0 left-2.5 right-2.5 h-1.5 z-[70] cursor-ns-resize"
+      />
+      <div
+        onMouseDown={startResize("South")}
+        className="fixed bottom-0 left-2.5 right-2.5 h-1.5 z-[70] cursor-ns-resize"
+      />
+      <div
+        onMouseDown={startResize("West")}
+        className="fixed left-0 top-2.5 bottom-2.5 w-1.5 z-[70] cursor-ew-resize"
+      />
+      <div
+        onMouseDown={startResize("East")}
+        className="fixed right-0 top-2.5 bottom-2.5 w-1.5 z-[70] cursor-ew-resize"
+      />
+      <div
+        onMouseDown={startResize("NorthWest")}
+        className="fixed top-0 left-0 h-3 w-3 z-[71] cursor-nwse-resize"
+      />
+      <div
+        onMouseDown={startResize("NorthEast")}
+        className="fixed top-0 right-0 h-3 w-3 z-[71] cursor-nesw-resize"
+      />
+      <div
+        onMouseDown={startResize("SouthWest")}
+        className="fixed bottom-0 left-0 h-3 w-3 z-[71] cursor-nesw-resize"
+      />
+      <div
+        onMouseDown={startResize("SouthEast")}
+        className="fixed bottom-0 right-0 h-3 w-3 z-[71] cursor-nwse-resize"
+      />
+    </>
+  );
+};
+
+interface CustomTitlebarProps {
+  accountsCount: number;
+  idleActiveCount: number;
+  concurrency: number;
+  onConcurrencyChange: (val: number) => void;
+  fetchRunning: boolean;
+  fetchStopping: boolean;
+  fetchProgress: { completed: number; total: number } | null;
+  themeId: ThemeId;
+  onSelectTheme: (
+    nextTheme: ThemeId,
+    origin: { x: number; y: number },
+  ) => void;
+  onOpenCommandPalette: () => void;
+  onAddAccount: () => void;
+  onImportFile: () => void;
+  onImportPaste: () => void;
+  onCompose: () => void;
+  onStartFetch: () => void;
+  onStopFetch: () => void;
+  updateInfo: UpdateCheckOutcome | null;
+  updateState: "available" | "downloading" | "ready" | "error";
+  updatePercent?: number;
+  onOpenUpdate: () => void;
+}
+
+export const CustomTitlebar: React.FC<CustomTitlebarProps> = ({
+  accountsCount,
+  idleActiveCount,
+  concurrency,
+  onConcurrencyChange,
+  fetchRunning,
+  fetchStopping,
+  fetchProgress,
+  themeId,
+  onSelectTheme,
+  onOpenCommandPalette,
+  onAddAccount,
+  onImportFile,
+  onImportPaste,
+  onCompose,
+  onStartFetch,
+  onStopFetch,
+  updateInfo,
+  updateState,
+  updatePercent,
+  onOpenUpdate,
+}) => {
+  const [maximized, setMaximized] = useState(false);
+  const [importOpen, setImportOpen] = useState(false);
+  const [themeOpen, setThemeOpen] = useState(false);
+  const appWindow = getCurrentWindow();
+  const currentTheme = getThemeById(themeId);
+
+  useEffect(() => {
+    appWindow.isMaximized().then(setMaximized).catch(() => {});
+    const unlistenPromise = appWindow.onResized(async () => {
+      try {
+        setMaximized(await appWindow.isMaximized());
+      } catch {
+        // ignore
+      }
+    });
+    const closeMenus = () => {
+      setImportOpen(false);
+      setThemeOpen(false);
+    };
+    window.addEventListener("click", closeMenus);
+    return () => {
+      window.removeEventListener("click", closeMenus);
+      unlistenPromise.then((u) => u());
+    };
+  }, []);
+
+  const handleDragMouseDown = (e: React.MouseEvent) => {
+    if (e.button !== 0) return;
+    const tag = (e.target as HTMLElement).closest(
+      "button, input, select, a, [data-no-drag]",
+    );
+    if (tag) return;
+    if (e.detail === 2) {
+      appWindow.toggleMaximize();
+    } else {
+      appWindow.startDragging();
+    }
+  };
+
+  const progressPct =
+    fetchProgress && fetchProgress.total > 0
+      ? Math.round((fetchProgress.completed / fetchProgress.total) * 100)
+      : 0;
+
+  // 一键在日间/夜间对应主题之间快速翻转（同样触发光圈扩散波纹）
+  const handleQuickDayNightFlip = (e: React.MouseEvent) => {
+    const rect = (e.currentTarget as HTMLElement).getBoundingClientRect();
+    const origin = {
+      x: rect.left + rect.width / 2,
+      y: rect.top + rect.height / 2,
+    };
+    const next: ThemeId = currentTheme.isDark ? "snow" : "obsidian";
+    onSelectTheme(next, origin);
+  };
+
+  return (
+    <header
+      onMouseDown={handleDragMouseDown}
+      className={`md-chrome-surface relative flex min-h-[3rem] w-full items-center justify-between gap-2 border-b border-slate-200/80 dark:border-white/[0.07] backdrop-blur-xl ${
+        IS_MAC ? "pl-[76px] pr-3.5" : "pl-3.5 pr-0"
+      } py-1 shrink-0 select-none z-30`}
+    >
+      {/* 左侧品牌徽标 + 动态安全/取件/实时接码胶囊 */}
+      <div className="flex items-center gap-2 min-w-0 shrink">
+        <div className="flex items-center gap-2 shrink-0">
+          <div
+            className="md-accent-gradient relative flex h-[1.95rem] w-[1.95rem] shrink-0 items-center justify-center rounded-[9px] shadow-sm ring-1 ring-white/25 overflow-visible"
+            title="MailDesk · 多邮箱极速工作台"
+          >
+            {/* 顶部琉璃高光折射层 */}
+            <span className="pointer-events-none absolute inset-0 rounded-[9px] bg-gradient-to-b from-white/25 via-transparent to-black/15" />
+            <svg
+              viewBox="0 0 32 32"
+              fill="none"
+              className="relative z-10 h-[1.22rem] w-[1.22rem] drop-shadow-[0_1px_1.5px_rgba(0,0,0,0.28)]"
+            >
+              {/* 后景多层矩阵微透卡 */}
+              <rect
+                x="8.5"
+                y="4.2"
+                width="15"
+                height="7"
+                rx="2"
+                fill="white"
+                fillOpacity="0.35"
+              />
+              {/* 探出的白玉验证码信纸 */}
+              <rect
+                x="6.8"
+                y="6.5"
+                width="18.4"
+                height="13"
+                rx="2.4"
+                fill="white"
+              />
+              <rect
+                x="9.2"
+                y="8.8"
+                width="6.8"
+                height="1.7"
+                rx="0.85"
+                fill="var(--md-accent)"
+              />
+              <rect
+                x="9.2"
+                y="11.5"
+                width="11.2"
+                height="1.3"
+                rx="0.65"
+                fill="var(--md-accent)"
+                fillOpacity="0.35"
+              />
+              {/* 立体折纸信封前袋 */}
+              <path
+                d="M4.5 11.5C4.5 10.67 5.17 10 6 10H26C26.83 10 27.5 10.67 27.5 11.5V23.8C27.5 25.02 26.52 26 25.3 26H6.7C5.48 26 4.5 25.02 4.5 23.8V11.5Z"
+                fill="white"
+                fillOpacity="0.18"
+              />
+              <path
+                d="M4.5 11.8L16 19.6L4.5 25.2V11.8Z"
+                fill="#F1F5F9"
+              />
+              <path
+                d="M27.5 11.8L16 19.6L27.5 25.2V11.8Z"
+                fill="#CBD5E1"
+              />
+              <path
+                d="M4.8 25.6L14.6 17.8C15.42 17.15 16.58 17.15 17.4 17.8L27.2 25.6C26.82 25.86 26.35 26 25.8 26H6.2C5.65 26 5.18 25.86 4.8 25.6Z"
+                fill="white"
+              />
+            </svg>
+            {/* 右下角极光翠青秒级接码闪电徽章 */}
+            <span className="absolute -right-1 -bottom-1 z-20 flex h-3.5 w-3.5 items-center justify-center rounded-full bg-gradient-to-br from-emerald-300 via-emerald-500 to-teal-700 ring-1 ring-white/90 shadow-xs">
+              <svg width="8" height="8" viewBox="0 0 16 16" fill="none">
+                <path
+                  d="M9.2 1.8L3.6 8.6H7.6L6.6 14.2L12.4 7.4H8.4L9.2 1.8Z"
+                  fill="white"
+                />
+              </svg>
+            </span>
+          </div>
+          <div className="flex items-baseline gap-1.5 whitespace-nowrap">
+            <span className="md-fs-base font-extrabold tracking-tight text-slate-900 dark:text-white">
+              MailDesk
+            </span>
+            <span className="md-active-pill md-fs-xs hidden 2xl:inline-block rounded border px-1.5 py-0.2 font-bold">
+              v1.2
+            </span>
+          </div>
+        </div>
+
+        {/* 全局命令唤醒条 */}
+        <motion.button
+          data-no-drag
+          whileTap={{ scale: 0.97 }}
+          onClick={onOpenCommandPalette}
+          title={`打开全局命令与搜索面板 (${modCombo("K")})`}
+          className="md-fs-sm hidden lg:inline-flex items-center gap-1.5 rounded-xl border border-slate-200/85 dark:border-white/10 bg-slate-100/70 dark:bg-white/[0.04] px-2.5 py-1 text-slate-500 dark:text-slate-400 hover:border-blue-400/50 hover:text-slate-800 dark:hover:text-slate-200 transition cursor-pointer whitespace-nowrap min-w-0"
+        >
+          <Command className="h-3 w-3 shrink-0" />
+          <span className="hidden 2xl:inline truncate">搜索账号、验证码或命令…</span>
+          <span className="inline 2xl:hidden">命令</span>
+          <kbd className="md-fs-xs rounded bg-white/90 dark:bg-white/10 px-1.5 py-0.2 font-semibold text-slate-500 dark:text-slate-300 shadow-2xs shrink-0">
+            {modCombo("K")}
+          </kbd>
+        </motion.button>
+
+        {/* 动态状态胶囊 */}
+        <AnimatePresence mode="wait">
+          {fetchRunning ? (
+            <motion.div
+              key="fetching"
+              initial={{ opacity: 0, scale: 0.92 }}
+              animate={{ opacity: 1, scale: 1 }}
+              exit={{ opacity: 0, scale: 0.92 }}
+              className="md-fs-sm hidden md:flex items-center gap-2 rounded-full border border-blue-500/25 bg-blue-500/10 px-2.5 py-1 font-semibold text-blue-700 dark:text-sky-300 whitespace-nowrap shrink-0"
+            >
+              <span className="relative flex h-2 w-2 shrink-0">
+                <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-blue-400 opacity-75" />
+                <span className="relative inline-flex h-2 w-2 rounded-full bg-blue-500" />
+              </span>
+              <span>
+                {fetchStopping
+                  ? "正在停止…"
+                  : fetchProgress
+                    ? `收件 ${fetchProgress.completed}/${fetchProgress.total}`
+                    : "并发连接中…"}
+              </span>
+              {fetchProgress && (
+                <div className="hidden xl:block h-1.5 w-12 overflow-hidden rounded-full bg-blue-500/20">
+                  <div
+                    className="md-shimmer-bar h-full rounded-full transition-all duration-200"
+                    style={{ width: `${progressPct}%` }}
+                  />
+                </div>
+              )}
+            </motion.div>
+          ) : idleActiveCount > 0 ? (
+            <motion.div
+              key="idle-watch"
+              initial={{ opacity: 0, scale: 0.95 }}
+              animate={{ opacity: 1, scale: 1 }}
+              exit={{ opacity: 0, scale: 0.95 }}
+              className="md-fs-sm hidden 2xl:flex items-center gap-1.5 rounded-full border border-emerald-500/25 bg-emerald-500/10 px-2.5 py-0.5 font-semibold text-emerald-700 dark:text-emerald-300 whitespace-nowrap shrink-0"
+            >
+              <span className="relative flex h-1.5 w-1.5 shrink-0">
+                <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-emerald-400 opacity-75" />
+                <span className="relative inline-flex h-1.5 w-1.5 rounded-full bg-emerald-500" />
+              </span>
+              <span>IDLE 秒级接码 ({idleActiveCount})</span>
+            </motion.div>
+          ) : (
+            <motion.div
+              key="dpapi"
+              initial={{ opacity: 0, scale: 0.95 }}
+              animate={{ opacity: 1, scale: 1 }}
+              exit={{ opacity: 0, scale: 0.95 }}
+              className="md-fs-sm hidden 2xl:flex items-center gap-1.5 rounded-full border border-emerald-500/20 bg-emerald-500/8 px-2.5 py-0.5 font-medium text-emerald-700 dark:text-emerald-400 whitespace-nowrap shrink-0"
+            >
+              <ShieldCheck className="h-3.5 w-3.5 shrink-0" />
+              <span>DPAPI 加密就绪</span>
+            </motion.div>
+          )}
+        </AnimatePresence>
+      </div>
+
+      {/* 中部快捷命令栏 */}
+      <div className="flex items-center gap-1.5 shrink-0 whitespace-nowrap" data-no-drag>
+        <motion.button
+          whileTap={{ scale: 0.96 }}
+          onClick={onAddAccount}
+          className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200/80 dark:border-white/10 bg-white/90 dark:bg-white/[0.04] px-2.5 py-1.5 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:border-blue-400/60 hover:bg-blue-50/50 dark:hover:bg-white/[0.08] transition cursor-pointer shadow-2xs whitespace-nowrap"
+        >
+          <MailPlus className="h-3.5 w-3.5 shrink-0 text-blue-600 dark:text-sky-400" />
+          <span>添加邮箱</span>
+        </motion.button>
+
+        {/* 批量导入悬浮菜单 */}
+        <div className="relative" onClick={(e) => e.stopPropagation()}>
+          <motion.button
+            whileTap={{ scale: 0.96 }}
+            onClick={() => {
+              setThemeOpen(false);
+              setImportOpen((v) => !v);
+            }}
+            className="inline-flex items-center gap-1 rounded-xl border border-slate-200/80 dark:border-white/10 bg-white/90 dark:bg-white/[0.04] px-2.5 py-1.5 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-white/[0.08] transition cursor-pointer shadow-2xs"
+          >
+            <FileUp className="h-3.5 w-3.5 text-indigo-500" />
+            <span>导入</span>
+            <ChevronDown
+              className={`h-3 w-3 text-slate-400 transition-transform duration-150 ${
+                importOpen ? "rotate-180" : ""
+              }`}
+            />
+          </motion.button>
+
+          <AnimatePresence>
+            {importOpen && (
+              <motion.div
+                initial={{ opacity: 0, y: 6, scale: 0.95 }}
+                animate={{ opacity: 1, y: 0, scale: 1 }}
+                exit={{ opacity: 0, y: 4, scale: 0.96 }}
+                transition={SPRING_FAST}
+                className="md-modal-surface absolute left-0 top-[calc(100%+0.4rem)] z-50 w-[16rem] max-w-[calc(100vw-2rem)] rounded-xl border border-slate-200/90 dark:border-white/10 backdrop-blur-xl p-1.5 shadow-xl text-xs"
+              >
+                <button
+                  onClick={() => {
+                    setImportOpen(false);
+                    onImportFile();
+                  }}
+                  className="flex w-full items-center justify-between gap-2 rounded-lg px-2.5 py-2 text-left text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-white/8 transition cursor-pointer"
+                >
+                  <span>从文件导入 (TXT/CSV/JSON)</span>
+                  <kbd className="md-fs-xs text-slate-400 shrink-0">
+                    {modCombo("I")}
+                  </kbd>
+                </button>
+                <button
+                  onClick={() => {
+                    setImportOpen(false);
+                    onImportPaste();
+                  }}
+                  className="flex w-full items-center justify-between gap-2 rounded-lg px-2.5 py-2 text-left text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-white/8 transition cursor-pointer"
+                >
+                  <span>智能粘贴批量导入</span>
+                  <kbd className="md-fs-xs text-slate-400 shrink-0">
+                    {modCombo("I", true)}
+                  </kbd>
+                </button>
+              </motion.div>
+            )}
+          </AnimatePresence>
+        </div>
+
+        <motion.button
+          whileTap={{ scale: 0.96 }}
+          disabled={accountsCount === 0}
+          onClick={onCompose}
+          className="hidden sm:inline-flex items-center gap-1 rounded-xl border border-slate-200/80 dark:border-white/10 bg-white/90 dark:bg-white/[0.04] px-2.5 py-1.5 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-white/[0.08] disabled:opacity-40 transition cursor-pointer shadow-2xs whitespace-nowrap"
+        >
+          <Send className="h-3.5 w-3.5 shrink-0 text-emerald-500" />
+          <span>写信</span>
+        </motion.button>
+
+        {/* 主操作：开始 / 停止并发取件 */}
+        {!fetchRunning ? (
+          <motion.button
+            whileHover={{ scale: 1.015 }}
+            whileTap={{ scale: 0.96 }}
+            disabled={accountsCount === 0}
+            onClick={onStartFetch}
+            className="md-accent-gradient inline-flex items-center gap-1.5 rounded-xl px-3.5 py-1.5 text-xs font-semibold text-white shadow-sm disabled:opacity-40 transition cursor-pointer whitespace-nowrap"
+          >
+            <Play className="h-3.5 w-3.5 shrink-0 fill-current" />
+            <span>并发取件</span>
+          </motion.button>
+        ) : (
+          <motion.button
+            whileTap={{ scale: 0.96 }}
+            disabled={fetchStopping}
+            onClick={onStopFetch}
+            className="inline-flex items-center gap-1.5 rounded-xl border border-red-400/40 bg-red-500/12 px-3 py-1.5 text-xs font-semibold text-red-600 dark:text-red-400 hover:bg-red-500/20 transition cursor-pointer whitespace-nowrap"
+          >
+            <Square className="h-3 w-3 shrink-0 fill-current" />
+            <span>{fetchStopping ? "停止中" : "停止"}</span>
+          </motion.button>
+        )}
+
+        {/* 紧凑并发度胶囊 */}
+        <div className="md-fs-sm hidden xl:flex items-center gap-1 rounded-xl border border-slate-200/80 dark:border-white/10 bg-slate-50/80 dark:bg-white/[0.03] px-2 py-1">
+          <span className="text-slate-400">线程</span>
+          <button
+            onClick={() => onConcurrencyChange(Math.max(1, concurrency - 1))}
+            className="h-4 w-4 rounded hover:bg-slate-200 dark:hover:bg-white/10 font-bold text-slate-600 dark:text-slate-300 cursor-pointer"
+          >
+            −
+          </button>
+          <span className="w-5 text-center font-bold text-slate-800 dark:text-white tabular-nums">
+            {concurrency}
+          </span>
+          <button
+            onClick={() => onConcurrencyChange(Math.min(50, concurrency + 1))}
+            className="h-4 w-4 rounded hover:bg-slate-200 dark:hover:bg-white/10 font-bold text-slate-600 dark:text-slate-300 cursor-pointer"
+          >
+            +
+          </button>
+        </div>
+      </div>
+
+      {/* 右侧：更新胶囊 + 多主题画廊色盘 + 日夜快切 + Windows 11 窗口控制键 */}
+      <div className="flex self-stretch items-center shrink-0" data-no-drag>
+        {updateInfo?.hasUpdate && (
+          <motion.button
+            initial={{ scale: 0.9, opacity: 0 }}
+            animate={{ scale: 1, opacity: 1 }}
+            whileTap={{ scale: 0.95 }}
+            onClick={onOpenUpdate}
+            className="md-accent-gradient md-fs-sm mr-2 inline-flex items-center gap-1 rounded-full px-2.5 py-1 font-bold text-white shadow-sm cursor-pointer whitespace-nowrap"
+          >
+            <Sparkles className="h-3 w-3 shrink-0" />
+            {updateState === "ready"
+              ? "重启更新"
+              : updateState === "downloading"
+                ? `${updatePercent ?? 0}%`
+                : `v${updateInfo.latestVersion}`}
+          </motion.button>
+        )}
+
+        {/* 8 套主题交互色盘按钮 */}
+        <div className="relative mr-0.5" onClick={(e) => e.stopPropagation()}>
+          <motion.button
+            whileTap={{ scale: 0.92 }}
+            onClick={() => {
+              setImportOpen(false);
+              setThemeOpen((v) => !v);
+            }}
+            title={`当前主题：${currentTheme.name}（点击切换 8 款定制主题）`}
+            className={`md-fs-sm inline-flex items-center gap-1.5 rounded-xl px-2 py-1.5 font-semibold transition cursor-pointer ${
+              themeOpen
+                ? "bg-slate-200/80 dark:bg-white/12 text-slate-900 dark:text-white"
+                : "text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-white/8"
+            }`}
+          >
+            <span
+              className="h-3.5 w-3.5 rounded-full ring-1 ring-black/10 dark:ring-white/20 shadow-2xs shrink-0"
+              style={{
+                background: `linear-gradient(135deg, ${currentTheme.accentSwatch}, ${currentTheme.accentSecondary})`,
+              }}
+            />
+            <Palette className="h-3.5 w-3.5 shrink-0" />
+          </motion.button>
+
+          <AnimatePresence>
+            {themeOpen && (
+              <motion.div
+                initial={{ opacity: 0, y: 8, scale: 0.95 }}
+                animate={{ opacity: 1, y: 0, scale: 1 }}
+                exit={{ opacity: 0, y: 6, scale: 0.95 }}
+                transition={SPRING_FAST}
+                className="md-modal-surface absolute right-0 top-[calc(100%+0.4rem)] z-50 w-[20.5rem] max-w-[calc(100vw-1.5rem)] max-h-[calc(100vh-4rem)] overflow-y-auto rounded-2xl border border-slate-200/90 dark:border-white/12 backdrop-blur-2xl p-3 shadow-2xl text-xs"
+              >
+                <div className="mb-2 flex items-center justify-between px-1 gap-2">
+                  <span className="font-bold text-slate-800 dark:text-white">
+                    选择界面主题
+                  </span>
+                  <span className="md-fs-xs text-slate-400">
+                    点击触发光圈波纹过渡
+                  </span>
+                </div>
+
+                <div className="md-fs-xs mb-1.5 px-1 font-semibold text-slate-400">
+                  浅色主题 · 4 款
+                </div>
+                <div className="grid grid-cols-2 gap-1.5 mb-2.5">
+                  {THEMES.filter((t) => !t.isDark).map((t) => {
+                    const active = t.id === themeId;
+                    return (
+                      <motion.button
+                        key={t.id}
+                        whileHover={{ y: -1 }}
+                        whileTap={{ scale: 0.96 }}
+                        onClick={(ev) => {
+                          const rect = (
+                            ev.currentTarget as HTMLElement
+                          ).getBoundingClientRect();
+                          onSelectTheme(t.id, {
+                            x: rect.left + rect.width / 2,
+                            y: rect.top + rect.height / 2,
+                          });
+                        }}
+                        style={
+                          active
+                            ? {
+                                borderColor: t.accentSwatch,
+                                boxShadow: `0 0 0 1px ${t.accentSwatch}35`,
+                              }
+                            : undefined
+                        }
+                        className={`relative flex items-center gap-2 rounded-xl border p-2 text-left transition cursor-pointer ${
+                          active
+                            ? "md-active-pill"
+                            : "border-slate-200/80 dark:border-white/8 hover:bg-slate-100/70 dark:hover:bg-white/6"
+                        }`}
+                      >
+                        <div
+                          className="relative h-7 w-7 shrink-0 rounded-lg border border-black/10 overflow-hidden shadow-2xs"
+                          style={{ backgroundColor: t.canvasSwatch }}
+                        >
+                          <div
+                            className="absolute right-0 bottom-0 h-3.5 w-3.5 rounded-tl-md"
+                            style={{
+                              background: `linear-gradient(135deg, ${t.accentSwatch}, ${t.accentSecondary})`,
+                            }}
+                          />
+                        </div>
+                        <div className="min-w-0 flex-1">
+                          <div className="md-fs-md truncate font-bold text-slate-800 dark:text-slate-100">
+                            {t.name}
+                          </div>
+                          <div className="md-fs-2xs truncate text-slate-400">
+                            {t.subtitle}
+                          </div>
+                        </div>
+                        {active && (
+                          <span
+                            className="h-2 w-2 shrink-0 rounded-full"
+                            style={{
+                              backgroundColor: t.accentSwatch,
+                              boxShadow: `0 0 6px ${t.accentSwatch}`,
+                            }}
+                          />
+                        )}
+                      </motion.button>
+                    );
+                  })}
+                </div>
+
+                <div className="md-fs-xs mb-1.5 px-1 font-semibold text-slate-400">
+                  深色主题 · 4 款
+                </div>
+                <div className="grid grid-cols-2 gap-1.5">
+                  {THEMES.filter((t) => t.isDark).map((t) => {
+                    const active = t.id === themeId;
+                    return (
+                      <motion.button
+                        key={t.id}
+                        whileHover={{ y: -1 }}
+                        whileTap={{ scale: 0.96 }}
+                        onClick={(ev) => {
+                          const rect = (
+                            ev.currentTarget as HTMLElement
+                          ).getBoundingClientRect();
+                          onSelectTheme(t.id, {
+                            x: rect.left + rect.width / 2,
+                            y: rect.top + rect.height / 2,
+                          });
+                        }}
+                        style={
+                          active
+                            ? {
+                                borderColor: t.accentSwatch,
+                                boxShadow: `0 0 0 1px ${t.accentSwatch}40`,
+                              }
+                            : undefined
+                        }
+                        className={`relative flex items-center gap-2 rounded-xl border p-2 text-left transition cursor-pointer ${
+                          active
+                            ? "md-active-pill"
+                            : "border-slate-200/80 dark:border-white/8 hover:bg-slate-100/70 dark:hover:bg-white/6"
+                        }`}
+                      >
+                        <div
+                          className="relative h-7 w-7 shrink-0 rounded-lg border border-white/15 overflow-hidden shadow-2xs"
+                          style={{ backgroundColor: t.canvasSwatch }}
+                        >
+                          <div
+                            className="absolute right-0 bottom-0 h-3.5 w-3.5 rounded-tl-md"
+                            style={{
+                              background: `linear-gradient(135deg, ${t.accentSwatch}, ${t.accentSecondary})`,
+                            }}
+                          />
+                        </div>
+                        <div className="min-w-0 flex-1">
+                          <div className="md-fs-md truncate font-bold text-slate-800 dark:text-slate-100">
+                            {t.name}
+                          </div>
+                          <div className="md-fs-2xs truncate text-slate-400">
+                            {t.subtitle}
+                          </div>
+                        </div>
+                        {active && (
+                          <span
+                            className="h-2 w-2 shrink-0 rounded-full"
+                            style={{
+                              backgroundColor: t.accentSwatch,
+                              boxShadow: `0 0 6px ${t.accentSwatch}`,
+                            }}
+                          />
+                        )}
+                      </motion.button>
+                    );
+                  })}
+                </div>
+              </motion.div>
+            )}
+          </AnimatePresence>
+        </div>
+
+        {/* 日/夜一键快切按钮 */}
+        <motion.button
+          whileTap={{ scale: 0.86, rotate: 28 }}
+          onClick={handleQuickDayNightFlip}
+          title={currentTheme.isDark ? "快速切换至晨光浅色" : "快速切换至曜石深色"}
+          className="mr-1.5 flex h-8 w-8 items-center justify-center rounded-xl text-slate-500 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-white/8 transition cursor-pointer"
+        >
+          <AnimatePresence mode="wait" initial={false}>
+            {currentTheme.isDark ? (
+              <motion.span
+                key="sun"
+                initial={{ rotate: -75, scale: 0.6, opacity: 0 }}
+                animate={{ rotate: 0, scale: 1, opacity: 1 }}
+                exit={{ rotate: 75, scale: 0.6, opacity: 0 }}
+                transition={{ duration: 0.2 }}
+              >
+                <Sun className="h-4 w-4 text-amber-400" />
+              </motion.span>
+            ) : (
+              <motion.span
+                key="moon"
+                initial={{ rotate: 75, scale: 0.6, opacity: 0 }}
+                animate={{ rotate: 0, scale: 1, opacity: 1 }}
+                exit={{ rotate: -75, scale: 0.6, opacity: 0 }}
+                transition={{ duration: 0.2 }}
+              >
+                <Moon className="h-4 w-4 text-slate-600" />
+              </motion.span>
+            )}
+          </AnimatePresence>
+        </motion.button>
+
+        {/* Windows 标准标题栏三键（macOS 使用左上角系统原生红黄绿控制钮） */}
+        {!IS_MAC && (
+          <div className="flex self-stretch items-stretch">
+            <button
+              onClick={() => appWindow.minimize()}
+              title="最小化"
+              className="flex w-11 min-h-[2.5rem] items-center justify-center text-slate-500 dark:text-slate-400 hover:bg-slate-200/70 dark:hover:bg-white/10 transition cursor-pointer"
+            >
+              <Minus className="h-3.5 w-3.5" />
+            </button>
+            <button
+              onClick={() => appWindow.toggleMaximize()}
+              title={maximized ? "向下还原" : "最大化"}
+              className="flex w-11 min-h-[2.5rem] items-center justify-center text-slate-500 dark:text-slate-400 hover:bg-slate-200/70 dark:hover:bg-white/10 transition cursor-pointer"
+            >
+              {maximized ? (
+                <RestoreIcon className="h-3.5 w-3.5" />
+              ) : (
+                <MaxIcon className="h-3 w-3" />
+              )}
+            </button>
+            <button
+              onClick={() => appWindow.close()}
+              title="关闭"
+              className="flex w-11 min-h-[2.5rem] items-center justify-center text-slate-500 dark:text-slate-400 hover:bg-[#e81123] hover:text-white transition cursor-pointer"
+            >
+              <X className="h-4 w-4" />
+            </button>
+          </div>
+        )}
+      </div>
+    </header>
+  );
+};
+
+// ======================== 左侧精简导航栏（带弹簧滑动指示器） ========================
+
+interface SlimNavRailProps {
+  activeTab: "dashboard" | "workspace";
+  onSelectTab: (tab: "dashboard" | "workspace") => void;
+  accountsCount: number;
+  abnormalCount: number;
+  logsOpen: boolean;
+  onToggleLogs: () => void;
+  onOpenFilter: () => void;
+  onExportBundle: (
+    kind: "accounts_csv" | "accounts_txt" | "messages_csv" | "audit_zip",
+  ) => void;
+  onExportEncryptedBackup: () => void;
+  onImportEncryptedBackup: () => void;
+  onOpenSettings: () => void;
+}
+
+export const SlimNavRail: React.FC<SlimNavRailProps> = ({
+  activeTab,
+  onSelectTab,
+  accountsCount,
+  abnormalCount,
+  logsOpen,
+  onToggleLogs,
+  onOpenFilter,
+  onExportBundle,
+  onExportEncryptedBackup,
+  onImportEncryptedBackup,
+  onOpenSettings,
+}) => {
+  const [exportOpen, setExportOpen] = useState(false);
+
+  useEffect(() => {
+    const close = () => setExportOpen(false);
+    window.addEventListener("click", close);
+    return () => window.removeEventListener("click", close);
+  }, []);
+
+  const navItems = [
+    {
+      id: "dashboard" as const,
+      label: "工作台概览",
+      icon: LayoutDashboard,
+      badge: abnormalCount > 0 ? abnormalCount : 0,
+      badgeTone: "bg-red-500 text-white",
+    },
+    {
+      id: "workspace" as const,
+      label: "邮箱工作区",
+      icon: Inbox,
+      badge: accountsCount,
+      badgeTone:
+        "bg-blue-600/15 text-blue-700 dark:bg-sky-400/20 dark:text-sky-300",
+    },
+  ];
+
+  return (
+    <aside className="md-chrome-surface relative z-20 flex w-[4.15rem] shrink-0 flex-col items-center justify-between border-r border-slate-200/80 dark:border-white/[0.07] backdrop-blur-xl py-2.5 select-none">
+      <div className="flex flex-col items-center gap-1.5 w-full px-1.5">
+        {navItems.map((item) => {
+          const Icon = item.icon;
+          const active = activeTab === item.id;
+          return (
+            <button
+              key={item.id}
+              onClick={() => onSelectTab(item.id)}
+              title={item.label}
+              className={`group relative flex min-h-[2.85rem] w-full flex-col items-center justify-center rounded-xl py-1 px-1 transition cursor-pointer ${
+                active
+                  ? "md-text-accent"
+                  : "text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white hover:bg-slate-100/80 dark:hover:bg-white/[0.05]"
+              }`}
+            >
+              {active && (
+                <motion.div
+                  layoutId="navRailActivePill"
+                  transition={SPRING_FAST}
+                  className="md-active-pill absolute inset-0 rounded-xl border"
+                />
+              )}
+              <Icon className="relative z-10 h-4.5 w-4.5 shrink-0" />
+              <span className="md-fs-2xs relative z-10 mt-0.5 font-semibold whitespace-nowrap">
+                {item.id === "dashboard" ? "概览" : "邮箱"}
+              </span>
+              {item.badge > 0 && (
+                <span
+                  className={`md-fs-2xs absolute -right-0.5 -top-0.5 z-20 min-w-[1.15rem] rounded-full px-1 text-center font-bold leading-4 ${item.badgeTone}`}
+                >
+                  {item.badge > 99 ? "99+" : item.badge}
+                </span>
+              )}
+            </button>
+          );
+        })}
+
+        <div className="my-1 h-px w-7 bg-slate-200 dark:bg-white/10" />
+
+        <motion.button
+          whileTap={{ scale: 0.92 }}
+          onClick={onOpenFilter}
+          title="内容筛选与提取导出"
+          className="flex min-h-[2.65rem] w-full flex-col items-center justify-center rounded-xl py-1 px-1 text-slate-500 dark:text-slate-400 hover:bg-slate-100/80 dark:hover:bg-white/[0.05] hover:text-slate-900 dark:hover:text-white transition cursor-pointer"
+        >
+          <Filter className="h-4 w-4 shrink-0" />
+          <span className="md-fs-2xs mt-0.5 whitespace-nowrap">筛选</span>
+        </motion.button>
+
+        {/* 安全导出悬浮卡片 */}
+        <div className="relative w-full" onClick={(e) => e.stopPropagation()}>
+          <motion.button
+            whileTap={{ scale: 0.92 }}
+            onClick={() => setExportOpen((v) => !v)}
+            title="安全导出数据与审计报告"
+            className={`flex min-h-[2.65rem] w-full flex-col items-center justify-center rounded-xl py-1 px-1 transition cursor-pointer ${
+              exportOpen
+                ? "bg-blue-500/12 text-blue-600 dark:text-sky-400"
+                : "text-slate-500 dark:text-slate-400 hover:bg-slate-100/80 dark:hover:bg-white/[0.05] hover:text-slate-900 dark:hover:text-white"
+            }`}
+          >
+            <Download className="h-4 w-4 shrink-0" />
+            <span className="md-fs-2xs mt-0.5 whitespace-nowrap">导出</span>
+          </motion.button>
+
+          <AnimatePresence>
+            {exportOpen && (
+              <motion.div
+                initial={{ opacity: 0, x: -8, scale: 0.95 }}
+                animate={{ opacity: 1, x: 0, scale: 1 }}
+                exit={{ opacity: 0, x: -6, scale: 0.95 }}
+                transition={SPRING_FAST}
+                className="md-modal-surface absolute left-[calc(100%+0.45rem)] top-0 z-50 w-[16.5rem] max-h-[calc(100vh-4rem)] overflow-y-auto rounded-xl border border-slate-200/90 dark:border-white/10 backdrop-blur-xl p-1.5 shadow-xl text-xs"
+              >
+                <div className="md-fs-xs px-2.5 py-1 font-bold text-slate-400">
+                  跨设备全量加密迁移
+                </div>
+                <button
+                  onClick={() => {
+                    setExportOpen(false);
+                    onExportEncryptedBackup();
+                  }}
+                  className="md-text-accent flex w-full items-center justify-between gap-2 rounded-lg px-2.5 py-1.5 text-left font-semibold hover:bg-slate-100 dark:hover:bg-white/8 cursor-pointer"
+                >
+                  <span>导出加密迁移包 (.mdbak)</span>
+                  <ShieldCheck className="h-3.5 w-3.5 shrink-0" />
+                </button>
+                <button
+                  onClick={() => {
+                    setExportOpen(false);
+                    onImportEncryptedBackup();
+                  }}
+                  className="flex w-full rounded-lg px-2.5 py-1.5 text-left text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-white/8 cursor-pointer"
+                >
+                  从加密迁移包恢复 (.mdbak)
+                </button>
+                <div className="my-1 border-t border-slate-100 dark:border-white/8" />
+                <div className="md-fs-xs px-2.5 py-1 font-bold text-slate-400">
+                  明文凭据与结果导出
+                </div>
+                <button
+                  onClick={() => {
+                    setExportOpen(false);
+                    onExportBundle("accounts_txt");
+                  }}
+                  className="flex w-full rounded-lg px-2.5 py-1.5 text-left font-semibold text-slate-800 dark:text-slate-100 hover:bg-slate-100 dark:hover:bg-white/8 cursor-pointer"
+                >
+                  导出账号明文凭据 TXT (----)
+                </button>
+                <button
+                  onClick={() => {
+                    setExportOpen(false);
+                    onExportBundle("accounts_csv");
+                  }}
+                  className="flex w-full rounded-lg px-2.5 py-1.5 text-left text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-white/8 cursor-pointer"
+                >
+                  导出账号明文凭据 CSV (全字段)
+                </button>
+                <button
+                  onClick={() => {
+                    setExportOpen(false);
+                    onExportBundle("messages_csv");
+                  }}
+                  className="flex w-full rounded-lg px-2.5 py-1.5 text-left text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-white/8 cursor-pointer"
+                >
+                  导出收发邮件与提取结果 CSV
+                </button>
+                <div className="my-1 border-t border-slate-100 dark:border-white/8" />
+                <button
+                  onClick={() => {
+                    setExportOpen(false);
+                    onExportBundle("audit_zip");
+                  }}
+                  className="flex w-full rounded-lg px-2.5 py-1.5 text-left text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-white/8 cursor-pointer"
+                >
+                  导出脱敏审计报告 ZIP
+                </button>
+              </motion.div>
+            )}
+          </AnimatePresence>
+        </div>
+      </div>
+
+      {/* 底部：运行日志 + 系统设置 */}
+      <div className="flex flex-col items-center gap-1.5 w-full px-1.5">
+        <motion.button
+          whileTap={{ scale: 0.92 }}
+          onClick={onToggleLogs}
+          title={`显示/收起脱敏运行日志 (${modCombo("L")})`}
+          className={`flex min-h-[2.65rem] w-full flex-col items-center justify-center rounded-xl py-1 px-1 transition cursor-pointer ${
+            logsOpen
+              ? "bg-emerald-500/15 text-emerald-600 dark:text-emerald-400"
+              : "text-slate-500 dark:text-slate-400 hover:bg-slate-100/80 dark:hover:bg-white/[0.05] hover:text-slate-900 dark:hover:text-white"
+          }`}
+        >
+          <Terminal className="h-4 w-4 shrink-0" />
+          <span className="md-fs-2xs mt-0.5 whitespace-nowrap">日志</span>
+        </motion.button>
+
+        <motion.button
+          whileTap={{ scale: 0.92, rotate: 20 }}
+          onClick={onOpenSettings}
+          title="系统设置与企业策略"
+          className="flex min-h-[2.65rem] w-full flex-col items-center justify-center rounded-xl py-1 px-1 text-slate-500 dark:text-slate-400 hover:bg-slate-100/80 dark:hover:bg-white/[0.05] hover:text-slate-900 dark:hover:text-white transition cursor-pointer"
+        >
+          <Settings className="h-4 w-4 shrink-0" />
+          <span className="md-fs-2xs mt-0.5 whitespace-nowrap">设置</span>
+        </motion.button>
+      </div>
+    </aside>
+  );
+};

@@ -1,0 +1,1228 @@
+import React, {
+  createContext,
+  useCallback,
+  useContext,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from "react";
+import { createPortal } from "react-dom";
+import { AnimatePresence, motion } from "framer-motion";
+import { AlertTriangle, ChevronDown, Copy, Sparkles, X } from "lucide-react";
+
+export const SPRING_FAST = {
+  type: "spring" as const,
+  stiffness: 460,
+  damping: 34,
+  mass: 0.8,
+};
+
+export const SPRING_SMOOTH = {
+  type: "spring" as const,
+  stiffness: 360,
+  damping: 30,
+  mass: 0.9,
+};
+
+// ======================== 统一毛玻璃动画弹窗容器 ========================
+
+const MODAL_MAX_WIDTH_MAP: Record<string, number> = {
+  "max-w-sm": 380,
+  "max-w-md": 420,
+  "max-w-lg": 480,
+  "max-w-xl": 520,
+  "max-w-2xl": 560,
+  "max-w-3xl": 680,
+  "max-w-4xl": 820,
+  "max-w-5xl": 940,
+  "max-w-6xl": 1040,
+};
+
+export const ModalShell: React.FC<{
+  onClose?: () => void;
+  maxWidthClass?: string;
+  maxWidthPx?: number;
+  heightClass?: string;
+  children: React.ReactNode;
+}> = ({
+  onClose,
+  maxWidthClass = "max-w-xl",
+  maxWidthPx,
+  heightClass = "",
+  children,
+}) => {
+  useEffect(() => {
+    if (!onClose) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") onClose();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [onClose]);
+
+  const resolvedMaxW =
+    maxWidthPx ??
+    MODAL_MAX_WIDTH_MAP[maxWidthClass] ??
+    (() => {
+      const m = maxWidthClass.match(/\[(\d+)px\]/);
+      return m ? Number(m[1]) : 540;
+    })();
+
+  return (
+    <motion.div
+      initial={{ opacity: 0 }}
+      animate={{ opacity: 1 }}
+      exit={{ opacity: 0 }}
+      transition={{ duration: 0.16 }}
+      onMouseDown={(e) => {
+        if (e.target === e.currentTarget && onClose) onClose();
+      }}
+      className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/45 dark:bg-black/65 backdrop-blur-[6px] p-4"
+    >
+      <motion.div
+        initial={{ opacity: 0, scale: 0.955, y: 12 }}
+        animate={{ opacity: 1, scale: 1, y: 0 }}
+        exit={{ opacity: 0, scale: 0.965, y: 8 }}
+        transition={SPRING_FAST}
+        style={{
+          maxWidth: `${resolvedMaxW}px`,
+          maxHeight: "calc(100vh - 32px)",
+        }}
+        className={`md-modal-surface w-full ${heightClass} rounded-2xl border border-slate-200/80 dark:border-white/10 backdrop-blur-xl shadow-2xl overflow-hidden flex flex-col`}
+      >
+        {children}
+      </motion.div>
+    </motion.div>
+  );
+};
+
+// ======================== 全局精美 Confirm / Prompt 对话框系统 ========================
+
+interface ConfirmOptions {
+  title: string;
+  message: string;
+  confirmLabel?: string;
+  cancelLabel?: string;
+  danger?: boolean;
+}
+
+interface PromptOptions {
+  title: string;
+  message?: string;
+  defaultValue?: string;
+  placeholder?: string;
+  confirmLabel?: string;
+  withColorPicker?: boolean;
+  defaultColor?: string;
+  inputType?: "text" | "password";
+}
+
+interface DialogContextValue {
+  confirm: (opts: ConfirmOptions) => Promise<boolean>;
+  prompt: (
+    opts: PromptOptions,
+  ) => Promise<{ value: string; color: string } | null>;
+}
+
+const DialogContext = createContext<DialogContextValue | null>(null);
+
+export const useDialog = (): DialogContextValue => {
+  const ctx = useContext(DialogContext);
+  if (!ctx) throw new Error("useDialog must be used inside DialogProvider");
+  return ctx;
+};
+
+const TAG_SWATCHES = [
+  "#2563eb",
+  "#0ea5e9",
+  "#10b981",
+  "#f59e0b",
+  "#ef4444",
+  "#8b5cf6",
+  "#ec4899",
+  "#64748b",
+];
+
+export const DialogProvider: React.FC<{ children: React.ReactNode }> = ({
+  children,
+}) => {
+  const [confirmState, setConfirmState] = useState<{
+    opts: ConfirmOptions;
+    resolve: (ok: boolean) => void;
+  } | null>(null);
+
+  const [promptState, setPromptState] = useState<{
+    opts: PromptOptions;
+    resolve: (res: { value: string; color: string } | null) => void;
+  } | null>(null);
+
+  const [promptVal, setPromptVal] = useState("");
+  const [promptColor, setPromptColor] = useState("#2563eb");
+  const [editMenu, setEditMenu] = useState<{
+    x: number;
+    y: number;
+    inputEl: HTMLInputElement | HTMLTextAreaElement | null;
+    iframeDoc: Document | null;
+    selectedText: string;
+    canCut: boolean;
+    canPaste: boolean;
+  } | null>(null);
+
+  // 彻底屏蔽 WebView2 浏览器默认右键菜单与网页快捷键，对输入框/选中文本提供原生级毛玻璃编辑菜单
+  useEffect(() => {
+    const closeEditMenu = () => setEditMenu(null);
+
+    const onContextMenu = (e: MouseEvent) => {
+      if (e.defaultPrevented) {
+        setEditMenu(null);
+        return;
+      }
+      e.preventDefault();
+
+      const target = e.target as HTMLElement | null;
+      const inputEl =
+        target instanceof HTMLInputElement ||
+        target instanceof HTMLTextAreaElement
+          ? target
+          : null;
+
+      if (inputEl && !inputEl.disabled) {
+        const isTextLike =
+          inputEl instanceof HTMLTextAreaElement ||
+          ["text", "search", "email", "url", "password", "number", "tel"].includes(
+            inputEl.type || "text",
+          );
+        if (isTextLike) {
+          inputEl.focus();
+          let sel = "";
+          try {
+            const s = inputEl.selectionStart ?? 0;
+            const end = inputEl.selectionEnd ?? 0;
+            if (end > s && inputEl.type !== "password") {
+              sel = inputEl.value.slice(s, end);
+            }
+          } catch {
+            // number input does not support selectionStart
+          }
+          setEditMenu({
+            x: e.clientX,
+            y: e.clientY,
+            inputEl,
+            iframeDoc: null,
+            selectedText: sel,
+            canCut: Boolean(sel) && !inputEl.readOnly,
+            canPaste: !inputEl.readOnly,
+          });
+          return;
+        }
+      }
+
+      const selText = window.getSelection()?.toString() ?? "";
+      if (selText.trim()) {
+        setEditMenu({
+          x: e.clientX,
+          y: e.clientY,
+          inputEl: null,
+          iframeDoc: null,
+          selectedText: selText,
+          canCut: false,
+          canPaste: false,
+        });
+        return;
+      }
+
+      setEditMenu(null);
+    };
+
+    const onIframeContextMenu = (ev: Event) => {
+      const detail = (
+        ev as CustomEvent<{
+          x: number;
+          y: number;
+          selectedText: string;
+          doc: Document;
+        }>
+      ).detail;
+      if (!detail) return;
+      if (detail.selectedText.trim()) {
+        setEditMenu({
+          x: detail.x,
+          y: detail.y,
+          inputEl: null,
+          iframeDoc: detail.doc,
+          selectedText: detail.selectedText,
+          canCut: false,
+          canPaste: false,
+        });
+      } else {
+        setEditMenu(null);
+      }
+    };
+
+    const onKeyDown = (e: KeyboardEvent) => {
+      const key = e.key.toLowerCase();
+      // 屏蔽浏览器专属快捷键（F5 刷新、Ctrl+P 打印、Ctrl+S 另存网页、Ctrl+U 源码、Ctrl+G 查找、Alt+左右历史导航）
+      if (
+        e.key === "F5" ||
+        e.key === "F7" ||
+        ((e.ctrlKey || e.metaKey) &&
+          ["p", "s", "u", "g", "j"].includes(key)) ||
+        (e.altKey && (e.key === "ArrowLeft" || e.key === "ArrowRight"))
+      ) {
+        e.preventDefault();
+      }
+    };
+
+    const onWheel = (e: WheelEvent) => {
+      if (e.ctrlKey) {
+        e.preventDefault();
+      }
+    };
+
+    window.addEventListener("contextmenu", onContextMenu);
+    window.addEventListener("maildesk-iframe-contextmenu", onIframeContextMenu);
+    window.addEventListener("click", closeEditMenu);
+    window.addEventListener("keydown", onKeyDown);
+    window.addEventListener("wheel", onWheel, { passive: false });
+    return () => {
+      window.removeEventListener("contextmenu", onContextMenu);
+      window.removeEventListener(
+        "maildesk-iframe-contextmenu",
+        onIframeContextMenu,
+      );
+      window.removeEventListener("click", closeEditMenu);
+      window.removeEventListener("keydown", onKeyDown);
+      window.removeEventListener("wheel", onWheel);
+    };
+  }, []);
+
+  const confirm = useCallback((opts: ConfirmOptions) => {
+    return new Promise<boolean>((resolve) => {
+      setConfirmState({ opts, resolve });
+    });
+  }, []);
+
+  const prompt = useCallback((opts: PromptOptions) => {
+    setPromptVal(opts.defaultValue ?? "");
+    setPromptColor(opts.defaultColor ?? "#2563eb");
+    return new Promise<{ value: string; color: string } | null>((resolve) => {
+      setPromptState({ opts, resolve });
+    });
+  }, []);
+
+  return (
+    <DialogContext.Provider value={{ confirm, prompt }}>
+      {children}
+
+      <AnimatePresence>
+        {editMenu && (
+          <motion.div
+            initial={{ opacity: 0, scale: 0.94, y: 3 }}
+            animate={{ opacity: 1, scale: 1, y: 0 }}
+            exit={{ opacity: 0, scale: 0.95 }}
+            transition={SPRING_FAST}
+            style={{
+              position: "fixed",
+              top: Math.max(8, Math.min(editMenu.y, window.innerHeight - 165)),
+              left: Math.max(8, Math.min(editMenu.x, window.innerWidth - 156)),
+              zIndex: 140,
+            }}
+            onMouseDown={(e) => e.stopPropagation()}
+            onClick={(e) => e.stopPropagation()}
+            className="md-modal-surface w-36 rounded-xl border border-slate-200/90 dark:border-white/14 p-1 shadow-2xl backdrop-blur-2xl text-xs text-slate-700 dark:text-slate-200 select-none"
+          >
+            {editMenu.selectedText && (
+              <button
+                type="button"
+                onClick={async () => {
+                  try {
+                    await navigator.clipboard.writeText(editMenu.selectedText);
+                  } catch {
+                    // ignore
+                  }
+                  setEditMenu(null);
+                }}
+                className="flex w-full items-center justify-between rounded-lg px-2.5 py-1.5 hover:bg-slate-100 dark:hover:bg-white/8 transition cursor-pointer"
+              >
+                <span>复制</span>
+                <kbd className="md-fs-2xs text-slate-400">Ctrl+C</kbd>
+              </button>
+            )}
+            {editMenu.canCut && editMenu.inputEl && (
+              <button
+                type="button"
+                onClick={async () => {
+                  const el = editMenu.inputEl!;
+                  try {
+                    await navigator.clipboard.writeText(editMenu.selectedText);
+                    const s = el.selectionStart ?? 0;
+                    const end = el.selectionEnd ?? 0;
+                    const nextVal = el.value.slice(0, s) + el.value.slice(end);
+                    const setter = Object.getOwnPropertyDescriptor(
+                      el instanceof HTMLTextAreaElement
+                        ? window.HTMLTextAreaElement.prototype
+                        : window.HTMLInputElement.prototype,
+                      "value",
+                    )?.set;
+                    setter?.call(el, nextVal);
+                    el.dispatchEvent(new Event("input", { bubbles: true }));
+                  } catch {
+                    // ignore
+                  }
+                  setEditMenu(null);
+                }}
+                className="flex w-full items-center justify-between rounded-lg px-2.5 py-1.5 hover:bg-slate-100 dark:hover:bg-white/8 transition cursor-pointer"
+              >
+                <span>剪切</span>
+                <kbd className="md-fs-2xs text-slate-400">Ctrl+X</kbd>
+              </button>
+            )}
+            {editMenu.canPaste && editMenu.inputEl && (
+              <button
+                type="button"
+                onClick={async () => {
+                  const el = editMenu.inputEl!;
+                  try {
+                    const clip = await navigator.clipboard.readText();
+                    if (clip) {
+                      let nextVal = el.value + clip;
+                      try {
+                        const s = el.selectionStart ?? el.value.length;
+                        const end = el.selectionEnd ?? el.value.length;
+                        nextVal =
+                          el.value.slice(0, s) + clip + el.value.slice(end);
+                      } catch {
+                        // number input fallback
+                      }
+                      const setter = Object.getOwnPropertyDescriptor(
+                        el instanceof HTMLTextAreaElement
+                          ? window.HTMLTextAreaElement.prototype
+                          : window.HTMLInputElement.prototype,
+                        "value",
+                      )?.set;
+                      setter?.call(el, nextVal);
+                      el.dispatchEvent(new Event("input", { bubbles: true }));
+                    }
+                  } catch {
+                    // ignore
+                  }
+                  setEditMenu(null);
+                }}
+                className="flex w-full items-center justify-between rounded-lg px-2.5 py-1.5 hover:bg-slate-100 dark:hover:bg-white/8 transition cursor-pointer"
+              >
+                <span>粘贴</span>
+                <kbd className="md-fs-2xs text-slate-400">Ctrl+V</kbd>
+              </button>
+            )}
+            {(editMenu.inputEl || editMenu.iframeDoc) && (
+              <button
+                type="button"
+                onClick={() => {
+                  if (editMenu.inputEl) {
+                    editMenu.inputEl.focus();
+                    editMenu.inputEl.select();
+                  } else if (editMenu.iframeDoc) {
+                    const sel = editMenu.iframeDoc.getSelection();
+                    const range = editMenu.iframeDoc.createRange();
+                    range.selectNodeContents(editMenu.iframeDoc.body);
+                    sel?.removeAllRanges();
+                    sel?.addRange(range);
+                  }
+                  setEditMenu(null);
+                }}
+                className="flex w-full items-center justify-between rounded-lg px-2.5 py-1.5 hover:bg-slate-100 dark:hover:bg-white/8 transition cursor-pointer"
+              >
+                <span>全选</span>
+                <kbd className="md-fs-2xs text-slate-400">Ctrl+A</kbd>
+              </button>
+            )}
+          </motion.div>
+        )}
+      </AnimatePresence>
+
+      <AnimatePresence>
+        {confirmState && (
+          <ModalShell
+            maxWidthClass="max-w-md"
+            onClose={() => {
+              confirmState.resolve(false);
+              setConfirmState(null);
+            }}
+          >
+            <div className="p-5 space-y-3.5 text-xs">
+              <div className="flex items-start gap-3">
+                <div
+                  className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-xl ${
+                    confirmState.opts.danger
+                      ? "bg-red-500/15 text-red-600 dark:text-red-400"
+                      : "bg-blue-500/15 text-blue-600 dark:text-blue-400"
+                  }`}
+                >
+                  {confirmState.opts.danger ? (
+                    <AlertTriangle className="h-4 w-4" />
+                  ) : (
+                    <Sparkles className="h-4 w-4" />
+                  )}
+                </div>
+                <div className="min-w-0 flex-1 pt-0.5">
+                  <h4 className="text-sm font-bold text-slate-900 dark:text-white">
+                    {confirmState.opts.title}
+                  </h4>
+                  <p className="mt-1.5 text-xs text-slate-500 dark:text-slate-400 whitespace-pre-wrap break-all leading-relaxed">
+                    {confirmState.opts.message}
+                  </p>
+                </div>
+              </div>
+
+              <div className="flex justify-end gap-2 pt-2">
+                <button
+                  onClick={() => {
+                    confirmState.resolve(false);
+                    setConfirmState(null);
+                  }}
+                  className="rounded-xl px-3.5 py-1.5 font-medium text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-white/5 transition cursor-pointer"
+                >
+                  {confirmState.opts.cancelLabel ?? "取消"}
+                </button>
+                <motion.button
+                  whileTap={{ scale: 0.96 }}
+                  onClick={() => {
+                    confirmState.resolve(true);
+                    setConfirmState(null);
+                  }}
+                  className={`rounded-xl px-4 py-1.5 font-semibold text-white shadow-sm transition cursor-pointer ${
+                    confirmState.opts.danger
+                      ? "bg-red-600 hover:bg-red-700"
+                      : "bg-blue-600 hover:bg-blue-700"
+                  }`}
+                >
+                  {confirmState.opts.confirmLabel ?? "确认"}
+                </motion.button>
+              </div>
+            </div>
+          </ModalShell>
+        )}
+      </AnimatePresence>
+
+      <AnimatePresence>
+        {promptState && (
+          <ModalShell
+            maxWidthClass="max-w-md"
+            onClose={() => {
+              promptState.resolve(null);
+              setPromptState(null);
+            }}
+          >
+            <div className="p-5 space-y-3.5 text-xs">
+              <div className="flex items-center justify-between">
+                <h4 className="text-sm font-bold text-slate-900 dark:text-white">
+                  {promptState.opts.title}
+                </h4>
+                <button
+                  onClick={() => {
+                    promptState.resolve(null);
+                    setPromptState(null);
+                  }}
+                  className="text-slate-400 hover:text-slate-600 cursor-pointer"
+                >
+                  <X className="h-4 w-4" />
+                </button>
+              </div>
+
+              {promptState.opts.message && (
+                <p className="text-slate-500 dark:text-slate-400">
+                  {promptState.opts.message}
+                </p>
+              )}
+
+              <input
+                autoFocus
+                type={promptState.opts.inputType ?? "text"}
+                value={promptVal}
+                onChange={(e) => setPromptVal(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter" && promptVal.trim()) {
+                    promptState.resolve({
+                      value: promptVal.trim(),
+                      color: promptColor,
+                    });
+                    setPromptState(null);
+                  }
+                }}
+                placeholder={promptState.opts.placeholder ?? "请输入名称…"}
+                className="md-input w-full rounded-xl border border-slate-200 dark:border-slate-700/80 bg-slate-50 dark:bg-slate-800/80 px-3.5 py-2 text-xs text-slate-900 dark:text-white"
+              />
+
+              {promptState.opts.withColorPicker && (
+                <div className="space-y-1.5">
+                  <span className="md-fs-sm text-slate-500">选择标签颜色</span>
+                  <div className="flex items-center gap-2">
+                    {TAG_SWATCHES.map((sw) => (
+                      <button
+                        key={sw}
+                        type="button"
+                        onClick={() => setPromptColor(sw)}
+                        style={{ backgroundColor: sw }}
+                        className={`h-6 w-6 rounded-full transition-transform cursor-pointer ${
+                          promptColor === sw
+                            ? "scale-110 ring-2 ring-offset-2 ring-blue-500 dark:ring-offset-slate-900"
+                            : "opacity-75 hover:opacity-100"
+                        }`}
+                      />
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              <div className="flex justify-end gap-2 pt-1">
+                <button
+                  onClick={() => {
+                    promptState.resolve(null);
+                    setPromptState(null);
+                  }}
+                  className="rounded-xl px-3.5 py-1.5 font-medium text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-white/5 cursor-pointer"
+                >
+                  取消
+                </button>
+                <motion.button
+                  whileTap={{ scale: 0.96 }}
+                  disabled={!promptVal.trim()}
+                  onClick={() => {
+                    promptState.resolve({
+                      value: promptVal.trim(),
+                      color: promptColor,
+                    });
+                    setPromptState(null);
+                  }}
+                  className="rounded-xl bg-blue-600 px-4 py-1.5 font-semibold text-white hover:bg-blue-700 disabled:opacity-40 cursor-pointer"
+                >
+                  {promptState.opts.confirmLabel ?? "确定"}
+                </motion.button>
+              </div>
+            </div>
+          </ModalShell>
+        )}
+      </AnimatePresence>
+    </DialogContext.Provider>
+  );
+};
+
+// ======================== 精致微交互原语组件 ========================
+
+const AVATAR_GRADIENTS = [
+  "from-blue-500 to-cyan-500",
+  "from-indigo-500 to-purple-500",
+  "from-emerald-500 to-teal-500",
+  "from-amber-500 to-orange-500",
+  "from-rose-500 to-pink-500",
+  "from-sky-500 to-blue-600",
+];
+
+export const AvatarBadge: React.FC<{
+  seed: string;
+  label?: string;
+  sizeClass?: string;
+}> = ({ seed, label, sizeClass = "h-8 w-8 text-xs" }) => {
+  let hash = 0;
+  for (let i = 0; i < seed.length; i++) {
+    hash = (hash * 31 + seed.charCodeAt(i)) | 0;
+  }
+  const grad = AVATAR_GRADIENTS[Math.abs(hash) % AVATAR_GRADIENTS.length];
+  const ch = (label || seed || "?").trim().charAt(0).toUpperCase();
+  return (
+    <div
+      className={`flex shrink-0 items-center justify-center rounded-full bg-gradient-to-br ${grad} font-bold text-white shadow-2xs ${sizeClass}`}
+    >
+      {ch}
+    </div>
+  );
+};
+
+export const ProviderBadge: React.FC<{ provider: string }> = ({ provider }) => {
+  const low = provider.toLowerCase();
+  let tone =
+    "bg-slate-500/10 text-slate-600 dark:text-slate-300 border-slate-500/15";
+  if (low.includes("outlook") || low.includes("microsoft")) {
+    tone = "bg-sky-500/12 text-sky-700 dark:text-sky-300 border-sky-500/20";
+  } else if (low.includes("gmail") || low.includes("google")) {
+    tone = "bg-rose-500/12 text-rose-700 dark:text-rose-300 border-rose-500/20";
+  } else if (low.includes("qq") || low.includes("foxmail")) {
+    tone =
+      "bg-indigo-500/12 text-indigo-700 dark:text-indigo-300 border-indigo-500/20";
+  } else if (low.includes("163") || low.includes("126") || low.includes("yeah")) {
+    tone =
+      "bg-emerald-500/12 text-emerald-700 dark:text-emerald-300 border-emerald-500/20";
+  }
+  return (
+    <span
+      className={`md-fs-xs inline-flex items-center rounded-md border px-1.5 py-0.5 font-semibold capitalize whitespace-nowrap ${tone}`}
+    >
+      {provider}
+    </span>
+  );
+};
+
+export const CopyChip: React.FC<{
+  value: string;
+  onCopied?: (val: string) => void;
+  compact?: boolean;
+}> = ({ value, onCopied, compact = false }) => {
+  const [copied, setCopied] = useState(false);
+
+  const handleClick = async (e: React.MouseEvent) => {
+    e.stopPropagation();
+    try {
+      await navigator.clipboard.writeText(value);
+      setCopied(true);
+      onCopied?.(value);
+      setTimeout(() => setCopied(false), 1500);
+    } catch {
+      // ignore
+    }
+  };
+
+  return (
+    <motion.button
+      type="button"
+      whileHover={{ scale: 1.03 }}
+      whileTap={{ scale: 0.94 }}
+      onClick={handleClick}
+      title="点击一键复制"
+      className={`inline-flex items-center gap-1 rounded-md border transition cursor-pointer whitespace-nowrap ${
+        copied
+          ? "border-emerald-500/40 bg-emerald-500/20 text-emerald-700 dark:text-emerald-300"
+          : "border-emerald-500/25 bg-emerald-500/12 text-emerald-700 dark:text-emerald-300 hover:bg-emerald-500/20"
+      } ${compact ? "md-fs-xs px-1.5 py-0.5" : "px-2 py-0.5 text-xs"} font-bold`}
+    >
+      <span>{value}</span>
+      {copied ? (
+        <span className="md-fs-2xs inline-flex items-center gap-1 font-extrabold text-emerald-600 dark:text-emerald-300">
+          <span className="h-1.5 w-1.5 rounded-full bg-emerald-500" />
+          已复制
+        </span>
+      ) : (
+        <Copy className="h-2.5 w-2.5 opacity-75" />
+      )}
+    </motion.button>
+  );
+};
+
+// ======================== 无打勾弹簧滑动开关 (UiSwitch) ========================
+
+export interface UiSwitchProps {
+  checked: boolean;
+  onChange: (next: boolean) => void;
+  disabled?: boolean;
+  size?: "sm" | "md";
+  title?: string;
+}
+
+export const UiSwitch: React.FC<UiSwitchProps> = ({
+  checked,
+  onChange,
+  disabled = false,
+  size = "md",
+  title,
+}) => {
+  const trackCls =
+    size === "sm"
+      ? "h-[1.12rem] w-[2.0rem] p-[0.13rem]"
+      : "h-[1.32rem] w-[2.36rem] p-[0.15rem]";
+  const thumbCls =
+    size === "sm" ? "h-[0.86rem] w-[0.86rem]" : "h-[1.02rem] w-[1.02rem]";
+
+  return (
+    <button
+      type="button"
+      role="switch"
+      aria-checked={checked}
+      disabled={disabled}
+      title={title}
+      onClick={(e) => {
+        e.stopPropagation();
+        if (!disabled) onChange(!checked);
+      }}
+      className={`relative inline-flex shrink-0 items-center rounded-full transition-colors duration-200 ${trackCls} ${
+        checked
+          ? "justify-end md-accent-gradient shadow-[0_0_10px_var(--md-accent-soft)]"
+          : "justify-start bg-slate-300/85 dark:bg-white/16 hover:bg-slate-400/80 dark:hover:bg-white/24"
+      } ${disabled ? "opacity-40 cursor-not-allowed" : "cursor-pointer"}`}
+    >
+      <motion.span
+        layout
+        transition={SPRING_FAST}
+        className={`block rounded-full bg-white shadow-sm ${thumbCls}`}
+      />
+    </button>
+  );
+};
+
+// ======================== 无打勾光点行选择器 (UiRowSelector) ========================
+
+export interface UiRowSelectorProps {
+  checked: boolean;
+  indeterminate?: boolean;
+  disabled?: boolean;
+  onChange: () => void;
+  title?: string;
+}
+
+export const UiRowSelector: React.FC<UiRowSelectorProps> = ({
+  checked,
+  indeterminate = false,
+  disabled = false,
+  onChange,
+  title,
+}) => {
+  return (
+    <button
+      type="button"
+      role="checkbox"
+      aria-checked={indeterminate ? "mixed" : checked}
+      disabled={disabled}
+      title={title}
+      onClick={(e) => {
+        e.stopPropagation();
+        if (!disabled) onChange();
+      }}
+      className={`relative inline-flex h-[1.08rem] w-[1.08rem] shrink-0 items-center justify-center rounded-[6px] border transition-all duration-150 ${
+        checked
+          ? "md-accent-gradient border-transparent shadow-[0_0_8px_var(--md-accent-soft)]"
+          : indeterminate
+            ? "md-active-pill border"
+            : "border-slate-300/95 dark:border-white/22 bg-white/75 dark:bg-white/[0.04] hover:border-[var(--md-accent)]"
+      } ${disabled ? "opacity-35 cursor-not-allowed" : "cursor-pointer"}`}
+    >
+      {checked ? (
+        <motion.span
+          initial={{ scale: 0.4, opacity: 0 }}
+          animate={{ scale: 1, opacity: 1 }}
+          transition={SPRING_FAST}
+          className="h-[0.42rem] w-[0.42rem] rounded-full bg-white shadow-2xs"
+        />
+      ) : indeterminate ? (
+        <span
+          className="h-[2px] w-[0.52rem] rounded-full"
+          style={{ backgroundColor: "var(--md-accent)" }}
+        />
+      ) : null}
+    </button>
+  );
+};
+
+// ======================== 8 主题自适应毛玻璃定制下拉选择器 (UiSelect) ========================
+
+export interface UiSelectOption {
+  value: string;
+  label: string;
+  subtitle?: string;
+  dotColor?: string;
+  badge?: string;
+  disabled?: boolean;
+}
+
+export interface UiSelectProps {
+  value: string;
+  options: UiSelectOption[];
+  onChange: (value: string) => void;
+  placeholder?: string;
+  disabled?: boolean;
+  size?: "sm" | "md";
+  className?: string;
+  menuMinWidth?: number;
+  align?: "left" | "right";
+}
+
+export const UiSelect: React.FC<UiSelectProps> = ({
+  value,
+  options,
+  onChange,
+  placeholder = "请选择…",
+  disabled = false,
+  size = "md",
+  className = "",
+  menuMinWidth,
+  align = "left",
+}) => {
+  const [open, setOpen] = useState(false);
+  const triggerRef = useRef<HTMLButtonElement | null>(null);
+  const menuRef = useRef<HTMLDivElement | null>(null);
+  const [pos, setPos] = useState<{
+    top?: number;
+    bottom?: number;
+    left: number;
+    minWidth: number;
+    maxHeight: number;
+    placement: "bottom" | "top";
+  } | null>(null);
+
+  const selectedOpt = options.find((o) => o.value === value) ?? null;
+
+  const updatePosition = useCallback(() => {
+    const el = triggerRef.current;
+    if (!el) return;
+    const rect = el.getBoundingClientRect();
+    const minW = Math.max(rect.width, menuMinWidth ?? 148);
+    const spaceBelow = window.innerHeight - rect.bottom - 12;
+    const spaceAbove = rect.top - 12;
+    const flipUp = spaceBelow < 190 && spaceAbove > spaceBelow;
+    const maxHeight = Math.max(
+      120,
+      Math.min(272, (flipUp ? spaceAbove : spaceBelow) - 8),
+    );
+    let left = align === "right" ? rect.right - minW : rect.left;
+    left = Math.max(10, Math.min(left, window.innerWidth - minW - 10));
+
+    if (flipUp) {
+      setPos({
+        bottom: window.innerHeight - rect.top + 6,
+        left,
+        minWidth: minW,
+        maxHeight,
+        placement: "top",
+      });
+    } else {
+      setPos({
+        top: rect.bottom + 6,
+        left,
+        minWidth: minW,
+        maxHeight,
+        placement: "bottom",
+      });
+    }
+  }, [align, menuMinWidth]);
+
+  useLayoutEffect(() => {
+    if (!open) return;
+    updatePosition();
+  }, [open, updatePosition, options.length]);
+
+  useEffect(() => {
+    if (!open) return;
+    const onPointerDown = (ev: MouseEvent) => {
+      const target = ev.target as Node | null;
+      if (!target) return;
+      if (triggerRef.current?.contains(target)) return;
+      if (menuRef.current?.contains(target)) return;
+      setOpen(false);
+    };
+    const onKey = (ev: KeyboardEvent) => {
+      if (ev.key === "Escape") {
+        ev.stopPropagation();
+        setOpen(false);
+      }
+    };
+    const onResizeOrScroll = (ev: Event) => {
+      if (menuRef.current && ev.target instanceof Node && menuRef.current.contains(ev.target)) {
+        return;
+      }
+      updatePosition();
+    };
+    window.addEventListener("mousedown", onPointerDown, true);
+    window.addEventListener("keydown", onKey, true);
+    window.addEventListener("resize", onResizeOrScroll);
+    window.addEventListener("scroll", onResizeOrScroll, true);
+    return () => {
+      window.removeEventListener("mousedown", onPointerDown, true);
+      window.removeEventListener("keydown", onKey, true);
+      window.removeEventListener("resize", onResizeOrScroll);
+      window.removeEventListener("scroll", onResizeOrScroll, true);
+    };
+  }, [open, updatePosition]);
+
+  const padCls =
+    size === "sm" ? "px-2.5 py-1 text-xs" : "px-3 py-1.5 text-xs";
+
+  return (
+    <>
+      <button
+        ref={triggerRef}
+        type="button"
+        disabled={disabled}
+        onClick={(e) => {
+          e.stopPropagation();
+          if (!disabled) setOpen((v) => !v);
+        }}
+        className={`md-input inline-flex items-center justify-between gap-2 rounded-xl border bg-white/90 dark:bg-white/[0.045] text-left font-medium transition ${padCls} ${
+          open
+            ? "border-[var(--md-accent)] ring-2 ring-[var(--md-accent-soft)] text-slate-900 dark:text-white"
+            : "border-slate-200/90 dark:border-white/10 text-slate-700 dark:text-slate-200 hover:border-slate-300 dark:hover:border-white/20"
+        } ${disabled ? "opacity-40 cursor-not-allowed" : "cursor-pointer"} ${className}`}
+      >
+        <span className="flex items-center gap-1.5 min-w-0 truncate">
+          {selectedOpt?.dotColor && (
+            <span
+              className="h-2 w-2 shrink-0 rounded-full"
+              style={{ backgroundColor: selectedOpt.dotColor }}
+            />
+          )}
+          <span
+            className={`truncate ${
+              selectedOpt ? "" : "text-slate-400 dark:text-slate-500"
+            }`}
+          >
+            {selectedOpt ? selectedOpt.label : placeholder}
+          </span>
+        </span>
+        <ChevronDown
+          className={`h-3.5 w-3.5 shrink-0 text-slate-400 transition-transform duration-200 ${
+            open ? "rotate-180 text-[var(--md-accent)]" : ""
+          }`}
+        />
+      </button>
+
+      {typeof document !== "undefined" &&
+        createPortal(
+          <AnimatePresence>
+            {open && pos && (
+              <motion.div
+                ref={menuRef}
+                initial={{
+                  opacity: 0,
+                  scale: 0.96,
+                  y: pos.placement === "bottom" ? -5 : 5,
+                }}
+                animate={{ opacity: 1, scale: 1, y: 0 }}
+                exit={{
+                  opacity: 0,
+                  scale: 0.96,
+                  y: pos.placement === "bottom" ? -4 : 4,
+                }}
+                transition={SPRING_FAST}
+                style={{
+                  position: "fixed",
+                  top: pos.top,
+                  bottom: pos.bottom,
+                  left: pos.left,
+                  minWidth: pos.minWidth,
+                  maxWidth: "min(24rem, calc(100vw - 20px))",
+                  maxHeight: pos.maxHeight,
+                  zIndex: 120,
+                }}
+                onMouseDown={(e) => e.stopPropagation()}
+                onClick={(e) => e.stopPropagation()}
+                className="md-modal-surface overflow-y-auto rounded-2xl border border-slate-200/90 dark:border-white/14 p-1.5 shadow-2xl backdrop-blur-2xl text-xs select-none"
+              >
+                {options.length === 0 ? (
+                  <div className="px-3 py-2 text-center text-slate-400">
+                    暂无可选项
+                  </div>
+                ) : (
+                  <div className="space-y-0.5">
+                    {options.map((opt) => {
+                      const active = opt.value === value;
+                      return (
+                        <button
+                          key={opt.value}
+                          type="button"
+                          disabled={opt.disabled}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            if (opt.disabled) return;
+                            onChange(opt.value);
+                            setOpen(false);
+                          }}
+                          className={`flex w-full items-center justify-between gap-2.5 rounded-xl px-2.5 py-1.5 text-left transition ${
+                            active
+                              ? "md-active-pill border font-semibold text-slate-900 dark:text-white"
+                              : "border border-transparent text-slate-700 dark:text-slate-200 hover:bg-slate-100/85 dark:hover:bg-white/[0.07]"
+                          } ${
+                            opt.disabled
+                              ? "opacity-40 cursor-not-allowed"
+                              : "cursor-pointer"
+                          }`}
+                        >
+                          <div className="flex items-center gap-2 min-w-0">
+                            {opt.dotColor && (
+                              <span
+                                className="h-2 w-2 shrink-0 rounded-full shadow-2xs"
+                                style={{ backgroundColor: opt.dotColor }}
+                              />
+                            )}
+                            <div className="min-w-0">
+                              <div className="truncate">{opt.label}</div>
+                              {opt.subtitle && (
+                                <div className="md-fs-2xs truncate text-slate-400">
+                                  {opt.subtitle}
+                                </div>
+                              )}
+                            </div>
+                          </div>
+
+                          <div className="flex items-center gap-1.5 shrink-0">
+                            {opt.badge && (
+                              <span className="md-fs-2xs rounded-md bg-slate-200/70 dark:bg-white/10 px-1.5 py-0.5 text-slate-500 dark:text-slate-300">
+                                {opt.badge}
+                              </span>
+                            )}
+                            {active && (
+                              <span className="md-dot-accent h-2 w-2 rounded-full" />
+                            )}
+                          </div>
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
+              </motion.div>
+            )}
+          </AnimatePresence>,
+          document.body,
+        )}
+    </>
+  );
+};
+
+export const AnimatedNumber: React.FC<{ value: number }> = ({ value }) => {
+  const [display, setDisplay] = useState(value);
+  const prevRef = useRef(value);
+
+  useEffect(() => {
+    const from = prevRef.current;
+    const to = value;
+    prevRef.current = value;
+    if (from === to) return;
+
+    const start = performance.now();
+    const duration = 380;
+    let raf = 0;
+    const tick = (now: number) => {
+      const t = Math.min(1, (now - start) / duration);
+      const eased = 1 - Math.pow(1 - t, 3);
+      setDisplay(Math.round(from + (to - from) * eased));
+      if (t < 1) raf = requestAnimationFrame(tick);
+    };
+    raf = requestAnimationFrame(tick);
+    return () => cancelAnimationFrame(raf);
+  }, [value]);
+
+  return <>{display.toLocaleString()}</>;
+};
+
+// ======================== GPU 零重绘光标追光 Bento 卡片 ========================
+
+export const SpotlightCard: React.FC<
+  React.HTMLAttributes<HTMLDivElement> & {
+    children: React.ReactNode;
+  }
+> = ({ className = "", onMouseMove, children, ...rest }) => {
+  const handleMouseMove = (e: React.MouseEvent<HTMLDivElement>) => {
+    const rect = e.currentTarget.getBoundingClientRect();
+    e.currentTarget.style.setProperty("--spot-x", `${e.clientX - rect.left}px`);
+    e.currentTarget.style.setProperty("--spot-y", `${e.clientY - rect.top}px`);
+    onMouseMove?.(e);
+  };
+
+  return (
+    <div
+      {...rest}
+      onMouseMove={handleMouseMove}
+      className={`md-card md-spotlight-card ${className}`}
+    >
+      {children}
+    </div>
+  );
+};
+
+// ======================== Sonner 风格堆叠式弹簧通知中心 ========================
+
+export interface ToastItem {
+  id: string;
+  message: string;
+  code?: string;
+  actionLabel?: string;
+  onAction?: () => void;
+  durationMs?: number;
+}
+
+export const ToastStack: React.FC<{
+  toasts: ToastItem[];
+  onDismiss: (id: string) => void;
+}> = ({ toasts, onDismiss }) => {
+  const [expanded, setExpanded] = useState(false);
+  const visible = toasts.slice(-4).reverse(); // index 0 为最新通知
+
+  return (
+    <div
+      onMouseEnter={() => setExpanded(true)}
+      onMouseLeave={() => setExpanded(false)}
+      className="fixed bottom-5 right-5 z-[75] flex w-[min(24rem,calc(100vw-2rem))] flex-col-reverse items-end pointer-events-none"
+    >
+      <AnimatePresence initial={false}>
+        {visible.map((item, idx) => {
+          const stackScale = expanded ? 1 : Math.max(0.88, 1 - idx * 0.045);
+          const stackY = expanded ? 0 : idx * 10;
+          const stackOpacity = expanded ? 1 : Math.max(0.45, 1 - idx * 0.2);
+
+          return (
+            <motion.div
+              key={item.id}
+              layout
+              initial={{ opacity: 0, y: 24, scale: 0.92 }}
+              animate={{
+                opacity: stackOpacity,
+                y: -stackY,
+                scale: stackScale,
+              }}
+              exit={{ opacity: 0, x: 36, scale: 0.92 }}
+              transition={SPRING_FAST}
+              style={{
+                zIndex: 50 - idx,
+                marginTop: expanded ? "0.5rem" : idx === 0 ? 0 : "-2.9rem",
+              }}
+              className="md-modal-surface pointer-events-auto relative w-full overflow-hidden rounded-2xl border border-slate-200/85 dark:border-white/12 px-3.5 py-2.5 shadow-xl backdrop-blur-xl"
+            >
+              <div className="flex items-center gap-2.5">
+                <span className="md-dot-accent h-2 w-2 shrink-0 rounded-full" />
+                <div className="min-w-0 flex-1 text-xs font-medium text-slate-800 dark:text-slate-100 leading-snug break-words">
+                  {item.message}
+                </div>
+
+                {item.code && <CopyChip compact value={item.code} />}
+
+                {item.actionLabel && item.onAction && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      item.onAction?.();
+                      onDismiss(item.id);
+                    }}
+                    className="md-active-pill md-fs-sm shrink-0 rounded-lg px-2 py-1 font-bold transition hover:opacity-85 cursor-pointer"
+                  >
+                    {item.actionLabel}
+                  </button>
+                )}
+
+                <button
+                  type="button"
+                  onClick={() => onDismiss(item.id)}
+                  className="shrink-0 rounded-md p-1 text-slate-400 hover:bg-slate-200/60 dark:hover:bg-white/10 hover:text-slate-600 dark:hover:text-slate-200 transition cursor-pointer"
+                  title="关闭通知"
+                >
+                  <X className="h-3.5 w-3.5" />
+                </button>
+              </div>
+
+              {/* 底部倒计时收缩进度细线 */}
+              <motion.div
+                initial={{ scaleX: 1 }}
+                animate={{ scaleX: 0 }}
+                transition={{
+                  duration: (item.durationMs ?? 3600) / 1000,
+                  ease: "linear",
+                }}
+                style={{
+                  transformOrigin: "left",
+                  background:
+                    "linear-gradient(90deg, var(--md-accent), var(--md-accent-2))",
+                }}
+                className="absolute inset-x-0 bottom-0 h-[2px] opacity-75"
+              />
+            </motion.div>
+          );
+        })}
+      </AnimatePresence>
+    </div>
+  );
+};
