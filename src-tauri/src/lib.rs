@@ -2394,13 +2394,14 @@ fi
 "#;
 
     std::fs::write(&script_path, sh_script).map_err(|e| format!("写入 macOS 更新脚本失败: {e}"))?;
+    let pid_str = std::process::id().to_string();
     std::process::Command::new("/bin/sh")
         .args([
-            &script_path.to_string_lossy().into_owned(),
-            &std::process::id().to_string(),
-            &app_bundle.to_string_lossy().into_owned(),
-            &new_app.to_string_lossy().into_owned(),
-            &backup_app.to_string_lossy().into_owned(),
+            &*script_path.to_string_lossy(),
+            pid_str.as_str(),
+            &*app_bundle.to_string_lossy(),
+            &*new_app.to_string_lossy(),
+            &*backup_app.to_string_lossy(),
             if relaunch { "1" } else { "0" },
         ])
         .spawn()
