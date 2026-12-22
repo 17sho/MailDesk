@@ -28,6 +28,7 @@ import {
   Pencil,
   Play,
   Radar,
+  RefreshCw,
   Search,
   Send,
   ShieldAlert,
@@ -92,6 +93,9 @@ interface WorkspaceTabProps {
   onEditAccount: (account: EmailAccount) => void;
   onComposeForAccounts: (accountIds: number[]) => void;
   onCopyTotp: (accountId: number) => void;
+  refreshingTokens?: boolean;
+  onRefreshOauthTokens?: (accountIds: number[], outlookOnly?: boolean) => void;
+  onCopyFreshAccessToken?: (accountId: number) => void;
   onDiscoverServer: (accountId: number) => void;
   onSmtpProbe: (accountId: number) => void;
   onSecurityAudit: (account: EmailAccount) => void;
@@ -954,6 +958,39 @@ export const WorkspaceTab: React.FC<WorkspaceTabProps> = (props) => {
                 {showPlainSecrets ? "隐藏凭据" : "显示凭据"}
               </motion.button>
 
+              {props.onRefreshOauthTokens && (
+                <motion.button
+                  whileTap={{ scale: 0.95 }}
+                  disabled={
+                    props.refreshingTokens ||
+                    !accounts.some((a) => a.hasOauth)
+                  }
+                  onClick={() =>
+                    props.onRefreshOauthTokens?.(
+                      checkedList.length > 0 ? checkedList : [],
+                      checkedList.length === 0,
+                    )
+                  }
+                  title={
+                    checkedList.length > 0
+                      ? "立即向微软/服务端刷新所勾选账号的最新 OAuth Refresh Token 并加密保存"
+                      : "一键自动刷新全部 Outlook 账号的最新 OAuth Refresh Token 并加密保存保活"
+                  }
+                  className="inline-flex items-center gap-1 rounded-xl border border-emerald-500/30 bg-emerald-500/8 px-2.5 py-1 text-xs font-semibold text-emerald-700 dark:text-emerald-300 hover:bg-emerald-500/15 disabled:opacity-40 transition cursor-pointer whitespace-nowrap"
+                >
+                  <RefreshCw
+                    className={`h-3 w-3 shrink-0 ${
+                      props.refreshingTokens ? "animate-spin" : ""
+                    }`}
+                  />
+                  {props.refreshingTokens
+                    ? "刷票中…"
+                    : checkedList.length > 0
+                      ? `刷新 Token (${checkedList.length})`
+                      : "刷新 Outlook Token"}
+                </motion.button>
+              )}
+
               {props.onExportAccounts && (
                 <motion.button
                   whileTap={{ scale: 0.95 }}
@@ -1332,31 +1369,53 @@ export const WorkspaceTab: React.FC<WorkspaceTabProps> = (props) => {
                                 ) : null}
 
                                 {acc.refreshToken ? (
-                                  <button
-                                    type="button"
-                                    onClick={() =>
-                                      copyText(
-                                        acc.refreshToken ?? "",
-                                        "Refresh Token",
-                                      )
-                                    }
-                                    title={
-                                      isRowRevealed
-                                        ? `单击复制完整 Refresh Token：\n${acc.refreshToken.slice(0, 80)}…`
-                                        : "已隐藏保护（单击直接复制 Refresh Token，或点左侧小眼睛查看）"
-                                    }
-                                    className="md-fs-xs inline-flex min-w-0 max-w-[10.5rem] items-center gap-1 rounded-md border border-sky-500/25 bg-sky-500/10 px-1.5 py-0.5 font-mono text-sky-700 dark:text-sky-300 hover:bg-sky-500/20 transition cursor-pointer"
-                                  >
-                                    <span className="md-fs-2xs font-sans font-bold opacity-80 shrink-0">
-                                      RT
-                                    </span>
-                                    <span className="truncate">
-                                      {isRowRevealed
-                                        ? acc.refreshToken
-                                        : "••••••"}
-                                    </span>
-                                    <Copy className="h-2.5 w-2.5 shrink-0 opacity-70" />
-                                  </button>
+                                  <div className="inline-flex min-w-0 items-center gap-1">
+                                    <button
+                                      type="button"
+                                      onClick={() =>
+                                        copyText(
+                                          acc.refreshToken ?? "",
+                                          "Refresh Token",
+                                        )
+                                      }
+                                      title={
+                                        (isRowRevealed
+                                          ? `单击复制最新完整 Refresh Token：\n${acc.refreshToken.slice(0, 80)}…`
+                                          : "已隐藏保护（单击直接复制最新 Refresh Token，或点左侧小眼睛查看）") +
+                                        (acc.tokenRefreshedAt
+                                          ? `\n最近自动刷新：${acc.tokenRefreshedAt.slice(0, 16).replace("T", " ")}`
+                                          : "")
+                                      }
+                                      className="md-fs-xs inline-flex min-w-0 max-w-[9.5rem] items-center gap-1 rounded-md border border-sky-500/25 bg-sky-500/10 px-1.5 py-0.5 font-mono text-sky-700 dark:text-sky-300 hover:bg-sky-500/20 transition cursor-pointer"
+                                    >
+                                      <span className="md-fs-2xs font-sans font-bold opacity-80 shrink-0">
+                                        RT
+                                      </span>
+                                      <span className="truncate">
+                                        {isRowRevealed
+                                          ? acc.refreshToken
+                                          : "••••••"}
+                                      </span>
+                                      <Copy className="h-2.5 w-2.5 shrink-0 opacity-70" />
+                                    </button>
+                                    {acc.hasOauth && props.onRefreshOauthTokens && (
+                                      <button
+                                        type="button"
+                                        disabled={props.refreshingTokens}
+                                        onClick={() =>
+                                          props.onRefreshOauthTokens?.([aid], false)
+                                        }
+                                        title={
+                                          acc.tokenRefreshedAt
+                                            ? `立即刷新获取最新 Refresh Token（上次刷新：${acc.tokenRefreshedAt.slice(0, 16).replace("T", " ")}）`
+                                            : "立即向微软刷新获取最新 Refresh Token 并加密更新"
+                                        }
+                                        className="shrink-0 rounded-md p-1 text-emerald-600 dark:text-emerald-400 hover:bg-emerald-500/12 disabled:opacity-40 transition cursor-pointer"
+                                      >
+                                        <RefreshCw className="h-3 w-3" />
+                                      </button>
+                                    )}
+                                  </div>
                                 ) : null}
                               </>
                             ) : (
@@ -2113,6 +2172,28 @@ export const WorkspaceTab: React.FC<WorkspaceTabProps> = (props) => {
 
             <div className="my-1 border-t border-slate-100 dark:border-white/8" />
 
+            <button
+              disabled={!ctxMenu.account.hasOauth || props.refreshingTokens}
+              onClick={() => {
+                props.onRefreshOauthTokens?.([ctxMenu.account.accountId!], false);
+                setCtxMenu(null);
+              }}
+              className="flex w-full items-center gap-2 rounded-xl px-2.5 py-1.5 hover:bg-slate-100 dark:hover:bg-white/8 disabled:opacity-35 transition cursor-pointer"
+            >
+              <RefreshCw className="h-3.5 w-3.5 text-emerald-500" />
+              立即刷新获取最新 Refresh Token
+            </button>
+            <button
+              disabled={!ctxMenu.account.hasOauth || props.refreshingTokens}
+              onClick={() => {
+                props.onCopyFreshAccessToken?.(ctxMenu.account.accountId!);
+                setCtxMenu(null);
+              }}
+              className="flex w-full items-center gap-2 rounded-xl px-2.5 py-1.5 hover:bg-slate-100 dark:hover:bg-white/8 disabled:opacity-35 transition cursor-pointer"
+            >
+              <Copy className="h-3.5 w-3.5 text-sky-500" />
+              刷新并复制最新 Access Token (1h)
+            </button>
             <button
               disabled={!ctxMenu.account.hasTotp}
               onClick={() => {

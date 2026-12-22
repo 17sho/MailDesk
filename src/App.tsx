@@ -135,6 +135,8 @@ const DEFAULT_ENTERPRISE: EnterpriseSettings = {
   globalHotkeysEnabled: true,
   trayMemorySaver: true,
   autoUpdateEnabled: true,
+  autoRefreshOutlookToken: true,
+  outlookTokenRefreshHours: 24,
 };
 
 const DEFAULT_UI: UiPreferences = {
@@ -173,6 +175,7 @@ export const App: React.FC = () => {
   const [concurrency, setConcurrency] = useState(5);
   const [fetchRunning, setFetchRunning] = useState(false);
   const [fetchStopping, setFetchStopping] = useState(false);
+  const [refreshingTokens, setRefreshingTokens] = useState(false);
   const [fetchProgress, setFetchProgress] = useState<{
     completed: number;
     total: number;
@@ -568,6 +571,21 @@ export const App: React.FC = () => {
 
     listen<boolean>("window-visibility-changed", (ev) => {
       document.documentElement.dataset.hibernated = ev.payload ? "0" : "1";
+    }).then((u) => unlisteners.push(u));
+
+    listen("accounts-tokens-refreshed", () => {
+      reloadCoreData().catch(() => {});
+    }).then((u) => unlisteners.push(u));
+
+    listen<{
+      total: number;
+      succeeded: number;
+      rotatedCount: number;
+    }>("auto-token-refresh-notified", (ev) => {
+      showToast(
+        `🔄 后台自动保活：已自动刷新并更新 ${ev.payload.rotatedCount} 个 Outlook 账号的最新 Token`,
+        { durationMs: 5200 },
+      );
     }).then((u) => unlisteners.push(u));
 
     getCurrentWebview()
@@ -1274,6 +1292,60 @@ export const App: React.FC = () => {
                         showToast(String(e));
                       }
                     }}
+                    refreshingTokens={refreshingTokens}
+                    onRefreshOauthTokens={async (aids, outlookOnly) => {
+                      if (refreshingTokens) return;
+                      setRefreshingTokens(true);
+                      try {
+                        const out = await api.refreshOauthTokensBatch(
+                          aids,
+                          outlookOnly ?? false,
+                        );
+                        await reloadCoreData();
+                        if (out.total === 1 && out.items[0]) {
+                          const it = out.items[0];
+                          if (it.ok) {
+                            showToast(
+                              it.rotated
+                                ? `✨ ${it.email} 已自动刷新并更新最新 Refresh Token`
+                                : `✅ ${it.email} OAuth Token 刷新校验有效`,
+                            );
+                          } else {
+                            showToast(
+                              `刷新 Token 失败 (${it.email})：${it.error}`,
+                            );
+                          }
+                        } else {
+                          showToast(
+                            `Token 刷新完成：成功 ${out.succeeded}/${out.total}（更新新 RT ${out.rotatedCount} 个${
+                              out.failed > 0 ? `，失败 ${out.failed} 个` : ""
+                            }）`,
+                            { durationMs: 5200 },
+                          );
+                        }
+                      } catch (e) {
+                        showToast(`刷新 Token 失败：${String(e)}`);
+                      } finally {
+                        setRefreshingTokens(false);
+                      }
+                    }}
+                    onCopyFreshAccessToken={async (aid) => {
+                      try {
+                        showToast("正在刷新并获取最新 Access Token…");
+                        const out = await api.copyFreshOauthAccessToken(aid);
+                        await reloadCoreData();
+                        showToast(
+                          `✅ 已复制 ${out.email} 的最新 Access Token（有效期 ${Math.round(
+                            out.expiresIn / 60,
+                          )} 分钟${
+                            out.rotated ? "，已同步保存新 Refresh Token" : ""
+                          }）`,
+                          { durationMs: 5000 },
+                        );
+                      } catch (e) {
+                        showToast(`获取 Access Token 失败：${String(e)}`);
+                      }
+                    }}
                     onDiscoverServer={async (aid) => {
                       showToast("正在探测自定义域名 IMAP 服务器…");
                       try {
@@ -1518,6 +1590,22 @@ export const App: React.FC = () => {
               onExportEncryptedBackup={handleExportEncryptedBackup}
               onImportEncryptedBackup={handleImportEncryptedBackup}
               onOpenLocalEml={handleOpenLocalEmlDialog}
+              onRefreshAllOutlookTokens={async () => {
+                if (refreshingTokens) return;
+                setRefreshingTokens(true);
+                try {
+                  const out = await api.refreshOauthTokensBatch([], true);
+                  await reloadCoreData();
+                  showToast(
+                    `Outlook Token 刷新完成：成功 ${out.succeeded}/${out.total}（获取最新 RT ${out.rotatedCount} 个）`,
+                    { durationMs: 5200 },
+                  );
+                } catch (e) {
+                  showToast(`刷新 Outlook Token 失败：${String(e)}`);
+                } finally {
+                  setRefreshingTokens(false);
+                }
+              }}
               onSelectTheme={handleSelectThemeWithRipple}
               onToast={showToast}
             />

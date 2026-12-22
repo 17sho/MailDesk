@@ -101,6 +101,7 @@ fn build_base_account(email: &str) -> EmailAccount {
         status_label: AccountStatus::Disconnected.label().to_string(),
         status_detail: String::new(),
         last_fetch_at: None,
+        token_refreshed_at: None,
         created_at: None,
         updated_at: None,
     }

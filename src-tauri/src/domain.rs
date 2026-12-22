@@ -268,6 +268,8 @@ pub struct EmailAccount {
     pub status_label: String,
     pub status_detail: String,
     pub last_fetch_at: Option<String>,
+    #[serde(default)]
+    pub token_refreshed_at: Option<String>,
     pub created_at: Option<String>,
     pub updated_at: Option<String>,
 }
@@ -867,10 +869,43 @@ pub struct EnterpriseSettings {
     pub tray_memory_saver: bool,
     #[serde(default = "default_true")]
     pub auto_update_enabled: bool,
+    #[serde(default = "default_true")]
+    pub auto_refresh_outlook_token: bool,
+    #[serde(default = "default_token_refresh_hours")]
+    pub outlook_token_refresh_hours: u32,
 }
 
 fn default_true() -> bool {
     true
+}
+
+fn default_token_refresh_hours() -> u32 {
+    24
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct OAuthTokenRefreshItem {
+    pub account_id: i64,
+    pub email: String,
+    pub ok: bool,
+    pub rotated: bool,
+    pub refresh_token: String,
+    pub access_token: String,
+    pub expires_in: u64,
+    pub channel: String,
+    pub refreshed_at: String,
+    pub error: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BatchTokenRefreshSummary {
+    pub total: usize,
+    pub succeeded: usize,
+    pub rotated_count: usize,
+    pub failed: usize,
+    pub items: Vec<OAuthTokenRefreshItem>,
 }
 
 impl Default for EnterpriseSettings {
@@ -914,6 +949,8 @@ impl Default for EnterpriseSettings {
             global_hotkeys_enabled: true,
             tray_memory_saver: true,
             auto_update_enabled: true,
+            auto_refresh_outlook_token: true,
+            outlook_token_refresh_hours: 24,
         }
     }
 }

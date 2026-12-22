@@ -73,6 +73,7 @@ export interface EmailAccount {
   statusLabel: string;
   statusDetail: string;
   lastFetchAt: string | null;
+  tokenRefreshedAt?: string | null;
   createdAt: string | null;
   updatedAt: string | null;
 }
@@ -337,6 +338,29 @@ export interface EnterpriseSettings {
   globalHotkeysEnabled?: boolean;
   trayMemorySaver?: boolean;
   autoUpdateEnabled?: boolean;
+  autoRefreshOutlookToken?: boolean;
+  outlookTokenRefreshHours?: number;
+}
+
+export interface OAuthTokenRefreshItem {
+  accountId: number;
+  email: string;
+  ok: boolean;
+  rotated: boolean;
+  refreshToken: string;
+  accessToken: string;
+  expiresIn: number;
+  channel: string;
+  refreshedAt: string;
+  error: string;
+}
+
+export interface BatchTokenRefreshSummary {
+  total: number;
+  succeeded: number;
+  rotatedCount: number;
+  failed: number;
+  items: OAuthTokenRefreshItem[];
 }
 
 export interface StorageStats {

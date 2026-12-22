@@ -23,6 +23,39 @@ pub enum OAuthUsage {
     Graph,
 }
 
+#[derive(Debug, Clone)]
+pub struct OAuthTokenExchange {
+    pub access_token: String,
+    pub expires_in: u64,
+    pub rotated_refresh_token: Option<String>,
+    pub channel: &'static str,
+}
+
+pub type TokenRotationHook = std::sync::Arc<dyn Fn(i64, Option<&str>, &str) + Send + Sync>;
+
+static TOKEN_ROTATION_HOOK: std::sync::OnceLock<std::sync::Mutex<Option<TokenRotationHook>>> =
+    std::sync::OnceLock::new();
+
+/// 注册全局 OAuth 滚动换票持久化钩子（每次收件/发件/监听/测连换票成功时自动将微软新签发的 Refresh Token 加密回写数据库）
+pub fn register_token_rotation_hook(hook: TokenRotationHook) {
+    let cell = TOKEN_ROTATION_HOOK.get_or_init(|| std::sync::Mutex::new(None));
+    if let Ok(mut guard) = cell.lock() {
+        *guard = Some(hook);
+    }
+}
+
+fn notify_token_rotation_hook(account_id: Option<i64>, ex: &OAuthTokenExchange) {
+    let Some(aid) = account_id.filter(|&id| id > 0) else {
+        return;
+    };
+    if let Some(cell) = TOKEN_ROTATION_HOOK.get() {
+        let hook_opt = cell.lock().ok().and_then(|g| g.clone());
+        if let Some(hook) = hook_opt {
+            hook(aid, ex.rotated_refresh_token.as_deref(), ex.channel);
+        }
+    }
+}
+
 /// 检测 3 段式 JWT Access Token 的受众 (aud) 是否明确仅属于 Exchange IMAP/SMTP 而非 Microsoft Graph
 pub fn is_jwt_strictly_exchange_imap_audience(access_token: &str) -> bool {
     let mut parts = access_token.split('.');
@@ -51,12 +84,47 @@ pub fn is_jwt_strictly_exchange_imap_audience(access_token: &str) -> bool {
         || aud_low == "00000002-0000-0ff1-ce00-000000000000"
 }
 
+/// 从 JSON 令牌响应中提取 access_token、expires_in 以及微软滚动签发的最新 refresh_token
+pub fn parse_oauth_token_response_payload(
+    payload: &Value,
+    channel: &'static str,
+) -> Result<OAuthTokenExchange, String> {
+    let token = payload
+        .get("access_token")
+        .and_then(|v| v.as_str())
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .ok_or_else(|| "OAuth 响应未包含有效的 access_token".to_string())?
+        .to_string();
+
+    let expires_in = payload
+        .get("expires_in")
+        .and_then(|v| v.as_u64())
+        .unwrap_or(3600)
+        .clamp(60, 86_400);
+
+    let rotated_refresh_token = payload
+        .get("refresh_token")
+        .and_then(|v| v.as_str())
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string);
+
+    Ok(OAuthTokenExchange {
+        access_token: token,
+        expires_in,
+        rotated_refresh_token,
+        channel,
+    })
+}
+
 async fn post_oauth_form_once(
     client: &reqwest::Client,
     url: &str,
     params: &[(&str, &str)],
     provider_label: &str,
-) -> Result<(String, u64), (u16, String, String)> {
+    channel: &'static str,
+) -> Result<OAuthTokenExchange, (u16, String, String)> {
     let response = client.post(url).form(params).send().await.map_err(|e| {
         (
             0u16,
@@ -81,41 +149,24 @@ async fn post_oauth_form_once(
         return Err((status.as_u16(), err_code, formatted));
     }
 
-    let token = payload
-        .get("access_token")
-        .and_then(|v| v.as_str())
-        .filter(|s| !s.is_empty())
-        .ok_or_else(|| {
-            (
-                status.as_u16(),
-                "empty_token".to_string(),
-                "OAuth 响应未包含有效的 access_token".to_string(),
-            )
-        })?
-        .to_string();
-
-    let expires_in = payload
-        .get("expires_in")
-        .and_then(|v| v.as_u64())
-        .unwrap_or(3600)
-        .clamp(60, 86_400);
-
-    Ok((token, expires_in))
+    parse_oauth_token_response_payload(&payload, channel)
+        .map_err(|msg| (status.as_u16(), "empty_token".to_string(), msg))
 }
 
-fn is_hard_expired_grant(err_msg: &str) -> bool {
+pub fn is_hard_expired_grant(err_msg: &str) -> bool {
     // AADSTS70000 / AADSTS700082 / AADSTS50173 代表 Refresh Token 本身已过期或用户改密吊销
     err_msg.contains("AADSTS70000")
         || err_msg.contains("AADSTS70008")
         || err_msg.contains("AADSTS50173")
         || err_msg.contains("AADSTS50076")
+        || err_msg.contains("invalid_grant")
 }
 
-pub async fn exchange_refresh_token(
+pub async fn exchange_refresh_token_full(
     account: &EmailAccount,
     usage: OAuthUsage,
     proxy: Option<&ProxyConfig>,
-) -> Result<(String, u64), String> {
+) -> Result<OAuthTokenExchange, String> {
     let cid = account.client_id.trim();
     let rt = account.refresh_token.trim();
     if cid.is_empty() || rt.is_empty() {
@@ -132,14 +183,17 @@ pub async fn exchange_refresh_token(
             ("refresh_token", rt),
             ("grant_type", "refresh_token"),
         ];
-        return post_oauth_form_once(
+        let ex = post_oauth_form_once(
             &client,
             "https://oauth2.googleapis.com/token",
             &params,
             "Google",
+            "google_oauth2",
         )
         .await
-        .map_err(|(_, _, msg)| msg);
+        .map_err(|(_, _, msg)| msg)?;
+        notify_token_rotation_hook(account.account_id, &ex);
+        return Ok(ex);
     }
 
     let tenant = if account.tenant.trim().is_empty() {
@@ -157,7 +211,7 @@ pub async fn exchange_refresh_token(
         ("grant_type", "refresh_token"),
     ];
 
-    match usage {
+    let result = match usage {
         OAuthUsage::Graph => {
             let graph_params = [
                 ("client_id", cid),
@@ -165,37 +219,52 @@ pub async fn exchange_refresh_token(
                 ("grant_type", "refresh_token"),
                 ("scope", "https://graph.microsoft.com/.default offline_access"),
             ];
-            let (token, exp) = match post_oauth_form_once(
+            let ex = match post_oauth_form_once(
                 &client,
                 &v2_url,
                 &graph_params,
                 "Microsoft",
+                "microsoft_graph",
             )
             .await
             {
                 Ok(ok) => ok,
                 Err((code, _, primary_msg)) => {
-                    if code == 0 || is_hard_expired_grant(&primary_msg) {
+                    if code == 0 || primary_msg.contains("AADSTS70000") || primary_msg.contains("AADSTS70008") || primary_msg.contains("AADSTS50173") {
                         return Err(primary_msg);
                     }
                     // 部分旧版个人号应用不支持 `.default` scope，尝试无 scope 默认换票
-                    post_oauth_form_once(&client, &v2_url, &base_params, "Microsoft")
-                        .await
-                        .map_err(|_| primary_msg)?
+                    post_oauth_form_once(
+                        &client,
+                        &v2_url,
+                        &base_params,
+                        "Microsoft",
+                        "microsoft_graph_default",
+                    )
+                    .await
+                    .map_err(|_| primary_msg)?
                 }
             };
-            if is_jwt_strictly_exchange_imap_audience(&token) {
+            if is_jwt_strictly_exchange_imap_audience(&ex.access_token) {
+                // 即使受众仅限 IMAP，若微软已经滚动签发了新 Refresh Token，也立即持久化防丢票！
+                notify_token_rotation_hook(account.account_id, &ex);
                 return Err(
                     "OAuth 令牌仅授权了 IMAP/SMTP 而未授权 Microsoft Graph (IMAP_ONLY_TOKEN)"
                         .to_string(),
                 );
             }
-            Ok((token, exp))
+            Ok(ex)
         }
         OAuthUsage::Imap | OAuthUsage::Smtp => {
-            let explicit_scope = match usage {
-                OAuthUsage::Imap => "https://outlook.office.com/IMAP.AccessAsUser.All offline_access",
-                OAuthUsage::Smtp => "https://outlook.office.com/SMTP.Send offline_access",
+            let (explicit_scope, ch_name) = match usage {
+                OAuthUsage::Imap => (
+                    "https://outlook.office.com/IMAP.AccessAsUser.All offline_access",
+                    "microsoft_imap",
+                ),
+                OAuthUsage::Smtp => (
+                    "https://outlook.office.com/SMTP.Send offline_access",
+                    "microsoft_smtp",
+                ),
                 OAuthUsage::Graph => unreachable!(),
             };
             let scoped_params = [
@@ -205,27 +274,91 @@ pub async fn exchange_refresh_token(
                 ("scope", explicit_scope),
             ];
             // 策略 1：v2.0 显式 Exchange IMAP / SMTP Scope
-            match post_oauth_form_once(&client, &v2_url, &scoped_params, "Microsoft").await {
+            match post_oauth_form_once(&client, &v2_url, &scoped_params, "Microsoft", ch_name).await
+            {
                 Ok(ok) => Ok(ok),
                 Err((code, _, primary_msg)) => {
-                    if code == 0 || is_hard_expired_grant(&primary_msg) {
+                    if code == 0 || primary_msg.contains("AADSTS70000") || primary_msg.contains("AADSTS70008") || primary_msg.contains("AADSTS50173") {
                         return Err(primary_msg);
                     }
                     // 策略 2：v2.0 无 Scope 默认授权（兼容 wl.imap / M.C5 / M.R3 号商令牌）
-                    if let Ok(ok) =
-                        post_oauth_form_once(&client, &v2_url, &base_params, "Microsoft").await
+                    if let Ok(ok) = post_oauth_form_once(
+                        &client,
+                        &v2_url,
+                        &base_params,
+                        "Microsoft",
+                        "microsoft_v2_default",
+                    )
+                    .await
                     {
+                        notify_token_rotation_hook(account.account_id, &ok);
                         return Ok(ok);
                     }
                     // 策略 3：Microsoft Live 传统令牌端点兜底
-                    if let Ok(ok) =
-                        post_oauth_form_once(&client, live_url, &base_params, "Microsoft Live")
-                            .await
+                    if let Ok(ok) = post_oauth_form_once(
+                        &client,
+                        live_url,
+                        &base_params,
+                        "Microsoft Live",
+                        "microsoft_live",
+                    )
+                    .await
                     {
+                        notify_token_rotation_hook(account.account_id, &ok);
                         return Ok(ok);
                     }
                     Err(primary_msg)
                 }
+            }
+        }
+    }?;
+
+    notify_token_rotation_hook(account.account_id, &result);
+    Ok(result)
+}
+
+pub async fn exchange_refresh_token(
+    account: &EmailAccount,
+    usage: OAuthUsage,
+    proxy: Option<&ProxyConfig>,
+) -> Result<(String, u64), String> {
+    let ex = exchange_refresh_token_full(account, usage, proxy).await?;
+    Ok((ex.access_token, ex.expires_in))
+}
+
+/// 智能双通道主动刷新获取最新 Outlook / OAuth2 令牌（自动适配 Graph、Exchange IMAP 与 Microsoft Live 令牌体系）
+pub async fn refresh_account_latest_oauth_token(
+    account: &EmailAccount,
+    proxy: Option<&ProxyConfig>,
+) -> Result<(OAuthTokenExchange, Option<crate::domain::ProtocolType>), String> {
+    use crate::domain::ProtocolType;
+    let primary_usage = if account.protocol == ProtocolType::Graph {
+        OAuthUsage::Graph
+    } else {
+        OAuthUsage::Imap
+    };
+
+    match exchange_refresh_token_full(account, primary_usage, proxy).await {
+        Ok(ex) => Ok((ex, None)),
+        Err(primary_err) => {
+            if !account.is_microsoft_oauth() {
+                return Err(primary_err);
+            }
+            // 若Refresh Token本身已被微软判定吊销或过期（AADSTS70000/50173），不再多余重试另一通道
+            if primary_err.contains("AADSTS70000")
+                || primary_err.contains("AADSTS70008")
+                || primary_err.contains("AADSTS50173")
+                || primary_err.contains("请求 Microsoft")
+            {
+                return Err(primary_err);
+            }
+            let (fallback_usage, healed_proto) = match primary_usage {
+                OAuthUsage::Graph => (OAuthUsage::Imap, ProtocolType::Imap),
+                _ => (OAuthUsage::Graph, ProtocolType::Graph),
+            };
+            match exchange_refresh_token_full(account, fallback_usage, proxy).await {
+                Ok(ex) => Ok((ex, Some(healed_proto))),
+                Err(_) => Err(primary_err),
             }
         }
     }

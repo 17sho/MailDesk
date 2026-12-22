@@ -19,12 +19,13 @@ use crate::crypto::CredentialCipher;
 use crate::db::Database;
 use crate::domain::{
     format_sender_display, AccountFetchSummary, AccountSendOutcome, AccountStatus,
-    AddAccountsResult, AutomationRule, BackupRestoreOutcome, ContentFilterHit, DashboardOverview,
-    DeviceCodeChallenge, EmailAccount, EnterpriseSettings, FetchRequest, Group, ImportPreviewRow,
-    MailAttachment, MailMessageDetail, MailMessageSummary, OAuthAuthorizationOutcome,
-    OutgoingDraft, ParsedMailMessage, PostAction, ProtocolType, ProxyConfig, ProxySpeedOutcome,
-    ProxyType, SecurityAuditOutcome, SendStatus, StorageOptimizeOutcome, StorageStats, Tag,
-    UiPreferences, UpdateCheckOutcome, WebhookConfig, WindowBoundsState,
+    AddAccountsResult, AutomationRule, BackupRestoreOutcome, BatchTokenRefreshSummary,
+    ContentFilterHit, DashboardOverview, DeviceCodeChallenge, EmailAccount, EnterpriseSettings,
+    FetchRequest, Group, ImportPreviewRow, MailAttachment, MailMessageDetail, MailMessageSummary,
+    OAuthAuthorizationOutcome, OAuthTokenRefreshItem, OutgoingDraft, ParsedMailMessage, PostAction,
+    ProtocolType, ProxyConfig, ProxySpeedOutcome, ProxyType, SecurityAuditOutcome, SendStatus,
+    StorageOptimizeOutcome, StorageStats, Tag, UiPreferences, UpdateCheckOutcome, WebhookConfig,
+    WindowBoundsState,
 };
 use crate::enterprise::{
     audit_outlook_security_rules, check_github_update, copy_plain_text_to_clipboard,
@@ -49,6 +50,7 @@ use crate::net_proxy::{
 };
 use crate::oauth::{
     authorize_oauth_pkce_browser, poll_standalone_microsoft_device_code,
+    refresh_account_latest_oauth_token, register_token_rotation_hook,
     start_standalone_microsoft_device_code,
 };
 use crate::protocols_mail::{
@@ -84,6 +86,7 @@ pub struct AppState {
     pub remote_image_cache: Arc<RemoteImageCache>,
     pub fetch_running: Arc<AtomicBool>,
     pub fetch_cancel: Arc<AtomicBool>,
+    pub token_refresh_running: Arc<AtomicBool>,
     pub active_fetching_ids: Arc<Mutex<HashSet<i64>>>,
     pub idle_watchers: Arc<Mutex<HashMap<i64, tokio::sync::watch::Sender<bool>>>>,
     pub force_exit: Arc<AtomicBool>,
@@ -1890,6 +1893,330 @@ async fn authorize_oauth_browser_pkce(
     authorize_oauth_pkce_browser(&provider, &client_id, &tenant, proxy.as_ref()).await
 }
 
+/// 判断某 Outlook OAuth 账号是否已达到后台自动刷票保活周期
+pub(crate) fn is_account_token_refresh_due(acc: &EmailAccount, interval_hours: u32) -> bool {
+    if !acc.is_microsoft_oauth() {
+        return false;
+    }
+    let hours = (interval_hours.clamp(1, 720)) as i64;
+    let threshold = chrono::Duration::hours(hours);
+    let now = chrono::Utc::now();
+
+    // 若账号上次处于鉴权失败（例如 Refresh Token 已被微软吊销），在同一个保活周期内不反复重试轰炸
+    if acc.status == AccountStatus::AuthFailed {
+        if let Some(ref upd) = acc.updated_at {
+            if let Ok(dt) = chrono::DateTime::parse_from_rfc3339(upd) {
+                if now.signed_duration_since(dt.with_timezone(&chrono::Utc)) < threshold {
+                    return false;
+                }
+            }
+        }
+    }
+
+    match acc.token_refreshed_at.as_deref() {
+        None | Some("") => true,
+        Some(ts) => match chrono::DateTime::parse_from_rfc3339(ts) {
+            Ok(dt) => now.signed_duration_since(dt.with_timezone(&chrono::Utc)) >= threshold,
+            Err(_) => true,
+        },
+    }
+}
+
+async fn execute_single_account_token_refresh(
+    db: &Database,
+    route_resolver: &RouteResolver,
+    throttle: &ComplianceThrottle,
+    logger: &AppLogger,
+    account: EmailAccount,
+) -> OAuthTokenRefreshItem {
+    let aid = account.account_id.unwrap_or(0);
+    let route = match route_resolver.resolve(db, &account) {
+        Ok(r) => r,
+        Err(e) => {
+            let _ = db.update_account_status(aid, AccountStatus::NetworkError, &e);
+            return OAuthTokenRefreshItem {
+                account_id: aid,
+                email: account.email,
+                ok: false,
+                rotated: false,
+                refresh_token: account.refresh_token,
+                access_token: String::new(),
+                expires_in: 0,
+                channel: String::new(),
+                refreshed_at: String::new(),
+                error: e,
+            };
+        }
+    };
+
+    let res = {
+        let _permit = throttle.acquire(&route.identity).await;
+        refresh_account_latest_oauth_token(&account, route.proxy.as_ref()).await
+    };
+
+    match res {
+        Ok((ex, healed_proto)) => {
+            if let Some(proto) = healed_proto {
+                let healed_acc = match proto {
+                    ProtocolType::Imap => account.with_outlook_imap_defaults(None),
+                    ProtocolType::Graph => account.with_outlook_graph_defaults(),
+                    ProtocolType::Pop3 => account.clone(),
+                };
+                let _ = db.heal_account_transport(aid, &healed_acc);
+            }
+            let detail_hint = if ex.rotated_refresh_token.as_deref()
+                .map(|rt| rt != account.refresh_token)
+                .unwrap_or(false)
+            {
+                "已自动刷新并更新最新 Outlook Refresh Token"
+            } else {
+                "已刷新校验最新 OAuth Token"
+            };
+            let (rotated, effective_rt, refreshed_at) = db
+                .persist_refreshed_oauth_token(
+                    aid,
+                    ex.rotated_refresh_token.as_deref(),
+                    Some(detail_hint),
+                )
+                .unwrap_or_else(|_| {
+                    (
+                        false,
+                        ex.rotated_refresh_token
+                            .clone()
+                            .unwrap_or_else(|| account.refresh_token.clone()),
+                        chrono::Utc::now().to_rfc3339(),
+                    )
+                });
+            db.record_audit(
+                "oauth_token_refresh",
+                "success",
+                &format!(
+                    "{} channel={} rotated={rotated} expires_in={}s",
+                    account.email, ex.channel, ex.expires_in
+                ),
+                Some(aid),
+            );
+            OAuthTokenRefreshItem {
+                account_id: aid,
+                email: account.email,
+                ok: true,
+                rotated,
+                refresh_token: effective_rt,
+                access_token: ex.access_token,
+                expires_in: ex.expires_in,
+                channel: ex.channel.to_string(),
+                refreshed_at,
+                error: String::new(),
+            }
+        }
+        Err(err) => {
+            let (st, det) = classify_protocol_error(&err);
+            let _ = db.update_account_status(aid, st, &det);
+            db.record_audit(
+                "oauth_token_refresh",
+                st.as_str(),
+                &format!("{} error={det}", account.email),
+                Some(aid),
+            );
+            logger.warn(format!("{} 自动刷新 OAuth Token 失败: {det}", account.email));
+            OAuthTokenRefreshItem {
+                account_id: aid,
+                email: account.email,
+                ok: false,
+                rotated: false,
+                refresh_token: account.refresh_token,
+                access_token: String::new(),
+                expires_in: 0,
+                channel: String::new(),
+                refreshed_at: String::new(),
+                error: det,
+            }
+        }
+    }
+}
+
+async fn execute_batch_oauth_token_refresh(
+    db: Database,
+    route_resolver: Arc<RouteResolver>,
+    logger: Arc<AppLogger>,
+    targets: Vec<EmailAccount>,
+) -> BatchTokenRefreshSummary {
+    let total = targets.len();
+    if total == 0 {
+        return BatchTokenRefreshSummary {
+            total: 0,
+            succeeded: 0,
+            rotated_count: 0,
+            failed: 0,
+            items: Vec::new(),
+        };
+    }
+    let ent = db.load_enterprise_settings();
+    let throttle = Arc::new(ComplianceThrottle::new(
+        ent.ip_concurrency,
+        ent.login_interval_min,
+        ent.login_interval_max,
+    ));
+    let sem = Arc::new(Semaphore::new(6));
+    let mut handles = Vec::with_capacity(total);
+
+    for acc in targets {
+        let sem_c = sem.clone();
+        let db_c = db.clone();
+        let rr_c = route_resolver.clone();
+        let th_c = throttle.clone();
+        let lg_c = logger.clone();
+        handles.push(tokio::spawn(async move {
+            let _p = sem_c.acquire_owned().await;
+            execute_single_account_token_refresh(&db_c, &rr_c, &th_c, &lg_c, acc).await
+        }));
+    }
+
+    let mut items = Vec::with_capacity(total);
+    let mut succeeded = 0usize;
+    let mut rotated_count = 0usize;
+    let mut failed = 0usize;
+
+    for h in handles {
+        if let Ok(item) = h.await {
+            if item.ok {
+                succeeded += 1;
+                if item.rotated {
+                    rotated_count += 1;
+                }
+            } else {
+                failed += 1;
+            }
+            items.push(item);
+        }
+    }
+
+    BatchTokenRefreshSummary {
+        total,
+        succeeded,
+        rotated_count,
+        failed,
+        items,
+    }
+}
+
+#[tauri::command]
+async fn refresh_oauth_tokens_batch(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    account_ids: Vec<i64>,
+    outlook_only: bool,
+) -> Result<BatchTokenRefreshSummary, String> {
+    if state
+        .token_refresh_running
+        .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
+        .is_err()
+    {
+        return Err("正在执行 OAuth Token 刷新任务，请稍候".to_string());
+    }
+
+    struct ResetFlag(Arc<AtomicBool>);
+    impl Drop for ResetFlag {
+        fn drop(&mut self) {
+            self.0.store(false, Ordering::SeqCst);
+        }
+    }
+    let _guard = ResetFlag(state.token_refresh_running.clone());
+
+    let all = state.db.list_accounts()?;
+    let id_set: HashSet<i64> = account_ids.into_iter().collect();
+    let targets: Vec<EmailAccount> = all
+        .into_iter()
+        .filter(|a| {
+            let match_id = id_set.is_empty()
+                || a.account_id
+                    .map(|id| id_set.contains(&id))
+                    .unwrap_or(false);
+            if !match_id {
+                return false;
+            }
+            if outlook_only {
+                a.is_microsoft_oauth()
+            } else {
+                a.has_oauth
+            }
+        })
+        .collect();
+
+    if targets.is_empty() {
+        return Err("未找到配置了 OAuth2 Refresh Token 的目标邮箱账号".to_string());
+    }
+
+    state.emit_log(
+        &app,
+        "INFO",
+        &format!("开始并发刷新 {} 个邮箱账号的最新 OAuth Token…", targets.len()),
+    );
+
+    let summary = execute_batch_oauth_token_refresh(
+        state.db.clone(),
+        state.route_resolver.clone(),
+        state.logger.clone(),
+        targets,
+    )
+    .await;
+
+    state.emit_log(
+        &app,
+        "INFO",
+        &format!(
+            "OAuth Token 刷新完成：成功 {}/{}（获取全新 Refresh Token {} 个，失败 {} 个）",
+            summary.succeeded, summary.total, summary.rotated_count, summary.failed
+        ),
+    );
+    let _ = app.emit("accounts-tokens-refreshed", &summary);
+    Ok(summary)
+}
+
+#[tauri::command]
+async fn copy_fresh_oauth_access_token(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    account_id: i64,
+) -> Result<OAuthTokenRefreshItem, String> {
+    let acc = state
+        .db
+        .get_account(account_id)?
+        .ok_or_else(|| "找不到指定的邮箱账号".to_string())?;
+    if !acc.has_oauth {
+        return Err("该账号未配置 OAuth2 Client ID 与 Refresh Token".to_string());
+    }
+    let ent = state.db.load_enterprise_settings();
+    let throttle = ComplianceThrottle::new(
+        ent.ip_concurrency,
+        ent.login_interval_min,
+        ent.login_interval_max,
+    );
+    let item = execute_single_account_token_refresh(
+        &state.db,
+        &state.route_resolver,
+        &throttle,
+        &state.logger,
+        acc,
+    )
+    .await;
+    if !item.ok {
+        let _ = app.emit("accounts-tokens-refreshed", ());
+        return Err(item.error);
+    }
+    copy_plain_text_to_clipboard(&item.access_token)?;
+    state.emit_log(
+        &app,
+        "INFO",
+        &format!(
+            "{} 已获取最新 Access Token 并复制至剪贴板（有效期 {} 秒，同步更新最新 RT={}）",
+            item.email, item.expires_in, item.rotated
+        ),
+    );
+    let _ = app.emit("accounts-tokens-refreshed", ());
+    Ok(item)
+}
+
 #[tauri::command]
 fn list_webhooks(state: State<'_, AppState>) -> Result<Vec<WebhookConfig>, String> {
     Ok(state
@@ -1961,6 +2288,7 @@ fn save_all_settings(
     }
     enterprise.ip_concurrency = enterprise.ip_concurrency.clamp(1, 50);
     enterprise.schedule_interval = enterprise.schedule_interval.clamp(1, 10080);
+    enterprise.outlook_token_refresh_hours = enterprise.outlook_token_refresh_hours.clamp(1, 720);
 
     if let Some(win) = app.get_webview_window("main") {
         let _ = win.set_background_color(Some(theme_native_bg_color(&ui.theme_id)));
@@ -2769,6 +3097,7 @@ pub fn run() {
         remote_image_cache: Arc::new(RemoteImageCache::new()),
         fetch_running: Arc::new(AtomicBool::new(false)),
         fetch_cancel: Arc::new(AtomicBool::new(false)),
+        token_refresh_running: Arc::new(AtomicBool::new(false)),
         active_fetching_ids: Arc::new(Mutex::new(HashSet::new())),
         idle_watchers: Arc::new(Mutex::new(HashMap::new())),
         force_exit: Arc::new(AtomicBool::new(false)),
@@ -3128,6 +3457,96 @@ pub fn run() {
                 }
             });
 
+            // 7. 注册全链路 OAuth2 滚动换票自动捕获钩子 + 后台定时自动刷新 Outlook 最新 Token 保活调度器
+            {
+                let hook_handle = app.handle().clone();
+                register_token_rotation_hook(Arc::new(move |aid, new_rt, channel| {
+                    let st = hook_handle.state::<AppState>();
+                    if let Ok((rotated, _, _)) =
+                        st.db.persist_refreshed_oauth_token(aid, new_rt, None)
+                    {
+                        if rotated {
+                            let line = st.logger.info(format!(
+                                "账号 #{aid} ({channel}) 已自动捕获并回写微软最新滚动签发的 Refresh Token"
+                            ));
+                            let _ = hook_handle.emit("log-line", line);
+                            let _ = hook_handle.emit("accounts-tokens-refreshed", ());
+                        }
+                    }
+                }));
+            }
+
+            if !is_startup_probe {
+                let handle_tok = app.handle().clone();
+                tauri::async_runtime::spawn(async move {
+                    // 启动 10 秒后执行首次到期 Outlook Token 保活检查，随后每 10 分钟巡检一次
+                    let mut first_pass = true;
+                    loop {
+                        tokio::time::sleep(Duration::from_secs(if first_pass {
+                            first_pass = false;
+                            10
+                        } else {
+                            600
+                        }))
+                        .await;
+
+                        let st = handle_tok.state::<AppState>();
+                        if st.fetch_running.load(Ordering::SeqCst)
+                            || st.force_exit.load(Ordering::SeqCst)
+                        {
+                            continue;
+                        }
+                        let ent = st.db.load_enterprise_settings();
+                        if !ent.auto_refresh_outlook_token {
+                            continue;
+                        }
+                        let Ok(all_accounts) = st.db.list_accounts() else {
+                            continue;
+                        };
+                        let due_targets: Vec<EmailAccount> = all_accounts
+                            .into_iter()
+                            .filter(|a| {
+                                is_account_token_refresh_due(a, ent.outlook_token_refresh_hours)
+                            })
+                            .collect();
+                        if due_targets.is_empty() {
+                            continue;
+                        }
+                        if st
+                            .token_refresh_running
+                            .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
+                            .is_err()
+                        {
+                            continue;
+                        }
+                        let line = st.logger.info(format!(
+                            "后台自动保活：开始刷新 {} 个到期 Outlook 账号的最新 OAuth Token",
+                            due_targets.len()
+                        ));
+                        let _ = handle_tok.emit("log-line", line);
+
+                        let summary = execute_batch_oauth_token_refresh(
+                            st.db.clone(),
+                            st.route_resolver.clone(),
+                            st.logger.clone(),
+                            due_targets,
+                        )
+                        .await;
+                        st.token_refresh_running.store(false, Ordering::SeqCst);
+
+                        let done_line = st.logger.info(format!(
+                            "后台自动保活完成：成功刷新 {}/{} 个 Outlook Token（更新全新 RT {} 个）",
+                            summary.succeeded, summary.total, summary.rotated_count
+                        ));
+                        let _ = handle_tok.emit("log-line", done_line);
+                        let _ = handle_tok.emit("accounts-tokens-refreshed", &summary);
+                        if summary.rotated_count > 0 {
+                            let _ = handle_tok.emit("auto-token-refresh-notified", &summary);
+                        }
+                    }
+                });
+            }
+
             Ok(())
         })
         .on_window_event(|window, event| {
@@ -3207,6 +3626,8 @@ pub fn run() {
             start_oauth_device_login,
             poll_oauth_device_login,
             authorize_oauth_browser_pkce,
+            refresh_oauth_tokens_batch,
+            copy_fresh_oauth_access_token,
             translate_message_body,
             translate_segments_batch,
             run_content_filter,

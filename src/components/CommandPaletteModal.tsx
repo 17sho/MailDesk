@@ -12,6 +12,7 @@ import {
   MailPlus,
   Palette,
   Play,
+  RefreshCw,
   Search,
   Settings,
   ShieldCheck,
@@ -57,6 +58,7 @@ interface CommandPaletteModalProps {
   onExportEncryptedBackup: () => void;
   onImportEncryptedBackup: () => void;
   onOpenLocalEml?: () => void;
+  onRefreshAllOutlookTokens?: () => void;
   onSelectTheme: (themeId: ThemeId, origin: { x: number; y: number }) => void;
   onToast: (msg: string) => void;
 }
@@ -80,6 +82,7 @@ export const CommandPaletteModal: React.FC<CommandPaletteModalProps> = ({
   onExportEncryptedBackup,
   onImportEncryptedBackup,
   onOpenLocalEml,
+  onRefreshAllOutlookTokens,
   onSelectTheme,
   onToast,
 }) => {
@@ -99,6 +102,18 @@ export const CommandPaletteModal: React.FC<CommandPaletteModalProps> = ({
         onExecute: () => {
           onClose();
           onStartFetchAll();
+        },
+      },
+      {
+        id: "cmd-refresh-outlook-tokens",
+        category: "快捷命令",
+        title: "一键刷新获取全部 Outlook 最新 OAuth Token",
+        subtitle: "自动向微软滚动换取最新 Refresh Token 并加密持久化保活",
+        keywords: "outlook token refresh oauth 刷新 令牌 保活 最新",
+        icon: <RefreshCw className="h-4 w-4 text-emerald-500" />,
+        onExecute: () => {
+          onClose();
+          onRefreshAllOutlookTokens?.();
         },
       },
       {

@@ -114,6 +114,7 @@ fn test_sqlite_v1_lazy_bodies_inline_cid_and_search() {
         status_label: "未连接".into(),
         status_detail: String::new(),
         last_fetch_at: None,
+        token_refreshed_at: None,
         created_at: None,
         updated_at: None,
     };
@@ -618,6 +619,7 @@ fn test_v13_multimonitor_bounds_latest_code_vacuum_and_eml_viewer() {
         status_label: String::new(),
         status_detail: String::new(),
         last_fetch_at: None,
+        token_refreshed_at: None,
         created_at: None,
         updated_at: None,
     };
@@ -663,4 +665,111 @@ Content-Type: text/html; charset=utf-8\r\n\r\n\
     custom_ent.auto_update_enabled = false;
     db.save_enterprise_settings(&custom_ent).unwrap();
     assert!(!db.load_enterprise_settings().auto_update_enabled);
+}
+
+#[test]
+fn test_outlook_oauth_token_rotation_persistence_and_due_scheduler() {
+    use crate::crypto::CredentialCipher;
+    use crate::db::Database;
+    use crate::domain::{AccountStatus, EmailAccount, EnterpriseSettings, ProtocolType, SecurityMode};
+    use crate::is_account_token_refresh_due;
+    use crate::oauth::parse_oauth_token_response_payload;
+    use serde_json::json;
+
+    // 1. 解析微软 OAuth2 响应必须完整捕获滚动签发的全新 refresh_token
+    let ms_payload = json!({
+        "token_type": "Bearer",
+        "scope": "https://outlook.office.com/IMAP.AccessAsUser.All",
+        "expires_in": 3599,
+        "access_token": "eyJ0eXAiOiJKV1QiLCJhbGciOiJSUzI1NiJ9.eyJhdWQiOiJodHRwczovL291dGxvb2sub2ZmaWNlLmNvbSJ9.sig",
+        "refresh_token": "M.C539_BAY.2.U.-BrandNewRotatedRefreshToken2026"
+    });
+    let parsed = parse_oauth_token_response_payload(&ms_payload, "microsoft_imap").unwrap();
+    assert_eq!(parsed.expires_in, 3599);
+    assert_eq!(
+        parsed.rotated_refresh_token.as_deref(),
+        Some("M.C539_BAY.2.U.-BrandNewRotatedRefreshToken2026")
+    );
+
+    // 2. 数据库加密回写最新 Refresh Token、更新刷票时间与到期巡检判定
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let cipher = CredentialCipher::from_raw_key([11u8; 32]);
+    let db = Database::new(tmp.path().join("oauth_rot.db"), cipher);
+    db.initialize().expect("init db");
+
+    let ent_default = EnterpriseSettings::default();
+    assert!(ent_default.auto_refresh_outlook_token);
+    assert_eq!(ent_default.outlook_token_refresh_hours, 24);
+
+    let acc = EmailAccount {
+        account_id: None,
+        email: "outlook-oauth@hotmail.com".to_string(),
+        provider: "outlook".to_string(),
+        protocol: ProtocolType::Imap,
+        host: "outlook.office365.com".to_string(),
+        port: 993,
+        security: SecurityMode::Ssl,
+        username: "outlook-oauth@hotmail.com".to_string(),
+        secret: "MyLoginPass123".to_string(),
+        refresh_token: "M.C510_OLD_REFRESH_TOKEN".to_string(),
+        client_id: "9e5f94bc-e8a4-4e73-b8be-63364c29d753".to_string(),
+        tenant: "common".to_string(),
+        oauth_provider: "microsoft".to_string(),
+        smtp_host: "smtp.office365.com".to_string(),
+        smtp_port: 587,
+        smtp_security: SecurityMode::Starttls,
+        proxy_id: None,
+        web_auth_status: "not_configured".to_string(),
+        totp_secret: String::new(),
+        has_totp: false,
+        has_oauth: true,
+        realtime_idle: false,
+        group_id: None,
+        tags: vec![],
+        status: AccountStatus::Disconnected,
+        status_label: String::new(),
+        status_detail: String::new(),
+        last_fetch_at: None,
+        token_refreshed_at: None,
+        created_at: None,
+        updated_at: None,
+    };
+    db.add_accounts(&[acc]).expect("insert oauth acc");
+    let before = db.list_accounts().unwrap().remove(0);
+    let aid = before.account_id.unwrap();
+
+    // 初次未刷票时应当立即判定到期需刷新
+    assert!(is_account_token_refresh_due(&before, 24));
+
+    // 回写微软新签发的 Refresh Token
+    let (rotated, effective_rt, refreshed_at) = db
+        .persist_refreshed_oauth_token(
+            aid,
+            parsed.rotated_refresh_token.as_deref(),
+            Some("已自动刷新获取最新 Outlook Refresh Token"),
+        )
+        .unwrap();
+    assert!(rotated);
+    assert_eq!(effective_rt, "M.C539_BAY.2.U.-BrandNewRotatedRefreshToken2026");
+    assert!(!refreshed_at.is_empty());
+
+    let after = db.get_account(aid).unwrap().unwrap();
+    assert_eq!(after.refresh_token, "M.C539_BAY.2.U.-BrandNewRotatedRefreshToken2026");
+    assert_eq!(after.secret, "MyLoginPass123"); // 原始登录密码完好保留
+    assert_eq!(after.status, AccountStatus::Success);
+    assert_eq!(after.token_refreshed_at.as_deref(), Some(refreshed_at.as_str()));
+
+    // 刚刚刷新过的账号在 24 小时周期内不应重复触发后台刷票
+    assert!(!is_account_token_refresh_due(&after, 24));
+
+    // 相同 Refresh Token 再次校验时 rotated 应为 false，但刷票时间仍推进
+    let (rotated_again, same_rt, _) = db
+        .persist_refreshed_oauth_token(
+            aid,
+            Some("M.C539_BAY.2.U.-BrandNewRotatedRefreshToken2026"),
+            None,
+        )
+        .unwrap();
+    assert!(!rotated_again);
+    assert_eq!(same_rt, "M.C539_BAY.2.U.-BrandNewRotatedRefreshToken2026");
 }

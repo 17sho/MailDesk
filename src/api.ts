@@ -158,6 +158,22 @@ export const api = {
       tenant,
       proxyId,
     }),
+  refreshOauthTokensBatch: (
+    accountIds: number[] = [],
+    outlookOnly: boolean = false,
+  ) =>
+    invoke<import("./types").BatchTokenRefreshSummary>(
+      "refresh_oauth_tokens_batch",
+      {
+        accountIds,
+        outlookOnly,
+      },
+    ),
+  copyFreshOauthAccessToken: (accountId: number) =>
+    invoke<import("./types").OAuthTokenRefreshItem>(
+      "copy_fresh_oauth_access_token",
+      { accountId },
+    ),
 
   translateMessageBody: (text: string, targetLanguage: string) =>
     invoke<string>("translate_message_body", { text, targetLanguage }),

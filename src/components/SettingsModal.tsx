@@ -1160,6 +1160,55 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     </SettingRow>
                   </SettingGroup>
 
+                  <SettingGroup title="Outlook OAuth2 Token 全自动刷新与保活">
+                    <SettingRow
+                      title="自动刷新并保存最新 Outlook Refresh Token"
+                      desc="收发件时自动回写微软滚动签发的新 Refresh Token，并在后台按周期静默刷票保活，防止 90 天未使用过期失效"
+                      accentTone="emerald"
+                      onClickRow={() =>
+                        setEnt({
+                          ...ent,
+                          autoRefreshOutlookToken: !(
+                            ent.autoRefreshOutlookToken ?? true
+                          ),
+                        })
+                      }
+                    >
+                      <UiSwitch
+                        checked={ent.autoRefreshOutlookToken ?? true}
+                        onChange={(on) =>
+                          setEnt({ ...ent, autoRefreshOutlookToken: on })
+                        }
+                      />
+                    </SettingRow>
+
+                    <SettingRow
+                      title="后台自动刷票保活周期"
+                      desc="自动遵循账号代理绑定与单 IP 并发节流规则"
+                      disabled={!(ent.autoRefreshOutlookToken ?? true)}
+                    >
+                      <UiSelect
+                        size="sm"
+                        className="w-[10.5rem]"
+                        value={String(ent.outlookTokenRefreshHours ?? 24)}
+                        onChange={(val) =>
+                          setEnt({
+                            ...ent,
+                            outlookTokenRefreshHours: Number(val) || 24,
+                          })
+                        }
+                        options={[
+                          { value: "6", label: "每 6 小时刷新" },
+                          { value: "12", label: "每 12 小时刷新" },
+                          { value: "24", label: "每 24 小时（推荐）" },
+                          { value: "72", label: "每 3 天刷新" },
+                          { value: "168", label: "每 7 天刷新" },
+                          { value: "360", label: "每 15 天刷新" },
+                        ]}
+                      />
+                    </SettingRow>
+                  </SettingGroup>
+
                   <SettingGroup title="防风控并发与登录节流">
                     <SettingRow
                       title="单出口 IP 最大并发数"

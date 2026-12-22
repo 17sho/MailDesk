@@ -70,6 +70,7 @@ CREATE TABLE IF NOT EXISTS accounts (
     status TEXT NOT NULL DEFAULT 'disconnected',
     status_detail TEXT NOT NULL DEFAULT '',
     last_fetch_at TEXT,
+    token_refreshed_at TEXT,
     created_at TEXT NOT NULL,
     updated_at TEXT NOT NULL,
     UNIQUE(email, protocol)
@@ -356,6 +357,10 @@ impl Database {
                 "ALTER TABLE accounts ADD COLUMN realtime_idle INTEGER NOT NULL DEFAULT 0",
                 [],
             );
+            let _ = conn.execute(
+                "ALTER TABLE accounts ADD COLUMN token_refreshed_at TEXT",
+                [],
+            );
             let _ = conn.execute("ALTER TABLE proxies ADD COLUMN latency_ms INTEGER", []);
             let _ = conn.execute("ALTER TABLE proxies ADD COLUMN last_checked_at TEXT", []);
             let _ = conn.execute(
@@ -369,7 +374,7 @@ impl Database {
             let v: i32 = conn
                 .query_row("PRAGMA user_version", [], |r| r.get(0))
                 .unwrap_or(0);
-            conn.execute_batch("PRAGMA user_version = 13;")
+            conn.execute_batch("PRAGMA user_version = 14;")
                 .map_err(|e| format!("写入数据库版本失败: {e}"))?;
             v
         };
@@ -785,7 +790,8 @@ impl Database {
                         secret_ciphertext, refresh_token_ciphertext, client_id, tenant,
                         oauth_provider, smtp_host, smtp_port, smtp_security, proxy_id,
                         web_auth_status, totp_ciphertext, group_id, status, status_detail,
-                        last_fetch_at, created_at, updated_at, COALESCE(realtime_idle, 0)
+                        last_fetch_at, created_at, updated_at, COALESCE(realtime_idle, 0),
+                        token_refreshed_at
                  FROM accounts WHERE id = ?1",
                 params![account_id],
                 |row| self.row_to_account(row),
@@ -840,6 +846,7 @@ impl Database {
         let created_at: Option<String> = row.get(23)?;
         let updated_at: Option<String> = row.get(24)?;
         let realtime_idle: bool = row.get::<_, i32>(25).unwrap_or(0) != 0;
+        let token_refreshed_at: Option<String> = row.get::<_, Option<String>>(26).unwrap_or(None);
 
         let secret = match self.cipher.decrypt_text(&secret_ct) {
             Ok(v) => v,
@@ -886,6 +893,7 @@ impl Database {
             status_label: status.label().to_string(),
             status_detail,
             last_fetch_at,
+            token_refreshed_at,
             created_at,
             updated_at,
         }))
@@ -938,7 +946,8 @@ impl Database {
                         secret_ciphertext, refresh_token_ciphertext, client_id, tenant,
                         oauth_provider, smtp_host, smtp_port, smtp_security, proxy_id,
                         web_auth_status, totp_ciphertext, group_id, status, status_detail,
-                        last_fetch_at, created_at, updated_at, COALESCE(realtime_idle, 0)
+                        last_fetch_at, created_at, updated_at, COALESCE(realtime_idle, 0),
+                        token_refreshed_at
                  FROM accounts ORDER BY id ASC",
             )
             .map_err(|e| e.to_string())?;
@@ -999,6 +1008,64 @@ impl Database {
         )
         .map_err(|e| format!("更新账号状态失败: {e}"))?;
         Ok(())
+    }
+
+    /// 持久化 OAuth2 换票后滚动签发的最新 Refresh Token 与最近刷票时间戳
+    pub fn persist_refreshed_oauth_token(
+        &self,
+        account_id: i64,
+        new_refresh_token: Option<&str>,
+        mark_healthy_detail: Option<&str>,
+    ) -> Result<(bool, String, String), String> {
+        let now = now_iso();
+        let conn = self.write_conn()?;
+        let old_ct: Option<String> = conn
+            .query_row(
+                "SELECT refresh_token_ciphertext FROM accounts WHERE id = ?1",
+                params![account_id],
+                |r| r.get(0),
+            )
+            .optional()
+            .map_err(|e| format!("读取账号旧令牌失败: {e}"))?;
+        let Some(old_ct_val) = old_ct else {
+            return Err(format!("账号 {account_id} 不存在"));
+        };
+        let old_plain = self.cipher.decrypt_text(&old_ct_val).unwrap_or_default();
+
+        let incoming_clean = new_refresh_token
+            .map(str::trim)
+            .filter(|s| !s.is_empty());
+        let (rotated, effective_rt, next_ct) = match incoming_clean {
+            Some(rt) if rt != old_plain => (true, rt.to_string(), self.cipher.encrypt_text(rt)?),
+            _ => (false, old_plain, old_ct_val),
+        };
+
+        if let Some(det) = mark_healthy_detail {
+            let det_trimmed = truncate_chars(det, 500);
+            conn.execute(
+                "UPDATE accounts
+                 SET refresh_token_ciphertext = ?1,
+                     token_refreshed_at = ?2,
+                     status = 'success',
+                     status_detail = ?3,
+                     updated_at = ?2
+                 WHERE id = ?4",
+                params![next_ct, now, det_trimmed, account_id],
+            )
+            .map_err(|e| format!("更新账号最新 Refresh Token 失败: {e}"))?;
+        } else {
+            conn.execute(
+                "UPDATE accounts
+                 SET refresh_token_ciphertext = ?1,
+                     token_refreshed_at = ?2,
+                     updated_at = ?2
+                 WHERE id = ?3",
+                params![next_ct, now, account_id],
+            )
+            .map_err(|e| format!("记录最新 Refresh Token 失败: {e}"))?;
+        }
+
+        Ok((rotated, effective_rt, now))
     }
 
     pub fn update_accounts_group(

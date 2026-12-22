@@ -304,7 +304,7 @@ export const CustomTitlebar: React.FC<CustomTitlebarProps> = ({
               MailDesk
             </span>
             <span className="md-active-pill md-fs-xs hidden 2xl:inline-block rounded border px-1.5 py-0.2 font-bold">
-              v1.3
+              v1.4
             </span>
           </div>
         </div>

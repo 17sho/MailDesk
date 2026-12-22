@@ -577,15 +577,52 @@ export const AddAccountModal: React.FC<{
             <div>
               <div className="mb-1 flex items-center justify-between gap-2">
                 <label className="font-semibold">Refresh Token</label>
-                {refreshToken.trim() && (
-                  <button
-                    type="button"
-                    onClick={() => copyField(refreshToken, "Refresh Token")}
-                    className="md-text-accent md-fs-sm inline-flex items-center gap-1 font-semibold hover:underline cursor-pointer"
-                  >
-                    <Copy className="h-3 w-3" /> 复制 Refresh Token
-                  </button>
-                )}
+                <div className="flex items-center gap-2.5">
+                  {initial?.accountId && refreshToken.trim() && (
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        try {
+                          onToast("正在向微软请求并刷新最新 OAuth Token…");
+                          const out = await api.refreshOauthTokensBatch(
+                            [initial.accountId!],
+                            false,
+                          );
+                          const hit = out.items[0];
+                          if (hit?.ok) {
+                            if (hit.refreshToken) {
+                              setRefreshToken(hit.refreshToken);
+                            }
+                            onSaved();
+                            onToast(
+                              hit.rotated
+                                ? "✨ 已成功获取并保存微软最新滚动签发的 Refresh Token"
+                                : "✅ OAuth Token 刷新校验成功（当前已是最新）",
+                            );
+                          } else {
+                            onToast(
+                              `刷新 Token 失败：${hit?.error || "鉴权未通过"}`,
+                            );
+                          }
+                        } catch (err) {
+                          onToast(`刷新 Token 失败：${String(err)}`);
+                        }
+                      }}
+                      className="inline-flex items-center gap-1 md-fs-sm font-semibold text-emerald-600 dark:text-emerald-400 hover:underline cursor-pointer"
+                    >
+                      <RefreshCw className="h-3 w-3" /> 刷新获取最新 Token
+                    </button>
+                  )}
+                  {refreshToken.trim() && (
+                    <button
+                      type="button"
+                      onClick={() => copyField(refreshToken, "Refresh Token")}
+                      className="md-text-accent md-fs-sm inline-flex items-center gap-1 font-semibold hover:underline cursor-pointer"
+                    >
+                      <Copy className="h-3 w-3" /> 复制 Refresh Token
+                    </button>
+                  )}
+                </div>
               </div>
               <div className="relative">
                 <input
