@@ -7,9 +7,18 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: "要发布的版本号（例如 1.2.1；留空则读取 package.json 当前版本）"
+        description: "要发布的版本号（例如 1.3.0；留空则读取 package.json 当前版本）"
         required: false
         type: string
+      platforms:
+        description: "要构建发布的平台范围"
+        required: false
+        default: "all"
+        type: choice
+        options:
+          - all
+          - windows
+          - macos
 
 permissions:
   contents: write
@@ -21,10 +30,12 @@ jobs:
     outputs:
       version: ${{ steps.meta.outputs.version }}
       tag: ${{ steps.meta.outputs.tag }}
+      build_windows: ${{ steps.meta.outputs.build_windows }}
+      build_macos: ${{ steps.meta.outputs.build_macos }}
     steps:
       - uses: actions/checkout@v4
 
-      - name: Resolve target version & tag
+      - name: Resolve target version, tag & target platforms
         id: meta
         shell: bash
         run: |
@@ -39,13 +50,34 @@ jobs:
             ver="$(node -p "require('./package.json').version")"
             tag="v${ver}"
           fi
+
+          commit_msg="$(git log -1 --pretty=%B)"
+          plat="${{ inputs.platforms }}"
+          if [[ -z "$plat" ]]; then
+            if echo "$commit_msg" | grep -qi "\[win-only\]"; then
+              plat="windows"
+            elif echo "$commit_msg" | grep -qi "\[mac-only\]"; then
+              plat="macos"
+            else
+              plat="all"
+            fi
+          fi
+
+          build_win="false"
+          build_mac="false"
+          if [[ "$plat" == "all" || "$plat" == "windows" ]]; then build_win="true"; fi
+          if [[ "$plat" == "all" || "$plat" == "macos" ]]; then build_mac="true"; fi
+
           echo "version=${ver}" >> "$GITHUB_OUTPUT"
           echo "tag=${tag}" >> "$GITHUB_OUTPUT"
-          echo "准备构建并发布 MailDesk ${tag} (${ver})"
+          echo "build_windows=${build_win}" >> "$GITHUB_OUTPUT"
+          echo "build_macos=${build_mac}" >> "$GITHUB_OUTPUT"
+          echo "准备构建并发布 MailDesk ${tag} (platforms=${plat}, win=${build_win}, mac=${build_mac})"
 
   build-windows:
     name: build-windows-x64
     needs: prepare
+    if: needs.prepare.outputs.build_windows == 'true'
     runs-on: windows-latest
     timeout-minutes: 30
     steps:
@@ -111,6 +143,7 @@ jobs:
   build-macos:
     name: build-macos-${{ matrix.asset_arch }}
     needs: prepare
+    if: needs.prepare.outputs.build_macos == 'true'
     strategy:
       fail-fast: false
       matrix:
@@ -211,6 +244,11 @@ jobs:
   publish-release:
     name: sign-and-publish-release
     needs: [prepare, build-windows, build-macos]
+    if: >-
+      always() &&
+      needs.prepare.result == 'success' &&
+      (needs.build-windows.result == 'success' || needs.build-windows.result == 'skipped') &&
+      (needs.build-macos.result == 'success' || needs.build-macos.result == 'skipped')
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:

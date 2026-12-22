@@ -861,6 +861,10 @@ pub struct EnterpriseSettings {
     pub auto_start_enabled: bool,
     #[serde(default)]
     pub start_minimized: bool,
+    #[serde(default = "default_true")]
+    pub global_hotkeys_enabled: bool,
+    #[serde(default = "default_true")]
+    pub tray_memory_saver: bool,
 }
 
 fn default_true() -> bool {
@@ -905,8 +909,29 @@ impl Default for EnterpriseSettings {
             auto_copy_code_on_idle: true,
             auto_start_enabled: false,
             start_minimized: false,
+            global_hotkeys_enabled: true,
+            tray_memory_saver: true,
         }
     }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct StorageStats {
+    pub data_dir: String,
+    pub database_bytes: u64,
+    pub eml_bytes: u64,
+    pub eml_count: usize,
+    pub logs_bytes: u64,
+    pub update_cache_bytes: u64,
+    pub total_bytes: u64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct StorageOptimizeOutcome {
+    pub freed_bytes: u64,
+    pub stats: StorageStats,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

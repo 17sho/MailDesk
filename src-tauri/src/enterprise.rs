@@ -194,6 +194,13 @@ impl RemoteImageCache {
         guard.0.get(url).cloned()
     }
 
+    pub fn clear(&self) {
+        if let Ok(mut guard) = self.lru.lock() {
+            guard.0.clear();
+            guard.1 = 0;
+        }
+    }
+
     pub fn insert(&self, url: String, mime: String, data: Vec<u8>) {
         if let Ok(mut guard) = self.lru.lock() {
             let new_len = data.len();

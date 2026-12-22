@@ -2243,4 +2243,55 @@ impl Database {
             recent_messages,
         })
     }
+
+    /// 查询最近到达的一条包含提取验证码/匹配值的记录：(验证码, 归属邮箱, 邮件标题)
+    pub fn latest_verification_code(&self) -> Option<(String, String, String)> {
+        let conn = self.read_conn().ok()?;
+        let mut stmt = conn
+            .prepare(
+                "SELECT m.matched_values_json, a.email, m.subject
+                 FROM messages m
+                 JOIN accounts a ON a.id = m.account_id
+                 WHERE m.matched_values_json <> '[]' AND m.matched_values_json <> ''
+                 ORDER BY COALESCE(m.received_at, m.created_at) DESC, m.id DESC
+                 LIMIT 30",
+            )
+            .ok()?;
+        let rows = stmt
+            .query_map([], |r| {
+                Ok((
+                    r.get::<_, String>(0)?,
+                    r.get::<_, String>(1)?,
+                    r.get::<_, String>(2)?,
+                ))
+            })
+            .ok()?;
+
+        let mut fallback: Option<(String, String, String)> = None;
+        for row in rows.flatten() {
+            let (raw_json, email, subject) = row;
+            if let Ok(vals) = serde_json::from_str::<Vec<String>>(&raw_json) {
+                if let Some(digit_code) = vals
+                    .iter()
+                    .map(|s| s.trim())
+                    .find(|s| !s.is_empty() && s.chars().any(|c| c.is_ascii_digit()))
+                {
+                    return Some((digit_code.to_string(), email, subject));
+                }
+                if fallback.is_none() {
+                    if let Some(first) = vals.iter().map(|s| s.trim()).find(|s| !s.is_empty()) {
+                        fallback = Some((first.to_string(), email, subject));
+                    }
+                }
+            }
+        }
+        fallback
+    }
+
+    /// 对本地 SQLite 数据库执行 WAL 截断检查点、碎片回收与统计优化
+    pub fn vacuum_and_optimize(&self) -> Result<(), String> {
+        let conn = self.write_conn()?;
+        conn.execute_batch("PRAGMA wal_checkpoint(TRUNCATE); VACUUM; PRAGMA optimize;")
+            .map_err(|e| format!("数据库压缩整理失败: {e}"))
+    }
 }

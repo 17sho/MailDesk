@@ -10,6 +10,7 @@ pub mod net_proxy;
 pub mod oauth;
 pub mod protocols_mail;
 pub mod providers;
+pub mod win_native;
 #[cfg(test)]
 mod tests;
 
@@ -17,11 +18,12 @@ use crate::config::{AppLogger, AppPaths};
 use crate::crypto::CredentialCipher;
 use crate::db::Database;
 use crate::domain::{
-    AccountFetchSummary, AccountSendOutcome, AccountStatus, AddAccountsResult, AutomationRule,
-    BackupRestoreOutcome, ContentFilterHit, DashboardOverview, DeviceCodeChallenge, EmailAccount,
-    EnterpriseSettings, FetchRequest, Group, ImportPreviewRow, MailMessageDetail,
-    MailMessageSummary, OAuthAuthorizationOutcome, OutgoingDraft, ParsedMailMessage, PostAction,
-    ProtocolType, ProxyConfig, ProxySpeedOutcome, ProxyType, SecurityAuditOutcome, SendStatus, Tag,
+    format_sender_display, AccountFetchSummary, AccountSendOutcome, AccountStatus,
+    AddAccountsResult, AutomationRule, BackupRestoreOutcome, ContentFilterHit, DashboardOverview,
+    DeviceCodeChallenge, EmailAccount, EnterpriseSettings, FetchRequest, Group, ImportPreviewRow,
+    MailAttachment, MailMessageDetail, MailMessageSummary, OAuthAuthorizationOutcome,
+    OutgoingDraft, ParsedMailMessage, PostAction, ProtocolType, ProxyConfig, ProxySpeedOutcome,
+    ProxyType, SecurityAuditOutcome, SendStatus, StorageOptimizeOutcome, StorageStats, Tag,
     UiPreferences, UpdateCheckOutcome, WebhookConfig, WindowBoundsState,
 };
 use crate::enterprise::{
@@ -39,7 +41,8 @@ use crate::graph_client::{
 };
 use crate::importer::{import_accounts_file, parse_import_text};
 use crate::mail_parser::{
-    extract_matches, html_to_text, prepare_email_web_document, validate_custom_regex,
+    extract_matches, html_to_text, parse_raw_email, prepare_email_web_document,
+    validate_custom_regex, web_remote_image_urls,
 };
 use crate::net_proxy::{
     parse_proxy_lines, probe_proxy_latency, ComplianceThrottle, RouteResolver,
@@ -53,6 +56,12 @@ use crate::protocols_mail::{
     send_smtp_probe, send_via_smtp, test_imap_connection, wait_imap_idle_signal, ImapIdleSignal,
 };
 use crate::providers::{official_webmail_url, PRESET_PROVIDERS, ProviderPreset};
+use crate::win_native::{
+    acquire_single_instance_or_wake, apply_win11_window_enhancements, bring_window_to_front,
+    find_cli_eml_argument, invoke_win11_snap_layouts, is_window_bounds_visible_on_monitors,
+    spawn_wakeup_listener, trim_app_and_webview_working_set, GlobalHotkeyAction,
+    GlobalHotkeyController, SingleInstanceAcquire,
+};
 use serde::Serialize;
 use std::collections::{HashMap, HashSet};
 use std::fs;
@@ -60,9 +69,11 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
-use tauri::menu::{Menu, MenuItem};
+use tauri::menu::{Menu, MenuItem, PredefinedMenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
-use tauri::{AppHandle, Emitter, Manager, State, WindowEvent};
+use tauri::window::{ProgressBarState, ProgressBarStatus};
+use tauri::{AppHandle, Emitter, Manager, State, UserAttentionType, WindowEvent};
+use tauri_plugin_notification::NotificationExt;
 use tokio::sync::Semaphore;
 
 pub struct AppState {
@@ -79,6 +90,10 @@ pub struct AppState {
     pub staged_update_path: Arc<Mutex<Option<PathBuf>>>,
     pub window_revealed: Arc<AtomicBool>,
     pub started_minimized: bool,
+    pub hotkeys: Arc<Mutex<GlobalHotkeyController>>,
+    pub tray_copy_item: Arc<Mutex<Option<MenuItem<tauri::Wry>>>>,
+    pub tray_proxy_item: Arc<Mutex<Option<MenuItem<tauri::Wry>>>>,
+    pub pending_launch_eml: Arc<Mutex<Option<String>>>,
 }
 
 impl AppState {
@@ -113,6 +128,220 @@ struct UpdateProgressEvent {
     downloaded: u64,
     total: u64,
     percent: u8,
+}
+
+#[derive(Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct HotkeyCopiedEvent {
+    code: String,
+    email: String,
+    subject: String,
+}
+
+/// 动态刷新系统托盘右键菜单上的最新验证码文案与全局代理状态文案
+fn refresh_tray_dynamic_labels(app: &AppHandle) {
+    let st = app.state::<AppState>();
+    let copy_label = match st.db.latest_verification_code() {
+        Some((code, _, _)) => format!("📋 复制最新验证码 ({code})"),
+        None => "📋 复制最新验证码 (暂无)".to_string(),
+    };
+    if let Ok(g) = st.tray_copy_item.lock() {
+        if let Some(item) = g.as_ref() {
+            let _ = item.set_text(copy_label);
+        }
+    }
+
+    let proxy_on = st.db.load_enterprise_settings().proxy_fetch_enabled;
+    let proxy_label = if proxy_on {
+        "🌐 全局代理轮询：已开启 (点击关闭)"
+    } else {
+        "🌐 全局代理轮询：未开启 (点击开启)"
+    };
+    if let Ok(g) = st.tray_proxy_item.lock() {
+        if let Some(item) = g.as_ref() {
+            let _ = item.set_text(proxy_label);
+        }
+    };
+}
+
+/// 更新 Windows 底部任务栏图标上的原生绿色进度条 (ITaskbarList3)
+fn update_taskbar_fetch_progress(app: &AppHandle, completed: usize, total: usize, finished: bool) {
+    if let Some(win) = app.get_webview_window("main") {
+        if finished || total == 0 {
+            let _ = win.set_progress_bar(ProgressBarState {
+                status: Some(ProgressBarStatus::None),
+                progress: None,
+            });
+        } else {
+            let pct = ((completed.saturating_mul(100)) / total.max(1)).clamp(2, 100) as u64;
+            let _ = win.set_progress_bar(ProgressBarState {
+                status: Some(ProgressBarStatus::Normal),
+                progress: Some(pct),
+            });
+        }
+    }
+}
+
+/// 隐藏主窗口至系统托盘，并在驻留后台 25 秒后自动压缩主进程与 WebView2 渲染子进程内存
+fn hide_main_window_with_memory_saver(app: &AppHandle) {
+    if let Some(win) = app.get_webview_window("main") {
+        let _ = win.hide();
+    }
+    let _ = app.emit("window-visibility-changed", false);
+    let saver_enabled = app
+        .state::<AppState>()
+        .db
+        .load_enterprise_settings()
+        .tray_memory_saver;
+    if saver_enabled {
+        let ah = app.clone();
+        tauri::async_runtime::spawn(async move {
+            tokio::time::sleep(Duration::from_secs(25)).await;
+            let still_hidden = ah
+                .get_webview_window("main")
+                .and_then(|w| w.is_visible().ok())
+                .map(|vis| !vis)
+                .unwrap_or(false);
+            if still_hidden {
+                let _ = tokio::task::spawn_blocking(trim_app_and_webview_working_set).await;
+            }
+        });
+    }
+}
+
+/// 一键复制最近到达的一条验证码并弹出系统通知与前端轻提示（供全局快捷键 Ctrl+Alt+C 与托盘菜单复用）
+fn copy_latest_code_and_notify(app: &AppHandle, system_notify: bool) {
+    let st = app.state::<AppState>();
+    match st.db.latest_verification_code() {
+        Some((code, email, subject)) => {
+            if copy_plain_text_to_clipboard(&code).is_ok() {
+                refresh_tray_dynamic_labels(app);
+                let _ = app.emit(
+                    "hotkey-code-copied",
+                    HotkeyCopiedEvent {
+                        code: code.clone(),
+                        email: email.clone(),
+                        subject: subject.clone(),
+                    },
+                );
+                if system_notify {
+                    let _ = app
+                        .notification()
+                        .builder()
+                        .title(format!("已复制验证码：{code}"))
+                        .body(format!("来自 {email} · {subject}"))
+                        .show();
+                }
+            }
+        }
+        None => {
+            if system_notify {
+                let _ = app
+                    .notification()
+                    .builder()
+                    .title("MailDesk · 暂无可复制的验证码")
+                    .body("本地收件库中尚未提取到验证码记录")
+                    .show();
+            }
+        }
+    }
+}
+
+/// 解析本地任意 `.eml` 文件并封装为可直接送入前端沙箱阅读器的 MailMessageDetail
+fn parse_eml_path_to_detail(
+    eml_path: &Path,
+    ent: &EnterpriseSettings,
+) -> Result<MailMessageDetail, String> {
+    if !eml_path.is_file() {
+        return Err(format!("指定的 .eml 文件不存在: {}", eml_path.display()));
+    }
+    let raw = fs::read(eml_path).map_err(|e| format!("读取 .eml 文件失败: {e}"))?;
+    let parsed = parse_raw_email(
+        &raw,
+        "本地 EML",
+        &ent.extract_keywords,
+        &ent.extract_pattern,
+        false,
+    )?;
+
+    let mut inline_images: HashMap<String, (String, Vec<u8>)> = HashMap::new();
+    let mut visible_attachments: Vec<MailAttachment> = Vec::new();
+    for att in parsed.attachments {
+        if !att.content_id.is_empty() {
+            if let Some(ref bytes) = att.content {
+                inline_images.insert(
+                    att.content_id
+                        .trim()
+                        .trim_matches(&['<', '>'][..])
+                        .to_lowercase(),
+                    (att.content_type.clone(), bytes.clone()),
+                );
+            }
+        }
+        if att.disposition == "attachment" || att.content_id.is_empty() {
+            let mut meta = att.clone();
+            meta.content = None;
+            visible_attachments.push(meta);
+        }
+    }
+
+    let source_html = if !parsed.web_html_body.trim().is_empty() {
+        &parsed.web_html_body
+    } else {
+        &parsed.html_body
+    };
+    let uses_html = !source_html.trim().is_empty();
+    let remote_urls = if uses_html {
+        web_remote_image_urls(source_html)
+    } else {
+        Vec::new()
+    };
+    let empty_remote: HashMap<String, (String, Vec<u8>)> = HashMap::new();
+    let sanitized_web_html = if uses_html {
+        prepare_email_web_document(source_html, &inline_images, &empty_remote)
+    } else {
+        String::new()
+    };
+    let sender_display = format_sender_display(&parsed.sender_name, &parsed.sender);
+    let file_label = eml_path
+        .file_name()
+        .and_then(|s| s.to_str())
+        .unwrap_or("local.eml")
+        .to_string();
+
+    Ok(MailMessageDetail {
+        summary: MailMessageSummary {
+            message_id: -1,
+            account_id: 0,
+            account_email: file_label,
+            provider_message_id: parsed.provider_message_id,
+            transport_id: String::new(),
+            folder: "本地 EML".to_string(),
+            subject: if parsed.subject.trim().is_empty() {
+                "（无主题）".to_string()
+            } else {
+                parsed.subject
+            },
+            sender: parsed.sender,
+            sender_name: parsed.sender_name,
+            sender_display,
+            recipients: parsed.recipients,
+            catch_all_recipient: parsed.catch_all_recipient,
+            received_at: parsed.received_at,
+            matched_values: parsed.matched_values,
+            has_html: uses_html,
+            attachment_count: visible_attachments.len(),
+            eml_path: eml_path.to_string_lossy().into_owned(),
+            created_at: chrono::Utc::now().to_rfc3339(),
+            is_read: true,
+            is_starred: false,
+        },
+        text_body: parsed.text_body,
+        sanitized_web_html,
+        uses_html,
+        remote_image_urls: remote_urls,
+        attachments: visible_attachments,
+    })
 }
 
 // ======================== 核心收件执行引擎 ========================
@@ -431,6 +660,7 @@ async fn run_batch_fetch_job(
                 }
                 _ = ticker.tick() => {
                     if !buffer.is_empty() {
+                        update_taskbar_fetch_progress(&app_agg, latest_done, total, false);
                         let _ = app_agg.emit(
                             "fetch-progress-batch",
                             FetchProgressBatchEvent {
@@ -504,6 +734,8 @@ async fn run_batch_fetch_job(
     }
     fetch_running.store(false, Ordering::SeqCst);
     fetch_cancel.store(false, Ordering::SeqCst);
+    update_taskbar_fetch_progress(&app, total, total, true);
+    refresh_tray_dynamic_labels(&app);
 
     let total_new = new_msg_counter.load(Ordering::SeqCst);
     let log_msg = format!("批量取件结束：共处理 {total} 个账号，新增 {total_new} 封邮件");
@@ -621,6 +853,16 @@ fn sync_idle_watchers(app: &AppHandle) {
                             if ent.auto_copy_code_on_idle && !code.is_empty() {
                                 if copy_plain_text_to_clipboard(&code).is_ok() {
                                     auto_copied = true;
+                                }
+                            }
+                            refresh_tray_dynamic_labels(&app_c);
+                            if !code.is_empty() {
+                                if let Some(w) = app_c.get_webview_window("main") {
+                                    if !w.is_focused().unwrap_or(true) {
+                                        let _ = w.request_user_attention(Some(
+                                            UserAttentionType::Informational,
+                                        ));
+                                    }
                                 }
                             }
 
@@ -1731,6 +1973,10 @@ fn save_all_settings(
         enterprise.schedule_enabled,
     )?;
     let _ = sync_windows_autostart(enterprise.auto_start_enabled, enterprise.start_minimized);
+    if let Ok(hk) = state.hotkeys.lock() {
+        hk.set_enabled(enterprise.global_hotkeys_enabled);
+    }
+    refresh_tray_dynamic_labels(&app);
     Ok(())
 }
 
@@ -1740,10 +1986,15 @@ fn save_hidden_columns(state: State<'_, AppState>, columns: Vec<String>) -> Resu
 }
 
 #[tauri::command]
-fn set_global_proxy_fetch(state: State<'_, AppState>, enabled: bool) -> Result<EnterpriseSettings, String> {
+fn set_global_proxy_fetch(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    enabled: bool,
+) -> Result<EnterpriseSettings, String> {
     let mut s = state.db.load_enterprise_settings();
     s.proxy_fetch_enabled = enabled;
     state.db.save_enterprise_settings(&s)?;
+    refresh_tray_dynamic_labels(&app);
     Ok(s)
 }
 
@@ -2117,9 +2368,7 @@ fn confirm_close_window(
         let _ = state.db.save_enterprise_settings(&s);
     }
     if action == "tray" {
-        if let Some(win) = app.get_webview_window("main") {
-            let _ = win.hide();
-        }
+        hide_main_window_with_memory_saver(&app);
     } else {
         state.fetch_cancel.store(true, Ordering::SeqCst);
         state.force_exit.store(true, Ordering::SeqCst);
@@ -2135,9 +2384,162 @@ fn reveal_main_window(app: AppHandle, state: State<'_, AppState>) {
     }
     if !state.window_revealed.swap(true, Ordering::SeqCst) {
         if let Some(win) = app.get_webview_window("main") {
-            let _ = win.show();
-            let _ = win.set_focus();
+            bring_window_to_front(&win);
         }
+    }
+}
+
+fn dir_bytes_and_count(dir: &Path) -> (u64, usize) {
+    let mut bytes = 0u64;
+    let mut count = 0usize;
+    let Ok(entries) = fs::read_dir(dir) else {
+        return (0, 0);
+    };
+    for entry in entries.flatten() {
+        let p = entry.path();
+        if let Ok(meta) = entry.metadata() {
+            if meta.is_file() {
+                bytes = bytes.saturating_add(meta.len());
+                count += 1;
+            } else if meta.is_dir() {
+                let (sub_b, sub_c) = dir_bytes_and_count(&p);
+                bytes = bytes.saturating_add(sub_b);
+                count += sub_c;
+            }
+        }
+    }
+    (bytes, count)
+}
+
+fn compute_storage_stats(paths: &AppPaths) -> StorageStats {
+    let mut db_bytes = 0u64;
+    for suffix in ["", "-wal", "-shm"] {
+        let mut p = paths.database.as_os_str().to_os_string();
+        p.push(suffix);
+        if let Ok(m) = fs::metadata(PathBuf::from(p)) {
+            db_bytes = db_bytes.saturating_add(m.len());
+        }
+    }
+    let (eml_bytes, eml_count) = dir_bytes_and_count(&paths.eml_dir);
+    let (logs_bytes, _) = dir_bytes_and_count(&paths.logs_dir);
+    let (update_cache_bytes, _) = dir_bytes_and_count(&paths.updates_dir);
+    let total_bytes = db_bytes
+        .saturating_add(eml_bytes)
+        .saturating_add(logs_bytes)
+        .saturating_add(update_cache_bytes);
+
+    StorageStats {
+        data_dir: paths.root.to_string_lossy().into_owned(),
+        database_bytes: db_bytes,
+        eml_bytes,
+        eml_count,
+        logs_bytes,
+        update_cache_bytes,
+        total_bytes,
+    }
+}
+
+#[tauri::command]
+fn get_storage_stats(state: State<'_, AppState>) -> Result<StorageStats, String> {
+    Ok(compute_storage_stats(&state.paths))
+}
+
+#[tauri::command]
+async fn optimize_local_storage(
+    state: State<'_, AppState>,
+    clear_logs: bool,
+    clear_update_cache: bool,
+) -> Result<StorageOptimizeOutcome, String> {
+    let before = compute_storage_stats(&state.paths);
+    state.remote_image_cache.clear();
+
+    if clear_logs {
+        if let Ok(entries) = fs::read_dir(&state.paths.logs_dir) {
+            for entry in entries.flatten() {
+                let p = entry.path();
+                if p.is_file() {
+                    if p == state.paths.log_file {
+                        let _ = fs::write(&p, b"");
+                    } else {
+                        let _ = fs::remove_file(&p);
+                    }
+                }
+            }
+        }
+        state.logger.clear_ring();
+    }
+
+    if clear_update_cache && state.paths.updates_dir.is_dir() {
+        if let Ok(entries) = fs::read_dir(&state.paths.updates_dir) {
+            for entry in entries.flatten() {
+                let p = entry.path();
+                if p.is_dir() {
+                    let _ = fs::remove_dir_all(&p);
+                } else {
+                    let _ = fs::remove_file(&p);
+                }
+            }
+        }
+    }
+
+    let db_c = state.db.clone();
+    tokio::task::spawn_blocking(move || {
+        let res = db_c.vacuum_and_optimize();
+        trim_app_and_webview_working_set();
+        res
+    })
+    .await
+    .map_err(|e| format!("后台压缩任务失败: {e}"))??;
+
+    let after = compute_storage_stats(&state.paths);
+    let freed_bytes = before.total_bytes.saturating_sub(after.total_bytes);
+    Ok(StorageOptimizeOutcome {
+        freed_bytes,
+        stats: after,
+    })
+}
+
+#[tauri::command]
+fn open_data_directory(state: State<'_, AppState>) -> Result<(), String> {
+    open::that(&state.paths.root).map_err(|e| format!("打开数据目录失败: {e}"))
+}
+
+#[tauri::command]
+async fn trim_app_memory_now() -> Result<(), String> {
+    tokio::task::spawn_blocking(trim_app_and_webview_working_set)
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn parse_local_eml_file(
+    state: State<'_, AppState>,
+    path: String,
+) -> Result<MailMessageDetail, String> {
+    let ent = state.db.load_enterprise_settings();
+    parse_eml_path_to_detail(Path::new(&path), &ent)
+}
+
+#[tauri::command]
+fn take_pending_launch_eml(
+    state: State<'_, AppState>,
+) -> Result<Option<MailMessageDetail>, String> {
+    let maybe_path = state
+        .pending_launch_eml
+        .lock()
+        .ok()
+        .and_then(|mut g| g.take());
+    if let Some(p) = maybe_path {
+        let ent = state.db.load_enterprise_settings();
+        return parse_eml_path_to_detail(Path::new(&p), &ent).map(Some);
+    }
+    Ok(None)
+}
+
+#[tauri::command]
+fn trigger_win11_snap_layouts_cmd(app: AppHandle) {
+    if let Some(win) = app.get_webview_window("main") {
+        invoke_win11_snap_layouts(&win);
     }
 }
 
@@ -2153,73 +2555,6 @@ fn theme_native_bg_color(theme_id: &str) -> tauri::window::Color {
         _ => tauri::window::Color(245, 248, 252, 255),
     }
 }
-
-// ======================== 单实例锁与托盘启动入口 ========================
-
-#[cfg(windows)]
-fn acquire_windows_single_instance(root: &Path) -> bool {
-    use sha2::{Digest, Sha256};
-    use std::ptr::null;
-    use windows_sys::Win32::Foundation::{GetLastError, ERROR_ALREADY_EXISTS};
-    use windows_sys::Win32::System::Threading::CreateMutexW;
-
-    let mut hasher = Sha256::new();
-    hasher.update(root.to_string_lossy().to_lowercase().as_bytes());
-    let tag = hex::encode(&hasher.finalize()[..8]);
-    let name: Vec<u16> = format!("Local\\MailDeskTauri_{tag}\0")
-        .encode_utf16()
-        .collect();
-    unsafe {
-        let handle = CreateMutexW(null(), 0, name.as_ptr());
-        if handle.is_null() {
-            return true;
-        }
-        GetLastError() != ERROR_ALREADY_EXISTS
-    }
-}
-
-#[cfg(not(windows))]
-fn acquire_windows_single_instance(root: &Path) -> bool {
-    let lock_path = root.join(".maildesk.instance.lock");
-    let my_pid = std::process::id();
-    if let Ok(existing) = std::fs::read_to_string(&lock_path) {
-        if let Ok(old_pid) = existing.trim().parse::<u32>() {
-            if old_pid > 0 && old_pid != my_pid {
-                let alive = std::process::Command::new("/bin/kill")
-                    .args(["-0", &old_pid.to_string()])
-                    .status()
-                    .map(|s| s.success())
-                    .unwrap_or(false);
-                if alive {
-                    return false;
-                }
-            }
-        }
-    }
-    let _ = std::fs::write(&lock_path, format!("{my_pid}\n"));
-    true
-}
-
-#[cfg(windows)]
-fn apply_win11_rounded_corners(win: &tauri::WebviewWindow) {
-    use windows_sys::Win32::Graphics::Dwm::{
-        DwmSetWindowAttribute, DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_ROUND,
-    };
-    if let Ok(hwnd) = win.hwnd() {
-        let pref = DWMWCP_ROUND;
-        unsafe {
-            let _ = DwmSetWindowAttribute(
-                hwnd.0 as _,
-                DWMWA_WINDOW_CORNER_PREFERENCE as u32,
-                &pref as *const _ as *const _,
-                std::mem::size_of_val(&pref) as u32,
-            );
-        }
-    }
-}
-
-#[cfg(not(windows))]
-fn apply_win11_rounded_corners(_win: &tauri::WebviewWindow) {}
 
 fn persist_window_bounds(window: &tauri::Window, db: &Database) {
     if window.is_minimized().unwrap_or(false) {
@@ -2252,10 +2587,14 @@ pub fn run() {
         eprintln!("MailDesk 数据目录初始化失败: {e}");
         return;
     }
-    if !acquire_windows_single_instance(&paths.root) {
-        eprintln!("检测到另一个 MailDesk 实例已在运行。");
-        return;
-    }
+
+    let cli_eml = find_cli_eml_argument();
+    let wake_event_token = match acquire_single_instance_or_wake(&paths.root, cli_eml.as_deref()) {
+        SingleInstanceAcquire::Primary(tok) => tok,
+        SingleInstanceAcquire::ForwardedToExisting => {
+            return;
+        }
+    };
 
     let cipher = match CredentialCipher::load_or_create(&paths.key_file) {
         Ok(c) => c,
@@ -2277,7 +2616,8 @@ pub fn run() {
         "Windows DPAPI"
     };
     logger.info(format!(
-        "MailDesk v1.2 (Tauri + Rust) 已启动，本地凭据受 {protection_name} 保护"
+        "MailDesk v{} (Tauri + Rust) 已启动，本地凭据受 {protection_name} 保护",
+        env!("CARGO_PKG_VERSION")
     ));
 
     let is_startup_probe = std::env::var("MAILDESK_STARTUP_PROBE")
@@ -2287,6 +2627,7 @@ pub fn run() {
     let started_minimized =
         is_startup_probe || std::env::args().any(|arg| arg == "--minimized");
     let window_revealed = Arc::new(AtomicBool::new(false));
+    let initial_eml_str = cli_eml.map(|p| p.to_string_lossy().into_owned());
 
     let app_state = AppState {
         paths: paths.clone(),
@@ -2302,6 +2643,10 @@ pub fn run() {
         staged_update_path: Arc::new(Mutex::new(None)),
         window_revealed: window_revealed.clone(),
         started_minimized,
+        hotkeys: Arc::new(Mutex::new(GlobalHotkeyController::default())),
+        tray_copy_item: Arc::new(Mutex::new(None)),
+        tray_proxy_item: Arc::new(Mutex::new(None)),
+        pending_launch_eml: Arc::new(Mutex::new(initial_eml_str)),
     };
 
     tauri::Builder::default()
@@ -2309,70 +2654,238 @@ pub fn run() {
         .plugin(tauri_plugin_notification::init())
         .manage(app_state)
         .setup(move |app| {
-            // 在窗口仍处于隐藏状态 (visible: false) 时完成主题原生底色注入、DWM 圆角设置与坐标恢复，彻底消灭冷启动闪黑框
+            // 1. 隐藏状态下完成主题底色注入、DWM 圆角与原生分屏样式位、多显示器越界自愈与坐标恢复
             if let Some(main_win) = app.get_webview_window("main") {
-                apply_win11_rounded_corners(&main_win);
+                apply_win11_window_enhancements(&main_win);
                 let st = app.state::<AppState>();
                 let saved_ui = st.db.load_ui_preferences();
                 let _ = main_win
                     .set_background_color(Some(theme_native_bg_color(&saved_ui.theme_id)));
+
                 if let Some(bounds) = st.db.load_window_bounds() {
-                    if bounds.width >= 900
-                        && bounds.height >= 600
-                        && bounds.x > -10000
-                        && bounds.y > -10000
-                    {
+                    let monitors: Vec<(i32, i32, u32, u32)> = main_win
+                        .available_monitors()
+                        .unwrap_or_default()
+                        .into_iter()
+                        .map(|m| {
+                            let p = m.position();
+                            let s = m.size();
+                            (p.x, p.y, s.width, s.height)
+                        })
+                        .collect();
+
+                    if bounds.width >= 900 && bounds.height >= 600 {
                         let _ = main_win.set_size(tauri::Size::Physical(tauri::PhysicalSize {
                             width: bounds.width,
                             height: bounds.height,
                         }));
+                    }
+                    if is_window_bounds_visible_on_monitors(&bounds, &monitors) {
                         let _ = main_win.set_position(tauri::Position::Physical(
                             tauri::PhysicalPosition {
                                 x: bounds.x,
                                 y: bounds.y,
                             },
                         ));
+                    } else {
+                        // 外接副屏拔出后自动回归当前主屏正中央，彻底杜绝窗口跑到屏幕外看不见
+                        let _ = main_win.center();
                     }
                     if bounds.maximized {
                         let _ = main_win.maximize();
                     }
                 }
+
                 if started_minimized {
                     let _ = main_win.hide();
                 } else {
-                    // 安全兜底：若前端超过 1100ms 尚未触发 reveal_main_window，自动唤出窗口防止滞留后台
                     let fallback_handle = app.handle().clone();
                     let revealed_flag = window_revealed.clone();
                     tauri::async_runtime::spawn(async move {
                         tokio::time::sleep(Duration::from_millis(1100)).await;
                         if !revealed_flag.swap(true, Ordering::SeqCst) {
                             if let Some(w) = fallback_handle.get_webview_window("main") {
-                                let _ = w.show();
-                                let _ = w.set_focus();
+                                bring_window_to_front(&w);
                             }
                         }
                     });
                 }
             }
 
-            // 启动所有勾选了「秒级接码模式 (IMAP IDLE)」的长连接守护器
+            // 2. 二次双击启动跨进程自动唤醒 + 外部 .eml 文件转发监听
+            if let Some(tok) = wake_event_token {
+                let wake_handle = app.handle().clone();
+                spawn_wakeup_listener(tok, move || {
+                    if let Some(w) = wake_handle.get_webview_window("main") {
+                        bring_window_to_front(&w);
+                    }
+                    let _ = wake_handle.emit("window-visibility-changed", true);
+
+                    let st = wake_handle.state::<AppState>();
+                    let ipc_eml = st.paths.root.join(".pending-open-eml.txt");
+                    if ipc_eml.is_file() {
+                        if let Ok(raw_path) = fs::read_to_string(&ipc_eml) {
+                            let _ = fs::remove_file(&ipc_eml);
+                            let clean_path = raw_path.trim();
+                            if !clean_path.is_empty() {
+                                let ent = st.db.load_enterprise_settings();
+                                if let Ok(detail) =
+                                    parse_eml_path_to_detail(Path::new(clean_path), &ent)
+                                {
+                                    let _ = wake_handle.emit("external-eml-opened", detail);
+                                }
+                            }
+                        }
+                    }
+                });
+            }
+
+            // 3. Windows 全局快捷键（Alt+X 随手呼出/隐藏 · Ctrl+Alt+C 免切窗口秒拷最新验证码）
+            if !is_startup_probe {
+                let init_hotkeys_on = app
+                    .state::<AppState>()
+                    .db
+                    .load_enterprise_settings()
+                    .global_hotkeys_enabled;
+                let hk_handle = app.handle().clone();
+                let controller = GlobalHotkeyController::start(init_hotkeys_on, move |action| {
+                    match action {
+                        GlobalHotkeyAction::ToggleMainWindow => {
+                            if let Some(w) = hk_handle.get_webview_window("main") {
+                                let vis = w.is_visible().unwrap_or(false);
+                                let min = w.is_minimized().unwrap_or(false);
+                                let foc = w.is_focused().unwrap_or(false);
+                                if vis && !min && foc {
+                                    hide_main_window_with_memory_saver(&hk_handle);
+                                } else {
+                                    bring_window_to_front(&w);
+                                    let _ = hk_handle.emit("window-visibility-changed", true);
+                                }
+                            }
+                        }
+                        GlobalHotkeyAction::CopyLatestVerificationCode => {
+                            copy_latest_code_and_notify(&hk_handle, true);
+                        }
+                    }
+                });
+                if let Ok(mut hk_guard) = app.state::<AppState>().hotkeys.lock() {
+                    *hk_guard = controller;
+                }
+            }
+
+            // 4. 启动所有勾选了「秒级接码模式 (IMAP IDLE)」的长连接守护器
             sync_idle_watchers(&app.handle().clone());
 
-            // 系统托盘
-            let show_item = MenuItem::with_id(app, "show", "显示主窗口", true, None::<&str>)?;
-            let quit_item = MenuItem::with_id(app, "quit", "退出", true, None::<&str>)?;
-            let tray_menu = Menu::with_items(app, &[&show_item, &quit_item])?;
+            // 5. 增强版 Windows 系统托盘菜单（复制最新验证码 / 后台全部取件 / 全局代理开关 / 显示主窗口 / 退出）
+            let copy_code_item = MenuItem::with_id(
+                app,
+                "copy_latest_code",
+                "📋 复制最新验证码",
+                true,
+                None::<&str>,
+            )?;
+            let fetch_now_item = MenuItem::with_id(
+                app,
+                "fetch_all_now",
+                "▶ 立即后台全部取件",
+                true,
+                None::<&str>,
+            )?;
+            let proxy_toggle_item = MenuItem::with_id(
+                app,
+                "toggle_global_proxy",
+                "🌐 全局代理轮询",
+                true,
+                None::<&str>,
+            )?;
+            let sep1 = PredefinedMenuItem::separator(app)?;
+            let show_label = if cfg!(windows) {
+                "显示主窗口 (Alt+X)"
+            } else {
+                "显示主窗口"
+            };
+            let show_item = MenuItem::with_id(app, "show", show_label, true, None::<&str>)?;
+            let quit_item = MenuItem::with_id(app, "quit", "彻底退出 MailDesk", true, None::<&str>)?;
+
+            {
+                let st = app.state::<AppState>();
+                if let Ok(mut g) = st.tray_copy_item.lock() {
+                    *g = Some(copy_code_item.clone());
+                }
+                if let Ok(mut g) = st.tray_proxy_item.lock() {
+                    *g = Some(proxy_toggle_item.clone());
+                };
+            }
+            refresh_tray_dynamic_labels(app.handle());
+
+            let tray_menu = Menu::with_items(
+                app,
+                &[
+                    &copy_code_item,
+                    &fetch_now_item,
+                    &proxy_toggle_item,
+                    &sep1,
+                    &show_item,
+                    &quit_item,
+                ],
+            )?;
 
             let mut tray_builder = TrayIconBuilder::new()
-                .tooltip("MailDesk · 邮箱工作台")
+                .tooltip("MailDesk · 多邮箱极速工作台")
                 .menu(&tray_menu)
                 .on_menu_event(|app_handle, event| match event.id.as_ref() {
+                    "copy_latest_code" => {
+                        copy_latest_code_and_notify(app_handle, true);
+                    }
+                    "fetch_all_now" => {
+                        let ah = app_handle.clone();
+                        tauri::async_runtime::spawn(async move {
+                            let st = ah.state::<AppState>();
+                            if st
+                                .fetch_running
+                                .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
+                                .is_ok()
+                            {
+                                st.fetch_cancel.store(false, Ordering::SeqCst);
+                                let targets = st.db.list_accounts().unwrap_or_default();
+                                if targets.is_empty() {
+                                    st.fetch_running.store(false, Ordering::SeqCst);
+                                    return;
+                                }
+                                let line = st
+                                    .logger
+                                    .info(format!("托盘快捷指令：开始后台收取 {} 个账号", targets.len()));
+                                let _ = ah.emit("log-line", line);
+                                run_batch_fetch_job(
+                                    ah.clone(),
+                                    st.db.clone(),
+                                    st.paths.clone(),
+                                    st.logger.clone(),
+                                    st.route_resolver.clone(),
+                                    st.fetch_running.clone(),
+                                    st.fetch_cancel.clone(),
+                                    st.active_fetching_ids.clone(),
+                                    targets,
+                                    5,
+                                )
+                                .await;
+                            }
+                        });
+                    }
+                    "toggle_global_proxy" => {
+                        let st = app_handle.state::<AppState>();
+                        let mut ent = st.db.load_enterprise_settings();
+                        ent.proxy_fetch_enabled = !ent.proxy_fetch_enabled;
+                        if st.db.save_enterprise_settings(&ent).is_ok() {
+                            refresh_tray_dynamic_labels(app_handle);
+                            let _ = app_handle.emit("enterprise-settings-updated", ent);
+                        }
+                    }
                     "show" => {
                         if let Some(w) = app_handle.get_webview_window("main") {
-                            let _ = w.show();
-                            let _ = w.unminimize();
-                            let _ = w.set_focus();
+                            bring_window_to_front(&w);
                         }
+                        let _ = app_handle.emit("window-visibility-changed", true);
                     }
                     "quit" => {
                         let st = app_handle.state::<AppState>();
@@ -2395,10 +2908,9 @@ pub fn run() {
                     {
                         let ah = tray.app_handle();
                         if let Some(w) = ah.get_webview_window("main") {
-                            let _ = w.show();
-                            let _ = w.unminimize();
-                            let _ = w.set_focus();
+                            bring_window_to_front(&w);
                         }
+                        let _ = ah.emit("window-visibility-changed", true);
                     }
                 });
 
@@ -2407,7 +2919,6 @@ pub fn run() {
             }
             let _ = tray_builder.build(app)?;
 
-            // 自动化 CI 冷启动健康探针（验证数据库、密钥、WebView 与托盘初始化成功后安全退出）
             if is_startup_probe {
                 let probe_handle = app.handle().clone();
                 tauri::async_runtime::spawn(async move {
@@ -2419,7 +2930,7 @@ pub fn run() {
                 });
             }
 
-            // 后台 30 秒周期定时收件调度器
+            // 6. 后台 30 秒周期定时收件调度器
             let handle_sched = app.handle().clone();
             tauri::async_runtime::spawn(async move {
                 loop {
@@ -2502,7 +3013,7 @@ pub fn run() {
                     match close_action.as_str() {
                         "tray" => {
                             api.prevent_close();
-                            let _ = window.hide();
+                            hide_main_window_with_memory_saver(ah);
                         }
                         "exit" => {
                             st.fetch_cancel.store(true, Ordering::SeqCst);
@@ -2593,6 +3104,13 @@ pub fn run() {
             apply_staged_update_and_restart,
             confirm_close_window,
             reveal_main_window,
+            get_storage_stats,
+            optimize_local_storage,
+            open_data_directory,
+            trim_app_memory_now,
+            parse_local_eml_file,
+            take_pending_launch_eml,
+            trigger_win11_snap_layouts_cmd,
         ])
         .run(tauri::generate_context!())
         .expect("运行 MailDesk Tauri 应用失败");

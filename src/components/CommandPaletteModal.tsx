@@ -56,6 +56,7 @@ interface CommandPaletteModalProps {
   onOpenSettings: () => void;
   onExportEncryptedBackup: () => void;
   onImportEncryptedBackup: () => void;
+  onOpenLocalEml?: () => void;
   onSelectTheme: (themeId: ThemeId, origin: { x: number; y: number }) => void;
   onToast: (msg: string) => void;
 }
@@ -78,6 +79,7 @@ export const CommandPaletteModal: React.FC<CommandPaletteModalProps> = ({
   onOpenSettings,
   onExportEncryptedBackup,
   onImportEncryptedBackup,
+  onOpenLocalEml,
   onSelectTheme,
   onToast,
 }) => {
@@ -121,6 +123,18 @@ export const CommandPaletteModal: React.FC<CommandPaletteModalProps> = ({
         onExecute: () => {
           onClose();
           onImportPaste();
+        },
+      },
+      {
+        id: "cmd-open-local-eml",
+        category: "快捷命令",
+        title: "打开本地 .eml 邮件原件阅读与翻译",
+        subtitle: "支持沙箱隔离渲染、验证码自动提取与无损原样式翻译（也可直接把 .eml 拖进窗口）",
+        keywords: "eml open local 打开 本地 邮件 文件 阅读",
+        icon: <Mail className="h-4 w-4 text-sky-500" />,
+        onExecute: () => {
+          onClose();
+          onOpenLocalEml?.();
         },
       },
       {

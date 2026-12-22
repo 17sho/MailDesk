@@ -99,6 +99,11 @@ const UpdateModal = lazy(() =>
 const CloseWindowModal = lazy(() =>
   import("./components/Dialogs").then((m) => ({ default: m.CloseWindowModal })),
 );
+const StandaloneEmlViewerModal = lazy(() =>
+  import("./components/Dialogs").then((m) => ({
+    default: m.StandaloneEmlViewerModal,
+  })),
+);
 
 const DEFAULT_ENTERPRISE: EnterpriseSettings = {
   folders: ["INBOX"],
@@ -127,6 +132,8 @@ const DEFAULT_ENTERPRISE: EnterpriseSettings = {
   autoCopyCodeOnIdle: true,
   autoStartEnabled: false,
   startMinimized: false,
+  globalHotkeysEnabled: true,
+  trayMemorySaver: true,
 };
 
 const DEFAULT_UI: UiPreferences = {
@@ -198,6 +205,8 @@ export const App: React.FC = () => {
     messageId?: number;
   } | null>(null);
   const [auditAccount, setAuditAccount] = useState<EmailAccount | null>(null);
+  const [standaloneEmlDetail, setStandaloneEmlDetail] =
+    useState<MailMessageDetail | null>(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [closeModalOpen, setCloseModalOpen] = useState(false);
   const [externalStatusFilter, setExternalStatusFilter] = useState("");
@@ -344,6 +353,12 @@ export const App: React.FC = () => {
         setFetchRunning(running);
         await reloadCoreData();
         await reloadMessages(null, "");
+        try {
+          const launchEml = await api.takePendingLaunchEml();
+          if (launchEml) setStandaloneEmlDetail(launchEml);
+        } catch {
+          // ignore
+        }
       } finally {
         requestAnimationFrame(() => {
           requestAnimationFrame(() => {
@@ -499,6 +514,28 @@ export const App: React.FC = () => {
       },
     ).then((u) => unlisteners.push(u));
 
+    listen<MailMessageDetail>("external-eml-opened", (ev) => {
+      setStandaloneEmlDetail(ev.payload);
+    }).then((u) => unlisteners.push(u));
+
+    listen<{ code: string; email: string; subject: string }>(
+      "hotkey-code-copied",
+      (ev) => {
+        showToast(
+          `已复制最新验证码：${ev.payload.code}（${ev.payload.email}）`,
+          { code: ev.payload.code, durationMs: 4200 },
+        );
+      },
+    ).then((u) => unlisteners.push(u));
+
+    listen<EnterpriseSettings>("enterprise-settings-updated", (ev) => {
+      setEnterprise(ev.payload);
+    }).then((u) => unlisteners.push(u));
+
+    listen<boolean>("window-visibility-changed", (ev) => {
+      document.documentElement.dataset.hibernated = ev.payload ? "0" : "1";
+    }).then((u) => unlisteners.push(u));
+
     getCurrentWebview()
       .onDragDropEvent(async (event) => {
         const kind = event.payload.type;
@@ -528,8 +565,17 @@ export const App: React.FC = () => {
             }
           } else if (low.endsWith(".mdbak")) {
             await restoreEncryptedBackupFromPath(path);
+          } else if (low.endsWith(".eml")) {
+            try {
+              const emlDetail = await api.parseLocalEmlFile(path);
+              setStandaloneEmlDetail(emlDetail);
+            } catch (e) {
+              showToast(`解析 .eml 邮件失败：${String(e)}`);
+            }
           } else {
-            showToast("支持拖入 .txt / .csv / .json 账号文件或 .mdbak 加密迁移包");
+            showToast(
+              "支持拖入 .txt / .csv / .json 账号文件、.eml 邮件原件或 .mdbak 加密迁移包",
+            );
           }
         }
       })
@@ -585,6 +631,20 @@ export const App: React.FC = () => {
     if (!picked || Array.isArray(picked)) return;
     await restoreEncryptedBackupFromPath(picked);
   }, [restoreEncryptedBackupFromPath]);
+
+  const handleOpenLocalEmlDialog = useCallback(async () => {
+    const picked = await openDialog({
+      multiple: false,
+      filters: [{ name: "RFC 5322 邮件原件", extensions: ["eml"] }],
+    });
+    if (!picked || Array.isArray(picked)) return;
+    try {
+      const emlDetail = await api.parseLocalEmlFile(picked);
+      setStandaloneEmlDetail(emlDetail);
+    } catch (e) {
+      showToast(`解析 .eml 邮件失败：${String(e)}`);
+    }
+  }, [showToast]);
 
   const handleImportFromFile = useCallback(async () => {
     const picked = await openDialog({
@@ -1362,7 +1422,7 @@ export const App: React.FC = () => {
                 松开鼠标即可极速导入
               </div>
               <p className="text-xs text-slate-500 dark:text-slate-400 leading-relaxed">
-                支持 <span className="font-bold text-slate-700 dark:text-slate-200">.txt / .csv / .json</span> 批量账号清单自动识别，或拖入{" "}
+                支持 <span className="font-bold text-slate-700 dark:text-slate-200">.txt / .csv / .json</span> 批量账号清单、<span className="font-bold text-slate-700 dark:text-slate-200">.eml</span> 邮件原件阅读，或拖入{" "}
                 <span className="md-text-accent font-bold">.mdbak</span> 全量加密迁移包一键解密恢复
               </p>
             </motion.div>
@@ -1409,6 +1469,7 @@ export const App: React.FC = () => {
               onOpenSettings={() => setSettingsOpen(true)}
               onExportEncryptedBackup={handleExportEncryptedBackup}
               onImportEncryptedBackup={handleImportEncryptedBackup}
+              onOpenLocalEml={handleOpenLocalEmlDialog}
               onSelectTheme={handleSelectThemeWithRipple}
               onToast={showToast}
             />
@@ -1557,6 +1618,21 @@ export const App: React.FC = () => {
                 showToast(`已跳过版本 v${updateInfo.latestVersion}`);
               }}
               onClose={() => setUpdateModalOpen(false)}
+            />
+          )}
+        </AnimatePresence>
+
+        <AnimatePresence>
+          {standaloneEmlDetail && (
+            <StandaloneEmlViewerModal
+              key="modal-standalone-eml"
+              detail={standaloneEmlDetail}
+              isDarkTheme={currentTheme.isDark}
+              emailDarkMode={ui.emailDarkMode === "light" ? "light" : "auto"}
+              onTranslateDetail={handleTranslateDetail}
+              onExternalLink={handleExternalLink}
+              onToast={showToast}
+              onClose={() => setStandaloneEmlDetail(null)}
             />
           )}
         </AnimatePresence>

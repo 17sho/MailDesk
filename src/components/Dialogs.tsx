@@ -2515,3 +2515,149 @@ export const CloseWindowModal: React.FC<{
     </ModalShell>
   );
 };
+
+// ======================== 本地 .eml 邮件独立隔离阅读器 ========================
+
+export const StandaloneEmlViewerModal: React.FC<{
+  detail: MailMessageDetail;
+  isDarkTheme: boolean;
+  emailDarkMode: "auto" | "light";
+  onTranslateDetail: (
+    detail: MailMessageDetail,
+  ) => Promise<TranslatedMailResult | null>;
+  onExternalLink: (url: string) => void;
+  onToast: (msg: string) => void;
+  onClose: () => void;
+}> = ({
+  detail,
+  isDarkTheme,
+  emailDarkMode,
+  onTranslateDetail,
+  onExternalLink,
+  onToast,
+  onClose,
+}) => {
+  const [translated, setTranslated] = useState<TranslatedMailResult | null>(
+    null,
+  );
+  const [showingTranslation, setShowingTranslation] = useState(false);
+  const [translating, setTranslating] = useState(false);
+  const [forceLightPaper, setForceLightPaper] = useState(false);
+
+  const adaptDark = isDarkTheme && emailDarkMode === "auto" && !forceLightPaper;
+  const activeTr = showingTranslation ? translated : null;
+
+  return (
+    <ModalShell
+      onClose={onClose}
+      maxWidthClass="max-w-4xl"
+      heightClass="h-[84vh]"
+    >
+      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200/70 dark:border-white/[0.08] px-5 py-3 shrink-0">
+        <div className="min-w-0 flex-1">
+          <div className="flex items-center gap-2">
+            <span className="rounded-md bg-blue-500/12 px-2 py-0.5 text-[11px] font-bold text-blue-600 dark:text-sky-300 shrink-0">
+              本地 EML
+            </span>
+            {activeTr && (
+              <span className="rounded-md bg-purple-500/15 px-1.5 py-0.5 text-[10px] font-bold text-purple-600 dark:text-purple-300 shrink-0">
+                译文
+              </span>
+            )}
+            <h3 className="text-sm font-bold text-slate-900 dark:text-white truncate">
+              {activeTr && activeTr.subject
+                ? activeTr.subject
+                : detail.summary.subject}
+            </h3>
+          </div>
+          <div className="mt-0.5 text-[11px] text-slate-500 dark:text-slate-400 truncate">
+            发件人：{detail.summary.senderDisplay || detail.summary.sender || "未知"} · 文件：{detail.summary.accountEmail}
+          </div>
+        </div>
+
+        <div className="flex items-center gap-1.5 shrink-0">
+          {detail.summary.matchedValues.slice(0, 2).map((code) => (
+            <CopyChip
+              key={code}
+              value={code}
+              onCopied={(c) => onToast(`已复制验证码：${c}`)}
+            />
+          ))}
+
+          {isDarkTheme && (
+            <button
+              onClick={() => setForceLightPaper((v) => !v)}
+              className="inline-flex items-center gap-1 rounded-lg border border-slate-200 dark:border-white/10 px-2.5 py-1 text-xs text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-white/6 cursor-pointer"
+            >
+              {adaptDark ? (
+                <>
+                  <Sun className="h-3.5 w-3.5 text-amber-400" /> 原色纸张
+                </>
+              ) : (
+                <>
+                  <Moon className="h-3.5 w-3.5 text-sky-400" /> 护眼暗底
+                </>
+              )}
+            </button>
+          )}
+
+          <button
+            disabled={translating}
+            onClick={async () => {
+              if (showingTranslation && translated) {
+                setShowingTranslation(false);
+                return;
+              }
+              if (translated) {
+                setShowingTranslation(true);
+                return;
+              }
+              setTranslating(true);
+              try {
+                const res = await onTranslateDetail(detail);
+                if (res) {
+                  setTranslated(res);
+                  setShowingTranslation(true);
+                }
+              } finally {
+                setTranslating(false);
+              }
+            }}
+            className={`inline-flex items-center gap-1 rounded-lg border px-2.5 py-1 text-xs font-medium transition cursor-pointer ${
+              showingTranslation
+                ? "border-purple-500/40 bg-purple-500/12 text-purple-700 dark:text-purple-300"
+                : "border-slate-200 dark:border-white/10 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-white/6"
+            }`}
+          >
+            <Languages className="h-3.5 w-3.5" />
+            {translating
+              ? "翻译中…"
+              : showingTranslation
+                ? "切换原文"
+                : translated
+                  ? "查看译文"
+                  : "原位翻译"}
+          </button>
+
+          <button
+            onClick={onClose}
+            className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-100 dark:hover:bg-white/10 hover:text-slate-700 dark:hover:text-white cursor-pointer"
+          >
+            <X className="h-4 w-4" />
+          </button>
+        </div>
+      </div>
+
+      <div className="flex-1 min-h-0 overflow-hidden bg-slate-50/50 dark:bg-slate-950/35">
+        <IsolatedEmailFrame
+          html={activeTr ? activeTr.html : detail.sanitizedWebHtml}
+          plainText={activeTr ? activeTr.plainText : detail.textBody}
+          usesHtml={activeTr ? activeTr.usesHtml : detail.usesHtml}
+          fontSize={12}
+          darkAdapt={adaptDark}
+          onExternalLink={onExternalLink}
+        />
+      </div>
+    </ModalShell>
+  );
+};

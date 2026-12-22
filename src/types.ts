@@ -334,6 +334,23 @@ export interface EnterpriseSettings {
   autoCopyCodeOnIdle: boolean;
   autoStartEnabled: boolean;
   startMinimized: boolean;
+  globalHotkeysEnabled?: boolean;
+  trayMemorySaver?: boolean;
+}
+
+export interface StorageStats {
+  dataDir: string;
+  databaseBytes: number;
+  emlBytes: number;
+  emlCount: number;
+  logsBytes: number;
+  updateCacheBytes: number;
+  totalBytes: number;
+}
+
+export interface StorageOptimizeOutcome {
+  freedBytes: number;
+  stats: StorageStats;
 }
 
 export type ThemeId =

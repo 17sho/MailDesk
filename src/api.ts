@@ -20,6 +20,8 @@ import type {
   ProxySpeedOutcome,
   ProxyType,
   SecurityAuditOutcome,
+  StorageOptimizeOutcome,
+  StorageStats,
   Tag,
   UiPreferences,
   UpdateCheckOutcome,
@@ -249,4 +251,18 @@ export const api = {
   confirmCloseWindow: (action: "tray" | "exit", remember: boolean) =>
     invoke<void>("confirm_close_window", { action, remember }),
   revealMainWindow: () => invoke<void>("reveal_main_window"),
+  getStorageStats: () => invoke<StorageStats>("get_storage_stats"),
+  optimizeLocalStorage: (clearLogs: boolean, clearUpdateCache: boolean) =>
+    invoke<StorageOptimizeOutcome>("optimize_local_storage", {
+      clearLogs,
+      clearUpdateCache,
+    }),
+  openDataDirectory: () => invoke<void>("open_data_directory"),
+  trimAppMemoryNow: () => invoke<void>("trim_app_memory_now"),
+  parseLocalEmlFile: (path: string) =>
+    invoke<MailMessageDetail>("parse_local_eml_file", { path }),
+  takePendingLaunchEml: () =>
+    invoke<MailMessageDetail | null>("take_pending_launch_eml"),
+  triggerWin11SnapLayouts: () =>
+    invoke<void>("trigger_win11_snap_layouts_cmd"),
 };

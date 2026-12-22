@@ -1,5 +1,6 @@
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import { getCurrentWindow } from "@tauri-apps/api/window";
+import { api } from "../api";
 import { AnimatePresence, motion } from "framer-motion";
 import {
   ChevronDown,
@@ -159,6 +160,7 @@ export const CustomTitlebar: React.FC<CustomTitlebarProps> = ({
   const [maximized, setMaximized] = useState(false);
   const [importOpen, setImportOpen] = useState(false);
   const [themeOpen, setThemeOpen] = useState(false);
+  const snapHoverTimerRef = useRef<number | null>(null);
   const appWindow = getCurrentWindow();
   const currentTheme = getThemeById(themeId);
 
@@ -302,7 +304,7 @@ export const CustomTitlebar: React.FC<CustomTitlebarProps> = ({
               MailDesk
             </span>
             <span className="md-active-pill md-fs-xs hidden 2xl:inline-block rounded border px-1.5 py-0.2 font-bold">
-              v1.2
+              v1.3
             </span>
           </div>
         </div>
@@ -747,8 +749,42 @@ export const CustomTitlebar: React.FC<CustomTitlebarProps> = ({
               <Minus className="h-3.5 w-3.5" />
             </button>
             <button
-              onClick={() => appWindow.toggleMaximize()}
-              title={maximized ? "向下还原" : "最大化"}
+              onClick={() => {
+                if (snapHoverTimerRef.current !== null) {
+                  window.clearTimeout(snapHoverTimerRef.current);
+                  snapHoverTimerRef.current = null;
+                }
+                appWindow.toggleMaximize();
+              }}
+              onMouseEnter={() => {
+                if (snapHoverTimerRef.current !== null) {
+                  window.clearTimeout(snapHoverTimerRef.current);
+                }
+                snapHoverTimerRef.current = window.setTimeout(() => {
+                  snapHoverTimerRef.current = null;
+                  api.triggerWin11SnapLayouts().catch(() => {});
+                }, 520);
+              }}
+              onMouseLeave={() => {
+                if (snapHoverTimerRef.current !== null) {
+                  window.clearTimeout(snapHoverTimerRef.current);
+                  snapHoverTimerRef.current = null;
+                }
+              }}
+              onContextMenu={(e) => {
+                e.preventDefault();
+                e.stopPropagation();
+                if (snapHoverTimerRef.current !== null) {
+                  window.clearTimeout(snapHoverTimerRef.current);
+                  snapHoverTimerRef.current = null;
+                }
+                api.triggerWin11SnapLayouts().catch(() => {});
+              }}
+              title={
+                maximized
+                  ? "向下还原（悬停或右键打开 Win11 分屏布局）"
+                  : "最大化（悬停或右键打开 Win11 分屏布局）"
+              }
               className="flex w-11 min-h-[2.5rem] items-center justify-center text-slate-500 dark:text-slate-400 hover:bg-slate-200/70 dark:hover:bg-white/10 transition cursor-pointer"
             >
               {maximized ? (

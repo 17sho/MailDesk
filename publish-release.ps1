@@ -1,7 +1,8 @@
 ﻿param(
     [Parameter(Mandatory = $true)]
     [string]$Version,
-    [string]$Message = ""
+    [string]$Message = "",
+    [switch]$WindowsOnly
 )
 
 $ErrorActionPreference = "Stop"
@@ -31,7 +32,8 @@ $cargoContent = [regex]::Replace($cargoContent, '(?m)^version\s*=\s*".*?"', "ver
 
 # 3. 提交变更、打标签并推送到 GitHub 自动触发双端构建 + Ed25519 签名发版
 git add package.json src-tauri/tauri.conf.json src-tauri/Cargo.toml
-$commitMsg = if ($Message) { "chore(release): $Tag - $Message" } else { "chore(release): $Tag" }
+$scopeTag = if ($WindowsOnly) { " [win-only]" } else { "" }
+$commitMsg = if ($Message) { "chore(release): $Tag$scopeTag - $Message" } else { "chore(release): $Tag$scopeTag" }
 
 $diff = git status --porcelain
 if ($diff) {

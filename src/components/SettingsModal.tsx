@@ -30,6 +30,7 @@ import {
   type PostAction,
   type ProxyConfig,
   type ProxyType,
+  type StorageStats,
   type ThemeId,
   type UiPreferences,
   type WebhookConfig,
@@ -65,8 +66,8 @@ const NAV_TABS = [
   { id: "webhook", label: "Webhook 对接", icon: Webhook },
   { id: "automation", label: "自动化规则", icon: Workflow },
   { id: "translation", label: "邮件翻译", icon: Languages },
-  { id: "dashboard", label: "自启与关闭", icon: LayoutDashboard },
-  { id: "update", label: "系统更新", icon: RefreshCw },
+  { id: "dashboard", label: "自启与热键", icon: LayoutDashboard },
+  { id: "update", label: "更新与存储", icon: RefreshCw },
 ];
 
 const INPUT_CLS =
@@ -193,6 +194,21 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     ent.extractKeywords.join(", "),
   );
   const [whHostsInput, setWhHostsInput] = useState(ent.webhookHosts.join(", "));
+  const [storageStats, setStorageStats] = useState<StorageStats | null>(null);
+  const [optimizingStorage, setOptimizingStorage] = useState(false);
+
+  const formatBytes = (bytes: number) => {
+    if (!Number.isFinite(bytes) || bytes <= 0) return "0 B";
+    if (bytes < 1024) return `${bytes} B`;
+    if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+    return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
+  };
+
+  useEffect(() => {
+    if (activeNav === "update") {
+      api.getStorageStats().then(setStorageStats).catch(() => {});
+    }
+  }, [activeNav]);
 
   const reloadExtras = async () => {
     const [whs, rls] = await Promise.all([
@@ -1495,6 +1511,49 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                         ]}
                       />
                     </SettingRow>
+
+                    {!IS_MAC && (
+                      <>
+                        <SettingRow
+                          title="启用系统级全局快捷键"
+                          desc="Alt+X 任意界面秒呼出/隐藏窗口 · Ctrl+Alt+C 免切出浏览器一键复制最新验证码"
+                          accentTone="emerald"
+                          onClickRow={() =>
+                            setEnt({
+                              ...ent,
+                              globalHotkeysEnabled: !(
+                                ent.globalHotkeysEnabled ?? true
+                              ),
+                            })
+                          }
+                        >
+                          <UiSwitch
+                            checked={ent.globalHotkeysEnabled ?? true}
+                            onChange={(on) =>
+                              setEnt({ ...ent, globalHotkeysEnabled: on })
+                            }
+                          />
+                        </SettingRow>
+
+                        <SettingRow
+                          title="隐藏至托盘时自动深度休眠省内存"
+                          desc="窗口隐藏驻留后台超过 25 秒自动修剪主进程与 WebView2 子进程内存工作集（内存直降 70%+）"
+                          onClickRow={() =>
+                            setEnt({
+                              ...ent,
+                              trayMemorySaver: !(ent.trayMemorySaver ?? true),
+                            })
+                          }
+                        >
+                          <UiSwitch
+                            checked={ent.trayMemorySaver ?? true}
+                            onChange={(on) =>
+                              setEnt({ ...ent, trayMemorySaver: on })
+                            }
+                          />
+                        </SettingRow>
+                      </>
+                    )}
                   </SettingGroup>
 
                   <SettingGroup title="工作台总览 4 个快捷指令槽位">
@@ -1532,37 +1591,156 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               )}
 
               {activeNav === "update" && (
-                <SettingGroup title="Ed25519 签名验证在线更新">
-                  <div className="p-4 space-y-3">
-                    <div className="flex items-start gap-3">
-                      <div className="md-active-pill md-text-accent flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border">
-                        <ShieldCheck className="h-4.5 w-4.5" />
-                      </div>
-                      <div className="space-y-1">
-                        <div className="font-bold text-slate-900 dark:text-white">
-                          MailDesk v1.2 · 双重加密验签保护
+                <>
+                  <SettingGroup title="Ed25519 签名验证在线更新">
+                    <div className="p-3.5 space-y-2.5">
+                      <div className="flex items-start gap-3">
+                        <div className="md-active-pill md-text-accent flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border">
+                          <ShieldCheck className="h-4.5 w-4.5" />
                         </div>
-                        <p className="md-fs-xs text-slate-500 dark:text-slate-400 leading-relaxed">
-                          仅信任通过内置 Ed25519 公钥签名校验且 SHA-256 摘要完全一致的 GitHub 官方发行包。原地热更新不会修改同级目录中的{" "}
-                          <code className="rounded bg-slate-200/70 dark:bg-white/10 px-1.5 py-0.5 font-mono">
-                            MailDesk Data
-                          </code>{" "}
-                          用户数据库。
-                        </p>
+                        <div className="space-y-1">
+                          <div className="font-bold text-slate-900 dark:text-white">
+                            MailDesk v1.3 · 双重加密验签保护
+                          </div>
+                          <p className="md-fs-xs text-slate-500 dark:text-slate-400 leading-relaxed">
+                            仅信任通过内置 Ed25519 公钥签名校验且 SHA-256 摘要完全一致的 GitHub 官方发行包。原地无感热更新不会修改同级目录中的{" "}
+                            <code className="rounded bg-slate-200/70 dark:bg-white/10 px-1.5 py-0.5 font-mono">
+                              MailDesk Data
+                            </code>{" "}
+                            用户数据库。
+                          </p>
+                        </div>
+                      </div>
+                      <div className="pt-0.5">
+                        <motion.button
+                          whileTap={{ scale: 0.96 }}
+                          onClick={onCheckUpdate}
+                          className="md-accent-gradient inline-flex items-center gap-1.5 rounded-xl px-3.5 py-1.5 font-semibold text-white shadow-sm cursor-pointer"
+                        >
+                          <RefreshCw className="h-3.5 w-3.5" />
+                          立即检查更新
+                        </motion.button>
                       </div>
                     </div>
-                    <div className="pt-1">
-                      <motion.button
-                        whileTap={{ scale: 0.96 }}
-                        onClick={onCheckUpdate}
-                        className="md-accent-gradient inline-flex items-center gap-1.5 rounded-xl px-4 py-1.5 font-semibold text-white shadow-sm cursor-pointer"
+                  </SettingGroup>
+
+                  <SettingGroup
+                    title="本地数据存储空间与数据库一键瘦身"
+                    extra={
+                      <button
+                        type="button"
+                        onClick={() =>
+                          api.openDataDirectory().catch((e) =>
+                            onToast(`打开目录失败：${String(e)}`),
+                          )
+                        }
+                        className="md-fs-xs font-semibold text-blue-600 dark:text-sky-400 hover:underline cursor-pointer"
                       >
-                        <RefreshCw className="h-3.5 w-3.5" />
-                        立即检查更新
-                      </motion.button>
+                        打开 MailDesk Data 目录 ↗
+                      </button>
+                    }
+                  >
+                    <div className="p-3.5 space-y-3">
+                      <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                        <div className="rounded-xl border border-slate-200/80 dark:border-white/10 bg-white/85 dark:bg-white/[0.03] px-2.5 py-2">
+                          <div className="md-fs-2xs text-slate-400">SQLite 数据库</div>
+                          <div className="md-fs-sm font-bold text-slate-800 dark:text-white mt-0.5">
+                            {storageStats
+                              ? formatBytes(storageStats.databaseBytes)
+                              : "读取中…"}
+                          </div>
+                        </div>
+                        <div className="rounded-xl border border-slate-200/80 dark:border-white/10 bg-white/85 dark:bg-white/[0.03] px-2.5 py-2">
+                          <div className="md-fs-2xs text-slate-400">
+                            EML 原件 ({storageStats?.emlCount ?? 0} 封)
+                          </div>
+                          <div className="md-fs-sm font-bold text-slate-800 dark:text-white mt-0.5">
+                            {storageStats
+                              ? formatBytes(storageStats.emlBytes)
+                              : "—"}
+                          </div>
+                        </div>
+                        <div className="rounded-xl border border-slate-200/80 dark:border-white/10 bg-white/85 dark:bg-white/[0.03] px-2.5 py-2">
+                          <div className="md-fs-2xs text-slate-400">日志与更新暂存</div>
+                          <div className="md-fs-sm font-bold text-slate-800 dark:text-white mt-0.5">
+                            {storageStats
+                              ? formatBytes(
+                                  storageStats.logsBytes +
+                                    storageStats.updateCacheBytes,
+                                )
+                              : "—"}
+                          </div>
+                        </div>
+                        <div className="rounded-xl border border-emerald-500/25 bg-emerald-500/[0.06] px-2.5 py-2">
+                          <div className="md-fs-2xs text-emerald-600 dark:text-emerald-400">
+                            总占用空间
+                          </div>
+                          <div className="md-fs-sm font-extrabold text-emerald-700 dark:text-emerald-300 mt-0.5">
+                            {storageStats
+                              ? formatBytes(storageStats.totalBytes)
+                              : "—"}
+                          </div>
+                        </div>
+                      </div>
+
+                      <div className="flex flex-wrap items-center gap-2">
+                        <motion.button
+                          whileTap={{ scale: 0.96 }}
+                          disabled={optimizingStorage}
+                          onClick={async () => {
+                            setOptimizingStorage(true);
+                            try {
+                              const out = await api.optimizeLocalStorage(
+                                false,
+                                true,
+                              );
+                              setStorageStats(out.stats);
+                              onToast(
+                                out.freedBytes > 0
+                                  ? `已完成数据库 VACUUM 碎片压缩与内存修剪，释放 ${formatBytes(out.freedBytes)}`
+                                  : "已完成数据库 VACUUM 碎片整理与运行内存释放",
+                              );
+                            } catch (e) {
+                              onToast(`压缩整理失败：${String(e)}`);
+                            } finally {
+                              setOptimizingStorage(false);
+                            }
+                          }}
+                          className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200/90 dark:border-white/12 bg-white dark:bg-white/[0.06] px-3 py-1.5 font-semibold text-slate-800 dark:text-slate-100 hover:border-blue-400/50 disabled:opacity-50 transition cursor-pointer shadow-2xs"
+                        >
+                          <Sparkles className="h-3.5 w-3.5 text-emerald-500" />
+                          {optimizingStorage
+                            ? "正在整理压缩…"
+                            : "一键压缩数据库 (VACUUM) 并释放闲置内存"}
+                        </motion.button>
+
+                        <button
+                          type="button"
+                          disabled={optimizingStorage}
+                          onClick={async () => {
+                            setOptimizingStorage(true);
+                            try {
+                              const out = await api.optimizeLocalStorage(
+                                true,
+                                true,
+                              );
+                              setStorageStats(out.stats);
+                              onToast("已清空历史运行日志与临时更新缓存");
+                            } catch (e) {
+                              onToast(`清理失败：${String(e)}`);
+                            } finally {
+                              setOptimizingStorage(false);
+                            }
+                          }}
+                          className="inline-flex items-center gap-1 rounded-xl border border-slate-200/80 dark:border-white/10 px-3 py-1.5 font-medium text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-white/[0.06] disabled:opacity-50 transition cursor-pointer"
+                        >
+                          <Trash2 className="h-3.5 w-3.5 text-slate-400" />
+                          清理日志文件
+                        </button>
+                      </div>
                     </div>
-                  </div>
-                </SettingGroup>
+                  </SettingGroup>
+                </>
               )}
             </motion.div>
           </AnimatePresence>

@@ -552,3 +552,107 @@ fn test_macos_app_bundle_container_plist_and_asset_selector() {
     let invalid_sig = [0u8; 64];
     assert!(verify_manifest_ed25519(fake_manifest, &invalid_sig).is_err());
 }
+
+#[test]
+fn test_v13_multimonitor_bounds_latest_code_vacuum_and_eml_viewer() {
+    use crate::crypto::CredentialCipher;
+    use crate::db::Database;
+    use crate::domain::{
+        AccountStatus, EmailAccount, EnterpriseSettings, ProtocolType, SecurityMode,
+        WindowBoundsState,
+    };
+    use crate::mail_parser::parse_raw_email;
+    use crate::win_native::is_window_bounds_visible_on_monitors;
+
+    // 1. 多显示器拔插越界检测：在主屏 (0,0,1920,1080) 内可见，在已拔掉的副屏 (2560,0) 判定越界自动归位
+    let monitors = vec![(0, 0, 1920, 1080)];
+    let ok_bounds = WindowBoundsState {
+        x: 120,
+        y: 80,
+        width: 1440,
+        height: 900,
+        maximized: false,
+    };
+    let unplugged_bounds = WindowBoundsState {
+        x: 2680,
+        y: 80,
+        width: 1440,
+        height: 900,
+        maximized: false,
+    };
+    assert!(is_window_bounds_visible_on_monitors(&ok_bounds, &monitors));
+    assert!(!is_window_bounds_visible_on_monitors(&unplugged_bounds, &monitors));
+
+    // 2. 最新验证码提取查询与 SQLite VACUUM 在线压缩瘦身
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let cipher = CredentialCipher::from_raw_key([9u8; 32]);
+    let db = Database::new(tmp.path().join("v13.db"), cipher);
+    db.initialize().expect("init db");
+
+    let acc = EmailAccount {
+        account_id: None,
+        email: "hotkey-demo@example.org".to_string(),
+        provider: "custom".to_string(),
+        protocol: ProtocolType::Imap,
+        host: "imap.example.org".to_string(),
+        port: 993,
+        security: SecurityMode::Ssl,
+        username: "hotkey-demo@example.org".to_string(),
+        secret: "secret".to_string(),
+        refresh_token: String::new(),
+        client_id: String::new(),
+        tenant: "common".to_string(),
+        oauth_provider: String::new(),
+        smtp_host: String::new(),
+        smtp_port: 0,
+        smtp_security: SecurityMode::Ssl,
+        proxy_id: None,
+        web_auth_status: "not_configured".to_string(),
+        totp_secret: String::new(),
+        has_totp: false,
+        has_oauth: false,
+        realtime_idle: false,
+        group_id: None,
+        tags: vec![],
+        status: AccountStatus::Success,
+        status_label: String::new(),
+        status_detail: String::new(),
+        last_fetch_at: None,
+        created_at: None,
+        updated_at: None,
+    };
+    db.add_accounts(&[acc]).expect("insert acc");
+    let aid = db.list_accounts().unwrap()[0].account_id.unwrap();
+
+    let raw_eml = b"From: Acme Security <no-reply@example.org>\r\n\
+To: hotkey-demo@example.org\r\n\
+Subject: Your login verification code\r\n\
+Message-ID: <v13-code-test@example.org>\r\n\
+Content-Type: text/html; charset=utf-8\r\n\r\n\
+<html><body><div class=\"card\">Your verification code is <b>739184</b></div></body></html>";
+
+    let ent = EnterpriseSettings::default();
+    let parsed = parse_raw_email(raw_eml, "INBOX", &ent.extract_keywords, "", false).unwrap();
+    db.save_messages(aid, &[parsed]).expect("save msg");
+
+    let latest_code = db.latest_verification_code();
+    assert_eq!(
+        latest_code,
+        Some((
+            "739184".to_string(),
+            "hotkey-demo@example.org".to_string(),
+            "Your login verification code".to_string()
+        ))
+    );
+
+    db.vacuum_and_optimize().expect("vacuum ok");
+
+    // 3. 本地独立 .eml 文件解析阅读
+    let eml_file = tmp.path().join("standalone.eml");
+    std::fs::write(&eml_file, raw_eml).unwrap();
+    let detail = crate::parse_eml_path_to_detail(&eml_file, &ent).expect("parse standalone eml");
+    assert_eq!(detail.summary.subject, "Your login verification code");
+    assert!(detail.summary.matched_values.contains(&"739184".to_string()));
+    assert!(detail.uses_html);
+    assert!(detail.sanitized_web_html.contains("739184"));
+}
