@@ -66,20 +66,7 @@ jobs:
           key: win-x64
 
       - name: Sync version (${{ needs.prepare.outputs.version }})
-        shell: pwsh
-        run: |
-          $v = "${{ needs.prepare.outputs.version }}"
-          node -e "
-            const fs = require('fs');
-            for (const f of ['package.json', 'src-tauri/tauri.conf.json']) {
-              const j = JSON.parse(fs.readFileSync(f, 'utf8'));
-              j.version = '$v';
-              fs.writeFileSync(f, JSON.stringify(j, null, 2) + '\n');
-            }
-            let toml = fs.readFileSync('src-tauri/Cargo.toml', 'utf8');
-            toml = toml.replace(/^version\s*=\s*\".*?\"/m, 'version = \"$v\"');
-            fs.writeFileSync('src-tauri/Cargo.toml', toml);
-          "
+        run: node scripts/sync-version.mjs "${{ needs.prepare.outputs.version }}"
 
       - name: Install frontend dependencies
         run: npm ci
@@ -157,19 +144,7 @@ jobs:
           key: mac-${{ matrix.asset_arch }}
 
       - name: Sync version (${{ needs.prepare.outputs.version }})
-        run: |
-          v="${{ needs.prepare.outputs.version }}"
-          node -e "
-            const fs = require('fs');
-            for (const f of ['package.json', 'src-tauri/tauri.conf.json']) {
-              const j = JSON.parse(fs.readFileSync(f, 'utf8'));
-              j.version = '$v';
-              fs.writeFileSync(f, JSON.stringify(j, null, 2) + '\n');
-            }
-            let toml = fs.readFileSync('src-tauri/Cargo.toml', 'utf8');
-            toml = toml.replace(/^version\s*=\s*\".*?\"/m, 'version = \"$v\"');
-            fs.writeFileSync('src-tauri/Cargo.toml', toml);
-          "
+        run: node scripts/sync-version.mjs "${{ needs.prepare.outputs.version }}"
 
       - name: Install frontend dependencies
         run: npm ci
