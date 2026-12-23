@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import { AnimatePresence, motion } from "framer-motion";
 import {
   Clock,
@@ -7,10 +7,12 @@ import {
   Inbox,
   Languages,
   LayoutDashboard,
+  Lock,
   Minus,
   Monitor,
   Moon,
   Palette,
+  Play,
   Plus,
   RefreshCw,
   ShieldCheck,
@@ -23,6 +25,7 @@ import {
   X,
 } from "lucide-react";
 import { api } from "../api";
+import { BrandLogoMark } from "./BrandLogo";
 import { IS_MAC } from "../platform";
 import {
   computeUiAfterPickingTheme,
@@ -67,6 +70,9 @@ interface SettingsModalProps {
     origin: { x: number; y: number },
   ) => void;
   onPreviewUiLive?: (ui: UiPreferences) => void;
+  onToggleLaunchAnimationLive?: (enabled: boolean) => void;
+  onPreviewLaunchAnimation?: () => void;
+  onPinSettingsUpdated?: (ent: EnterpriseSettings) => void;
   onProxiesChanged: () => void;
   onCheckUpdate: () => void;
   onToast: (msg: string) => void;
@@ -163,6 +169,9 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   onSelectThemeLive,
   onSelectThemeModeLive,
   onPreviewUiLive,
+  onToggleLaunchAnimationLive,
+  onPreviewLaunchAnimation,
+  onPinSettingsUpdated,
   onProxiesChanged,
   onCheckUpdate,
   onToast,
@@ -170,8 +179,14 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   const [activeNav, setActiveNav] = useState("appearance");
   const [ent, setEnt] = useState<EnterpriseSettings>(initialEnterprise);
   const [ui, setUi] = useState<UiPreferences>(initialUi);
+  const didMountSyncRef = useRef(false);
+  const extrasLoadedRef = useRef(false);
 
   useEffect(() => {
+    if (!didMountSyncRef.current) {
+      didMountSyncRef.current = true;
+      return;
+    }
     setUi((prev) => ({
       ...prev,
       themeId: initialUi.themeId,
@@ -228,6 +243,9 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   const [whHostsInput, setWhHostsInput] = useState(ent.webhookHosts.join(", "));
   const [storageStats, setStorageStats] = useState<StorageStats | null>(null);
   const [optimizingStorage, setOptimizingStorage] = useState(false);
+  const [currentPinInput, setCurrentPinInput] = useState("");
+  const [newPinInput, setNewPinInput] = useState("");
+  const [savingPin, setSavingPin] = useState(false);
 
   const formatBytes = (bytes: number) => {
     if (!Number.isFinite(bytes) || bytes <= 0) return "0 B";
@@ -235,12 +253,6 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
     return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
   };
-
-  useEffect(() => {
-    if (activeNav === "update") {
-      api.getStorageStats().then(setStorageStats).catch(() => {});
-    }
-  }, [activeNav]);
 
   const reloadExtras = async () => {
     const [whs, rls] = await Promise.all([
@@ -252,8 +264,47 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   };
 
   useEffect(() => {
-    reloadExtras();
-  }, []);
+    if (activeNav === "update") {
+      api.getStorageStats().then(setStorageStats).catch(() => {});
+    } else if (
+      (activeNav === "webhook" || activeNav === "automation") &&
+      !extrasLoadedRef.current
+    ) {
+      extrasLoadedRef.current = true;
+      reloadExtras().catch(() => {});
+    }
+  }, [activeNav]);
+
+  const handleToggleLaunchAnim = (on: boolean) => {
+    setUi((prev) => ({ ...prev, launchAnimation: on }));
+    onToggleLaunchAnimationLive?.(on);
+  };
+
+  const handlePreviewLaunchAnimClick = async () => {
+    const nextEnt: EnterpriseSettings = {
+      ...ent,
+      folders: foldersInput
+        .split(/[,，\n]+/)
+        .map((s) => s.trim())
+        .filter(Boolean),
+      extractKeywords: keywordsInput
+        .split(/[,，\n]+/)
+        .map((s) => s.trim())
+        .filter(Boolean)
+        .slice(0, 100),
+      webhookHosts: whHostsInput
+        .split(/[,，\n]+/)
+        .map((s) => s.trim().toLowerCase())
+        .filter(Boolean),
+    };
+    try {
+      await api.saveAllSettings(nextEnt, ui, null);
+      onSaved(nextEnt, ui);
+    } catch {
+      // ignore
+    }
+    onPreviewLaunchAnimation?.();
+  };
 
   const handleSaveAll = async () => {
     const nextEnt: EnterpriseSettings = {
@@ -443,13 +494,13 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 
         {/* 右侧模块化分组设置区 */}
         <div className="flex-1 min-w-0 overflow-y-auto p-4 text-xs">
-          <AnimatePresence mode="wait">
+          <AnimatePresence mode="wait" initial={false}>
             <motion.div
               key={activeNav}
-              initial={{ opacity: 0, y: 5 }}
+              initial={{ opacity: 0, y: 4 }}
               animate={{ opacity: 1, y: 0 }}
-              exit={{ opacity: 0, y: -4 }}
-              transition={{ duration: 0.13 }}
+              exit={{ opacity: 0, y: -3 }}
+              transition={{ duration: 0.11, ease: "easeOut" }}
               className="space-y-3.5"
             >
               {activeNav === "appearance" && (() => {
@@ -583,16 +634,15 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                               style={{ backgroundColor: t.canvasSwatch }}
                             >
                               <div className="flex items-center justify-between">
-                                <div className="flex gap-1">
-                                  <span
-                                    className="h-1.5 w-1.5 rounded-full"
-                                    style={{ backgroundColor: t.accentSwatch }}
+                                <div className="flex items-center gap-1">
+                                  <BrandLogoMark
+                                    themeId={t.id}
+                                    className="h-3.5 w-3.5 shrink-0"
+                                    withShadow={false}
                                   />
                                   <span
                                     className="h-1.5 w-1.5 rounded-full"
-                                    style={{
-                                      backgroundColor: t.accentSecondary,
-                                    }}
+                                    style={{ backgroundColor: t.accentSwatch }}
                                   />
                                 </div>
                                 <span
@@ -788,6 +838,31 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                           }))
                         }
                       />
+                    </SettingRow>
+
+                    <SettingRow
+                      title="启动开场动画"
+                      desc="冷启动时播放双层棱镜舒展动画与视差叠化入场过渡（单击画面可随时跳过）"
+                      onClickRow={() =>
+                        handleToggleLaunchAnim(ui.launchAnimation === false)
+                      }
+                    >
+                      <div className="flex items-center gap-2">
+                        {onPreviewLaunchAnimation && (
+                          <button
+                            type="button"
+                            onClick={handlePreviewLaunchAnimClick}
+                            className="md-fs-xs md-active-pill md-text-accent inline-flex items-center gap-1 rounded-lg border px-2.5 py-1 font-bold hover:opacity-85 transition cursor-pointer"
+                          >
+                            <Play className="h-3 w-3 fill-current" />
+                            <span>预览动画</span>
+                          </button>
+                        )}
+                        <UiSwitch
+                          checked={ui.launchAnimation !== false}
+                          onChange={handleToggleLaunchAnim}
+                        />
+                      </div>
                     </SettingRow>
                   </SettingGroup>
                 </>
@@ -1615,8 +1690,172 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               {activeNav === "dashboard" && (
                 <>
                   <SettingGroup
+                    title="应用级隐私 PIN 码锁屏与闲置自动上锁"
+                    extra={
+                      ent.appLockPinHash ? (
+                        <span className="md-fs-2xs inline-flex items-center gap-1 rounded-full border border-emerald-500/30 bg-emerald-500/12 px-2 py-0.5 font-bold text-emerald-700 dark:text-emerald-300">
+                          <Lock className="h-2.5 w-2.5" />
+                          PIN 锁已启用
+                        </span>
+                      ) : (
+                        <span className="md-fs-2xs text-slate-400">未启用</span>
+                      )
+                    }
+                  >
+                    <div className="p-3.5 space-y-2.5">
+                      <p className="md-fs-xs text-slate-500 dark:text-slate-400 leading-relaxed">
+                        启用后，冷启动打开软件或按下{" "}
+                        <kbd className="rounded border border-slate-200 dark:border-white/15 bg-white dark:bg-white/10 px-1.5 py-0.5 font-mono font-bold">
+                          Ctrl+L
+                        </kbd>{" "}
+                        将唤起毛玻璃隐私锁屏遮罩，防止他人偷看明文密码、Refresh Token 与邮件内容；锁定期间后台定时取件、IMAP IDLE 秒级接码与 Token 自动保活仍全速不间断运行。
+                      </p>
+                      <div className="flex flex-wrap items-center gap-2">
+                        {ent.appLockPinHash ? (
+                          <input
+                            type="password"
+                            value={currentPinInput}
+                            onChange={(e) => setCurrentPinInput(e.target.value)}
+                            placeholder="当前旧 PIN 码"
+                            className={`${INPUT_CLS} !w-36`}
+                          />
+                        ) : null}
+                        <input
+                          type="password"
+                          value={newPinInput}
+                          onChange={(e) => setNewPinInput(e.target.value)}
+                          placeholder={
+                            ent.appLockPinHash
+                              ? "输入新 PIN 码 (4-12 位)"
+                              : "设置 PIN 码 (4-12 位)"
+                          }
+                          className={`${INPUT_CLS} !w-44`}
+                        />
+                        <motion.button
+                          type="button"
+                          whileTap={{ scale: 0.96 }}
+                          disabled={
+                            savingPin ||
+                            newPinInput.trim().length < 4 ||
+                            (Boolean(ent.appLockPinHash) &&
+                              !currentPinInput.trim())
+                          }
+                          onClick={async () => {
+                            setSavingPin(true);
+                            try {
+                              const updated = await api.setAppLockPin(
+                                newPinInput.trim(),
+                                currentPinInput.trim() || undefined,
+                              );
+                              setEnt((prev) => ({
+                                ...prev,
+                                appLockPinHash: updated.appLockPinHash,
+                              }));
+                              onPinSettingsUpdated?.(updated);
+                              setCurrentPinInput("");
+                              setNewPinInput("");
+                              onToast("应用锁 PIN 码已设置并生效");
+                            } catch (e) {
+                              onToast(`设置 PIN 码失败：${String(e)}`);
+                            } finally {
+                              setSavingPin(false);
+                            }
+                          }}
+                          className="md-accent-gradient rounded-xl px-3.5 py-1.5 font-semibold text-white disabled:opacity-40 cursor-pointer whitespace-nowrap"
+                        >
+                          {ent.appLockPinHash ? "修改 PIN 码" : "启用 PIN 锁"}
+                        </motion.button>
+
+                        {ent.appLockPinHash ? (
+                          <button
+                            type="button"
+                            disabled={savingPin || !currentPinInput.trim()}
+                            onClick={async () => {
+                              setSavingPin(true);
+                              try {
+                                const updated = await api.setAppLockPin(
+                                  "",
+                                  currentPinInput.trim(),
+                                );
+                                setEnt((prev) => ({
+                                  ...prev,
+                                  appLockPinHash: "",
+                                }));
+                                onPinSettingsUpdated?.(updated);
+                                setCurrentPinInput("");
+                                setNewPinInput("");
+                                onToast("已关闭应用级 PIN 码锁屏");
+                              } catch (e) {
+                                onToast(`关闭 PIN 锁失败：${String(e)}`);
+                              } finally {
+                                setSavingPin(false);
+                              }
+                            }}
+                            title="需先填写左侧当前旧 PIN 码后点击关闭"
+                            className="rounded-xl border border-red-200 dark:border-red-500/25 bg-red-500/8 px-3 py-1.5 font-semibold text-red-600 dark:text-red-400 hover:bg-red-500/15 disabled:opacity-40 transition cursor-pointer whitespace-nowrap"
+                          >
+                            关闭 PIN 锁
+                          </button>
+                        ) : null}
+                      </div>
+                    </div>
+
+                    <SettingRow
+                      title="闲置无操作自动上锁时间"
+                      desc="当鼠标与键盘在设定时间内无操作时自动锁定界面"
+                      disabled={!ent.appLockPinHash}
+                    >
+                      <UiSelect
+                        size="sm"
+                        className="w-48"
+                        disabled={!ent.appLockPinHash}
+                        value={String(ent.appLockAutoMinutes ?? 0)}
+                        onChange={(val) =>
+                          setEnt({
+                            ...ent,
+                            appLockAutoMinutes: Number(val) || 0,
+                          })
+                        }
+                        options={[
+                          { value: "0", label: "不自动上锁（仅手动/启动）" },
+                          { value: "1", label: "闲置 1 分钟自动上锁" },
+                          { value: "5", label: "闲置 5 分钟（推荐）" },
+                          { value: "15", label: "闲置 15 分钟自动上锁" },
+                          { value: "30", label: "闲置 30 分钟自动上锁" },
+                          { value: "60", label: "闲置 60 分钟自动上锁" },
+                        ]}
+                      />
+                    </SettingRow>
+                  </SettingGroup>
+
+                  <SettingGroup
                     title={`${IS_MAC ? "macOS" : "Windows"} 启动与窗口关闭行为`}
                   >
+                    <SettingRow
+                      title="启动开场动画"
+                      desc="打开软件时播放双层棱镜展开与视差叠化衔接过渡（关闭后冷启动直接展示主界面）"
+                      onClickRow={() =>
+                        handleToggleLaunchAnim(ui.launchAnimation === false)
+                      }
+                    >
+                      <div className="flex items-center gap-2">
+                        {onPreviewLaunchAnimation && (
+                          <button
+                            type="button"
+                            onClick={handlePreviewLaunchAnimClick}
+                            className="md-fs-xs md-active-pill md-text-accent inline-flex items-center gap-1 rounded-lg border px-2.5 py-1 font-bold hover:opacity-85 transition cursor-pointer"
+                          >
+                            <Play className="h-3 w-3 fill-current" />
+                            <span>预览动画</span>
+                          </button>
+                        )}
+                        <UiSwitch
+                          checked={ui.launchAnimation !== false}
+                          onChange={handleToggleLaunchAnim}
+                        />
+                      </div>
+                    </SettingRow>
+
                     <SettingRow
                       title={`登录 ${IS_MAC ? "macOS" : "Windows"} 时自动启动 MailDesk`}
                       desc={

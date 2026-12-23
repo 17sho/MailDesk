@@ -4,6 +4,7 @@ import { motion } from "framer-motion";
 import {
   AlertTriangle,
   Bold,
+  BookmarkPlus,
   CheckCircle2,
   Code2,
   Copy,
@@ -13,6 +14,7 @@ import {
   ExternalLink,
   Eye,
   EyeOff,
+  FileText,
   Filter,
   Image as ImageIcon,
   Italic,
@@ -30,6 +32,8 @@ import {
   ShieldCheck,
   Star,
   Sun,
+  Trash2,
+  Upload,
   X,
   Zap,
 } from "lucide-react";
@@ -39,6 +43,7 @@ import {
   classifyFolderKind,
   formatAccountCredentialLine,
   type ComposeInitialSeed,
+  type ComposeTemplate,
   ContentFilterHit,
   DeviceCodeChallenge,
   EmailAccount,
@@ -60,6 +65,7 @@ import type { TranslatedMailResult } from "../emailTranslator";
 import { formatFullLocalTime, formatSmartLocalTime } from "../timeFormat";
 import { IsolatedEmailFrame } from "./IsolatedEmailFrame";
 import {
+  ActionLinkChip,
   AvatarBadge,
   CopyChip,
   ModalShell,
@@ -1459,6 +1465,58 @@ export const ImportModal: React.FC<{
   );
 };
 
+const COMPOSE_TEMPLATES_STORAGE_KEY = "md.composeTemplates.v1";
+
+const DEFAULT_COMPOSE_TEMPLATES: ComposeTemplate[] = [
+  {
+    id: "tpl-followup",
+    name: "商务沟通与合作跟进",
+    subject: "关于近期合作事项的沟通确认",
+    body: "您好，\n\n感谢您的来信与支持！关于此前沟通的事项，特此跟进确认最新进展。如有任何补充资料或时间安排调整，欢迎随时回复本邮件。\n\n祝商祺！",
+    isHtml: false,
+  },
+  {
+    id: "tpl-notice",
+    name: "通知与资料投递模板",
+    subject: "重要通知与附件资料查收",
+    body: "<p>您好：</p><p>相关资料已整理并随本邮件发送，请查收附件或核对正文信息。如遇任何问题请直接回复联系。</p><p>此致<br/>敬礼</p>",
+    isHtml: true,
+  },
+];
+
+function loadSavedComposeTemplates(): ComposeTemplate[] {
+  try {
+    const raw = localStorage.getItem(COMPOSE_TEMPLATES_STORAGE_KEY);
+    if (!raw) return DEFAULT_COMPOSE_TEMPLATES;
+    const parsed = JSON.parse(raw);
+    if (Array.isArray(parsed)) return parsed;
+  } catch {
+    // ignore
+  }
+  return DEFAULT_COMPOSE_TEMPLATES;
+}
+
+function persistComposeTemplates(list: ComposeTemplate[]) {
+  try {
+    localStorage.setItem(COMPOSE_TEMPLATES_STORAGE_KEY, JSON.stringify(list));
+  } catch {
+    // ignore
+  }
+}
+
+function blobToBase64(blob: Blob): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => {
+      const res = typeof reader.result === "string" ? reader.result : "";
+      const commaIdx = res.indexOf(",");
+      resolve(commaIdx >= 0 ? res.slice(commaIdx + 1) : res);
+    };
+    reader.onerror = () => reject(reader.error ?? new Error("读取数据失败"));
+    reader.readAsDataURL(blob);
+  });
+}
+
 // ======================== 3. 写邮件 / 批量发件弹窗 ========================
 
 export const ComposeModal: React.FC<{
@@ -1473,16 +1531,168 @@ export const ComposeModal: React.FC<{
   const [ccInput, setCcInput] = useState("");
   const [bccInput, setBccInput] = useState("");
   const [subject, setSubject] = useState(initialSeed?.subject ?? "");
-  const [body, setBody] = useState(initialSeed?.textBody ?? "");
+  const [body, setBody] = useState(
+    initialSeed?.htmlBody || initialSeed?.textBody || "",
+  );
   const [editorMode, setEditorMode] = useState<"plain" | "html">(
     initialSeed?.htmlBody ? "html" : "plain",
   );
   const [previewHtml, setPreviewHtml] = useState(false);
   const [attachments, setAttachments] = useState<OutgoingAttachment[]>([]);
+  const [dragHovering, setDragHovering] = useState(false);
+  const [templates, setTemplates] = useState<ComposeTemplate[]>(() =>
+    loadSavedComposeTemplates(),
+  );
+  const [selectedTemplateId, setSelectedTemplateId] = useState<string>("");
   const [batchConfirmed, setBatchConfirmed] = useState(
     senderAccounts.length <= 1,
   );
   const [sending, setSending] = useState(false);
+
+  // 订阅来自 Tauri 原生窗口的拖拽文件事件（写信弹窗打开时直接把拖入文件转为发件附件）
+  useEffect(() => {
+    const onNativeDrop = async (ev: Event) => {
+      const detail = (
+        ev as CustomEvent<{ type: string; paths?: string[] }>
+      ).detail;
+      if (!detail) return;
+      if (detail.type === "enter" || detail.type === "over") {
+        setDragHovering(true);
+        return;
+      }
+      if (detail.type === "leave") {
+        setDragHovering(false);
+        return;
+      }
+      if (detail.type === "drop") {
+        setDragHovering(false);
+        const paths = detail.paths ?? [];
+        if (paths.length === 0) return;
+        try {
+          const inspected = await api.inspectLocalFilesForAttachment(paths);
+          if (inspected.length === 0) return;
+          setAttachments((prev) => {
+            const next = [...prev];
+            for (const item of inspected) {
+              if (next.length >= 20) break;
+              if (!next.some((a) => a.path && a.path === item.path)) {
+                next.push(item);
+              }
+            }
+            return next;
+          });
+          onToast(`📎 已拖入添加 ${inspected.length} 个附件`);
+        } catch (e) {
+          onToast(`添加拖入附件失败：${String(e)}`);
+        }
+      }
+    };
+    window.addEventListener("md-compose-file-drop", onNativeDrop);
+    return () =>
+      window.removeEventListener("md-compose-file-drop", onNativeDrop);
+  }, [onToast]);
+
+  // 支持 Ctrl+V 直接从剪贴板粘贴截图或复制的图片文件作为附件
+  const handleComposePaste = async (e: React.ClipboardEvent) => {
+    const items = e.clipboardData?.items;
+    if (!items) return;
+    const imageFiles: File[] = [];
+    for (let i = 0; i < items.length; i++) {
+      const it = items[i];
+      if (it.kind === "file" && it.type.startsWith("image/")) {
+        const f = it.getAsFile();
+        if (f) imageFiles.push(f);
+      }
+    }
+    if (imageFiles.length === 0) return;
+    e.preventDefault();
+
+    const added: OutgoingAttachment[] = [];
+    for (const file of imageFiles) {
+      if (file.size > 20 * 1024 * 1024) {
+        onToast("粘贴的截图超过 20 MB 单附件上限");
+        continue;
+      }
+      try {
+        const b64 = await blobToBase64(file);
+        const ext = (file.type.split("/")[1] || "png")
+          .replace("jpeg", "jpg")
+          .replace(/[^a-z0-9]/gi, "");
+        const stamp = new Date()
+          .toTimeString()
+          .slice(0, 8)
+          .replace(/:/g, "");
+        const fname =
+          file.name && file.name !== "image.png"
+            ? file.name
+            : `screenshot-${stamp}.${ext || "png"}`;
+        added.push({
+          filename: fname,
+          contentType: file.type || "image/png",
+          path: "",
+          contentBase64: b64,
+          size: file.size,
+        });
+      } catch (err) {
+        onToast(`读取剪贴板截图失败：${String(err)}`);
+      }
+    }
+    if (added.length > 0) {
+      setAttachments((prev) => [...prev, ...added].slice(0, 20));
+      onToast(
+        added.length === 1
+          ? `🖼️ 已粘贴剪贴板截图附件 (${added[0].filename})`
+          : `🖼️ 已粘贴 ${added.length} 张截图附件`,
+      );
+    }
+  };
+
+  const handleApplyTemplate = (tplId: string) => {
+    setSelectedTemplateId(tplId);
+    const tpl = templates.find((t) => t.id === tplId);
+    if (!tpl) return;
+    if (tpl.subject) setSubject(tpl.subject);
+    setEditorMode(tpl.isHtml ? "html" : "plain");
+    setPreviewHtml(false);
+    setBody(tpl.body);
+    onToast(`已套用模板「${tpl.name}」`);
+  };
+
+  const handleSaveCurrentAsTemplate = async () => {
+    if (!subject.trim() && !body.trim()) {
+      onToast("请先填写主题或正文内容后再保存为模板");
+      return;
+    }
+    const res = await dialog.prompt({
+      title: "保存为发件模板",
+      defaultValue: subject.trim().slice(0, 24) || "常用发件模板",
+      placeholder: "输入便于识别的模板名称…",
+      confirmLabel: "保存模板",
+    });
+    if (!res?.value.trim()) return;
+    const newTpl: ComposeTemplate = {
+      id: `tpl-${Date.now().toString(36)}`,
+      name: res.value.trim(),
+      subject,
+      body,
+      isHtml: editorMode === "html",
+    };
+    const next = [newTpl, ...templates];
+    setTemplates(next);
+    persistComposeTemplates(next);
+    setSelectedTemplateId(newTpl.id);
+    onToast(`已保存发件模板「${newTpl.name}」`);
+  };
+
+  const handleDeleteSelectedTemplate = () => {
+    if (!selectedTemplateId) return;
+    const target = templates.find((t) => t.id === selectedTemplateId);
+    const next = templates.filter((t) => t.id !== selectedTemplateId);
+    setTemplates(next);
+    persistComposeTemplates(next);
+    setSelectedTemplateId("");
+    if (target) onToast(`已删除模板「${target.name}」`);
+  };
 
   const insertHtmlSnippet = (openTag: string, closeTag: string) => {
     setEditorMode("html");
@@ -1509,22 +1719,25 @@ export const ComposeModal: React.FC<{
   const handlePickAttachment = async () => {
     const picked = await openDialog({ multiple: true });
     if (!picked) return;
-    const paths = Array.isArray(picked) ? picked : [picked];
-    const next = [...attachments];
-    for (const p of paths) {
-      if (!p) continue;
-      const fname = p.split(/[\\/]/).pop() || "attachment.bin";
-      if (!next.some((a) => a.path === p)) {
-        next.push({
-          filename: fname,
-          contentType: "application/octet-stream",
-          path: p,
-          contentBase64: "",
-          size: 0,
-        });
-      }
+    const paths = (Array.isArray(picked) ? picked : [picked]).filter(
+      Boolean,
+    ) as string[];
+    if (paths.length === 0) return;
+    try {
+      const inspected = await api.inspectLocalFilesForAttachment(paths);
+      setAttachments((prev) => {
+        const next = [...prev];
+        for (const item of inspected) {
+          if (next.length >= 20) break;
+          if (!next.some((a) => a.path && a.path === item.path)) {
+            next.push(item);
+          }
+        }
+        return next;
+      });
+    } catch (e) {
+      onToast(`读取附件失败：${String(e)}`);
     }
-    setAttachments(next);
   };
 
   const handleSend = async () => {
@@ -1607,7 +1820,60 @@ export const ComposeModal: React.FC<{
         </button>
       </div>
 
-      <div className="p-5 space-y-3 text-xs max-h-[75vh] overflow-y-auto">
+      <div
+        onPaste={handleComposePaste}
+        className="relative p-5 space-y-3 text-xs max-h-[75vh] overflow-y-auto"
+      >
+        {dragHovering && (
+          <div className="pointer-events-none absolute inset-3 z-20 flex flex-col items-center justify-center gap-2 rounded-2xl border-2 border-dashed border-[var(--md-accent)] bg-white/90 dark:bg-slate-900/90 backdrop-blur-md">
+            <Upload className="md-text-accent h-7 w-7 animate-bounce" />
+            <span className="text-sm font-extrabold text-slate-900 dark:text-white">
+              松开鼠标即可添加为邮件附件
+            </span>
+          </div>
+        )}
+
+        {/* 快捷发件模板栏 */}
+        <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-200/75 dark:border-white/[0.08] bg-slate-50/70 dark:bg-white/[0.025] px-3 py-2">
+          <div className="flex items-center gap-1.5 text-slate-600 dark:text-slate-300 font-semibold">
+            <FileText className="md-text-accent h-3.5 w-3.5 shrink-0" />
+            <span>发件模板</span>
+          </div>
+          <div className="flex flex-wrap items-center gap-1.5">
+            <UiSelect
+              size="sm"
+              className="min-w-[10.5rem]"
+              value={selectedTemplateId}
+              placeholder="选择模板一键填充…"
+              onChange={handleApplyTemplate}
+              options={templates.map((t) => ({
+                value: t.id,
+                label: t.name,
+                badge: t.isHtml ? "HTML" : "文本",
+              }))}
+            />
+            <button
+              type="button"
+              onClick={handleSaveCurrentAsTemplate}
+              title="将当前主题与正文保存为可复用发件模板"
+              className="md-hover-accent-border inline-flex items-center gap-1 rounded-xl border border-slate-200/85 dark:border-white/10 bg-white dark:bg-white/[0.05] px-2.5 py-1 font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-white/10 transition cursor-pointer"
+            >
+              <BookmarkPlus className="h-3.5 w-3.5 shrink-0 text-emerald-500" />
+              存为模板
+            </button>
+            {selectedTemplateId && (
+              <button
+                type="button"
+                onClick={handleDeleteSelectedTemplate}
+                title="删除当前选中的发件模板"
+                className="rounded-lg p-1 text-slate-400 hover:bg-red-500/10 hover:text-red-500 transition cursor-pointer"
+              >
+                <Trash2 className="h-3.5 w-3.5" />
+              </button>
+            )}
+          </div>
+        </div>
+
         <div>
           <label className="block mb-1 font-semibold">
             收件人（支持逗号、分号或换行分隔）
@@ -1758,9 +2024,15 @@ export const ComposeModal: React.FC<{
         </div>
 
         <div className="space-y-1.5">
-          <div className="flex items-center justify-between">
-            <span className="font-semibold">附件 ({attachments.length}/20)</span>
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <span className="font-semibold">附件 ({attachments.length}/20)</span>
+              <span className="md-fs-2xs text-slate-400">
+                支持直接拖入文件或按 Ctrl+V 粘贴剪贴板截图
+              </span>
+            </div>
             <motion.button
+              type="button"
               whileTap={{ scale: 0.96 }}
               onClick={handlePickAttachment}
               className="inline-flex items-center gap-1 rounded-xl border border-slate-200 dark:border-white/10 px-2.5 py-1 hover:bg-slate-50 dark:hover:bg-white/6 transition cursor-pointer"
@@ -1770,16 +2042,28 @@ export const ComposeModal: React.FC<{
           </div>
           {attachments.length > 0 && (
             <div className="flex flex-wrap gap-1.5">
-              {attachments.map((a) => (
+              {attachments.map((a, idx) => (
                 <span
-                  key={a.path}
+                  key={`${a.path || a.filename}-${idx}`}
                   className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200/80 dark:border-white/10 bg-slate-100/80 dark:bg-white/[0.05] px-2.5 py-1"
                 >
-                  <Paperclip className="h-3 w-3 text-slate-400" />
-                  {a.filename}
+                  {a.contentType.startsWith("image/") ? (
+                    <ImageIcon className="h-3 w-3 text-emerald-500" />
+                  ) : (
+                    <Paperclip className="h-3 w-3 text-slate-400" />
+                  )}
+                  <span>{a.filename}</span>
+                  {a.size > 0 && (
+                    <span className="md-fs-2xs text-slate-400">
+                      ({Math.max(1, Math.round(a.size / 1024))} KB)
+                    </span>
+                  )}
                   <button
+                    type="button"
                     onClick={() =>
-                      setAttachments(attachments.filter((x) => x.path !== a.path))
+                      setAttachments((prev) =>
+                        prev.filter((_, itemIdx) => itemIdx !== idx),
+                      )
                     }
                     className="text-slate-400 hover:text-red-500 cursor-pointer"
                   >
@@ -2350,13 +2634,23 @@ export const MailViewerModal: React.FC<{
                       >
                         {formatSmartLocalTime(m.receivedAt || m.createdAt)}
                       </span>
-                      {m.matchedValues.length > 0 && (
-                        <CopyChip
-                          compact
-                          value={m.matchedValues[0]}
-                          onCopied={(v) => onToast?.(`已复制提取码 ${v}`)}
-                        />
-                      )}
+                      <div className="flex items-center gap-1">
+                        {m.matchedValues.length > 0 && (
+                          <CopyChip
+                            compact
+                            value={m.matchedValues[0]}
+                            onCopied={(v) => onToast?.(`已复制提取码 ${v}`)}
+                          />
+                        )}
+                        {(m.actionLinks?.length ?? 0) > 0 && (
+                          <ActionLinkChip
+                            compact
+                            url={m.actionLinks![0]}
+                            onCopied={() => onToast?.("已复制验证链接")}
+                            onOpenExternal={onExternalLink}
+                          />
+                        )}
+                      </div>
                     </div>
                   </div>
                 </div>
@@ -2436,6 +2730,15 @@ export const MailViewerModal: React.FC<{
                         key={code}
                         value={code}
                         onCopied={(v) => onToast?.(`已复制提取码 ${v}`)}
+                      />
+                    ))}
+                    {detail.summary.actionLinks?.slice(0, 2).map((link, idx) => (
+                      <ActionLinkChip
+                        key={link}
+                        url={link}
+                        label={idx === 0 ? "验证链接" : "备用链接"}
+                        onCopied={() => onToast?.("已复制验证 / 激活链接")}
+                        onOpenExternal={onExternalLink}
                       />
                     ))}
                     {onReplyMessage && (
@@ -3044,6 +3347,15 @@ export const StandaloneEmlViewerModal: React.FC<{
               key={code}
               value={code}
               onCopied={(c) => onToast(`已复制验证码：${c}`)}
+            />
+          ))}
+          {detail.summary.actionLinks?.slice(0, 2).map((link, idx) => (
+            <ActionLinkChip
+              key={link}
+              url={link}
+              label={idx === 0 ? "验证链接" : "备用链接"}
+              onCopied={() => onToast("已复制验证 / 激活链接")}
+              onOpenExternal={onExternalLink}
             />
           ))}
 

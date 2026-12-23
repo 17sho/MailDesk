@@ -104,6 +104,7 @@ CREATE TABLE IF NOT EXISTS messages (
     catch_all_recipient TEXT NOT NULL DEFAULT '',
     received_at TEXT,
     matched_values_json TEXT NOT NULL DEFAULT '[]',
+    action_links_json TEXT NOT NULL DEFAULT '[]',
     has_html INTEGER NOT NULL DEFAULT 0,
     attachment_count INTEGER NOT NULL DEFAULT 0,
     eml_path TEXT NOT NULL DEFAULT '',
@@ -376,10 +377,14 @@ impl Database {
                 "ALTER TABLE messages ADD COLUMN is_starred INTEGER NOT NULL DEFAULT 0",
                 [],
             );
+            let _ = conn.execute(
+                "ALTER TABLE messages ADD COLUMN action_links_json TEXT NOT NULL DEFAULT '[]'",
+                [],
+            );
             let v: i32 = conn
                 .query_row("PRAGMA user_version", [], |r| r.get(0))
                 .unwrap_or(0);
-            conn.execute_batch("PRAGMA user_version = 16;")
+            conn.execute_batch("PRAGMA user_version = 17;")
                 .map_err(|e| format!("写入数据库版本失败: {e}"))?;
             v
         };
@@ -393,24 +398,25 @@ impl Database {
             }
         }
 
-        // 首次升级至 v16：使用新一代上下文感知验证码提取器自动清洗本地历史邮件中误提取的邮箱前缀（如 6609993@gmail.com）与页脚年份（2026）
-        if prev_ver > 0 && prev_ver < 16 {
+        // 升级至 v17：使用新一代上下文感知提取器清洗历史验证码缓存，并为本地历史邮件自动回填验证/激活链接
+        if prev_ver > 0 && prev_ver < 17 {
             let _ = self.recompute_all_matched_values();
         }
         Ok(())
     }
 
-    /// 非破坏性重算本地邮件的验证码提取缓存（清洗历史误提取的邮箱前缀与年份，保留真实接码结果）
+    /// 非破坏性重算本地邮件的验证码提取缓存与验证/激活链接缓存（清洗历史误提取并补齐链接胶囊）
     pub fn recompute_all_matched_values(&self) -> Result<usize, String> {
         let ent = self.load_enterprise_settings();
-        let rows: Vec<(i64, String, String, String)> = {
+        let rows: Vec<(i64, String, String, String, String, String, String)> = {
             let conn = self.read_conn()?;
             let mut stmt = conn
                 .prepare(
-                    "SELECT m.id, m.subject, COALESCE(b.text_body, ''), m.matched_values_json
+                    "SELECT m.id, m.subject, COALESCE(b.text_body, ''), COALESCE(b.html_body, ''),
+                            COALESCE(b.web_html_body, ''), m.matched_values_json,
+                            COALESCE(m.action_links_json, '[]')
                      FROM messages m
-                     LEFT JOIN message_bodies b ON b.message_id = m.id
-                     WHERE m.matched_values_json <> '[]' AND m.matched_values_json <> ''",
+                     LEFT JOIN message_bodies b ON b.message_id = m.id",
                 )
                 .map_err(|e| e.to_string())?;
             let mapped = stmt
@@ -420,6 +426,9 @@ impl Database {
                         r.get::<_, String>(1)?,
                         r.get::<_, String>(2)?,
                         r.get::<_, String>(3)?,
+                        r.get::<_, String>(4)?,
+                        r.get::<_, String>(5)?,
+                        r.get::<_, String>(6)?,
                     ))
                 })
                 .map_err(|e| e.to_string())?;
@@ -430,19 +439,30 @@ impl Database {
             return Ok(0);
         }
 
-        let mut updates: Vec<(i64, String)> = Vec::new();
-        for (mid, subject, text_body, old_json) in rows {
+        let mut updates: Vec<(i64, String, String)> = Vec::new();
+        for (mid, subject, text_body, html_body, web_html_body, old_matched, old_links) in rows {
             let combined = format!("{subject}\n{text_body}");
-            if let Ok(fresh) = crate::mail_parser::extract_matches(
+            let new_matched = crate::mail_parser::extract_matches(
                 &combined,
                 &ent.extract_keywords,
                 &ent.extract_pattern,
-            ) {
-                if let Ok(new_json) = serde_json::to_string(&fresh) {
-                    if new_json != old_json {
-                        updates.push((mid, new_json));
-                    }
-                }
+            )
+            .ok()
+            .and_then(|v| serde_json::to_string(&v).ok())
+            .unwrap_or_else(|| old_matched.clone());
+
+            let html_src = if !html_body.trim().is_empty() {
+                &html_body
+            } else {
+                &web_html_body
+            };
+            let fresh_links =
+                crate::mail_parser::extract_action_links(&subject, &text_body, html_src);
+            let new_links =
+                serde_json::to_string(&fresh_links).unwrap_or_else(|_| "[]".to_string());
+
+            if new_matched != old_matched || new_links != old_links {
+                updates.push((mid, new_matched, new_links));
             }
         }
 
@@ -452,10 +472,10 @@ impl Database {
 
         let mut conn = self.write_conn()?;
         let tx = conn.transaction().map_err(|e| e.to_string())?;
-        for (mid, new_json) in &updates {
+        for (mid, new_matched, new_links) in &updates {
             tx.execute(
-                "UPDATE messages SET matched_values_json = ?1 WHERE id = ?2",
-                params![new_json, mid],
+                "UPDATE messages SET matched_values_json = ?1, action_links_json = ?2 WHERE id = ?3",
+                params![new_matched, new_links, mid],
             )
             .map_err(|e| e.to_string())?;
         }
@@ -1060,6 +1080,39 @@ impl Database {
         Ok(())
     }
 
+    pub fn set_accounts_realtime_idle(
+        &self,
+        account_ids: &[i64],
+        enabled: bool,
+    ) -> Result<usize, String> {
+        if account_ids.is_empty() {
+            return Ok(0);
+        }
+        let mut conn = self.write_conn()?;
+        let tx = conn.transaction().map_err(|e| e.to_string())?;
+        let now = now_iso();
+        let mut affected = 0usize;
+        for &aid in account_ids {
+            if enabled {
+                affected += tx
+                    .execute(
+                        "UPDATE accounts SET realtime_idle = 1, updated_at = ?1 WHERE id = ?2 AND protocol = 'imap'",
+                        params![now, aid],
+                    )
+                    .map_err(|e| e.to_string())?;
+            } else {
+                affected += tx
+                    .execute(
+                        "UPDATE accounts SET realtime_idle = 0, updated_at = ?1 WHERE id = ?2",
+                        params![now, aid],
+                    )
+                    .map_err(|e| e.to_string())?;
+            }
+        }
+        tx.commit().map_err(|e| e.to_string())?;
+        Ok(affected)
+    }
+
     pub fn update_account_note(&self, account_id: i64, note: &str) -> Result<String, String> {
         let clean = truncate_chars(note.trim(), 240);
         let conn = self.write_conn()?;
@@ -1390,6 +1443,8 @@ impl Database {
             let recipients_json = serde_json::to_string(&msg.recipients).unwrap_or_else(|_| "[]".into());
             let matched_json =
                 serde_json::to_string(&msg.matched_values).unwrap_or_else(|_| "[]".into());
+            let action_links_json =
+                serde_json::to_string(&msg.action_links).unwrap_or_else(|_| "[]".into());
             let text_body = truncate_chars(&msg.text_body, 500_000);
             let html_body = truncate_chars(&msg.html_body, 8 * 1024 * 1024);
             let web_html_body = truncate_chars(&msg.web_html_body, 8 * 1024 * 1024);
@@ -1405,8 +1460,8 @@ impl Database {
                 "INSERT INTO messages (
                     account_id, provider_message_id, transport_id, folder,
                     subject, sender, sender_name, recipients_json, catch_all_recipient,
-                    received_at, matched_values_json, has_html, attachment_count, eml_path, created_at
-                ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15)
+                    received_at, matched_values_json, action_links_json, has_html, attachment_count, eml_path, created_at
+                ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16)
                 ON CONFLICT(account_id, provider_message_id, folder) DO UPDATE SET
                     transport_id = CASE WHEN excluded.transport_id <> '' THEN excluded.transport_id ELSE messages.transport_id END,
                     subject = excluded.subject,
@@ -1416,6 +1471,7 @@ impl Database {
                     catch_all_recipient = excluded.catch_all_recipient,
                     received_at = excluded.received_at,
                     matched_values_json = excluded.matched_values_json,
+                    action_links_json = excluded.action_links_json,
                     has_html = CASE WHEN excluded.has_html = 1 THEN 1 ELSE messages.has_html END,
                     attachment_count = excluded.attachment_count,
                     eml_path = CASE WHEN excluded.eml_path <> '' THEN excluded.eml_path ELSE messages.eml_path END",
@@ -1431,6 +1487,7 @@ impl Database {
                     msg.catch_all_recipient,
                     msg.received_at,
                     matched_json,
+                    action_links_json,
                     has_html,
                     visible_attach_count as i64,
                     msg.eml_path,
@@ -1520,11 +1577,15 @@ impl Database {
     fn row_to_message_summary(row: &rusqlite::Row<'_>) -> rusqlite::Result<MailMessageSummary> {
         let recipients_json: String = row.get(8)?;
         let matched_json: String = row.get(11)?;
+        let action_links_json: String = row
+            .get::<_, String>("action_links_json")
+            .unwrap_or_default();
         let sender: String = row.get(6)?;
         let sender_name: String = row.get(7)?;
         let sender_display = format_sender_display(&sender_name, &sender);
         let recipients: Vec<String> = serde_json::from_str(&recipients_json).unwrap_or_default();
         let matched_values: Vec<String> = serde_json::from_str(&matched_json).unwrap_or_default();
+        let action_links: Vec<String> = serde_json::from_str(&action_links_json).unwrap_or_default();
 
         Ok(MailMessageSummary {
             message_id: row.get(0)?,
@@ -1540,6 +1601,7 @@ impl Database {
             catch_all_recipient: row.get(9)?,
             received_at: row.get(10)?,
             matched_values,
+            action_links,
             has_html: row.get::<_, i32>(12)? != 0,
             attachment_count: row.get::<_, i64>(13)?.max(0) as usize,
             eml_path: row.get(14)?,
@@ -1584,6 +1646,122 @@ impl Database {
         Ok(())
     }
 
+    /// 批量或单封删除本地邮件（同步清理正文、附件、FTS5 全文索引以及磁盘 `.eml` 原件）
+    pub fn delete_messages(&self, message_ids: &[i64]) -> Result<usize, String> {
+        let unique: Vec<i64> = message_ids
+            .iter()
+            .copied()
+            .filter(|&id| id > 0)
+            .collect::<HashSet<_>>()
+            .into_iter()
+            .collect();
+        if unique.is_empty() {
+            return Ok(0);
+        }
+
+        let mut eml_paths: Vec<String> = Vec::new();
+        let mut deleted = 0usize;
+        {
+            let mut conn = self.write_conn()?;
+            let tx = conn.transaction().map_err(|e| e.to_string())?;
+            for &mid in &unique {
+                if let Ok(Some(ep)) = tx
+                    .query_row(
+                        "SELECT eml_path FROM messages WHERE id = ?1",
+                        params![mid],
+                        |r| r.get::<_, String>(0),
+                    )
+                    .optional()
+                {
+                    if !ep.trim().is_empty() {
+                        eml_paths.push(ep);
+                    }
+                }
+                tx.execute("DELETE FROM messages_fts WHERE rowid = ?1", params![mid])
+                    .map_err(|e| e.to_string())?;
+                deleted += tx
+                    .execute("DELETE FROM messages WHERE id = ?1", params![mid])
+                    .map_err(|e| e.to_string())?;
+            }
+            tx.commit().map_err(|e| e.to_string())?;
+        }
+
+        for ep in eml_paths {
+            let p = Path::new(&ep);
+            if p.is_file() {
+                let _ = fs::remove_file(p);
+            }
+        }
+        Ok(deleted)
+    }
+
+    /// 一键清空本地垃圾箱邮件（可限定单个邮箱或全局垃圾箱）
+    pub fn clear_junk_messages(&self, account_id: Option<i64>) -> Result<usize, String> {
+        let ids: Vec<i64> = {
+            let conn = self.read_conn()?;
+            let mut out = Vec::new();
+            if let Some(aid) = account_id {
+                let mut stmt = conn
+                    .prepare("SELECT id, folder FROM messages WHERE account_id = ?1")
+                    .map_err(|e| e.to_string())?;
+                let rows = stmt
+                    .query_map(params![aid], |r| {
+                        Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?))
+                    })
+                    .map_err(|e| e.to_string())?;
+                for item in rows {
+                    let (id, folder) = item.map_err(|e| e.to_string())?;
+                    if crate::domain::classify_folder_kind(&folder) == "junk" {
+                        out.push(id);
+                    }
+                }
+            } else {
+                let mut stmt = conn
+                    .prepare("SELECT id, folder FROM messages")
+                    .map_err(|e| e.to_string())?;
+                let rows = stmt
+                    .query_map([], |r| {
+                        Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?))
+                    })
+                    .map_err(|e| e.to_string())?;
+                for item in rows {
+                    let (id, folder) = item.map_err(|e| e.to_string())?;
+                    if crate::domain::classify_folder_kind(&folder) == "junk" {
+                        out.push(id);
+                    }
+                }
+            }
+            out
+        };
+        self.delete_messages(&ids)
+    }
+
+    /// 清空指定账号的全部本地邮件缓存与 UID 增量同步游标（保留账号本身与凭据配置）
+    pub fn clear_account_messages(&self, account_id: i64) -> Result<usize, String> {
+        if account_id <= 0 {
+            return Ok(0);
+        }
+        let ids: Vec<i64> = {
+            let conn = self.read_conn()?;
+            let mut stmt = conn
+                .prepare("SELECT id FROM messages WHERE account_id = ?1")
+                .map_err(|e| e.to_string())?;
+            let rows = stmt
+                .query_map(params![account_id], |r| r.get::<_, i64>(0))
+                .map_err(|e| e.to_string())?;
+            rows.collect::<Result<Vec<_>, _>>().map_err(|e| e.to_string())?
+        };
+        let deleted = self.delete_messages(&ids)?;
+        {
+            let conn = self.write_conn()?;
+            let _ = conn.execute(
+                "DELETE FROM folder_sync_state WHERE account_id = ?1",
+                params![account_id],
+            );
+        }
+        Ok(deleted)
+    }
+
     pub fn list_messages(
         &self,
         account_id: Option<i64>,
@@ -1595,7 +1773,8 @@ impl Database {
                                m.folder, m.sender, m.sender_name, m.recipients_json, m.catch_all_recipient,
                                m.received_at, m.matched_values_json, m.has_html, m.attachment_count,
                                m.eml_path, m.created_at, m.subject,
-                               COALESCE(m.is_read, 0), COALESCE(m.is_starred, 0)
+                               COALESCE(m.is_read, 0), COALESCE(m.is_starred, 0),
+                               COALESCE(m.action_links_json, '[]') AS action_links_json
                         FROM messages m
                         JOIN accounts a ON a.id = m.account_id";
         if let Some(aid) = account_id {
@@ -1644,7 +1823,8 @@ impl Database {
                     m.folder, m.sender, m.sender_name, m.recipients_json, m.catch_all_recipient,
                     m.received_at, m.matched_values_json, m.has_html, m.attachment_count,
                     m.eml_path, m.created_at, m.subject,
-                    COALESCE(m.is_read, 0), COALESCE(m.is_starred, 0)
+                    COALESCE(m.is_read, 0), COALESCE(m.is_starred, 0),
+                    COALESCE(m.action_links_json, '[]') AS action_links_json
              FROM messages m
              JOIN accounts a ON a.id = m.account_id
              LEFT JOIN message_bodies mb ON mb.message_id = m.id
@@ -1687,7 +1867,8 @@ impl Database {
                         m.folder, m.sender, m.sender_name, m.recipients_json, m.catch_all_recipient,
                         m.received_at, m.matched_values_json, m.has_html, m.attachment_count,
                         m.eml_path, m.created_at, m.subject,
-                        COALESCE(m.is_read, 0), COALESCE(m.is_starred, 0)
+                        COALESCE(m.is_read, 0), COALESCE(m.is_starred, 0),
+                        COALESCE(m.action_links_json, '[]') AS action_links_json
                  FROM messages m JOIN accounts a ON a.id = m.account_id
                  WHERE m.id = ?1",
                 params![message_id],
@@ -1813,7 +1994,8 @@ impl Database {
                            m.received_at, m.matched_values_json, m.has_html, m.attachment_count,
                            m.eml_path, m.created_at, m.subject,
                            COALESCE(m.is_read, 0), COALESCE(m.is_starred, 0),
-                           COALESCE(mb.text_body, ''), COALESCE(mb.html_body, '')
+                           COALESCE(mb.text_body, ''), COALESCE(mb.html_body, ''),
+                           COALESCE(m.action_links_json, '[]') AS action_links_json
                     FROM messages m
                     JOIN accounts a ON a.id = m.account_id
                     LEFT JOIN message_bodies mb ON mb.message_id = m.id";

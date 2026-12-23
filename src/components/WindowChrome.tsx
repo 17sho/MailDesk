@@ -11,6 +11,7 @@ import {
   Filter,
   Inbox,
   LayoutDashboard,
+  Lock,
   MailPlus,
   Minus,
   Monitor,
@@ -35,7 +36,8 @@ import {
   type ThemeMode,
   type UpdateCheckOutcome,
 } from "../types";
-import { SPRING_FAST } from "./UiPrimitives";
+import { BrandLogoMark } from "./BrandLogo";
+import { SPRING_FAST, TRANSITION_POPOVER } from "./UiPrimitives";
 
 type ResizeDir =
   | "East"
@@ -141,6 +143,8 @@ interface CustomTitlebarProps {
   updatePercent?: number;
   onOpenUpdate: () => void;
   onCheckUpdate?: () => void;
+  hasLockPin?: boolean;
+  onLockApp?: () => void;
   onMaximizedChange?: (maximized: boolean) => void;
 }
 
@@ -171,6 +175,8 @@ export const CustomTitlebar: React.FC<CustomTitlebarProps> = ({
   updatePercent,
   onOpenUpdate,
   onCheckUpdate,
+  hasLockPin,
+  onLockApp,
   onMaximizedChange,
 }) => {
   const [maximized, setMaximized] = useState(false);
@@ -262,80 +268,10 @@ export const CustomTitlebar: React.FC<CustomTitlebarProps> = ({
       <div className="flex flex-1 items-center gap-2 min-w-0">
         <div className="flex items-center gap-2 shrink-0">
           <div
-            className="md-accent-gradient relative flex h-[1.95rem] w-[1.95rem] shrink-0 items-center justify-center rounded-[9px] shadow-sm ring-1 ring-white/25 overflow-visible"
+            className="relative flex h-[1.95rem] w-[1.95rem] shrink-0 items-center justify-center overflow-visible"
             title="MailDesk · 多邮箱极速工作台"
           >
-            {/* 顶部琉璃高光折射层 */}
-            <span className="pointer-events-none absolute inset-0 rounded-[9px] bg-gradient-to-b from-white/25 via-transparent to-black/15" />
-            <svg
-              viewBox="0 0 32 32"
-              fill="none"
-              className="relative z-10 h-[1.22rem] w-[1.22rem] drop-shadow-[0_1px_1.5px_rgba(0,0,0,0.28)]"
-            >
-              {/* 后景多层矩阵微透卡 */}
-              <rect
-                x="8.5"
-                y="4.2"
-                width="15"
-                height="7"
-                rx="2"
-                fill="white"
-                fillOpacity="0.35"
-              />
-              {/* 探出的白玉验证码信纸 */}
-              <rect
-                x="6.8"
-                y="6.5"
-                width="18.4"
-                height="13"
-                rx="2.4"
-                fill="white"
-              />
-              <rect
-                x="9.2"
-                y="8.8"
-                width="6.8"
-                height="1.7"
-                rx="0.85"
-                fill="var(--md-accent)"
-              />
-              <rect
-                x="9.2"
-                y="11.5"
-                width="11.2"
-                height="1.3"
-                rx="0.65"
-                fill="var(--md-accent)"
-                fillOpacity="0.35"
-              />
-              {/* 立体折纸信封前袋 */}
-              <path
-                d="M4.5 11.5C4.5 10.67 5.17 10 6 10H26C26.83 10 27.5 10.67 27.5 11.5V23.8C27.5 25.02 26.52 26 25.3 26H6.7C5.48 26 4.5 25.02 4.5 23.8V11.5Z"
-                fill="white"
-                fillOpacity="0.18"
-              />
-              <path
-                d="M4.5 11.8L16 19.6L4.5 25.2V11.8Z"
-                fill="#F1F5F9"
-              />
-              <path
-                d="M27.5 11.8L16 19.6L27.5 25.2V11.8Z"
-                fill="#CBD5E1"
-              />
-              <path
-                d="M4.8 25.6L14.6 17.8C15.42 17.15 16.58 17.15 17.4 17.8L27.2 25.6C26.82 25.86 26.35 26 25.8 26H6.2C5.65 26 5.18 25.86 4.8 25.6Z"
-                fill="white"
-              />
-            </svg>
-            {/* 右下角极光翠青秒级接码闪电徽章 */}
-            <span className="absolute -right-1 -bottom-1 z-20 flex h-3.5 w-3.5 items-center justify-center rounded-full bg-gradient-to-br from-emerald-300 via-emerald-500 to-teal-700 ring-1 ring-white/90 shadow-xs">
-              <svg width="8" height="8" viewBox="0 0 16 16" fill="none">
-                <path
-                  d="M9.2 1.8L3.6 8.6H7.6L6.6 14.2L12.4 7.4H8.4L9.2 1.8Z"
-                  fill="white"
-                />
-              </svg>
-            </span>
+            <BrandLogoMark themeId={themeId} className="h-full w-full" />
           </div>
           <div className="flex items-center gap-1.5 whitespace-nowrap">
             <span className="md-fs-base font-extrabold tracking-tight text-slate-900 dark:text-white leading-none">
@@ -470,11 +406,12 @@ export const CustomTitlebar: React.FC<CustomTitlebarProps> = ({
           <AnimatePresence>
             {importOpen && (
               <motion.div
-                initial={{ opacity: 0, y: 6, scale: 0.95 }}
+                initial={{ opacity: 0, y: -4, scale: 0.968 }}
                 animate={{ opacity: 1, y: 0, scale: 1 }}
-                exit={{ opacity: 0, y: 4, scale: 0.96 }}
-                transition={SPRING_FAST}
-                className="md-modal-surface absolute left-0 top-[calc(100%+0.4rem)] z-50 w-[16rem] max-w-[calc(100vw-2rem)] rounded-xl border border-slate-200/90 dark:border-white/10 backdrop-blur-xl p-1.5 shadow-xl text-xs"
+                exit={{ opacity: 0, y: -3, scale: 0.975, transition: { duration: 0.09 } }}
+                transition={TRANSITION_POPOVER}
+                style={{ transformOrigin: "top left" }}
+                className="md-popover-surface absolute left-0 top-[calc(100%+0.4rem)] z-50 w-[16rem] max-w-[calc(100vw-2rem)] rounded-xl border border-slate-200/90 dark:border-white/12 p-1.5 text-xs"
               >
                 <button
                   onClick={() => {
@@ -590,6 +527,17 @@ export const CustomTitlebar: React.FC<CustomTitlebarProps> = ({
           </motion.button>
         )}
 
+        {hasLockPin && onLockApp && (
+          <motion.button
+            whileTap={{ scale: 0.88 }}
+            onClick={onLockApp}
+            title={`立即锁定工作台隐私屏幕 (${modCombo("L")})`}
+            className="mr-0.5 flex h-8 w-8 items-center justify-center rounded-xl text-slate-500 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-white/8 hover:text-amber-600 dark:hover:text-amber-400 transition cursor-pointer"
+          >
+            <Lock className="h-3.5 w-3.5" />
+          </motion.button>
+        )}
+
         {/* 8 套主题交互色盘按钮 */}
         <div className="relative mr-0.5" onClick={(e) => e.stopPropagation()}>
           <motion.button
@@ -623,11 +571,12 @@ export const CustomTitlebar: React.FC<CustomTitlebarProps> = ({
           <AnimatePresence>
             {themeOpen && (
               <motion.div
-                initial={{ opacity: 0, y: 8, scale: 0.95 }}
+                initial={{ opacity: 0, y: -4, scale: 0.968 }}
                 animate={{ opacity: 1, y: 0, scale: 1 }}
-                exit={{ opacity: 0, y: 6, scale: 0.95 }}
-                transition={SPRING_FAST}
-                className="md-modal-surface absolute right-0 top-[calc(100%+0.4rem)] z-50 w-[21.5rem] max-w-[calc(100vw-1.5rem)] max-h-[calc(100vh-4rem)] overflow-y-auto rounded-2xl border border-slate-200/90 dark:border-white/12 backdrop-blur-2xl p-3 shadow-2xl text-xs"
+                exit={{ opacity: 0, y: -3, scale: 0.975, transition: { duration: 0.09 } }}
+                transition={TRANSITION_POPOVER}
+                style={{ transformOrigin: "top right" }}
+                className="md-popover-surface absolute right-0 top-[calc(100%+0.4rem)] z-50 w-[21.5rem] max-w-[calc(100vw-1.5rem)] max-h-[calc(100vh-4rem)] overflow-y-auto rounded-2xl border border-slate-200/90 dark:border-white/12 p-3 text-xs"
               >
                 <div className="mb-2 flex items-center justify-between px-0.5 gap-2">
                   <span className="font-bold text-slate-800 dark:text-white">
@@ -713,14 +662,13 @@ export const CustomTitlebar: React.FC<CustomTitlebarProps> = ({
                         }`}
                       >
                         <div
-                          className="relative h-7 w-7 shrink-0 rounded-lg border border-black/10 overflow-hidden shadow-2xs"
+                          className="relative flex h-7 w-7 shrink-0 items-center justify-center rounded-lg border border-black/8 p-0.5 shadow-2xs"
                           style={{ backgroundColor: t.canvasSwatch }}
                         >
-                          <div
-                            className="absolute right-0 bottom-0 h-3.5 w-3.5 rounded-tl-md"
-                            style={{
-                              background: `linear-gradient(135deg, ${t.accentSwatch}, ${t.accentSecondary})`,
-                            }}
+                          <BrandLogoMark
+                            themeId={t.id}
+                            className="h-full w-full"
+                            withShadow={false}
                           />
                         </div>
                         <div className="min-w-0 flex-1">
@@ -790,14 +738,13 @@ export const CustomTitlebar: React.FC<CustomTitlebarProps> = ({
                         }`}
                       >
                         <div
-                          className="relative h-7 w-7 shrink-0 rounded-lg border border-white/15 overflow-hidden shadow-2xs"
+                          className="relative flex h-7 w-7 shrink-0 items-center justify-center rounded-lg border border-white/15 p-0.5 shadow-2xs"
                           style={{ backgroundColor: t.canvasSwatch }}
                         >
-                          <div
-                            className="absolute right-0 bottom-0 h-3.5 w-3.5 rounded-tl-md"
-                            style={{
-                              background: `linear-gradient(135deg, ${t.accentSwatch}, ${t.accentSecondary})`,
-                            }}
+                          <BrandLogoMark
+                            themeId={t.id}
+                            className="h-full w-full"
+                            withShadow={false}
                           />
                         </div>
                         <div className="min-w-0 flex-1">
@@ -1073,11 +1020,12 @@ export const SlimNavRail: React.FC<SlimNavRailProps> = ({
           <AnimatePresence>
             {exportOpen && (
               <motion.div
-                initial={{ opacity: 0, x: -8, scale: 0.95 }}
+                initial={{ opacity: 0, x: -5, scale: 0.968 }}
                 animate={{ opacity: 1, x: 0, scale: 1 }}
-                exit={{ opacity: 0, x: -6, scale: 0.95 }}
-                transition={SPRING_FAST}
-                className="md-modal-surface absolute left-[calc(100%+0.45rem)] top-0 z-50 w-[16.5rem] max-h-[calc(100vh-4rem)] overflow-y-auto rounded-xl border border-slate-200/90 dark:border-white/10 backdrop-blur-xl p-1.5 shadow-xl text-xs"
+                exit={{ opacity: 0, x: -4, scale: 0.975, transition: { duration: 0.09 } }}
+                transition={TRANSITION_POPOVER}
+                style={{ transformOrigin: "top left" }}
+                className="md-popover-surface absolute left-[calc(100%+0.45rem)] top-0 z-50 w-[16.5rem] max-h-[calc(100vh-4rem)] overflow-y-auto rounded-xl border border-slate-200/90 dark:border-white/12 p-1.5 text-xs"
               >
                 <div className="md-fs-xs px-2.5 py-1 font-bold text-slate-400">
                   跨设备全量加密迁移

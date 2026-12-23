@@ -281,10 +281,16 @@ jobs:
         run: |
           ver="${{ needs.prepare.outputs.version }}"
           tag="${{ needs.prepare.outputs.tag }}"
+          build_mac="${{ needs.prepare.outputs.build_macos }}"
+          if [[ "$build_mac" == "true" ]]; then
+            title_suffix="Windows & macOS 双端正式版"
+          else
+            title_suffix="Windows 正式版"
+          fi
           cat > release-notes.md <<EOF
-          ## ⚡ MailDesk ${tag}（Windows & macOS 双端正式版）
+          ## ⚡ MailDesk ${tag}（${title_suffix}）
 
-          > 本次发布包含完整的 **Ed25519 签名在线更新清单**（\`MailDesk-update-manifest-v1.json\` / \`.sig\`）。已安装 **v1.2.0+** 的用户后续可在应用内右上角或「系统设置 ➔ 系统更新」中一键完成后台校验、原位替换与自动重启升级（完整保留同级 \`MailDesk Data\` 本地数据）。
+          > 本次发布包含完整的 **Ed25519 签名在线更新清单**（\`MailDesk-update-manifest-v1.json\` / \`.sig\`）。已安装 **v1.2.0+** 的用户可在应用内自动完成后台静默下载、签名校验、原位热替换与无感重启升级（完整保留同级 \`MailDesk Data\` 本地数据）。
 
           ### 📦 下载选择指南
 
@@ -293,12 +299,16 @@ jobs:
           | **Windows 10 / 11 (x64)** | \`MailDesk-${tag}-windows-x64-portable.zip\` | **绿色便携版（推荐）**：解压即用，数据保存在同级 \`MailDesk Data\`，支持应用内无感自更新 |
           | **Windows 10 / 11 (x64)** | \`MailDesk-${tag}-windows-x64-setup.exe\` | 标准向导安装版（支持桌面快捷方式与卸载管理） |
           | **Windows 10 / 11 (x64)** | \`MailDesk-${tag}-windows-x64-portable.7z\` | 极限高压缩便携包 |
+          EOF
+          if [[ "$build_mac" == "true" ]]; then
+            cat >> release-notes.md <<EOF
           | **macOS Apple Silicon** | \`MailDesk-${tag}-macos-arm64.dmg\` | 适用于 **M1 / M2 / M3 / M4** 全系 Apple 芯片 Mac（体积仅 ~5 MB） |
           | **macOS Intel** | \`MailDesk-${tag}-macos-x64.dmg\` | 适用于 Intel 处理器 Mac |
           | **macOS 双芯通用版** | \`MailDesk-${tag}-macos-universal.dmg\` | Apple Silicon + Intel 二合一通用镜像 |
 
           > **macOS 首次打开提示**：未附带商业 Apple 公证证书，拖入「应用程序」后请在访达按住 \`Control\`（或右键）点击 \`MailDesk\` 选择「打开」（若提示拦截，在「系统设置 ➔ 隐私与安全性」点击一次「仍要打开」即可）。
           EOF
+          fi
 
       - name: Publish GitHub Release (${{ needs.prepare.outputs.tag }})
         uses: softprops/action-gh-release@v2

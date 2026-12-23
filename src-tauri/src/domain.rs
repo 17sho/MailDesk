@@ -428,6 +428,8 @@ pub struct MailMessageSummary {
     pub catch_all_recipient: String,
     pub received_at: Option<String>,
     pub matched_values: Vec<String>,
+    #[serde(default)]
+    pub action_links: Vec<String>,
     pub has_html: bool,
     pub attachment_count: usize,
     pub eml_path: String,
@@ -466,6 +468,7 @@ pub struct ParsedMailMessage {
     pub html_body: String,
     pub web_html_body: String,
     pub matched_values: Vec<String>,
+    pub action_links: Vec<String>,
     pub attachments: Vec<MailAttachment>,
     pub raw_eml: Vec<u8>,
     pub eml_path: String,
@@ -877,6 +880,18 @@ pub struct EnterpriseSettings {
     pub outlook_token_refresh_hours: u32,
     #[serde(default)]
     pub privacy_screen_shield: bool,
+    #[serde(default)]
+    pub app_lock_pin_hash: String,
+    #[serde(default)]
+    pub app_lock_auto_minutes: u32,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TotpLivePreview {
+    pub code: String,
+    pub remaining_seconds: u8,
+    pub period: u8,
 }
 
 fn default_true() -> bool {
@@ -956,6 +971,8 @@ impl Default for EnterpriseSettings {
             auto_refresh_outlook_token: true,
             outlook_token_refresh_hours: 24,
             privacy_screen_shield: false,
+            app_lock_pin_hash: String::new(),
+            app_lock_auto_minutes: 0,
         }
     }
 }
@@ -993,6 +1010,8 @@ pub struct UiPreferences {
     pub preferred_dark_theme: String,
     #[serde(default = "default_email_dark_mode")]
     pub email_dark_mode: String,
+    #[serde(default = "default_launch_animation")]
+    pub launch_animation: bool,
     pub font_family: String,
     pub font_size: u8,
     pub font_weight: u16,
@@ -1000,6 +1019,10 @@ pub struct UiPreferences {
 
 fn default_email_dark_mode() -> String {
     "auto".to_string()
+}
+
+fn default_launch_animation() -> bool {
+    true
 }
 
 fn is_valid_light_theme(id: &str) -> bool {
@@ -1089,6 +1112,7 @@ impl Default for UiPreferences {
             preferred_light_theme: "snow".to_string(),
             preferred_dark_theme: "obsidian".to_string(),
             email_dark_mode: "auto".to_string(),
+            launch_animation: true,
             font_family: String::new(),
             font_size: 10,
             font_weight: 500,

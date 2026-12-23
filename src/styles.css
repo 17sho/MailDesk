@@ -241,8 +241,59 @@ body,
   background-color: var(--md-chrome-bg);
 }
 
+.md-modal-backdrop {
+  backdrop-filter: blur(4px);
+  -webkit-backdrop-filter: blur(4px);
+  will-change: opacity;
+  transform: translateZ(0);
+}
+
 .md-modal-surface {
   background-color: var(--md-modal-bg);
+  box-shadow:
+    0 20px 48px -10px rgba(15, 23, 42, 0.22),
+    0 6px 16px -4px rgba(15, 23, 42, 0.1);
+  will-change: transform, opacity;
+  transform: translateZ(0);
+  backface-visibility: hidden;
+  contain: layout style;
+}
+
+.dark .md-modal-surface {
+  box-shadow:
+    0 24px 54px -10px rgba(0, 0, 0, 0.72),
+    0 8px 20px -4px rgba(0, 0, 0, 0.48);
+}
+
+/* 零重采样高频下拉框 / 右键菜单独立 GPU 合成表面（避免动画帧逐帧重算高斯模糊纹理） */
+.md-popover-surface {
+  background-color: var(--md-modal-bg);
+  box-shadow:
+    0 12px 32px -6px rgba(15, 23, 42, 0.18),
+    0 4px 10px -2px rgba(15, 23, 42, 0.08);
+  will-change: transform, opacity;
+  transform: translateZ(0);
+  backface-visibility: hidden;
+  contain: layout style;
+}
+
+.dark .md-popover-surface {
+  box-shadow:
+    0 16px 38px -6px rgba(0, 0, 0, 0.7),
+    0 4px 12px -2px rgba(0, 0, 0, 0.45);
+}
+
+/* 冷启动 Alpha=0 隐形预热阶段提前触发 WebView2 / D3D11 编译高斯模糊、圆角裁剪与阴影着色器 */
+.md-gpu-shader-warmup {
+  position: fixed;
+  right: 1px;
+  bottom: 1px;
+  width: 3px;
+  height: 3px;
+  opacity: 0.004;
+  pointer-events: none;
+  z-index: 1;
+  overflow: hidden;
 }
 
 .md-accent-gradient {
@@ -442,6 +493,195 @@ body,
   background: linear-gradient(90deg, var(--md-accent) 0%, var(--md-accent-2) 50%, var(--md-accent) 100%);
   background-size: 200% 100%;
   animation: md-shimmer 1.8s linear infinite;
+}
+
+/* ==================== 冷启动纯 GPU 合成器（120fps 零主线程重排）舒展双层棱镜开场与视差叠化衔接 ==================== */
+@keyframes md-splash-halo-bloom {
+  0% {
+    opacity: 0;
+    transform: translate3d(0, 0, 0) scale(0.64);
+  }
+  52% {
+    opacity: 0.9;
+    transform: translate3d(0, 0, 0) scale(1.1);
+  }
+  100% {
+    opacity: 0.62;
+    transform: translate3d(0, 0, 0) scale(1.02);
+  }
+}
+
+@keyframes md-splash-squircle-pop {
+  0% {
+    opacity: 0;
+    transform: translate3d(0, 12px, 0) scale(0.82);
+  }
+  100% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+}
+
+@keyframes md-splash-back-prism {
+  0% {
+    opacity: 0;
+    transform: translate3d(8px, 18px, 0) rotate(1.5deg) scale(0.84);
+  }
+  100% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) rotate(-9.5deg) scale(1);
+  }
+}
+
+@keyframes md-splash-front-prism {
+  0% {
+    opacity: 0;
+    transform: translate3d(-5px, 24px, 0) rotate(-2deg) scale(0.86);
+  }
+  100% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) rotate(3deg) scale(1);
+  }
+}
+
+@keyframes md-splash-sheen-sweep {
+  0% {
+    opacity: 0;
+    transform: translate3d(-150%, 0, 0) skewX(-22deg);
+  }
+  28% {
+    opacity: 0.88;
+  }
+  100% {
+    opacity: 0;
+    transform: translate3d(170%, 0, 0) skewX(-22deg);
+  }
+}
+
+@keyframes md-splash-meta-rise {
+  0% {
+    opacity: 0;
+    transform: translate3d(0, 10px, 0);
+  }
+  100% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+@keyframes md-splash-progress-fill {
+  0% {
+    transform: scaleX(0.06);
+  }
+  100% {
+    transform: scaleX(1);
+  }
+}
+
+@keyframes md-splash-veil-fade {
+  0% {
+    opacity: 1;
+  }
+  100% {
+    opacity: 0;
+  }
+}
+
+@keyframes md-splash-stage-float-out {
+  0% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+  100% {
+    opacity: 0;
+    transform: translate3d(0, -10px, 0) scale(1.068);
+  }
+}
+
+@keyframes md-boot-topbar-glide {
+  0% {
+    opacity: 0;
+    transform: translate3d(0, -8px, 0);
+  }
+  100% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+@keyframes md-boot-body-emerge {
+  0% {
+    opacity: 0;
+    transform: translate3d(0, 12px, 0) scale(0.988);
+  }
+  100% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+}
+
+.md-splash-halo {
+  will-change: transform, opacity;
+  animation: md-splash-halo-bloom 1050ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+.md-splash-squircle {
+  will-change: transform, opacity;
+  animation: md-splash-squircle-pop 540ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+.md-splash-back-card {
+  transform-origin: 50% 46.4%;
+  will-change: transform, opacity;
+  animation: md-splash-back-prism 660ms cubic-bezier(0.16, 1, 0.3, 1) 70ms both;
+}
+
+.md-splash-front-card {
+  transform-origin: 50% 53.5%;
+  will-change: transform, opacity;
+  animation: md-splash-front-prism 700ms cubic-bezier(0.16, 1, 0.3, 1) 135ms both;
+}
+
+.md-splash-sheen {
+  will-change: transform, opacity;
+  animation: md-splash-sheen-sweep 800ms cubic-bezier(0.22, 1, 0.36, 1) 210ms both;
+}
+
+.md-splash-meta {
+  will-change: transform, opacity;
+  animation: md-splash-meta-rise 460ms cubic-bezier(0.16, 1, 0.3, 1) 150ms both;
+}
+
+.md-splash-bar-fill {
+  transform-origin: left center;
+  will-change: transform;
+  animation: md-splash-progress-fill 940ms cubic-bezier(0.22, 1, 0.36, 1) 90ms both;
+}
+
+.md-splash-overlay-exit {
+  pointer-events: none !important;
+  will-change: opacity;
+  animation: md-splash-veil-fade 540ms cubic-bezier(0.33, 1, 0.68, 1) forwards;
+}
+
+.md-splash-stage-exit {
+  will-change: transform, opacity;
+  animation: md-splash-stage-float-out 410ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+.md-boot-shell-waiting {
+  opacity: 0;
+  pointer-events: none;
+}
+
+.md-boot-topbar-enter {
+  will-change: transform, opacity;
+  animation: md-boot-topbar-glide 500ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+.md-boot-body-enter {
+  will-change: transform, opacity;
+  animation: md-boot-body-emerge 560ms cubic-bezier(0.16, 1, 0.3, 1) 45ms both;
 }
 
 input[type="checkbox"] {

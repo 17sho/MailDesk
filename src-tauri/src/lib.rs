@@ -22,10 +22,10 @@ use crate::domain::{
     AddAccountsResult, AutomationRule, BackupRestoreOutcome, BatchTokenRefreshSummary,
     ContentFilterHit, DashboardOverview, DeviceCodeChallenge, EmailAccount, EnterpriseSettings,
     FetchRequest, Group, ImportPreviewRow, MailAttachment, MailMessageDetail, MailMessageSummary,
-    OAuthAuthorizationOutcome, OAuthTokenRefreshItem, OutgoingDraft, ParsedMailMessage, PostAction,
-    ProtocolType, ProxyConfig, ProxySpeedOutcome, ProxyType, SecurityAuditOutcome, SendStatus,
-    StorageOptimizeOutcome, StorageStats, Tag, UiPreferences, UpdateCheckOutcome, WebhookConfig,
-    WindowBoundsState,
+    OAuthAuthorizationOutcome, OAuthTokenRefreshItem, OutgoingAttachment, OutgoingDraft,
+    ParsedMailMessage, PostAction, ProtocolType, ProxyConfig, ProxySpeedOutcome, ProxyType,
+    SecurityAuditOutcome, SendStatus, StorageOptimizeOutcome, StorageStats, Tag, TotpLivePreview,
+    UiPreferences, UpdateCheckOutcome, WebhookConfig, WindowBoundsState,
 };
 use crate::enterprise::{
     audit_outlook_security_rules, check_github_update, copy_plain_text_to_clipboard,
@@ -121,6 +121,7 @@ struct FetchProgressBatchEvent {
     completed: usize,
     total: usize,
     summaries: Vec<AccountFetchSummary>,
+    new_messages: Vec<MailMessageSummary>,
 }
 
 #[derive(Clone, Serialize)]
@@ -376,6 +377,7 @@ fn parse_eml_path_to_detail(
             catch_all_recipient: parsed.catch_all_recipient,
             received_at: parsed.received_at,
             matched_values: parsed.matched_values,
+            action_links: parsed.action_links,
             has_html: uses_html,
             attachment_count: visible_attachments.len(),
             eml_path: eml_path.to_string_lossy().into_owned(),
@@ -672,33 +674,39 @@ async fn run_batch_fetch_job(
     let completed_counter = Arc::new(std::sync::atomic::AtomicUsize::new(0));
     let new_msg_counter = Arc::new(std::sync::atomic::AtomicUsize::new(0));
 
-    // 100ms 批量进度事件聚合管道：千号高并发下最多每秒触发 10 次前端渲染，保证动画 60/120fps 满帧丝滑
-    let (prog_tx, mut prog_rx) = tokio::sync::mpsc::unbounded_channel::<(usize, AccountFetchSummary)>();
+    // 100ms 批量进度与新邮件流式推送管道：边收边出信，千号高并发下最多每秒触发 10 次前端合并渲染
+    let (prog_tx, mut prog_rx) =
+        tokio::sync::mpsc::unbounded_channel::<(usize, AccountFetchSummary, Vec<MailMessageSummary>)>();
     let app_agg = app.clone();
     let agg_handle = tokio::spawn(async move {
         let mut ticker = tokio::time::interval(Duration::from_millis(100));
         ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
         let mut buffer: Vec<AccountFetchSummary> = Vec::with_capacity(32);
+        let mut msg_buffer: Vec<MailMessageSummary> = Vec::with_capacity(32);
         let mut latest_done = 0usize;
 
         loop {
             tokio::select! {
                 maybe_item = prog_rx.recv() => {
                     match maybe_item {
-                        Some((done, summary)) => {
+                        Some((done, summary, fresh_msgs)) => {
                             if done > latest_done {
                                 latest_done = done;
                             }
                             buffer.push(summary);
+                            if !fresh_msgs.is_empty() {
+                                msg_buffer.extend(fresh_msgs);
+                            }
                         }
                         None => {
-                            if !buffer.is_empty() {
+                            if !buffer.is_empty() || !msg_buffer.is_empty() {
                                 let _ = app_agg.emit(
                                     "fetch-progress-batch",
                                     FetchProgressBatchEvent {
                                         completed: latest_done,
                                         total,
                                         summaries: std::mem::take(&mut buffer),
+                                        new_messages: std::mem::take(&mut msg_buffer),
                                     },
                                 );
                             }
@@ -707,7 +715,7 @@ async fn run_batch_fetch_job(
                     }
                 }
                 _ = ticker.tick() => {
-                    if !buffer.is_empty() {
+                    if !buffer.is_empty() || !msg_buffer.is_empty() {
                         update_taskbar_fetch_progress(&app_agg, latest_done, total, false);
                         let _ = app_agg.emit(
                             "fetch-progress-batch",
@@ -715,6 +723,7 @@ async fn run_batch_fetch_job(
                                 completed: latest_done,
                                 total,
                                 summaries: std::mem::take(&mut buffer),
+                                new_messages: std::mem::take(&mut msg_buffer),
                             },
                         );
                     }
@@ -764,10 +773,18 @@ async fn run_batch_fetch_job(
                 g.remove(&aid);
             }
             let done = comp_c.fetch_add(1, Ordering::SeqCst) + 1;
-            if summary.inserted_count > 0 {
+            let fresh_msgs = if summary.inserted_count > 0 {
                 new_c.fetch_add(summary.inserted_count, Ordering::SeqCst);
-            }
-            let _ = tx_c.send((done, summary));
+                if aid > 0 {
+                    db_c.list_messages(Some(aid), summary.inserted_count.min(30))
+                        .unwrap_or_default()
+                } else {
+                    Vec::new()
+                }
+            } else {
+                Vec::new()
+            };
+            let _ = tx_c.send((done, summary, fresh_msgs));
         }));
     }
     drop(prog_tx);
@@ -1023,6 +1040,29 @@ fn sync_window_theme_bg(app: AppHandle, theme_id: String) {
 }
 
 #[tauri::command]
+fn sync_theme_runtime_icon(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    png_base64: String,
+) -> Result<(), String> {
+    use base64::{engine::general_purpose::STANDARD, Engine as _};
+    let raw = STANDARD
+        .decode(png_base64.trim())
+        .map_err(|e| format!("图标 Base64 解码失败: {e}"))?;
+    let img =
+        tauri::image::Image::from_bytes(&raw).map_err(|e| format!("图标 PNG 解析失败: {e}"))?;
+    if let Ok(guard) = state.tray_icon.lock() {
+        if let Some(tray) = guard.as_ref() {
+            let _ = tray.set_icon(Some(img.clone()));
+        }
+    }
+    if let Some(win) = app.get_webview_window("main") {
+        let _ = win.set_icon(img);
+    }
+    Ok(())
+}
+
+#[tauri::command]
 fn get_preset_providers() -> Vec<ProviderPreset> {
     PRESET_PROVIDERS.to_vec()
 }
@@ -1127,6 +1167,18 @@ fn toggle_account_realtime_idle(
     state.db.set_account_realtime_idle(account_id, enabled)?;
     sync_idle_watchers(&app);
     Ok(())
+}
+
+#[tauri::command]
+fn batch_toggle_realtime_idle(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    account_ids: Vec<i64>,
+    enabled: bool,
+) -> Result<usize, String> {
+    let affected = state.db.set_accounts_realtime_idle(&account_ids, enabled)?;
+    sync_idle_watchers(&app);
+    Ok(affected)
 }
 
 #[tauri::command]
@@ -1557,6 +1609,49 @@ fn set_message_starred_cmd(
 }
 
 #[tauri::command]
+fn delete_messages_cmd(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    message_ids: Vec<i64>,
+) -> Result<usize, String> {
+    let n = state.db.delete_messages(&message_ids)?;
+    if n > 0 {
+        refresh_tray_dynamic_labels(&app);
+    }
+    Ok(n)
+}
+
+#[tauri::command]
+fn clear_junk_messages_cmd(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    account_id: Option<i64>,
+) -> Result<usize, String> {
+    let n = state.db.clear_junk_messages(account_id)?;
+    if n > 0 {
+        refresh_tray_dynamic_labels(&app);
+        state.emit_log(&app, "INFO", &format!("已清空 {n} 封本地垃圾箱邮件"));
+    }
+    Ok(n)
+}
+
+#[tauri::command]
+fn clear_account_messages_cmd(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    account_id: i64,
+) -> Result<usize, String> {
+    let n = state.db.clear_account_messages(account_id)?;
+    refresh_tray_dynamic_labels(&app);
+    state.emit_log(
+        &app,
+        "INFO",
+        &format!("已清空账号 #{account_id} 的 {n} 封本地缓存邮件（保留账号与凭据）"),
+    );
+    Ok(n)
+}
+
+#[tauri::command]
 fn export_encrypted_backup_cmd(
     app: AppHandle,
     state: State<'_, AppState>,
@@ -1731,6 +1826,8 @@ async fn send_mail_batch(
                 &ent.extract_pattern,
             )
             .unwrap_or_default();
+            let action_links =
+                crate::mail_parser::extract_action_links(&draft.subject, &plain, &draft.html_body);
             let local_uid = uuid::Uuid::new_v4().to_string();
             let sent_msg = ParsedMailMessage {
                 provider_message_id: format!("<local-sent-{local_uid}@maildesk.local>"),
@@ -1746,6 +1843,7 @@ async fn send_mail_batch(
                 html_body: draft.html_body.clone(),
                 web_html_body: web_html,
                 matched_values: matched,
+                action_links,
                 attachments: Vec::new(),
                 raw_eml: Vec::new(),
                 eml_path: String::new(),
@@ -1832,6 +1930,88 @@ fn copy_account_totp(state: State<'_, AppState>, account_id: i64) -> Result<Stri
         return Err("该账号未配置 2FA TOTP 密钥".to_string());
     }
     copy_totp_with_auto_clear(&acc.totp_secret)
+}
+
+#[tauri::command]
+fn get_accounts_totp_previews(
+    state: State<'_, AppState>,
+    account_ids: Vec<i64>,
+) -> Result<HashMap<i64, TotpLivePreview>, String> {
+    let want: HashSet<i64> = account_ids.into_iter().filter(|&id| id > 0).collect();
+    let accounts = state.db.list_accounts()?;
+    let mut out = HashMap::new();
+    for acc in accounts {
+        let Some(aid) = acc.account_id else {
+            continue;
+        };
+        if !want.is_empty() && !want.contains(&aid) {
+            continue;
+        }
+        if acc.totp_secret.trim().is_empty() {
+            continue;
+        }
+        if let Ok(preview) = enterprise::generate_totp_preview(&acc.totp_secret) {
+            out.insert(aid, preview);
+        }
+    }
+    Ok(out)
+}
+
+#[tauri::command]
+fn inspect_local_files_for_attachment(paths: Vec<String>) -> Result<Vec<OutgoingAttachment>, String> {
+    const MAX_ATTACH_BYTES: u64 = 20 * 1024 * 1024;
+    let mut out = Vec::new();
+    for raw_p in paths {
+        let p = Path::new(raw_p.trim());
+        if !p.is_file() {
+            continue;
+        }
+        let meta = fs::metadata(p).map_err(|e| format!("读取附件元数据失败: {e}"))?;
+        if meta.len() > MAX_ATTACH_BYTES {
+            return Err(format!(
+                "文件 {} 大小超过 20 MB 单附件限制",
+                p.file_name().and_then(|s| s.to_str()).unwrap_or("附件")
+            ));
+        }
+        let filename = p
+            .file_name()
+            .and_then(|s| s.to_str())
+            .unwrap_or("attachment.bin")
+            .to_string();
+        let ext = p
+            .extension()
+            .and_then(|s| s.to_str())
+            .unwrap_or("")
+            .to_ascii_lowercase();
+        let content_type = match ext.as_str() {
+            "png" => "image/png",
+            "jpg" | "jpeg" => "image/jpeg",
+            "gif" => "image/gif",
+            "webp" => "image/webp",
+            "svg" => "image/svg+xml",
+            "pdf" => "application/pdf",
+            "txt" | "log" | "md" => "text/plain",
+            "csv" => "text/csv",
+            "json" => "application/json",
+            "zip" => "application/zip",
+            "eml" => "message/rfc822",
+            "html" | "htm" => "text/html",
+            "doc" => "application/msword",
+            "docx" => "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+            "xls" => "application/vnd.ms-excel",
+            "xlsx" => "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+            _ => "application/octet-stream",
+        }
+        .to_string();
+        out.push(OutgoingAttachment {
+            filename,
+            content_type,
+            path: p.to_string_lossy().into_owned(),
+            content_base64: String::new(),
+            size: meta.len() as usize,
+        });
+    }
+    Ok(out)
 }
 
 #[tauri::command]
@@ -2551,12 +2731,15 @@ fn save_all_settings(
     enterprise.ip_concurrency = enterprise.ip_concurrency.clamp(1, 50);
     enterprise.schedule_interval = enterprise.schedule_interval.clamp(1, 10080);
     enterprise.outlook_token_refresh_hours = enterprise.outlook_token_refresh_hours.clamp(1, 720);
+    enterprise.app_lock_auto_minutes = enterprise.app_lock_auto_minutes.min(1440);
 
     if let Some(win) = app.get_webview_window("main") {
         let _ = win.set_background_color(Some(theme_native_bg_color(&ui.theme_id)));
         set_window_screen_capture_protection(&win, enterprise.privacy_screen_shield);
     }
     let prev_ent = state.db.load_enterprise_settings();
+    // 应用锁 PIN 码哈希仅由专用命令 set_app_lock_pin_cmd 修改或清除，避免常规设置保存覆盖
+    enterprise.app_lock_pin_hash = prev_ent.app_lock_pin_hash.clone();
     let rule_changed = prev_ent.extract_keywords != enterprise.extract_keywords
         || prev_ent.extract_pattern != enterprise.extract_pattern;
     state.db.save_enterprise_settings(&enterprise)?;
@@ -2593,6 +2776,45 @@ fn set_global_proxy_fetch(
     state.db.save_enterprise_settings(&s)?;
     refresh_tray_dynamic_labels(&app);
     Ok(s)
+}
+
+#[tauri::command]
+fn set_app_lock_pin_cmd(
+    state: State<'_, AppState>,
+    pin: String,
+    current_pin: Option<String>,
+) -> Result<EnterpriseSettings, String> {
+    let mut ent = state.db.load_enterprise_settings();
+    if !ent.app_lock_pin_hash.trim().is_empty() {
+        let cur = current_pin.unwrap_or_default();
+        if !enterprise::verify_app_lock_pin(&cur, &ent.app_lock_pin_hash) {
+            return Err("当前 PIN 码校验不正确".to_string());
+        }
+    }
+    let clean = pin.trim();
+    if clean.is_empty() {
+        ent.app_lock_pin_hash.clear();
+    } else {
+        let len = clean.chars().count();
+        if !(4..=12).contains(&len) {
+            return Err("应用锁 PIN 码长度需为 4 至 12 位字符".to_string());
+        }
+        ent.app_lock_pin_hash = enterprise::hash_app_lock_pin(clean);
+    }
+    state.db.save_enterprise_settings(&ent)?;
+    Ok(ent)
+}
+
+#[tauri::command]
+fn verify_app_lock_pin_cmd(state: State<'_, AppState>, pin: String) -> Result<bool, String> {
+    let ent = state.db.load_enterprise_settings();
+    if ent.app_lock_pin_hash.trim().is_empty() {
+        return Ok(true);
+    }
+    Ok(enterprise::verify_app_lock_pin(
+        pin.trim(),
+        &ent.app_lock_pin_hash,
+    ))
 }
 
 #[tauri::command]
@@ -3955,6 +4177,7 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             bootstrap_workspace,
             sync_window_theme_bg,
+            sync_theme_runtime_icon,
             get_preset_providers,
             resolve_email_provider_cmd,
             get_dashboard_overview,
@@ -3969,6 +4192,7 @@ pub fn run() {
             list_accounts,
             add_or_update_account,
             toggle_account_realtime_idle,
+            batch_toggle_realtime_idle,
             update_account_note_cmd,
             test_account_connection_cmd,
             preview_import_text,
@@ -3986,6 +4210,9 @@ pub fn run() {
             set_message_read_cmd,
             mark_all_messages_read_cmd,
             set_message_starred_cmd,
+            delete_messages_cmd,
+            clear_junk_messages_cmd,
+            clear_account_messages_cmd,
             export_encrypted_backup_cmd,
             import_encrypted_backup_cmd,
             save_attachment_to_disk,
@@ -3994,6 +4221,8 @@ pub fn run() {
             probe_account_smtp,
             discover_account_server,
             copy_account_totp,
+            get_accounts_totp_previews,
+            inspect_local_files_for_attachment,
             open_account_webmail,
             open_external_url,
             run_outlook_security_audit,
@@ -4027,6 +4256,8 @@ pub fn run() {
             save_all_settings,
             save_hidden_columns,
             set_global_proxy_fetch,
+            set_app_lock_pin_cmd,
+            verify_app_lock_pin_cmd,
             get_recent_logs,
             clear_recent_logs,
             check_app_update,

@@ -224,28 +224,27 @@ pub fn prepare_invisible_prewarm_window(win: &tauri::WebviewWindow) {
 #[cfg(not(windows))]
 pub fn prepare_invisible_prewarm_window(_win: &tauri::WebviewWindow) {}
 
-/// 当 WebView2 已在最终全屏/常规尺寸下完成真实首帧 GPU 渲染后，将窗口 Alpha 恢复为 255 显形，
-/// 随即剥离临时 WS_EX_LAYERED 扩展位以切回 DWM 零拷贝 DirectComposition 硬件翻转通道（保障窗口高频拖拽丝滑不掉帧），
-/// 并重新开启 DWM 原生最小化/还原过渡动画。
+/// 当 WebView2 已在最终全屏/常规尺寸下完成真实首帧 GPU 渲染与着色器预热后，
+/// 通过独立后台线程驱动 Windows DWM 硬件级 Alpha 缓出渐显（0 -> 255，约 110ms 零阻塞丝滑入场），
+/// 渐显结束瞬间切回主线程剥离临时 WS_EX_LAYERED 扩展位，恢复 DWM 零拷贝 DirectComposition 硬件翻转通道。
 #[cfg(windows)]
 pub fn unveil_prewarmed_window(win: &tauri::WebviewWindow) {
     use windows_sys::Win32::Graphics::Dwm::{
         DwmSetWindowAttribute, DWMWA_TRANSITIONS_FORCEDISABLED,
     };
     use windows_sys::Win32::UI::WindowsAndMessaging::{
-        GetWindowLongW, SetLayeredWindowAttributes, SetWindowLongW, GWL_EXSTYLE, LWA_ALPHA,
-        WS_EX_LAYERED,
+        GetWindowLongW, IsWindow, SetLayeredWindowAttributes, SetWindowLongW, GWL_EXSTYLE,
+        LWA_ALPHA, WS_EX_LAYERED,
     };
 
-    if let Ok(hwnd) = win.hwnd() {
-        let raw_hwnd = hwnd.0 as *mut core::ffi::c_void;
+    let Ok(hwnd) = win.hwnd() else {
+        return;
+    };
+    let raw_hwnd = hwnd.0 as *mut core::ffi::c_void;
+    let cur_ex = unsafe { GetWindowLongW(raw_hwnd, GWL_EXSTYLE) as u32 };
+    if (cur_ex & WS_EX_LAYERED) == 0 {
         let enable_transitions: i32 = 0;
         unsafe {
-            let cur_ex = GetWindowLongW(raw_hwnd, GWL_EXSTYLE) as u32;
-            if (cur_ex & WS_EX_LAYERED) != 0 {
-                let _ = SetLayeredWindowAttributes(raw_hwnd, 0, 255, LWA_ALPHA);
-                let _ = SetWindowLongW(raw_hwnd, GWL_EXSTYLE, (cur_ex & !WS_EX_LAYERED) as i32);
-            }
             let _ = DwmSetWindowAttribute(
                 raw_hwnd,
                 DWMWA_TRANSITIONS_FORCEDISABLED as u32,
@@ -253,7 +252,72 @@ pub fn unveil_prewarmed_window(win: &tauri::WebviewWindow) {
                 std::mem::size_of_val(&enable_transitions) as u32,
             );
         }
+        return;
     }
+
+    // 自动化冷启动探针模式下无需等待 110ms 视觉渐显，直接同步解封退出
+    if std::env::var_os("MAILDESK_STARTUP_PROBE").is_some() {
+        let enable_transitions: i32 = 0;
+        unsafe {
+            let _ = SetLayeredWindowAttributes(raw_hwnd, 0, 255, LWA_ALPHA);
+            let _ = SetWindowLongW(raw_hwnd, GWL_EXSTYLE, (cur_ex & !WS_EX_LAYERED) as i32);
+            let _ = DwmSetWindowAttribute(
+                raw_hwnd,
+                DWMWA_TRANSITIONS_FORCEDISABLED as u32,
+                &enable_transitions as *const _ as *const _,
+                std::mem::size_of_val(&enable_transitions) as u32,
+            );
+        }
+        return;
+    }
+
+    let hwnd_usize = raw_hwnd as usize;
+    let win_clone = win.clone();
+    std::thread::Builder::new()
+        .name("maildesk-dwm-unveil".to_string())
+        .spawn(move || {
+            let h = hwnd_usize as *mut core::ffi::c_void;
+            const STEPS: u32 = 14;
+            for step in 1..=STEPS {
+                let t = (step as f32) / (STEPS as f32);
+                // 三次缓出曲线 (Cubic Ease-Out)：前快后柔，完美契合 60Hz/120Hz/144Hz 屏幕刷新节奏
+                let eased = 1.0 - (1.0 - t).powi(3);
+                let alpha = (24.0 + eased * 231.0).round().clamp(24.0, 255.0) as u8;
+                unsafe {
+                    if IsWindow(h) == 0 {
+                        return;
+                    }
+                    let _ = SetLayeredWindowAttributes(h, 0, alpha, LWA_ALPHA);
+                }
+                if step < STEPS {
+                    std::thread::sleep(std::time::Duration::from_millis(8));
+                }
+            }
+
+            let _ = win_clone.run_on_main_thread(move || unsafe {
+                let h_main = hwnd_usize as *mut core::ffi::c_void;
+                if IsWindow(h_main) == 0 {
+                    return;
+                }
+                let latest_ex = GetWindowLongW(h_main, GWL_EXSTYLE) as u32;
+                if (latest_ex & WS_EX_LAYERED) != 0 {
+                    let _ = SetLayeredWindowAttributes(h_main, 0, 255, LWA_ALPHA);
+                    let _ = SetWindowLongW(
+                        h_main,
+                        GWL_EXSTYLE,
+                        (latest_ex & !WS_EX_LAYERED) as i32,
+                    );
+                }
+                let enable_transitions: i32 = 0;
+                let _ = DwmSetWindowAttribute(
+                    h_main,
+                    DWMWA_TRANSITIONS_FORCEDISABLED as u32,
+                    &enable_transitions as *const _ as *const _,
+                    std::mem::size_of_val(&enable_transitions) as u32,
+                );
+            });
+        })
+        .ok();
 }
 
 #[cfg(not(windows))]

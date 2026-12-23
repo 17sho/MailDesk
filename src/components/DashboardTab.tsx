@@ -27,6 +27,7 @@ import {
   type MailMessageSummary,
 } from "../types";
 import {
+  ActionLinkChip,
   AnimatedNumber,
   AvatarBadge,
   CopyChip,
@@ -63,6 +64,7 @@ interface DashboardTabProps {
   onQuickAction: (actionId: string) => void;
   onRetryAbnormal?: () => void;
   onOpenRecentMessage: (msg: MailMessageSummary) => void;
+  onExternalLink?: (url: string) => void;
   onToast?: (msg: string) => void;
 }
 
@@ -88,6 +90,7 @@ export const DashboardTab: React.FC<DashboardTabProps> = ({
   onQuickAction,
   onRetryAbnormal,
   onOpenRecentMessage,
+  onExternalLink,
   onToast,
 }) => {
   const [hoveredSlice, setHoveredSlice] = useState<{
@@ -665,6 +668,14 @@ export const DashboardTab: React.FC<DashboardTabProps> = ({
                         compact
                         value={msg.matchedValues[0]}
                         onCopied={(v) => onToast?.(`已复制验证码 ${v}`)}
+                      />
+                    )}
+                    {(msg.actionLinks?.length ?? 0) > 0 && (
+                      <ActionLinkChip
+                        compact
+                        url={msg.actionLinks![0]}
+                        onCopied={() => onToast?.("验证链接已复制")}
+                        onOpenExternal={onExternalLink}
                       />
                     )}
                     <span

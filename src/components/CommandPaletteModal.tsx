@@ -27,7 +27,7 @@ import type {
   ThemeId,
   ThemeMode,
 } from "../types";
-import { CopyChip, SPRING_FAST } from "./UiPrimitives";
+import { CopyChip, TRANSITION_MODAL } from "./UiPrimitives";
 
 interface CommandItem {
   id: string;
@@ -415,20 +415,25 @@ export const CommandPaletteModal: React.FC<CommandPaletteModalProps> = ({
       initial={{ opacity: 0 }}
       animate={{ opacity: 1 }}
       exit={{ opacity: 0 }}
-      transition={{ duration: 0.14 }}
+      transition={{ duration: 0.12, ease: "easeOut" }}
       onMouseDown={(e) => {
         if (e.target === e.currentTarget) onClose();
       }}
-      className="fixed inset-0 z-[65] flex items-start justify-center bg-slate-950/45 dark:bg-black/65 backdrop-blur-[6px] pt-[12vh] px-4"
+      className="md-modal-backdrop fixed inset-0 z-[65] flex items-start justify-center bg-slate-950/45 dark:bg-black/62 pt-[12vh] px-4"
     >
       <motion.div
-        initial={{ opacity: 0, scale: 0.96, y: -10 }}
+        initial={{ opacity: 0, scale: 0.968, y: -8 }}
         animate={{ opacity: 1, scale: 1, y: 0 }}
-        exit={{ opacity: 0, scale: 0.97, y: -6 }}
-        transition={SPRING_FAST}
+        exit={{
+          opacity: 0,
+          scale: 0.975,
+          y: -5,
+          transition: { duration: 0.1, ease: "easeIn" },
+        }}
+        transition={TRANSITION_MODAL}
         onKeyDown={handleKeyDown}
         style={{ maxWidth: "540px" }}
-        className="md-modal-surface w-full rounded-2xl border border-slate-200/85 dark:border-white/12 backdrop-blur-2xl shadow-2xl overflow-hidden flex flex-col"
+        className="md-modal-surface w-full rounded-2xl border border-slate-200/85 dark:border-white/12 overflow-hidden flex flex-col"
       >
         {/* 搜索输入栏 */}
         <div className="flex items-center gap-3 border-b border-slate-200/75 dark:border-white/[0.08] px-4 py-3">

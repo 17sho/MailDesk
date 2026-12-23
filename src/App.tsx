@@ -1,6 +1,4 @@
 import React, {
-  Suspense,
-  lazy,
   useCallback,
   useEffect,
   useMemo,
@@ -12,8 +10,13 @@ import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { open as openDialog, save as saveDialog } from "@tauri-apps/plugin-dialog";
 import { sendNotification } from "@tauri-apps/plugin-notification";
 import { AnimatePresence, motion } from "framer-motion";
-import { FileUp, ShieldCheck, Terminal } from "lucide-react";
+import { FileUp, Lock, ShieldCheck, Terminal, Unlock } from "lucide-react";
 import { api } from "./api";
+import {
+  AnimatedLaunchSplash,
+  BrandLogoMark,
+  rasterizeThemeLogoPngBase64,
+} from "./components/BrandLogo";
 import { DashboardTab } from "./components/DashboardTab";
 import {
   SPRING_FAST,
@@ -41,10 +44,12 @@ import {
   normalizeUiThemePreferences,
   PAIRED_THEME_MAP,
   persistThemePrefsToLocalStorage,
+  readBootLaunchAnimationFromLocalStorage,
   readBootThemeIdFromLocalStorage,
   runThemeRippleTransition,
 } from "./themes";
 import {
+  APP_VERSION,
   applyFontPreferencesToDom,
   computeFontMetrics,
   type ComposeInitialSeed,
@@ -63,54 +68,25 @@ import {
   type Tag,
   type ThemeId,
   type ThemeMode,
+  type TotpLivePreview,
   type UiPreferences,
   type UpdateCheckOutcome,
 } from "./types";
 
-// 按需懒加载非首屏弹窗组件，加速冷启动首屏渲染
-const SettingsModal = lazy(() =>
-  import("./components/SettingsModal").then((m) => ({
-    default: m.SettingsModal,
-  })),
-);
-const CommandPaletteModal = lazy(() =>
-  import("./components/CommandPaletteModal").then((m) => ({
-    default: m.CommandPaletteModal,
-  })),
-);
-const AddAccountModal = lazy(() =>
-  import("./components/Dialogs").then((m) => ({ default: m.AddAccountModal })),
-);
-const ImportModal = lazy(() =>
-  import("./components/Dialogs").then((m) => ({ default: m.ImportModal })),
-);
-const ComposeModal = lazy(() =>
-  import("./components/Dialogs").then((m) => ({ default: m.ComposeModal })),
-);
-const ContentFilterModal = lazy(() =>
-  import("./components/Dialogs").then((m) => ({
-    default: m.ContentFilterModal,
-  })),
-);
-const MailViewerModal = lazy(() =>
-  import("./components/Dialogs").then((m) => ({ default: m.MailViewerModal })),
-);
-const SecurityAuditModal = lazy(() =>
-  import("./components/Dialogs").then((m) => ({
-    default: m.SecurityAuditModal,
-  })),
-);
-const UpdateModal = lazy(() =>
-  import("./components/Dialogs").then((m) => ({ default: m.UpdateModal })),
-);
-const CloseWindowModal = lazy(() =>
-  import("./components/Dialogs").then((m) => ({ default: m.CloseWindowModal })),
-);
-const StandaloneEmlViewerModal = lazy(() =>
-  import("./components/Dialogs").then((m) => ({
-    default: m.StandaloneEmlViewerModal,
-  })),
-);
+// 静态预装全部二级弹窗与命令面板：本地桌面二进制零网络开销，在 Alpha=0 冷启动隐形预热阶段一次性完成 V8 解析，彻底消除首次点击弹窗时的懒加载卡顿
+import { CommandPaletteModal } from "./components/CommandPaletteModal";
+import {
+  AddAccountModal,
+  CloseWindowModal,
+  ComposeModal,
+  ContentFilterModal,
+  ImportModal,
+  MailViewerModal,
+  SecurityAuditModal,
+  StandaloneEmlViewerModal,
+  UpdateModal,
+} from "./components/Dialogs";
+import { SettingsModal } from "./components/SettingsModal";
 
 const DEFAULT_ENTERPRISE: EnterpriseSettings = {
   folders: ["INBOX"],
@@ -156,6 +132,7 @@ const DEFAULT_UI: UiPreferences = {
   preferredLightTheme: "snow",
   preferredDarkTheme: "obsidian",
   emailDarkMode: "auto",
+  launchAnimation: readBootLaunchAnimationFromLocalStorage(),
   fontFamily: "",
   fontSize: 10,
   fontWeight: 500,
@@ -205,6 +182,43 @@ export const App: React.FC = () => {
   const [toasts, setToasts] = useState<ToastItem[]>([]);
   const [isDraggingFile, setIsDraggingFile] = useState(false);
   const [windowMaximized, setWindowMaximized] = useState(false);
+  const [shaderWarmupActive, setShaderWarmupActive] = useState(true);
+  const [splashRunKey, setSplashRunKey] = useState(0);
+  const bootSplashTimersRef = useRef<number[]>([]);
+  const [bootSplashPhase, setBootSplashPhase] = useState<
+    "prewarm" | "playing" | "exiting" | "done"
+  >(() => {
+    if (!readBootLaunchAnimationFromLocalStorage()) {
+      return "done";
+    }
+    if (
+      typeof window !== "undefined" &&
+      window.matchMedia &&
+      window.matchMedia("(prefers-reduced-motion: reduce)").matches
+    ) {
+      return "done";
+    }
+    return "prewarm";
+  });
+
+  const clearBootSplashTimers = useCallback(() => {
+    for (const tid of bootSplashTimersRef.current) {
+      window.clearTimeout(tid);
+    }
+    bootSplashTimersRef.current = [];
+  }, []);
+
+  const playLaunchSplashTimeline = useCallback(() => {
+    clearBootSplashTimers();
+    setBootSplashPhase("playing");
+    const tExit = window.setTimeout(() => {
+      setBootSplashPhase((prev) => (prev === "playing" ? "exiting" : prev));
+    }, 1120);
+    const tDone = window.setTimeout(() => {
+      setBootSplashPhase("done");
+    }, 1730);
+    bootSplashTimersRef.current = [tExit, tDone];
+  }, [clearBootSplashTimers]);
 
   // 各类业务弹窗与全局命令面板开关
   const [commandPaletteOpen, setCommandPaletteOpen] = useState(false);
@@ -249,6 +263,30 @@ export const App: React.FC = () => {
     percent: number;
   } | null>(null);
   const [updateError, setUpdateError] = useState("");
+
+  // 应用级隐私 PIN 码锁屏与闲置自动上锁状态
+  const [appLocked, setAppLocked] = useState(false);
+  const [lockPinInput, setLockPinInput] = useState("");
+  const [lockPinError, setLockPinError] = useState("");
+  const [unlockingPin, setUnlockingPin] = useState(false);
+  const lastUserActivityRef = useRef<number>(Date.now());
+
+  // 实时 2FA TOTP 动态码与 30 秒纪元同步（仅在存在 2FA 账号时启动 1Hz 秒针，每 30 秒边界批量拉取一次）
+  const [totpPreviews, setTotpPreviews] = useState<
+    Record<string, TotpLivePreview>
+  >({});
+  const [totpNowSec, setTotpNowSec] = useState<number>(() =>
+    Math.floor(Date.now() / 1000),
+  );
+
+  // 供后台流式事件读取最新筛选与写信弹窗状态的稳定引用
+  const selectedAccountIdRef = useRef<number | null>(null);
+  selectedAccountIdRef.current = selectedAccountId;
+  const messageQueryRef = useRef<string>("");
+  messageQueryRef.current = messageQuery;
+  const composeOpenRef = useRef<boolean>(false);
+  composeOpenRef.current = Boolean(composeState);
+  const overviewStreamTimerRef = useRef<number | null>(null);
 
   const dismissToast = useCallback((id: string) => {
     setToasts((prev) => prev.filter((x) => x.id !== id));
@@ -311,6 +349,24 @@ export const App: React.FC = () => {
     mq.addEventListener("change", onSysThemeChange);
     return () => mq.removeEventListener("change", onSysThemeChange);
   }, [enterprise, ui]);
+
+  // 主题切换动画结束后，异步将当前主题专属的双层棱镜图标同步到系统托盘与运行时窗口图标
+  useEffect(() => {
+    let cancelled = false;
+    const timer = window.setTimeout(() => {
+      rasterizeThemeLogoPngBase64(ui.themeId)
+        .then((pngBase64) => {
+          if (!cancelled && pngBase64) {
+            api.syncThemeRuntimeIcon(pngBase64).catch(() => {});
+          }
+        })
+        .catch(() => {});
+    }, 390);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, [ui.themeId]);
 
   // 统一提交主题状态并触发纯 GPU 圆形光圈扩散过渡
   const commitUiThemeWithRipple = useCallback(
@@ -409,6 +465,9 @@ export const App: React.FC = () => {
 
         setPresets(snap.presets);
         setEnterprise(snap.enterprise);
+        if (snap.enterprise.appLockPinHash?.trim()) {
+          setAppLocked(true);
+        }
         setUi(normUi);
         setHiddenColumns(snap.hiddenColumns);
         setLogs(snap.recentLogs);
@@ -422,13 +481,43 @@ export const App: React.FC = () => {
         if (snap.launchEml) {
           setStandaloneEmlDetail(snap.launchEml);
         }
+        if (normUi.launchAnimation === false) {
+          clearBootSplashTimers();
+          setBootSplashPhase("done");
+        }
       } finally {
         // 窗口已在 Alpha=0 全透明预热态处于最终全屏/常规分辨率，
-        // 等待两轮动画帧 + 36ms 让 WebView2 独立 GPU 进程将全屏 DirectComposition 纹理彻底提交到窗口表面后再显形
+        // 等待两轮动画帧 + 36ms 让 WebView2 独立 GPU 进程完成全屏 DirectComposition 纹理与启动徽标多图层上传，
+        // 随后在触发 DWM 原生硬件渐显的同一时刻解锁 120fps 纯 GPU 双层棱镜舒展开场与视差叠化衔接
         requestAnimationFrame(() => {
           requestAnimationFrame(() => {
             window.setTimeout(() => {
               api.revealMainWindow().catch(() => {});
+              if (
+                (typeof document !== "undefined" && document.hidden) ||
+                !readBootLaunchAnimationFromLocalStorage()
+              ) {
+                clearBootSplashTimers();
+                setBootSplashPhase("done");
+              } else {
+                setBootSplashPhase((prev) => {
+                  if (prev !== "prewarm") return prev;
+                  clearBootSplashTimers();
+                  const tExit = window.setTimeout(() => {
+                    setBootSplashPhase((cur) =>
+                      cur === "playing" ? "exiting" : cur,
+                    );
+                  }, 1120);
+                  const tDone = window.setTimeout(() => {
+                    setBootSplashPhase("done");
+                  }, 1730);
+                  bootSplashTimersRef.current = [tExit, tDone];
+                  return "playing";
+                });
+              }
+              window.setTimeout(() => {
+                setShaderWarmupActive(false);
+              }, 800);
             }, 36);
           });
         });
@@ -529,25 +618,69 @@ export const App: React.FC = () => {
     const unlisteners: Array<() => void> = [];
 
     listen<FetchProgressBatchEvent>("fetch-progress-batch", (ev) => {
-      const { completed, total, summaries } = ev.payload;
+      const { completed, total, summaries, newMessages } = ev.payload;
       setFetchProgress({ completed, total });
-      if (summaries.length === 0) return;
 
-      const patchMap = new Map(summaries.map((s) => [s.accountId, s]));
-      const nowIso = new Date().toISOString();
-      setAccounts((prev) =>
-        prev.map((a) => {
-          const hit = a.accountId != null ? patchMap.get(a.accountId) : undefined;
-          if (!hit) return a;
-          return {
-            ...a,
-            status: hit.status,
-            statusLabel: hit.statusLabel,
-            statusDetail: hit.detail,
-            lastFetchAt: hit.status === "success" ? nowIso : a.lastFetchAt,
-          };
-        }),
-      );
+      if (summaries.length > 0) {
+        const patchMap = new Map(summaries.map((s) => [s.accountId, s]));
+        const nowIso = new Date().toISOString();
+        setAccounts((prev) =>
+          prev.map((a) => {
+            const hit =
+              a.accountId != null ? patchMap.get(a.accountId) : undefined;
+            if (!hit) return a;
+            return {
+              ...a,
+              status: hit.status,
+              statusLabel: hit.statusLabel,
+              statusDetail: hit.detail,
+              lastFetchAt: hit.status === "success" ? nowIso : a.lastFetchAt,
+            };
+          }),
+        );
+      }
+
+      // 流式“边收边出信”：每个账号一取到新信立即推入前端列表与概览统计，无需等待整批任务跑完
+      if (newMessages && newMessages.length > 0) {
+        const curAid = selectedAccountIdRef.current;
+        const curQ = messageQueryRef.current.trim().toLowerCase();
+        const filteredIncoming = newMessages.filter((m) => {
+          if (curAid != null && m.accountId !== curAid) return false;
+          if (curQ) {
+            const hay =
+              `${m.subject} ${m.sender} ${m.senderDisplay} ${m.accountEmail}`.toLowerCase();
+            if (!hay.includes(curQ)) return false;
+          }
+          return true;
+        });
+
+        if (filteredIncoming.length > 0) {
+          setMessages((prev) => {
+            const seen = new Set<number>();
+            const merged: MailMessageSummary[] = [];
+            for (const item of [...filteredIncoming, ...prev]) {
+              if (!seen.has(item.messageId)) {
+                seen.add(item.messageId);
+                merged.push(item);
+              }
+            }
+            merged.sort((a, b) => {
+              const ta = a.receivedAt || a.createdAt || "";
+              const tb = b.receivedAt || b.createdAt || "";
+              if (ta !== tb) return tb.localeCompare(ta);
+              return b.messageId - a.messageId;
+            });
+            return merged.slice(0, 500);
+          });
+        }
+
+        if (overviewStreamTimerRef.current === null) {
+          overviewStreamTimerRef.current = window.setTimeout(() => {
+            overviewStreamTimerRef.current = null;
+            api.getDashboardOverview().then(setOverview).catch(() => {});
+          }, 550);
+        }
+      }
     }).then((u) => unlisteners.push(u));
 
     listen<{ total: number; newMessages: number }>(
@@ -659,6 +792,18 @@ export const App: React.FC = () => {
     getCurrentWebview()
       .onDragDropEvent(async (event) => {
         const kind = event.payload.type;
+        if (composeOpenRef.current) {
+          setIsDraggingFile(false);
+          window.dispatchEvent(
+            new CustomEvent("md-compose-file-drop", {
+              detail: {
+                type: kind,
+                paths: "paths" in event.payload ? event.payload.paths : [],
+              },
+            }),
+          );
+          return;
+        }
         if (kind === "enter" || kind === "over") {
           setIsDraggingFile(true);
           return;
@@ -702,6 +847,10 @@ export const App: React.FC = () => {
       .then((u) => unlisteners.push(u));
 
     return () => {
+      if (overviewStreamTimerRef.current !== null) {
+        window.clearTimeout(overviewStreamTimerRef.current);
+        overviewStreamTimerRef.current = null;
+      }
       for (const u of unlisteners) u();
     };
   }, [
@@ -837,10 +986,101 @@ export const App: React.FC = () => {
     );
   }, [enterprise.proxyFetchEnabled, showToast]);
 
-  // 全局键盘快捷键（含 Ctrl+K 命令面板）
+  const hasLockPin = Boolean(enterprise.appLockPinHash?.trim());
+
+  const handleLockApp = useCallback(() => {
+    if (!hasLockPin) return;
+    setLockPinInput("");
+    setLockPinError("");
+    setAppLocked(true);
+  }, [hasLockPin]);
+
+  const handleUnlockApp = useCallback(async () => {
+    if (!lockPinInput.trim() || unlockingPin) return;
+    setUnlockingPin(true);
+    setLockPinError("");
+    try {
+      const ok = await api.verifyAppLockPin(lockPinInput.trim());
+      if (ok) {
+        setAppLocked(false);
+        setLockPinInput("");
+        setLockPinError("");
+        lastUserActivityRef.current = Date.now();
+      } else {
+        setLockPinError("PIN 码不正确，请重试");
+        setLockPinInput("");
+      }
+    } catch (e) {
+      setLockPinError(String(e));
+    } finally {
+      setUnlockingPin(false);
+    }
+  }, [lockPinInput, unlockingPin]);
+
+  // 闲置无操作自动上锁监听（锁屏期间后台收件、IDLE 推送与 Token 自动刷新保持全速运行）
+  useEffect(() => {
+    const autoMins = enterprise.appLockAutoMinutes ?? 0;
+    if (!hasLockPin || autoMins <= 0 || appLocked) return;
+    lastUserActivityRef.current = Date.now();
+    const bump = () => {
+      lastUserActivityRef.current = Date.now();
+    };
+    window.addEventListener("mousemove", bump, { passive: true });
+    window.addEventListener("mousedown", bump, { passive: true });
+    window.addEventListener("keydown", bump, { passive: true });
+    window.addEventListener("wheel", bump, { passive: true });
+    const limitMs = autoMins * 60_000;
+    const timer = window.setInterval(() => {
+      if (Date.now() - lastUserActivityRef.current >= limitMs) {
+        handleLockApp();
+      }
+    }, 10_000);
+    return () => {
+      window.clearInterval(timer);
+      window.removeEventListener("mousemove", bump);
+      window.removeEventListener("mousedown", bump);
+      window.removeEventListener("keydown", bump);
+      window.removeEventListener("wheel", bump);
+    };
+  }, [appLocked, enterprise.appLockAutoMinutes, handleLockApp, hasLockPin]);
+
+  // 实时 2FA TOTP 30 秒纪元刷新（零冗余轮询：仅在跨越 30 秒边界或 2FA 账号集合变更时请求一次 Rust）
+  const totpAccountIds = useMemo(
+    () =>
+      accounts
+        .filter((a) => a.hasTotp && a.accountId != null)
+        .map((a) => a.accountId!),
+    [accounts],
+  );
+  const totpAccountKey = totpAccountIds.join(",");
+  const totpEpoch30 = Math.floor(totpNowSec / 30);
+  const totpRemainingSec = 30 - (totpNowSec % 30);
+
+  useEffect(() => {
+    if (!totpAccountKey) {
+      setTotpPreviews({});
+      return;
+    }
+    const timer = window.setInterval(() => {
+      setTotpNowSec(Math.floor(Date.now() / 1000));
+    }, 1000);
+    return () => window.clearInterval(timer);
+  }, [totpAccountKey]);
+
+  useEffect(() => {
+    if (!totpAccountKey) return;
+    const ids = totpAccountKey.split(",").map(Number).filter(Boolean);
+    api
+      .getAccountsTotpPreviews(ids)
+      .then(setTotpPreviews)
+      .catch(() => {});
+  }, [totpAccountKey, totpEpoch30]);
+
+  // 全局键盘快捷键（含 Ctrl+K 命令面板、Ctrl+L 立即锁屏、Ctrl+Shift+L 运行日志）
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (!e.ctrlKey && !e.metaKey) return;
+      if (appLocked) return;
       const k = e.key.toLowerCase();
       if (k === "k") {
         e.preventDefault();
@@ -865,18 +1105,28 @@ export const App: React.FC = () => {
       } else if (k === "r") {
         e.preventDefault();
         if (!fetchRunning) handleStartFetch([]);
-      } else if (k === "l") {
+      } else if (k === "l" && e.shiftKey) {
         e.preventDefault();
         setLogsOpen((v) => !v);
+      } else if (k === "l") {
+        e.preventDefault();
+        if (hasLockPin) {
+          handleLockApp();
+        } else {
+          setLogsOpen((v) => !v);
+        }
       }
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   }, [
     accounts,
+    appLocked,
     fetchRunning,
     handleImportFromFile,
+    handleLockApp,
     handleStartFetch,
+    hasLockPin,
     selectedAccountId,
   ]);
 
@@ -895,6 +1145,7 @@ export const App: React.FC = () => {
         );
       if (isEditable(activeEl) || isEditable(targetEl)) return;
       if (
+        appLocked ||
         addAccountModal.open ||
         importModal.open ||
         Boolean(composeState) ||
@@ -931,6 +1182,7 @@ export const App: React.FC = () => {
     return () => window.removeEventListener("paste", onGlobalPaste);
   }, [
     addAccountModal.open,
+    appLocked,
     auditAccount,
     commandPaletteOpen,
     composeState,
@@ -1057,6 +1309,95 @@ export const App: React.FC = () => {
       }
     },
     [showToast],
+  );
+
+  const handleDeleteMessages = useCallback(
+    async (messageIds: number[]) => {
+      if (messageIds.length === 0) return;
+      try {
+        const deleted = await api.deleteMessages(messageIds);
+        if (deleted === 0) return;
+        const delSet = new Set(messageIds);
+        let nextSelectId: number | null = null;
+        if (
+          selectedMessageDetail &&
+          delSet.has(selectedMessageDetail.summary.messageId)
+        ) {
+          const curIdx = messages.findIndex(
+            (m) => m.messageId === selectedMessageDetail.summary.messageId,
+          );
+          const remaining = messages.filter((m) => !delSet.has(m.messageId));
+          if (remaining.length > 0 && curIdx >= 0) {
+            nextSelectId =
+              remaining[Math.min(curIdx, remaining.length - 1)]?.messageId ??
+              null;
+          }
+        }
+        setMessages((prev) => prev.filter((m) => !delSet.has(m.messageId)));
+        if (
+          selectedMessageDetail &&
+          delSet.has(selectedMessageDetail.summary.messageId)
+        ) {
+          if (nextSelectId != null) {
+            handleSelectMessage(nextSelectId);
+          } else {
+            msgReqSeqRef.current += 1;
+            setSelectedMessageId(null);
+            setSelectedMessageDetail(null);
+            setHydratingRemoteImages(false);
+          }
+        }
+        api.getDashboardOverview().then(setOverview).catch(() => {});
+        showToast(`已删除 ${deleted} 封本地缓存邮件`);
+      } catch (e) {
+        showToast(`删除邮件失败：${String(e)}`);
+      }
+    },
+    [handleSelectMessage, messages, selectedMessageDetail, showToast],
+  );
+
+  const handleClearJunkMessages = useCallback(
+    async (accountId: number | null) => {
+      try {
+        const n = await api.clearJunkMessages(accountId);
+        await reloadMessages(selectedAccountId, messageQuery);
+        api.getDashboardOverview().then(setOverview).catch(() => {});
+        if (
+          selectedMessageDetail &&
+          (accountId == null ||
+            selectedMessageDetail.summary.accountId === accountId)
+        ) {
+          msgReqSeqRef.current += 1;
+          setSelectedMessageId(null);
+          setSelectedMessageDetail(null);
+          setHydratingRemoteImages(false);
+        }
+        showToast(`已清空 ${n} 封本地垃圾箱邮件`);
+      } catch (e) {
+        showToast(`清空垃圾箱失败：${String(e)}`);
+      }
+    },
+    [messageQuery, reloadMessages, selectedAccountId, selectedMessageDetail, showToast],
+  );
+
+  const handleClearAccountMessages = useCallback(
+    async (accountId: number) => {
+      try {
+        const n = await api.clearAccountMessages(accountId);
+        if (selectedMessageDetail?.summary.accountId === accountId) {
+          msgReqSeqRef.current += 1;
+          setSelectedMessageId(null);
+          setSelectedMessageDetail(null);
+          setHydratingRemoteImages(false);
+        }
+        await reloadMessages(selectedAccountId, messageQuery);
+        api.getDashboardOverview().then(setOverview).catch(() => {});
+        showToast(`已清空该邮箱的 ${n} 封本地邮件缓存（账号与凭据已保留）`);
+      } catch (e) {
+        showToast(`清空缓存失败：${String(e)}`);
+      }
+    },
+    [messageQuery, reloadMessages, selectedAccountId, selectedMessageDetail, showToast],
   );
 
   // 一键回复 / 转发邮件构造器
@@ -1320,66 +1661,86 @@ export const App: React.FC = () => {
       {/* 无边框窗口八向宽热区缩放手柄 */}
       <FramelessResizeGrips maximized={windowMaximized} />
 
-      {/* 一体化沉浸式无边框顶栏 */}
-      <CustomTitlebar
-        accountsCount={accounts.length}
-        idleActiveCount={idleActiveCount}
-        concurrency={concurrency}
-        onConcurrencyChange={setConcurrency}
-        fetchRunning={fetchRunning}
-        fetchStopping={fetchStopping}
-        fetchProgress={fetchProgress}
-        themeId={ui.themeId}
-        themeMode={
-          ui.themeMode ?? (currentTheme.isDark ? "dark" : "light")
-        }
-        preferredLightTheme={
-          ui.preferredLightTheme ??
-          (currentTheme.isDark
-            ? PAIRED_THEME_MAP[currentTheme.id]
-            : currentTheme.id)
-        }
-        preferredDarkTheme={
-          ui.preferredDarkTheme ??
-          (currentTheme.isDark
-            ? currentTheme.id
-            : PAIRED_THEME_MAP[currentTheme.id])
-        }
-        onSelectTheme={handleSelectThemeWithRipple}
-        onSelectThemeMode={handleSelectThemeModeWithRipple}
-        onFlipDayNight={handleFlipDayNightWithRipple}
-        onOpenCommandPalette={() => setCommandPaletteOpen(true)}
-        onAddAccount={() => setAddAccountModal({ open: true, editing: null })}
-        onImportFile={handleImportFromFile}
-        onImportPaste={() => setImportModal({ open: true, rows: null })}
-        onCompose={() => {
-          if (accounts.length > 0) {
-            setComposeState({
-              senders: [activeAccount ?? accounts[0]],
-              seed: null,
-            });
+      {/* 一体化沉浸式无边框顶栏（开场动画退场时分层丝滑落位） */}
+      <div
+        className={`shrink-0 z-30 ${
+          bootSplashPhase === "prewarm" || bootSplashPhase === "playing"
+            ? "md-boot-shell-waiting"
+            : bootSplashPhase === "exiting"
+              ? "md-boot-topbar-enter"
+              : ""
+        }`}
+      >
+        <CustomTitlebar
+          accountsCount={accounts.length}
+          idleActiveCount={idleActiveCount}
+          concurrency={concurrency}
+          onConcurrencyChange={setConcurrency}
+          fetchRunning={fetchRunning}
+          fetchStopping={fetchStopping}
+          fetchProgress={fetchProgress}
+          themeId={ui.themeId}
+          themeMode={
+            ui.themeMode ?? (currentTheme.isDark ? "dark" : "light")
           }
-        }}
-        onStartFetch={() => handleStartFetch([])}
-        onStopFetch={handleStopFetch}
-        updateInfo={updateInfo}
-        updateState={updateState}
-        updatePercent={updateProgress?.percent}
-        onOpenUpdate={() => {
-          if (updateState === "ready") {
-            api
-              .applyStagedUpdateAndRestart()
-              .catch((e) => showToast(`启动更新失败：${String(e)}`));
-          } else {
-            setUpdateModalOpen(true);
+          preferredLightTheme={
+            ui.preferredLightTheme ??
+            (currentTheme.isDark
+              ? PAIRED_THEME_MAP[currentTheme.id]
+              : currentTheme.id)
           }
-        }}
-        onCheckUpdate={handleManualCheckUpdate}
-        onMaximizedChange={setWindowMaximized}
-      />
+          preferredDarkTheme={
+            ui.preferredDarkTheme ??
+            (currentTheme.isDark
+              ? currentTheme.id
+              : PAIRED_THEME_MAP[currentTheme.id])
+          }
+          onSelectTheme={handleSelectThemeWithRipple}
+          onSelectThemeMode={handleSelectThemeModeWithRipple}
+          onFlipDayNight={handleFlipDayNightWithRipple}
+          onOpenCommandPalette={() => setCommandPaletteOpen(true)}
+          onAddAccount={() => setAddAccountModal({ open: true, editing: null })}
+          onImportFile={handleImportFromFile}
+          onImportPaste={() => setImportModal({ open: true, rows: null })}
+          onCompose={() => {
+            if (accounts.length > 0) {
+              setComposeState({
+                senders: [activeAccount ?? accounts[0]],
+                seed: null,
+              });
+            }
+          }}
+          onStartFetch={() => handleStartFetch([])}
+          onStopFetch={handleStopFetch}
+          updateInfo={updateInfo}
+          updateState={updateState}
+          updatePercent={updateProgress?.percent}
+          onOpenUpdate={() => {
+            if (updateState === "ready") {
+              api
+                .applyStagedUpdateAndRestart()
+                .catch((e) => showToast(`启动更新失败：${String(e)}`));
+            } else {
+              setUpdateModalOpen(true);
+            }
+          }}
+          onCheckUpdate={handleManualCheckUpdate}
+          hasLockPin={hasLockPin}
+          onLockApp={handleLockApp}
+          onMaximizedChange={setWindowMaximized}
+        />
+      </div>
 
       {/* 左侧精简导航栏 + 右侧主画布 */}
-      <div className="flex flex-1 min-h-0 overflow-hidden">
+      <div
+        className={`flex flex-1 min-h-0 overflow-hidden ${
+          bootSplashPhase === "prewarm" || bootSplashPhase === "playing"
+            ? "md-boot-shell-waiting"
+            : bootSplashPhase === "exiting"
+              ? "md-boot-body-enter"
+              : ""
+        }`}
+      >
         <SlimNavRail
           activeTab={activeTab}
           onSelectTab={setActiveTab}
@@ -1396,7 +1757,7 @@ export const App: React.FC = () => {
 
         <div className="flex flex-1 flex-col min-w-0 min-h-0 overflow-hidden">
           <main className="flex-1 min-h-0 overflow-hidden">
-            <AnimatePresence mode="wait">
+            <AnimatePresence mode="wait" initial={false}>
               {activeTab === "dashboard" ? (
                 <motion.div
                   key="dashboard-view"
@@ -1452,6 +1813,7 @@ export const App: React.FC = () => {
                         });
                       }
                     }}
+                    onExternalLink={handleExternalLink}
                     onToast={showToast}
                   />
                 </motion.div>
@@ -1577,6 +1939,8 @@ export const App: React.FC = () => {
                         showToast(String(e));
                       }
                     }}
+                    totpPreviews={totpPreviews}
+                    totpRemainingSec={totpRemainingSec}
                     refreshingTokens={refreshingTokens}
                     onRefreshOauthTokens={async (aids, outlookOnly) => {
                       if (refreshingTokens) return;
@@ -1703,6 +2067,22 @@ export const App: React.FC = () => {
                         showToast(String(e));
                       }
                     }}
+                    onBatchToggleRealtimeIdle={async (aids, enabled) => {
+                      try {
+                        const n = await api.batchToggleRealtimeIdle(
+                          aids,
+                          enabled,
+                        );
+                        await reloadCoreData();
+                        showToast(
+                          enabled
+                            ? `⚡ 已为 ${n} 个 IMAP 账号开启实时接码监听`
+                            : `已关闭 ${n} 个账号的实时接码监听`,
+                        );
+                      } catch (e) {
+                        showToast(String(e));
+                      }
+                    }}
                     onUpdateAccountNote={async (aid, noteText) => {
                       try {
                         const saved = await api.updateAccountNote(aid, noteText);
@@ -1721,6 +2101,9 @@ export const App: React.FC = () => {
                     onToggleMessageRead={handleToggleMessageRead}
                     onMarkAllRead={handleMarkAllRead}
                     onToggleMessageStar={handleToggleMessageStar}
+                    onDeleteMessages={handleDeleteMessages}
+                    onClearJunkMessages={handleClearJunkMessages}
+                    onClearAccountMessages={handleClearAccountMessages}
                     fontSize={ui.fontSize}
                     onToast={showToast}
                   />
@@ -1878,8 +2261,19 @@ export const App: React.FC = () => {
       {/* 右下角 Sonner 风格堆叠式弹簧通知中心 */}
       <ToastStack toasts={toasts} onDismiss={dismissToast} />
 
-      {/* 懒加载弹窗挂载区 */}
-      <Suspense fallback={null}>
+      {/* 冷启动隐形预热期间提前编译 D3D11 backdrop-filter / 阴影 / 圆角裁剪着色器，窗口显形后自动卸载 */}
+      {shaderWarmupActive && (
+        <div aria-hidden="true" className="md-gpu-shader-warmup">
+          <div className="md-modal-backdrop h-full w-full" />
+          <div
+            className="md-popover-surface h-2 w-2 rounded-2xl border border-slate-200/80 dark:border-white/10"
+            style={{ transform: "translate3d(0, 1px, 0) scale(0.98)" }}
+          />
+        </div>
+      )}
+
+      {/* 二级业务弹窗挂载区（已静态预编译就绪，首次打开零延迟） */}
+      <>
         <AnimatePresence>
           {commandPaletteOpen && (
             <CommandPaletteModal
@@ -2070,6 +2464,18 @@ export const App: React.FC = () => {
               onPreviewUiLive={(previewUi) =>
                 applyFontPreferencesToDom(previewUi)
               }
+              onToggleLaunchAnimationLive={(enabled) => {
+                const nextUi: UiPreferences = { ...ui, launchAnimation: enabled };
+                setUi(nextUi);
+                persistThemePrefsToLocalStorage(nextUi);
+                api.saveAllSettings(enterprise, nextUi, null).catch(() => {});
+              }}
+              onPreviewLaunchAnimation={() => {
+                setSettingsOpen(false);
+                setSplashRunKey((k) => k + 1);
+                playLaunchSplashTimeline();
+              }}
+              onPinSettingsUpdated={(updatedEnt) => setEnterprise(updatedEnt)}
               onProxiesChanged={reloadCoreData}
               onCheckUpdate={handleManualCheckUpdate}
               onToast={showToast}
@@ -2125,7 +2531,106 @@ export const App: React.FC = () => {
             />
           )}
         </AnimatePresence>
-      </Suspense>
+      </>
+
+      {/* 应用级隐私 PIN 码毛玻璃全屏锁屏遮罩（周围空白仍支持顺滑拖拽窗口，后台收件/IDLE/刷票全速不中断） */}
+      <AnimatePresence>
+        {appLocked && hasLockPin && (
+          <motion.div
+            key="app-pin-lock-overlay"
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            transition={{ duration: 0.18 }}
+            className="fixed inset-0 z-[120] flex flex-col items-center justify-center bg-slate-950/70 dark:bg-black/80 backdrop-blur-2xl p-6 select-none"
+          >
+            <motion.div
+              data-no-drag
+              initial={{ scale: 0.94, y: 12, opacity: 0 }}
+              animate={{ scale: 1, y: 0, opacity: 1 }}
+              exit={{ scale: 0.96, y: 8, opacity: 0 }}
+              transition={SPRING_FAST}
+              className="md-modal-surface w-full max-w-[22rem] rounded-3xl border border-slate-200/85 dark:border-white/12 p-7 text-center shadow-2xl space-y-4"
+            >
+              <div className="relative mx-auto flex h-15 w-15 items-center justify-center">
+                <BrandLogoMark themeId={ui.themeId} className="h-15 w-15" />
+                <span className="md-accent-gradient absolute -right-1 -bottom-1 flex h-6 w-6 items-center justify-center rounded-full text-white ring-2 ring-white dark:ring-slate-900 shadow-md">
+                  <Lock className="h-3 w-3" />
+                </span>
+              </div>
+
+              <div className="space-y-1">
+                <h2 className="text-base font-extrabold text-slate-900 dark:text-white">
+                  MailDesk 隐私屏幕已锁定
+                </h2>
+                <p className="md-fs-xs text-slate-500 dark:text-slate-400 leading-relaxed">
+                  后台定时收件、IMAP IDLE 秒级接码与 Token 保活仍在正常运行中，请输入 PIN 码解锁界面
+                </p>
+              </div>
+
+              <form
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  handleUnlockApp();
+                }}
+                className="space-y-3"
+              >
+                <input
+                  autoFocus
+                  type="password"
+                  value={lockPinInput}
+                  onChange={(e) => {
+                    setLockPinInput(e.target.value);
+                    if (lockPinError) setLockPinError("");
+                  }}
+                  placeholder="请输入解锁 PIN 码…"
+                  className="md-input w-full rounded-xl border border-slate-200/90 dark:border-white/12 bg-white/90 dark:bg-white/[0.06] px-3.5 py-2 text-center font-mono text-sm tracking-[0.28em] text-slate-900 dark:text-white"
+                />
+
+                {lockPinError && (
+                  <div className="md-fs-xs font-semibold text-rose-500">
+                    {lockPinError}
+                  </div>
+                )}
+
+                <motion.button
+                  type="submit"
+                  whileTap={{ scale: 0.96 }}
+                  disabled={unlockingPin || !lockPinInput.trim()}
+                  className="md-accent-gradient inline-flex w-full items-center justify-center gap-1.5 rounded-xl py-2 text-xs font-bold text-white shadow-md disabled:opacity-40 transition cursor-pointer"
+                >
+                  <Unlock className="h-3.5 w-3.5" />
+                  {unlockingPin ? "正在校验…" : "解锁工作台"}
+                </motion.button>
+              </form>
+            </motion.div>
+          </motion.div>
+        )}
+      </AnimatePresence>
+      {/* 首次启动纯 GPU 双层棱镜舒展开场与视差叠化过渡（约 1.68s，可在设置开关或实时预览，支持单击画面提前跳过） */}
+      {bootSplashPhase !== "done" && (
+        <AnimatedLaunchSplash
+          key={`launch-splash-${splashRunKey}`}
+          themeId={ui.themeId}
+          appVersion={APP_VERSION}
+          active={bootSplashPhase !== "prewarm"}
+          exiting={bootSplashPhase === "exiting"}
+          onSkip={() => {
+            setBootSplashPhase((prev) => {
+              if (prev === "playing" || prev === "prewarm") {
+                clearBootSplashTimers();
+                const tDone = window.setTimeout(
+                  () => setBootSplashPhase("done"),
+                  580,
+                );
+                bootSplashTimersRef.current = [tDone];
+                return "exiting";
+              }
+              return prev;
+            });
+          }}
+        />
+      )}
     </div>
   );
 };

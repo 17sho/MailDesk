@@ -14,6 +14,7 @@ import type {
   MailMessageDetail,
   MailMessageSummary,
   OAuthAuthorizationOutcome,
+  OutgoingAttachment,
   OutgoingDraft,
   ProviderPreset,
   ProxyConfig,
@@ -24,6 +25,7 @@ import type {
   StorageOptimizeOutcome,
   StorageStats,
   Tag,
+  TotpLivePreview,
   UiPreferences,
   UpdateCheckOutcome,
   WebhookConfig,
@@ -34,6 +36,8 @@ export const api = {
     invoke<import("./types").BootstrapSnapshot>("bootstrap_workspace"),
   syncWindowThemeBg: (themeId: string) =>
     invoke<void>("sync_window_theme_bg", { themeId }),
+  syncThemeRuntimeIcon: (pngBase64: string) =>
+    invoke<void>("sync_theme_runtime_icon", { pngBase64 }),
   getPresetProviders: () => invoke<ProviderPreset[]>("get_preset_providers"),
   resolveEmailProvider: (email: string) =>
     invoke<ResolvedProviderSuggestion | null>("resolve_email_provider_cmd", {
@@ -60,6 +64,8 @@ export const api = {
     invoke<AddAccountsResult>("add_or_update_account", { account }),
   toggleAccountRealtimeIdle: (accountId: number, enabled: boolean) =>
     invoke<void>("toggle_account_realtime_idle", { accountId, enabled }),
+  batchToggleRealtimeIdle: (accountIds: number[], enabled: boolean) =>
+    invoke<number>("batch_toggle_realtime_idle", { accountIds, enabled }),
   updateAccountNote: (accountId: number, note: string) =>
     invoke<string>("update_account_note_cmd", { accountId, note }),
   testAccountConnection: (account: EmailAccount) =>
@@ -102,6 +108,12 @@ export const api = {
     invoke<number>("mark_all_messages_read_cmd", { accountId }),
   setMessageStarred: (messageId: number, isStarred: boolean) =>
     invoke<void>("set_message_starred_cmd", { messageId, isStarred }),
+  deleteMessages: (messageIds: number[]) =>
+    invoke<number>("delete_messages_cmd", { messageIds }),
+  clearJunkMessages: (accountId: number | null) =>
+    invoke<number>("clear_junk_messages_cmd", { accountId }),
+  clearAccountMessages: (accountId: number) =>
+    invoke<number>("clear_account_messages_cmd", { accountId }),
   exportEncryptedBackup: (path: string, passphrase: string) =>
     invoke<number>("export_encrypted_backup_cmd", { path, passphrase }),
   importEncryptedBackup: (path: string, passphrase: string) =>
@@ -129,6 +141,14 @@ export const api = {
     invoke<string>("discover_account_server", { accountId }),
   copyAccountTotp: (accountId: number) =>
     invoke<string>("copy_account_totp", { accountId }),
+  getAccountsTotpPreviews: (accountIds: number[] = []) =>
+    invoke<Record<string, TotpLivePreview>>("get_accounts_totp_previews", {
+      accountIds,
+    }),
+  inspectLocalFilesForAttachment: (paths: string[]) =>
+    invoke<OutgoingAttachment[]>("inspect_local_files_for_attachment", {
+      paths,
+    }),
   openAccountWebmail: (accountId: number) =>
     invoke<string>("open_account_webmail", { accountId }),
   openExternalUrl: (url: string) => invoke<void>("open_external_url", { url }),
@@ -258,6 +278,13 @@ export const api = {
     invoke<void>("save_hidden_columns", { columns }),
   setGlobalProxyFetch: (enabled: boolean) =>
     invoke<EnterpriseSettings>("set_global_proxy_fetch", { enabled }),
+  setAppLockPin: (pin: string, currentPin?: string) =>
+    invoke<EnterpriseSettings>("set_app_lock_pin_cmd", {
+      pin,
+      currentPin: currentPin ?? null,
+    }),
+  verifyAppLockPin: (pin: string) =>
+    invoke<boolean>("verify_app_lock_pin_cmd", { pin }),
 
   getRecentLogs: () => invoke<string[]>("get_recent_logs"),
   clearRecentLogs: () => invoke<void>("clear_recent_logs"),

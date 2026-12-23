@@ -139,6 +139,7 @@ fn test_sqlite_v1_lazy_bodies_inline_cid_and_search() {
         html_body: r#"<div><script>evil()</script><p>验证码 <b>839201</b></p><img src="cid:logo1"></div>"#.into(),
         web_html_body: r#"<div><script>evil()</script><p>验证码 <b>839201</b></p><img src="cid:logo1"></div>"#.into(),
         matched_values: vec!["839201".into(), "验证码".into()],
+        action_links: Vec::new(),
         attachments: vec![MailAttachment {
             attachment_id: None,
             message_id: None,
@@ -899,6 +900,7 @@ fn test_instant_image_cache_and_paired_theme_preferences() {
     assert_eq!(norm.preferred_dark_theme, "aurora");
     assert_eq!(norm.preferred_light_theme, "mint");
     assert_eq!(norm.theme_mode, "dark");
+    assert!(norm.launch_animation);
 
     // 2. 跟随系统模式下保存自定义配对（如 雾樱微光 ⇄ 星云紫晶）完整保持
     let sys_ui = UiPreferences {
@@ -908,6 +910,7 @@ fn test_instant_image_cache_and_paired_theme_preferences() {
         preferred_light_theme: "sakura".to_string(),
         preferred_dark_theme: "amethyst".to_string(),
         email_dark_mode: "auto".to_string(),
+        launch_animation: false,
         font_family: String::new(),
         font_size: 11,
         font_weight: 500,
@@ -916,6 +919,7 @@ fn test_instant_image_cache_and_paired_theme_preferences() {
     assert_eq!(sys_ui.theme_mode, "system");
     assert_eq!(sys_ui.preferred_light_theme, "sakura");
     assert_eq!(sys_ui.preferred_dark_theme, "amethyst");
+    assert!(!sys_ui.launch_animation);
 
     // 3. 远程图片 0ms 内存缓存命中与 120s 失败负缓存冷却
     let cache = RemoteImageCache::new();
@@ -1158,4 +1162,121 @@ jp@outlook.jp----LoginPw----9e5f94bc-e8a4-4e73-b8be-63364c29d753----M.C515_SN1.0
             .map(|p| (p.key, p.imap_host)),
         Some(("qiye_163", "imap.qiye.163.com"))
     );
+}
+
+#[test]
+fn test_smart_action_link_extraction_filters_noise_and_ranks_cta() {
+    use crate::mail_parser::extract_action_links;
+
+    let html = r#"
+        <html><body>
+          <img src="https://cdn.service.com/logo.png" />
+          <a href="https://service.com/home">Visit Website</a>
+          <a href="https://auth.service.com/verify-email?token=eyJhbGciOiJIUzI1NiJ9_abcdef123456">确认并激活邮箱账号</a>
+          <a href="https://twitter.com/service">Follow us on Twitter</a>
+          <a href="https://service.com/privacy-policy">Privacy Policy</a>
+          <a href="https://service.com/unsubscribe?uid=999">Unsubscribe</a>
+        </body></html>
+    "#;
+    let links = extract_action_links(
+        "请验证您的邮箱地址",
+        "备用激活地址：https://auth.service.com/magic-login?code=xyz987654321",
+        html,
+    );
+    assert!(!links.is_empty());
+    assert_eq!(
+        links[0],
+        "https://auth.service.com/verify-email?token=eyJhbGciOiJIUzI1NiJ9_abcdef123456"
+    );
+    assert!(links
+        .iter()
+        .any(|u| u == "https://auth.service.com/magic-login?code=xyz987654321"));
+    assert!(!links.iter().any(|u| u.contains("unsubscribe")));
+    assert!(!links.iter().any(|u| u.contains("privacy")));
+    assert!(!links.iter().any(|u| u.contains("twitter.com")));
+    assert!(!links.iter().any(|u| u.ends_with(".png")));
+}
+
+#[test]
+fn test_message_deletion_junk_cleanup_account_cache_reset_and_batch_idle() {
+    let dir = tempdir().unwrap();
+    let db = Database::new(
+        dir.path().join("cleanup_ops.db"),
+        CredentialCipher::from_raw_key([0x77; 32]),
+    );
+    db.initialize().unwrap();
+
+    let rows = parse_import_text(
+        "imap_user@qq.com----authcode123456\n\
+         graph_user@outlook.com----pw----9e5f94bc-e8a4-4e73-b8be-63364c29d753----M.C515_SN1.0.U.very_long_refresh_token_value_12345",
+    )
+    .unwrap();
+    let acc1 = rows[0].account.clone().unwrap();
+    let acc2 = rows[1].account.clone().unwrap();
+    db.add_accounts(&[acc1, acc2]).unwrap();
+
+    // 批量开启实时 IDLE 仅对 IMAP 协议生效，自动跳过 Graph 协议账号
+    let idle_on = db.set_accounts_realtime_idle(&[1, 2], true).unwrap();
+    assert_eq!(idle_on, 1);
+    assert!(db.get_account(1).unwrap().unwrap().realtime_idle);
+    assert!(!db.get_account(2).unwrap().unwrap().realtime_idle);
+
+    let m_inbox = parse_raw_email(
+        b"From: a@test.com\r\nSubject: Welcome\r\n\r\nClick https://app.test.com/activate?token=abc123456789\r\n",
+        "INBOX",
+        &[],
+        "",
+        false,
+    )
+    .unwrap();
+    let mut m_inbox_2 = m_inbox.clone();
+    m_inbox_2.provider_message_id = "<msg-2@test.com>".to_string();
+    m_inbox_2.subject = "Second Inbox".to_string();
+
+    let mut m_junk = m_inbox.clone();
+    m_junk.provider_message_id = "<junk-1@test.com>".to_string();
+    m_junk.folder = "Junk".to_string();
+    m_junk.subject = "Spam Promo".to_string();
+
+    db.save_messages(1, &[m_inbox, m_inbox_2, m_junk]).unwrap();
+    db.save_folder_sync_state(1, "INBOX", 100, 50).unwrap();
+
+    let listed = db.list_messages(Some(1), 20).unwrap();
+    assert_eq!(listed.len(), 3);
+    assert!(listed
+        .iter()
+        .any(|m| m.action_links.contains(&"https://app.test.com/activate?token=abc123456789".to_string())));
+
+    // 1. 一键清空垃圾箱仅删除 Junk 邮件，保留收件箱邮件
+    let junk_cleared = db.clear_junk_messages(Some(1)).unwrap();
+    assert_eq!(junk_cleared, 1);
+    assert_eq!(db.list_messages(Some(1), 20).unwrap().len(), 2);
+
+    // 2. 单封删除指定邮件
+    let first_id = db.list_messages(Some(1), 20).unwrap()[0].message_id;
+    assert_eq!(db.delete_messages(&[first_id]).unwrap(), 1);
+    assert_eq!(db.list_messages(Some(1), 20).unwrap().len(), 1);
+
+    // 3. 清空账号本地邮件缓存并重置 UID 游标，同时完整保留账号凭据
+    assert_eq!(db.clear_account_messages(1).unwrap(), 1);
+    assert_eq!(db.list_messages(Some(1), 20).unwrap().len(), 0);
+    assert_eq!(db.get_folder_sync_state(1, "INBOX").unwrap(), (0, 0));
+    assert_eq!(db.get_account(1).unwrap().unwrap().secret, "authcode123456");
+}
+
+#[test]
+fn test_totp_live_preview_and_app_lock_pin_verification() {
+    use crate::enterprise::{generate_totp_preview, hash_app_lock_pin, verify_app_lock_pin};
+
+    let preview = generate_totp_preview("JBSWY3DPEHPK3PXP").unwrap();
+    assert_eq!(preview.code.len(), 6);
+    assert!(preview.code.chars().all(|c| c.is_ascii_digit()));
+    assert!((1..=30).contains(&preview.remaining_seconds));
+    assert_eq!(preview.period, 30);
+
+    let pin_hash = hash_app_lock_pin("258088");
+    assert_eq!(pin_hash.len(), 64);
+    assert!(verify_app_lock_pin("258088", &pin_hash));
+    assert!(!verify_app_lock_pin("123456", &pin_hash));
+    assert!(verify_app_lock_pin("anything", ""));
 }

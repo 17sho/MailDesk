@@ -129,6 +129,7 @@ export interface MailMessageSummary {
   catchAllRecipient: string;
   receivedAt: string | null;
   matchedValues: string[];
+  actionLinks?: string[];
   hasHtml: boolean;
   attachmentCount: number;
   emlPath: string;
@@ -222,6 +223,21 @@ export interface FetchProgressBatchEvent {
   completed: number;
   total: number;
   summaries: AccountFetchSummary[];
+  newMessages?: MailMessageSummary[];
+}
+
+export interface TotpLivePreview {
+  code: string;
+  remainingSeconds: number;
+  period: number;
+}
+
+export interface ComposeTemplate {
+  id: string;
+  name: string;
+  subject: string;
+  body: string;
+  isHtml: boolean;
 }
 
 export interface IdleNewMailEvent {
@@ -359,6 +375,8 @@ export interface EnterpriseSettings {
   autoRefreshOutlookToken?: boolean;
   outlookTokenRefreshHours?: number;
   privacyScreenShield?: boolean;
+  appLockPinHash?: string;
+  appLockAutoMinutes?: number;
 }
 
 export interface OAuthTokenRefreshItem {
@@ -418,6 +436,7 @@ export interface UiPreferences {
   preferredLightTheme?: ThemeId;
   preferredDarkTheme?: ThemeId;
   emailDarkMode: EmailDarkMode;
+  launchAnimation?: boolean;
   fontFamily: string;
   fontSize: number;
   fontWeight: number;

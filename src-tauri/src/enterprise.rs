@@ -4,7 +4,8 @@ use crate::db::Database;
 use crate::domain::{
     AutomationRule, BackupRestoreOutcome, ContentFilterHit, DeviceCodeChallenge, EmailAccount,
     EnterpriseSettings, Group, MailMessageSummary, ParsedMailMessage, ProxyConfig,
-    SecurityAuditOutcome, SecurityFinding, Tag, UiPreferences, UpdateCheckOutcome, WebhookConfig,
+    SecurityAuditOutcome, SecurityFinding, Tag, TotpLivePreview, UiPreferences,
+    UpdateCheckOutcome, WebhookConfig,
 };
 use crate::mail_parser::{extract_matches, validate_custom_regex};
 use crate::net_proxy::build_http_client;
@@ -61,7 +62,7 @@ pub fn save_eml_atomic(
 
 // ======================== TOTP 动态码与剪贴板安全清理 ========================
 
-pub fn generate_totp_code(raw_secret: &str) -> Result<String, String> {
+pub fn generate_totp_preview(raw_secret: &str) -> Result<TotpLivePreview, String> {
     let cleaned: String = raw_secret
         .trim()
         .chars()
@@ -84,6 +85,7 @@ pub fn generate_totp_code(raw_secret: &str) -> Result<String, String> {
         .unwrap_or_default()
         .as_secs();
     let counter = secs / 30;
+    let remaining_seconds = (30 - (secs % 30)) as u8;
     let mut mac =
         HmacSha1::new_from_slice(&key_bytes).map_err(|_| "TOTP HMAC 初始化失败".to_string())?;
     mac.update(&counter.to_be_bytes());
@@ -94,7 +96,41 @@ pub fn generate_totp_code(raw_secret: &str) -> Result<String, String> {
         | ((digest[offset + 2] as u32) << 8)
         | (digest[offset + 3] as u32);
     let code = binary % 1_000_000;
-    Ok(format!("{code:06}"))
+    Ok(TotpLivePreview {
+        code: format!("{code:06}"),
+        remaining_seconds,
+        period: 30,
+    })
+}
+
+pub fn generate_totp_code(raw_secret: &str) -> Result<String, String> {
+    generate_totp_preview(raw_secret).map(|p| p.code)
+}
+
+pub fn hash_app_lock_pin(pin: &str) -> String {
+    let clean = pin.trim();
+    if clean.is_empty() {
+        return String::new();
+    }
+    let mut hasher = Sha256::new();
+    hasher.update(b"maildesk-app-lock-pin-v1:");
+    hasher.update(clean.as_bytes());
+    hex::encode(hasher.finalize())
+}
+
+pub fn verify_app_lock_pin(pin: &str, expected_hash: &str) -> bool {
+    if expected_hash.trim().is_empty() {
+        return true;
+    }
+    let actual = hash_app_lock_pin(pin);
+    if actual.len() != expected_hash.len() {
+        return false;
+    }
+    let mut diff = 0u8;
+    for (a, b) in actual.bytes().zip(expected_hash.bytes()) {
+        diff |= a ^ b;
+    }
+    diff == 0
 }
 
 pub fn copy_totp_with_auto_clear(totp_secret: &str) -> Result<String, String> {

@@ -377,6 +377,8 @@ async fn parse_graph_message_item(
     let combined = format!("{subject}\n{text_body}");
     let matched_values =
         extract_matches(&combined, &request.keywords, &request.custom_pattern).unwrap_or_default();
+    let action_links =
+        crate::mail_parser::extract_action_links(&subject, &text_body, &html_body);
 
     ParsedMailMessage {
         provider_message_id: msg_id.clone(),
@@ -392,6 +394,7 @@ async fn parse_graph_message_item(
         web_html_body: html_body.clone(),
         html_body,
         matched_values,
+        action_links,
         attachments,
         raw_eml: Vec::new(),
         eml_path: String::new(),

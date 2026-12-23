@@ -13,15 +13,19 @@
       <stop offset="0%" stop-color="#10b981" stop-opacity="0.26"/>
       <stop offset="100%" stop-color="#10b981" stop-opacity="0"/>
     </radialGradient>
-    <linearGradient id="iconBg" x1="0%" y1="0%" x2="100%" y2="100%">
-      <stop offset="0%" stop-color="#38bdf8"/>
-      <stop offset="48%" stop-color="#2563eb"/>
-      <stop offset="100%" stop-color="#1d4ed8"/>
+    <linearGradient id="iconBg" x1="16%" y1="4%" x2="84%" y2="96%">
+      <stop offset="0%" stop-color="#ffffff"/>
+      <stop offset="55%" stop-color="#edf5ff"/>
+      <stop offset="100%" stop-color="#cfe4ff"/>
     </linearGradient>
-    <linearGradient id="boltBg" x1="0%" y1="0%" x2="100%" y2="100%">
-      <stop offset="0%" stop-color="#6ee7b7"/>
-      <stop offset="55%" stop-color="#10b981"/>
-      <stop offset="100%" stop-color="#047857"/>
+    <linearGradient id="backPrismBg" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#22d3ee"/>
+      <stop offset="100%" stop-color="#0284c7"/>
+    </linearGradient>
+    <linearGradient id="frontPrismBg" x1="8%" y1="0%" x2="92%" y2="100%">
+      <stop offset="0%" stop-color="#3b82f6"/>
+      <stop offset="50%" stop-color="#2563eb"/>
+      <stop offset="100%" stop-color="#4f46e5"/>
     </linearGradient>
     <linearGradient id="titleGrad" x1="0%" y1="0%" x2="100%" y2="0%">
       <stop offset="0%" stop-color="#ffffff"/>
@@ -39,30 +43,20 @@
   <rect width="1200" height="360" rx="24" fill="url(#grid)"/>
   <rect x="1" y="1" width="1198" height="358" rx="23" fill="none" stroke="#ffffff" stroke-opacity="0.12" stroke-width="1.5"/>
 
-  <!-- 左侧立体多层品牌图标 -->
+  <!-- 左侧冰晶双层棱镜品牌图标 -->
   <g transform="translate(86, 86)">
-    <rect x="-8" y="-8" width="152" height="152" rx="38" fill="#38bdf8" fill-opacity="0.12"/>
+    <rect x="-8" y="-8" width="152" height="152" rx="38" fill="#38bdf8" fill-opacity="0.16"/>
     <rect x="0" y="0" width="136" height="136" rx="32" fill="url(#iconBg)"/>
-    <rect x="1" y="1" width="134" height="134" rx="31" fill="none" stroke="#ffffff" stroke-opacity="0.32" stroke-width="1.5"/>
+    <rect x="1" y="1" width="134" height="134" rx="31" fill="none" stroke="#60a5fa" stroke-opacity="0.82" stroke-width="2"/>
 
-    <!-- 后景微透矩阵卡 -->
-    <rect x="34" y="20" width="68" height="34" rx="8" fill="#ffffff" fill-opacity="0.32"/>
-    <!-- 白玉验证码信纸 -->
-    <rect x="27" y="29" width="82" height="58" rx="10" fill="#ffffff"/>
-    <rect x="38" y="40" width="30" height="7" rx="3.5" fill="#2563eb"/>
-    <rect x="73" y="40" width="16" height="7" rx="3.5" fill="#10b981"/>
-    <rect x="38" y="53" width="52" height="5.5" rx="2.75" fill="#94a3b8" fill-opacity="0.55"/>
-
-    <!-- 立体折纸信封袋 -->
-    <path d="M18 52 L68 85 L18 110 Z" fill="#f1f5f9"/>
-    <path d="M118 52 L68 85 L118 110 Z" fill="#cbd5e1"/>
-    <path d="M19 111 L62 77 C65.6 74.2 70.4 74.2 74 77 L117 111 C115 112.5 112.5 113.5 109.5 113.5 H26.5 C23.5 113.5 21 112.5 19 111 Z" fill="#ffffff"/>
-
-    <!-- 右下角极光翠青秒级接码闪电徽章 -->
-    <g transform="translate(96, 94)">
-      <circle cx="22" cy="22" r="24" fill="#071120"/>
-      <circle cx="22" cy="22" r="21" fill="url(#boltBg)" stroke="#ffffff" stroke-width="2.2"/>
-      <path d="M24.5 9.5 L13.5 23.2 H21.5 L19.5 34.5 L31 20.8 H23 Z" fill="#ffffff"/>
+    <g transform="rotate(-9.5 68 63)">
+      <rect x="21" y="26" width="91" height="63" rx="11" fill="url(#backPrismBg)" fill-opacity="0.92"/>
+    </g>
+    <g transform="rotate(3 68 74)">
+      <rect x="19" y="38" width="98" height="68" rx="12" fill="url(#frontPrismBg)" stroke="#ffffff" stroke-opacity="0.65" stroke-width="1.5"/>
+      <path d="M27 46 L63 74 C66 76.2 70 76.2 73 74 L109 46" fill="none" stroke="#ffffff" stroke-width="6.5" stroke-linecap="round" stroke-linejoin="round"/>
+      <rect x="30" y="92" width="28" height="5.5" rx="2.75" fill="#7dd3fc" fill-opacity="0.95"/>
+      <circle cx="64" cy="94.75" r="2.75" fill="#bae6fd" fill-opacity="0.8"/>
     </g>
   </g>
 
@@ -75,7 +69,7 @@
     </g>
 
     <text x="0" y="78" fill="url(#titleGrad)" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei UI', sans-serif" font-size="54" font-weight="800" letter-spacing="-1">MailDesk</text>
-    <text x="248" y="74" fill="#34d399" font-family="ui-monospace, SFMono-Regular, Consolas, monospace" font-size="22" font-weight="700">v1.2</text>
+    <text x="248" y="74" fill="#34d399" font-family="ui-monospace, SFMono-Regular, Consolas, monospace" font-size="22" font-weight="700">v1.5</text>
 
     <text x="0" y="116" fill="#cbd5e1" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei UI', sans-serif" font-size="20" font-weight="500">超轻量、高颜值、原生加密的 Windows &amp; macOS 多邮箱并发工作台</text>
 

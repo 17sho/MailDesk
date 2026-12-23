@@ -24,6 +24,7 @@ switch ($Mode) {
     "test" {
         Set-Location "$ProjectRoot\src-tauri"
         & "$Sysroot\bin\cargo.exe" test --lib
+        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
     }
     "dev" {
         cmd.exe /c "E:\node\npm.cmd run tauri dev"

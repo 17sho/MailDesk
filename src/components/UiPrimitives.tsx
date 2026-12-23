@@ -9,7 +9,15 @@ import React, {
 } from "react";
 import { createPortal } from "react-dom";
 import { AnimatePresence, motion } from "framer-motion";
-import { AlertTriangle, ChevronDown, Copy, Sparkles, X } from "lucide-react";
+import {
+  AlertTriangle,
+  ChevronDown,
+  Copy,
+  ExternalLink,
+  Link2,
+  Sparkles,
+  X,
+} from "lucide-react";
 
 export const SPRING_FAST = {
   type: "spring" as const,
@@ -23,6 +31,18 @@ export const SPRING_SMOOTH = {
   stiffness: 360,
   damping: 30,
   mass: 0.9,
+};
+
+/** 零超调高刷 GPU 弹窗曲线（消除弹簧尾部亚像素抖动与首帧物理积分掉帧） */
+export const TRANSITION_MODAL = {
+  duration: 0.165,
+  ease: [0.16, 1, 0.3, 1] as const,
+};
+
+/** 极速跟手下拉菜单 / 右键菜单 GPU 曲线 */
+export const TRANSITION_POPOVER = {
+  duration: 0.13,
+  ease: [0.16, 1, 0.3, 1] as const,
 };
 
 // ======================== 统一毛玻璃动画弹窗容器 ========================
@@ -75,22 +95,27 @@ export const ModalShell: React.FC<{
       initial={{ opacity: 0 }}
       animate={{ opacity: 1 }}
       exit={{ opacity: 0 }}
-      transition={{ duration: 0.16 }}
+      transition={{ duration: 0.13, ease: "easeOut" }}
       onMouseDown={(e) => {
         if (e.target === e.currentTarget && onClose) onClose();
       }}
-      className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/45 dark:bg-black/65 backdrop-blur-[6px] p-4"
+      className="md-modal-backdrop fixed inset-0 z-50 flex items-center justify-center bg-slate-950/45 dark:bg-black/62 p-4"
     >
       <motion.div
-        initial={{ opacity: 0, scale: 0.955, y: 12 }}
+        initial={{ opacity: 0, scale: 0.968, y: 8 }}
         animate={{ opacity: 1, scale: 1, y: 0 }}
-        exit={{ opacity: 0, scale: 0.965, y: 8 }}
-        transition={SPRING_FAST}
+        exit={{
+          opacity: 0,
+          scale: 0.975,
+          y: 5,
+          transition: { duration: 0.11, ease: "easeIn" },
+        }}
+        transition={TRANSITION_MODAL}
         style={{
           maxWidth: `min(calc(100vw - 24px), calc(${resolvedMaxW}px * var(--md-scale, 1)))`,
           maxHeight: "calc(100vh - 28px)",
         }}
-        className={`md-modal-surface w-full ${heightClass} rounded-2xl border border-slate-200/80 dark:border-white/10 backdrop-blur-xl shadow-2xl overflow-hidden flex flex-col`}
+        className={`md-modal-surface w-full ${heightClass} rounded-2xl border border-slate-200/85 dark:border-white/10 overflow-hidden flex flex-col`}
       >
         {children}
       </motion.div>
@@ -338,10 +363,10 @@ export const DialogProvider: React.FC<{ children: React.ReactNode }> = ({
       <AnimatePresence>
         {editMenu && (
           <motion.div
-            initial={{ opacity: 0, scale: 0.94, y: 3 }}
+            initial={{ opacity: 0, scale: 0.96, y: 3 }}
             animate={{ opacity: 1, scale: 1, y: 0 }}
-            exit={{ opacity: 0, scale: 0.95 }}
-            transition={SPRING_FAST}
+            exit={{ opacity: 0, scale: 0.97, transition: { duration: 0.09 } }}
+            transition={TRANSITION_POPOVER}
             style={{
               position: "fixed",
               top: Math.max(8, Math.min(editMenu.y, window.innerHeight - 165)),
@@ -350,7 +375,7 @@ export const DialogProvider: React.FC<{ children: React.ReactNode }> = ({
             }}
             onMouseDown={(e) => e.stopPropagation()}
             onClick={(e) => e.stopPropagation()}
-            className="md-modal-surface w-36 rounded-xl border border-slate-200/90 dark:border-white/14 p-1 shadow-2xl backdrop-blur-2xl text-xs text-slate-700 dark:text-slate-200 select-none"
+            className="md-popover-surface w-36 rounded-xl border border-slate-200/90 dark:border-white/14 p-1 text-xs text-slate-700 dark:text-slate-200 select-none"
           >
             {editMenu.selectedText && (
               <button
@@ -791,6 +816,168 @@ export const CopyChip: React.FC<{
   );
 };
 
+// ======================== 智能验证 / 激活 / 重置链接胶囊 (ActionLinkChip) ========================
+
+export const ActionLinkChip: React.FC<{
+  url: string;
+  label?: string;
+  compact?: boolean;
+  onCopied?: (url: string) => void;
+  onOpenExternal?: (url: string) => void;
+}> = ({
+  url,
+  label = "验证链接",
+  compact = false,
+  onCopied,
+  onOpenExternal,
+}) => {
+  const [copied, setCopied] = useState(false);
+
+  const hostHint = (() => {
+    try {
+      return new URL(url).hostname.replace(/^www\./i, "");
+    } catch {
+      return "";
+    }
+  })();
+
+  const handleCopy = async (e: React.MouseEvent) => {
+    e.stopPropagation();
+    try {
+      await navigator.clipboard.writeText(url);
+      setCopied(true);
+      onCopied?.(url);
+      setTimeout(() => setCopied(false), 1500);
+    } catch {
+      // ignore
+    }
+  };
+
+  return (
+    <span
+      onClick={(e) => e.stopPropagation()}
+      className={`inline-flex items-center rounded-md border transition whitespace-nowrap ${
+        copied
+          ? "border-emerald-500/40 bg-emerald-500/18 text-emerald-700 dark:text-emerald-300"
+          : "border-sky-500/28 bg-sky-500/10 text-sky-700 dark:text-sky-300 hover:bg-sky-500/18"
+      }`}
+    >
+      <button
+        type="button"
+        onClick={handleCopy}
+        title={`点击复制验证链接${hostHint ? ` (${hostHint})` : ""}\n${url}`}
+        className={`inline-flex items-center gap-1 font-bold cursor-pointer ${
+          compact ? "md-fs-xs px-1.5 py-0.5" : "px-2 py-0.5 text-xs"
+        }`}
+      >
+        <Link2 className="h-2.5 w-2.5 shrink-0 opacity-85" />
+        <span>{label}</span>
+        {copied ? (
+          <span className="md-fs-2xs inline-flex items-center gap-0.5 font-extrabold text-emerald-600 dark:text-emerald-300">
+            <span className="h-1.5 w-1.5 rounded-full bg-emerald-500" />
+            已复制
+          </span>
+        ) : (
+          <Copy className="h-2.5 w-2.5 opacity-70" />
+        )}
+      </button>
+      {onOpenExternal && (
+        <button
+          type="button"
+          onClick={(e) => {
+            e.stopPropagation();
+            onOpenExternal(url);
+          }}
+          title={`在外部浏览器直接打开\n${url}`}
+          className="inline-flex items-center justify-center border-l border-sky-500/20 px-1 py-0.5 opacity-75 hover:opacity-100 hover:bg-sky-500/15 rounded-r-md transition cursor-pointer"
+        >
+          <ExternalLink className="h-2.5 w-2.5" />
+        </button>
+      )}
+    </span>
+  );
+};
+
+// ======================== 2FA TOTP 6 位实时动态码 + 30 秒倒计时圆环 (TotpCountdownChip) ========================
+
+export const TotpCountdownChip: React.FC<{
+  code: string;
+  remainingSeconds: number;
+  period?: number;
+  onCopy: () => void | Promise<void>;
+}> = ({ code, remainingSeconds, period = 30, onCopy }) => {
+  const [copied, setCopied] = useState(false);
+  const safePeriod = Math.max(1, period);
+  const clampedRem = Math.max(0, Math.min(safePeriod, remainingSeconds));
+  const urgent = clampedRem <= 5;
+  const formatted =
+    code.length === 6 ? `${code.slice(0, 3)} ${code.slice(3)}` : code || "------";
+  const r = 4.6;
+  const circ = 2 * Math.PI * r;
+  const dashOffset = circ * (1 - clampedRem / safePeriod);
+
+  const handleClick = async (e: React.MouseEvent) => {
+    e.stopPropagation();
+    await onCopy();
+    setCopied(true);
+    window.setTimeout(() => setCopied(false), 1400);
+  };
+
+  return (
+    <motion.button
+      type="button"
+      whileTap={{ scale: 0.94 }}
+      onClick={handleClick}
+      title={`2FA 动态验证码（剩余 ${clampedRem} 秒刷新）· 单击复制`}
+      className={`md-fs-2xs inline-flex items-center gap-1 rounded-md border px-1.5 py-0.5 font-mono font-bold transition cursor-pointer shrink-0 ${
+        copied
+          ? "border-emerald-500/40 bg-emerald-500/18 text-emerald-700 dark:text-emerald-300"
+          : urgent
+            ? "border-amber-500/38 bg-amber-500/12 text-amber-700 dark:text-amber-300 hover:bg-amber-500/20"
+            : "border-violet-500/28 bg-violet-500/10 text-violet-700 dark:text-violet-300 hover:bg-violet-500/20"
+      }`}
+    >
+      <svg
+        width="12"
+        height="12"
+        viewBox="0 0 12 12"
+        className="-rotate-90 shrink-0"
+        aria-hidden="true"
+      >
+        <circle
+          cx="6"
+          cy="6"
+          r={r}
+          fill="none"
+          stroke="currentColor"
+          strokeOpacity="0.2"
+          strokeWidth="1.6"
+        />
+        <circle
+          cx="6"
+          cy="6"
+          r={r}
+          fill="none"
+          stroke="currentColor"
+          strokeWidth="1.65"
+          strokeLinecap="round"
+          strokeDasharray={circ}
+          strokeDashoffset={dashOffset}
+          style={{ transition: "stroke-dashoffset 0.35s linear" }}
+        />
+      </svg>
+      <span className="tracking-tight">{formatted}</span>
+      {copied ? (
+        <span className="font-sans text-[10px] font-extrabold">已复制</span>
+      ) : (
+        <span className="font-sans text-[10px] opacity-70 tabular-nums">
+          {clampedRem}s
+        </span>
+      )}
+    </motion.button>
+  );
+};
+
 // ======================== 无打勾弹簧滑动开关 (UiSwitch) ========================
 
 export interface UiSwitchProps {
@@ -942,9 +1129,9 @@ export const UiSelect: React.FC<UiSelectProps> = ({
 
   const selectedOpt = options.find((o) => o.value === value) ?? null;
 
-  const updatePosition = useCallback(() => {
+  const computePosition = useCallback(() => {
     const el = triggerRef.current;
-    if (!el) return;
+    if (!el) return null;
     const rect = el.getBoundingClientRect();
     const minW = Math.max(rect.width, menuMinWidth ?? 148);
     const spaceBelow = window.innerHeight - rect.bottom - 12;
@@ -958,28 +1145,32 @@ export const UiSelect: React.FC<UiSelectProps> = ({
     left = Math.max(10, Math.min(left, window.innerWidth - minW - 10));
 
     if (flipUp) {
-      setPos({
+      return {
         bottom: window.innerHeight - rect.top + 6,
         left,
         minWidth: minW,
         maxHeight,
-        placement: "top",
-      });
-    } else {
-      setPos({
-        top: rect.bottom + 6,
-        left,
-        minWidth: minW,
-        maxHeight,
-        placement: "bottom",
-      });
+        placement: "top" as const,
+      };
     }
+    return {
+      top: rect.bottom + 6,
+      left,
+      minWidth: minW,
+      maxHeight,
+      placement: "bottom" as const,
+    };
   }, [align, menuMinWidth]);
+
+  const updatePosition = useCallback(() => {
+    const next = computePosition();
+    if (next) setPos(next);
+  }, [computePosition]);
 
   useLayoutEffect(() => {
     if (!open) return;
-    updatePosition();
-  }, [open, updatePosition, options.length]);
+    if (!pos) updatePosition();
+  }, [open, options.length, pos, updatePosition]);
 
   useEffect(() => {
     if (!open) return;
@@ -1025,7 +1216,14 @@ export const UiSelect: React.FC<UiSelectProps> = ({
         disabled={disabled}
         onClick={(e) => {
           e.stopPropagation();
-          if (!disabled) setOpen((v) => !v);
+          if (disabled) return;
+          if (open) {
+            setOpen(false);
+          } else {
+            const nextPos = computePosition();
+            if (nextPos) setPos(nextPos);
+            setOpen(true);
+          }
         }}
         className={`md-input inline-flex items-center justify-between gap-2 rounded-xl border bg-white/90 dark:bg-white/[0.045] text-left font-medium transition ${padCls} ${
           open
@@ -1063,16 +1261,17 @@ export const UiSelect: React.FC<UiSelectProps> = ({
                 ref={menuRef}
                 initial={{
                   opacity: 0,
-                  scale: 0.96,
-                  y: pos.placement === "bottom" ? -5 : 5,
+                  scale: 0.968,
+                  y: pos.placement === "bottom" ? -4 : 4,
                 }}
                 animate={{ opacity: 1, scale: 1, y: 0 }}
                 exit={{
                   opacity: 0,
-                  scale: 0.96,
-                  y: pos.placement === "bottom" ? -4 : 4,
+                  scale: 0.975,
+                  y: pos.placement === "bottom" ? -3 : 3,
+                  transition: { duration: 0.09, ease: "easeIn" },
                 }}
-                transition={SPRING_FAST}
+                transition={TRANSITION_POPOVER}
                 style={{
                   position: "fixed",
                   top: pos.top,
@@ -1081,11 +1280,13 @@ export const UiSelect: React.FC<UiSelectProps> = ({
                   minWidth: pos.minWidth,
                   maxWidth: "min(24rem, calc(100vw - 20px))",
                   maxHeight: pos.maxHeight,
+                  transformOrigin:
+                    pos.placement === "bottom" ? "top center" : "bottom center",
                   zIndex: 120,
                 }}
                 onMouseDown={(e) => e.stopPropagation()}
                 onClick={(e) => e.stopPropagation()}
-                className="md-modal-surface overflow-y-auto rounded-2xl border border-slate-200/90 dark:border-white/14 p-1.5 shadow-2xl backdrop-blur-2xl text-xs select-none"
+                className="md-popover-surface overflow-y-auto rounded-2xl border border-slate-200/90 dark:border-white/14 p-1.5 text-xs select-none"
               >
                 {options.length === 0 ? (
                   <div className="px-3 py-2 text-center text-slate-400">
@@ -1167,8 +1368,14 @@ export const AnimatedNumber: React.FC<{ value: number }> = ({ value }) => {
     prevRef.current = value;
     if (from === to) return;
 
+    // 冷启动首屏快照注入阶段直接落位最终数值，避免开窗瞬间多个 rAF 循环并发抢占帧预算
+    if (performance.now() < 650) {
+      setDisplay(to);
+      return;
+    }
+
     const start = performance.now();
-    const duration = 380;
+    const duration = 340;
     let raf = 0;
     const tick = (now: number) => {
       const t = Math.min(1, (now - start) / duration);

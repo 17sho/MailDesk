@@ -233,8 +233,20 @@ export function persistThemePrefsToLocalStorage(ui: UiPreferences): void {
     if (ui.preferredDarkTheme) {
       localStorage.setItem("md.preferredDarkTheme", ui.preferredDarkTheme);
     }
+    localStorage.setItem(
+      "md.launchAnimation",
+      ui.launchAnimation === false ? "0" : "1",
+    );
   } catch {
     // ignore
+  }
+}
+
+export function readBootLaunchAnimationFromLocalStorage(): boolean {
+  try {
+    return localStorage.getItem("md.launchAnimation") !== "0";
+  } catch {
+    return true;
   }
 }
 

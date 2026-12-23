@@ -5,6 +5,23 @@
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>MailDesk · 邮箱工作台</title>
+    <script>
+      (function () {
+        try {
+          var mode = localStorage.getItem("md.themeMode");
+          var saved = localStorage.getItem("md.themeId") || "snow";
+          var light = localStorage.getItem("md.preferredLightTheme") || "snow";
+          var dark = localStorage.getItem("md.preferredDarkTheme") || "obsidian";
+          var sysDark = window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches;
+          var id = mode === "system" ? (sysDark ? dark : light) : mode === "dark" ? dark : mode === "light" ? light : saved;
+          var isDark = id === "obsidian" || id === "aurora" || id === "amethyst" || id === "oled";
+          var root = document.documentElement;
+          root.setAttribute("data-theme", id);
+          if (isDark) root.classList.add("dark");
+          root.style.colorScheme = isDark ? "dark" : "light";
+        } catch (e) {}
+      })();
+    </script>
   </head>
   <body class="antialiased select-none overflow-hidden">
     <div id="root"></div>

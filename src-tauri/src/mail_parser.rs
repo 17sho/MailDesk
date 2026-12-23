@@ -33,6 +33,11 @@ struct MailRegexes {
     css_dangerous: Regex,
     css_url: Regex,
     img_tag: Regex,
+    anchor_tag: Regex,
+    action_anchor_cue: Regex,
+    action_url_cue: Regex,
+    noise_anchor_cue: Regex,
+    noise_url_cue: Regex,
     attr_pair: Regex,
     html_tag_any: Regex,
     multi_blank: Regex,
@@ -80,6 +85,23 @@ fn regexes() -> &'static MailRegexes {
         .unwrap(),
         css_url: Regex::new(r#"(?is)url\(\s*(?:"([^"]*)"|'([^']*)'|([^)'"\s][^)]*))\s*\)"#).unwrap(),
         img_tag: Regex::new(r"(?is)<img\b([^>]*)>").unwrap(),
+        anchor_tag: Regex::new(r"(?is)<a\b([^>]*)>(.*?)</a>").unwrap(),
+        action_anchor_cue: Regex::new(
+            r"(?i)(?:验证邮箱|确认邮箱|确认并激活|激活账号|激活账户|激活链接|激活地址|验证链接|验证地址|重置链接|完成注册|重置密码|修改密码|确认绑定|点击激活|点击验证|接受邀请|立即验证|一键登录|确认登录|\b(?:verify(?:\s+(?:your\s+)?(?:email|account|address|identity))?|confirm(?:\s+(?:your\s+)?(?:email|account|address|subscription|registration))?|activate(?:\s+(?:your\s+)?account)?|reset\s+(?:your\s+)?password|complete\s+(?:your\s+)?(?:registration|sign\s*-?\s*up)|magic\s+link|sign\s+in\s+to|log\s+in\s+to|accept\s+invit(?:e|ation)|approve\s+(?:sign\s*-?\s*in|login|request))\b)",
+        )
+        .unwrap(),
+        action_url_cue: Regex::new(
+            r"(?i)(?:/verify|/confirm|/activate|/validation|/validate|/magic[-_]?(?:link|login|sign[-_]?in)|/reset[-_]?password|/password[-_]?reset|/accept[-_]?invite|/email[-_]?confirmation|[?&](?:verify_?token|confirmation_?token|activation_?code|reset_?token|magic_?token|oobcode|ticket|token|auth_?code|code)=[A-Za-z0-9._~-]{10,})",
+        )
+        .unwrap(),
+        noise_anchor_cue: Regex::new(
+            r"(?i)(?:退订|取消订阅|隐私政策|隐私权|服务条款|用户协议|帮助中心|联系我们|在浏览器中查看|网页版查看|了解更多|\b(?:unsubscribe|opt\s*-?\s*out|email\s+preferences|manage\s+preferences|notification\s+settings|privacy(?:\s+policy)?|terms(?:\s+of\s+(?:service|use))?|help\s+center|support|contact\s+us|view\s+in\s+browser|view\s+online|learn\s+more|cookie\s+policy)\b)",
+        )
+        .unwrap(),
+        noise_url_cue: Regex::new(
+            r"(?i)(?:unsubscribe|optout|opt-out|preferences|/privacy|/terms|/legal|/help|/support|/feedback|/careers|/pricing|/about|mailto:|javascript:|\.(?:png|jpe?g|gif|svg|webp|ico|css|js|pdf|woff2?)(?:[?#]|$)|^https?://(?:www\.)?(?:twitter\.com|x\.com|facebook\.com|instagram\.com|linkedin\.com|youtube\.com|tiktok\.com|apple\.com/app-store|play\.google\.com)\b)",
+        )
+        .unwrap(),
         attr_pair: Regex::new(r#"([a-zA-Z0-9_:-]+)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))"#)
             .unwrap(),
         html_tag_any: Regex::new(r"(?is)<[^>]+>").unwrap(),
@@ -376,6 +398,146 @@ pub fn extract_matches(
     }
 
     Ok(out)
+}
+
+/// 智能提取注册激活链接 / 邮箱确认按钮 / 重置密码 / Magic Link（严格剔除退订、隐私条款、社交媒体与静态资源链接）
+pub fn extract_action_links(subject: &str, text_body: &str, html_body: &str) -> Vec<String> {
+    let re = regexes();
+    let mut scored: Vec<(i32, usize, String)> = Vec::new();
+    let subj_has_action_context = re.action_anchor_cue.is_match(subject)
+        || subject.to_ascii_lowercase().contains("verify")
+        || subject.to_ascii_lowercase().contains("confirm")
+        || subject.to_ascii_lowercase().contains("activate")
+        || subject.contains("激活")
+        || subject.contains("验证")
+        || subject.contains("确认")
+        || subject.contains("重置");
+
+    // 1. 优先从 HTML <a> 按钮与锚文本语义提取（能精准识别 SendGrid / Mailgun 跳转包装下的真实激活按钮）
+    if !html_body.trim().is_empty() {
+        let html_sample = if html_body.len() > 200_000 {
+            let mut b = 200_000;
+            while b > 0 && !html_body.is_char_boundary(b) {
+                b -= 1;
+            }
+            &html_body[..b]
+        } else {
+            html_body
+        };
+
+        for (ord, cap) in re.anchor_tag.captures_iter(html_sample).enumerate() {
+            let attr_str = &cap[1];
+            let inner_html = &cap[2];
+            let mut href = String::new();
+            let mut class_or_style = String::new();
+
+            for ac in re.attr_pair.captures_iter(attr_str) {
+                let k = ac[1].to_ascii_lowercase();
+                let v = ac
+                    .get(2)
+                    .or_else(|| ac.get(3))
+                    .or_else(|| ac.get(4))
+                    .map(|m| html_unescape(m.as_str()))
+                    .unwrap_or_default();
+                if k == "href" {
+                    href = v.trim().to_string();
+                } else if k == "class" || k == "style" {
+                    class_or_style.push(' ');
+                    class_or_style.push_str(&v.to_ascii_lowercase());
+                }
+            }
+
+            if !(href.starts_with("https://") || href.starts_with("http://")) || href.len() < 16 || href.len() > 2048 {
+                continue;
+            }
+            if re.noise_url_cue.is_match(&href) {
+                continue;
+            }
+            let anchor_text = clean_message_text(&re.html_tag_any.replace_all(inner_html, " "));
+            let anchor_trimmed = anchor_text.trim();
+            if re.noise_anchor_cue.is_match(anchor_trimmed) {
+                continue;
+            }
+
+            let mut score = 0i32;
+            if re.action_anchor_cue.is_match(anchor_trimmed) {
+                score += 55;
+            }
+            if re.action_url_cue.is_match(&href) {
+                score += 40;
+            }
+            if class_or_style.contains("background")
+                || class_or_style.contains("btn")
+                || class_or_style.contains("button")
+            {
+                score += 15;
+            }
+            if subj_has_action_context && score > 0 {
+                score += 10;
+            }
+
+            if score >= 45 {
+                scored.push((score, ord, href));
+            }
+        }
+    }
+
+    // 2. 纯文本补充与回退提取（针对纯文本激活信或邮件底部附带备用激活 URL 的情况，HTML CTA 按钮排序优先级更高且自动去重）
+    if !text_body.trim().is_empty() {
+        let text_sample = if text_body.len() > MATCH_TEXT_LIMIT {
+            let mut b = MATCH_TEXT_LIMIT;
+            while b > 0 && !text_body.is_char_boundary(b) {
+                b -= 1;
+            }
+            &text_body[..b]
+        } else {
+            text_body
+        };
+
+        for (ord, m) in re.url_span.find_iter(text_sample).enumerate() {
+            let raw_url = m
+                .as_str()
+                .trim_end_matches(&['.', ',', ';', ')', '>', ']', '"', '\''][..]);
+            if raw_url.len() < 18 || raw_url.len() > 2048 || re.noise_url_cue.is_match(raw_url) {
+                continue;
+            }
+            let mut ctx_start = m.start().saturating_sub(140);
+            while ctx_start > 0 && !text_sample.is_char_boundary(ctx_start) {
+                ctx_start -= 1;
+            }
+            let before_ctx = &text_sample[ctx_start..m.start()];
+            if re.noise_anchor_cue.is_match(before_ctx) {
+                continue;
+            }
+
+            let mut score = 0i32;
+            if re.action_url_cue.is_match(raw_url) {
+                score += 45;
+            }
+            if re.action_anchor_cue.is_match(before_ctx) {
+                score += 35;
+            }
+            if subj_has_action_context && score > 0 {
+                score += 10;
+            }
+            if score >= 45 {
+                scored.push((score, ord + 1000, raw_url.to_string()));
+            }
+        }
+    }
+
+    scored.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| a.1.cmp(&b.1)));
+    let mut seen = HashSet::new();
+    let mut out = Vec::new();
+    for (_, _, link) in scored {
+        if seen.insert(link.clone()) {
+            out.push(link);
+            if out.len() >= 2 {
+                break;
+            }
+        }
+    }
+    out
 }
 
 pub fn safe_attachment_filename(raw_name: &str, used_names: &mut HashSet<String>) -> String {
@@ -790,6 +952,7 @@ pub fn parse_raw_email(
 
     let combined = format!("{subject}\n{text_body}");
     let matched_values = extract_matches(&combined, keywords, custom_pattern).unwrap_or_default();
+    let action_links = extract_action_links(&subject, &text_body, &html_source);
 
     Ok(ParsedMailMessage {
         provider_message_id,
@@ -805,6 +968,7 @@ pub fn parse_raw_email(
         html_body: html_source.clone(),
         web_html_body: html_source,
         matched_values,
+        action_links,
         attachments,
         raw_eml: if keep_raw { raw.to_vec() } else { Vec::new() },
         eml_path: String::new(),

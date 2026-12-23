@@ -30,8 +30,8 @@ $cargoContent = [System.IO.File]::ReadAllText($cargoPath, [System.Text.Encoding]
 $cargoContent = [regex]::Replace($cargoContent, '(?m)^version\s*=\s*".*?"', "version = `"$CleanVer`"")
 [System.IO.File]::WriteAllText($cargoPath, $cargoContent, (New-Object System.Text.UTF8Encoding($false)))
 
-# 3. 提交变更、打标签并推送到 GitHub 自动触发双端构建 + Ed25519 签名发版
-git add package.json src-tauri/tauri.conf.json src-tauri/Cargo.toml
+# 3. 提交变更、打标签并推送到 GitHub 自动触发构建 + Ed25519 签名发版
+git add -A
 $scopeTag = if ($WindowsOnly) { " [win-only]" } else { "" }
 $commitMsg = if ($Message) { "chore(release): $Tag$scopeTag - $Message" } else { "chore(release): $Tag$scopeTag" }
 
