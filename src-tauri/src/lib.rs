@@ -59,16 +59,18 @@ use crate::protocols_mail::{
 };
 use crate::providers::{official_webmail_url, PRESET_PROVIDERS, ProviderPreset};
 use crate::win_native::{
-    acquire_single_instance_or_wake, apply_win11_window_enhancements, bring_window_to_front,
-    find_cli_eml_argument, invoke_win11_snap_layouts, is_window_bounds_visible_on_monitors,
-    spawn_wakeup_listener, trim_app_and_webview_working_set, GlobalHotkeyAction,
+    acquire_single_instance_or_wake, apply_win11_window_enhancements, begin_smooth_window_drag,
+    begin_smooth_window_resize, bring_window_to_front, find_cli_eml_argument,
+    invoke_win11_snap_layouts, is_window_bounds_visible_on_monitors,
+    prepare_invisible_prewarm_window, set_window_screen_capture_protection, spawn_wakeup_listener,
+    trim_app_and_webview_working_set, ExecutionAwakeGuard, GlobalHotkeyAction,
     GlobalHotkeyController, SingleInstanceAcquire,
 };
 use serde::Serialize;
 use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use tauri::menu::{Menu, MenuItem, PredefinedMenuItem};
@@ -92,8 +94,12 @@ pub struct AppState {
     pub force_exit: Arc<AtomicBool>,
     pub staged_update_path: Arc<Mutex<Option<PathBuf>>>,
     pub window_revealed: Arc<AtomicBool>,
+    pub pending_initial_maximize: AtomicBool,
     pub started_minimized: bool,
+    pub bounds_save_seq: Arc<AtomicU64>,
+    pub cached_normal_bounds: Arc<Mutex<Option<WindowBoundsState>>>,
     pub hotkeys: Arc<Mutex<GlobalHotkeyController>>,
+    pub tray_icon: Arc<Mutex<Option<tauri::tray::TrayIcon<tauri::Wry>>>>,
     pub tray_copy_item: Arc<Mutex<Option<MenuItem<tauri::Wry>>>>,
     pub tray_proxy_item: Arc<Mutex<Option<MenuItem<tauri::Wry>>>>,
     pub pending_launch_eml: Arc<Mutex<Option<String>>>,
@@ -141,10 +147,31 @@ struct HotkeyCopiedEvent {
     subject: String,
 }
 
-/// 动态刷新系统托盘右键菜单上的最新验证码文案与全局代理状态文案
+/// 生成系统托盘悬停动态状态摘要（注意 Windows Shell_NotifyIconW szTip 上限为 127 个宽字符）
+pub(crate) fn format_tray_tooltip_summary(
+    total_accounts: usize,
+    abnormal_accounts: usize,
+    unread_messages: usize,
+    latest_code: Option<&str>,
+) -> String {
+    let mut parts = vec![format!("账号 {total_accounts}")];
+    if abnormal_accounts > 0 {
+        parts.push(format!("异常 {abnormal_accounts}"));
+    }
+    parts.push(format!("未读 {unread_messages}"));
+    if let Some(code) = latest_code.map(str::trim).filter(|s| !s.is_empty()) {
+        let short_code: String = code.chars().take(16).collect();
+        parts.push(format!("最新码 {short_code}"));
+    }
+    let full = format!("MailDesk · {}", parts.join(" | "));
+    full.chars().take(120).collect()
+}
+
+/// 动态刷新系统托盘悬停摘要、右键菜单上的最新验证码文案与全局代理状态文案
 fn refresh_tray_dynamic_labels(app: &AppHandle) {
     let st = app.state::<AppState>();
-    let copy_label = match st.db.latest_verification_code() {
+    let latest_code_opt = st.db.latest_verification_code();
+    let copy_label = match latest_code_opt.as_ref() {
         Some((code, _, _)) => format!("📋 复制最新验证码 ({code})"),
         None => "📋 复制最新验证码 (暂无)".to_string(),
     };
@@ -165,6 +192,20 @@ fn refresh_tray_dynamic_labels(app: &AppHandle) {
             let _ = item.set_text(proxy_label);
         }
     };
+
+    if let Ok(ov) = st.db.dashboard_overview() {
+        let tip = format_tray_tooltip_summary(
+            ov.total_accounts,
+            ov.abnormal_accounts,
+            ov.unread_messages,
+            latest_code_opt.as_ref().map(|(c, _, _)| c.as_str()),
+        );
+        if let Ok(g) = st.tray_icon.lock() {
+            if let Some(tray) = g.as_ref() {
+                let _ = tray.set_tooltip(Some(tip));
+            }
+        }
+    }
 }
 
 /// 更新 Windows 底部任务栏图标上的原生绿色进度条 (ITaskbarList3)
@@ -616,6 +657,7 @@ async fn run_batch_fetch_job(
         return;
     }
 
+    let _awake_guard = ExecutionAwakeGuard::acquire();
     let settings = db.load_enterprise_settings();
     let request = Arc::new(build_fetch_request_from_settings(&settings));
     let throttle = Arc::new(ComplianceThrottle::new(
@@ -752,6 +794,7 @@ async fn run_batch_fetch_job(
 
 /// 同步管理所有勾选了「秒级接码模式 (IMAP IDLE)」的后台实时推送长连接协程
 fn sync_idle_watchers(app: &AppHandle) {
+    refresh_tray_dynamic_labels(app);
     let st = app.state::<AppState>();
     let desired = st.db.list_realtime_idle_accounts().unwrap_or_default();
     let desired_ids: HashSet<i64> = desired
@@ -903,6 +946,79 @@ fn sync_idle_watchers(app: &AppHandle) {
 
 // ======================== Tauri Commands ========================
 
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct BootstrapSnapshot {
+    presets: Vec<ProviderPreset>,
+    enterprise: EnterpriseSettings,
+    ui: UiPreferences,
+    hidden_columns: Vec<String>,
+    recent_logs: Vec<String>,
+    fetch_running: bool,
+    overview: DashboardOverview,
+    accounts: Vec<EmailAccount>,
+    groups: Vec<Group>,
+    tags: Vec<Tag>,
+    proxies: Vec<ProxyConfig>,
+    messages: Vec<MailMessageSummary>,
+    launch_eml: Option<MailMessageDetail>,
+}
+
+#[tauri::command]
+async fn bootstrap_workspace(state: State<'_, AppState>) -> Result<BootstrapSnapshot, String> {
+    let db = state.db.clone();
+    let logger = state.logger.clone();
+    let fetch_running = state.fetch_running.load(Ordering::SeqCst);
+    let raw_eml_opt = state
+        .pending_launch_eml
+        .lock()
+        .ok()
+        .and_then(|mut g| g.take());
+
+    tokio::task::spawn_blocking(move || {
+        let enterprise = db.load_enterprise_settings();
+        let ui = db.load_ui_preferences();
+        let hidden_columns = db
+            .get_setting::<Vec<String>>("hidden_account_columns")?
+            .unwrap_or_default();
+        let recent_logs = logger.recent_lines();
+        let overview = db.dashboard_overview()?;
+        let accounts = db.list_accounts()?;
+        let groups = db.list_groups()?;
+        let tags = db.list_tags()?;
+        let proxies = db.list_proxies()?;
+        let messages = db.list_messages(None, 500)?;
+        let launch_eml = raw_eml_opt
+            .filter(|s| !s.trim().is_empty())
+            .and_then(|p| parse_eml_path_to_detail(Path::new(&p), &enterprise).ok());
+
+        Ok(BootstrapSnapshot {
+            presets: PRESET_PROVIDERS.to_vec(),
+            enterprise,
+            ui,
+            hidden_columns,
+            recent_logs,
+            fetch_running,
+            overview,
+            accounts,
+            groups,
+            tags,
+            proxies,
+            messages,
+            launch_eml,
+        })
+    })
+    .await
+    .map_err(|e| format!("初始化工作区后台线程异常: {e}"))?
+}
+
+#[tauri::command]
+fn sync_window_theme_bg(app: AppHandle, theme_id: String) {
+    if let Some(win) = app.get_webview_window("main") {
+        let _ = win.set_background_color(Some(theme_native_bg_color(&theme_id)));
+    }
+}
+
 #[tauri::command]
 fn get_preset_providers() -> Vec<ProviderPreset> {
     PRESET_PROVIDERS.to_vec()
@@ -1008,6 +1124,15 @@ fn toggle_account_realtime_idle(
     state.db.set_account_realtime_idle(account_id, enabled)?;
     sync_idle_watchers(&app);
     Ok(())
+}
+
+#[tauri::command]
+fn update_account_note_cmd(
+    state: State<'_, AppState>,
+    account_id: i64,
+    note: String,
+) -> Result<String, String> {
+    state.db.update_account_note(account_id, &note)
 }
 
 #[tauri::command]
@@ -1241,16 +1366,44 @@ fn list_messages(
 
 #[tauri::command]
 async fn get_message_detail(
+    app: AppHandle,
     state: State<'_, AppState>,
     message_id: i64,
     load_remote_images: bool,
 ) -> Result<Option<MailMessageDetail>, String> {
-    let _ = state.db.set_message_read(message_id, true);
+    // 1. 始终先从只读连接池零锁秒读本地邮件详情（< 1ms，绝不被后台并发收件写锁阻塞！）
     let initial = state.db.get_message_detail(message_id, &HashMap::new())?;
-    let Some(detail) = initial else {
+    let Some(mut detail) = initial else {
         return Ok(None);
     };
-    if !load_remote_images || detail.remote_image_urls.is_empty() {
+
+    // 2. 若原本是未读状态，异步后台写库置为已读并刷新托盘，不阻塞前端首屏渲染
+    if !detail.summary.is_read {
+        detail.summary.is_read = true;
+        let db_bg = state.db.clone();
+        let app_bg = app.clone();
+        tauri::async_runtime::spawn(async move {
+            let _ = tokio::task::spawn_blocking(move || {
+                let _ = db_bg.set_message_read(message_id, true);
+            })
+            .await;
+            refresh_tray_dynamic_labels(&app_bg);
+        });
+    }
+
+    if detail.remote_image_urls.is_empty() {
+        return Ok(Some(detail));
+    }
+
+    // 3. 若内存中已有该邮件的远程图片缓存，零延迟直接注入返回
+    let mem_cached = state.remote_image_cache.cached_map(&detail.remote_image_urls);
+    if !load_remote_images {
+        if !mem_cached.is_empty() {
+            if let Ok(Some(mut with_cache)) = state.db.get_message_detail(message_id, &mem_cached) {
+                with_cache.summary.is_read = true;
+                return Ok(Some(with_cache));
+            }
+        }
         return Ok(Some(detail));
     }
 
@@ -1266,24 +1419,78 @@ async fn get_message_detail(
         proxy.as_ref(),
     )
     .await;
+    let mut out = state.db.get_message_detail(message_id, &downloaded)?;
+    if let Some(ref mut d) = out {
+        d.summary.is_read = true;
+    }
+    Ok(out)
+}
+
+#[tauri::command]
+async fn hydrate_message_remote_images(
+    state: State<'_, AppState>,
+    message_id: i64,
+    force_retry: bool,
+) -> Result<Option<MailMessageDetail>, String> {
+    let Some(initial) = state.db.get_message_detail(message_id, &HashMap::new())? else {
+        return Ok(None);
+    };
+    if initial.remote_image_urls.is_empty() {
+        return Ok(None);
+    }
+    if force_retry {
+        state
+            .remote_image_cache
+            .clear_failed_for(&initial.remote_image_urls);
+    }
+    let before_cached = state
+        .remote_image_cache
+        .cached_map(&initial.remote_image_urls)
+        .len();
+    if !force_retry && before_cached == initial.remote_image_urls.len() {
+        // 首屏已从内存缓存完整内联过所有远程图片，无需二次重载 iframe
+        return Ok(None);
+    }
+
+    let account = state.db.get_account(initial.summary.account_id)?;
+    let proxy = account
+        .as_ref()
+        .and_then(|acc| state.route_resolver.resolve(&state.db, acc).ok())
+        .and_then(|r| r.proxy);
+
+    let downloaded = download_remote_images_for_html(
+        &initial.remote_image_urls,
+        &state.remote_image_cache,
+        proxy.as_ref(),
+    )
+    .await;
+    if downloaded.is_empty() || (!force_retry && downloaded.len() == before_cached) {
+        return Ok(None);
+    }
     state.db.get_message_detail(message_id, &downloaded)
 }
 
 #[tauri::command]
 fn set_message_read_cmd(
+    app: AppHandle,
     state: State<'_, AppState>,
     message_id: i64,
     is_read: bool,
 ) -> Result<(), String> {
-    state.db.set_message_read(message_id, is_read)
+    state.db.set_message_read(message_id, is_read)?;
+    refresh_tray_dynamic_labels(&app);
+    Ok(())
 }
 
 #[tauri::command]
 fn mark_all_messages_read_cmd(
+    app: AppHandle,
     state: State<'_, AppState>,
     account_id: Option<i64>,
 ) -> Result<usize, String> {
-    state.db.mark_all_messages_read(account_id)
+    let n = state.db.mark_all_messages_read(account_id)?;
+    refresh_tray_dynamic_labels(&app);
+    Ok(n)
 }
 
 #[tauri::command]
@@ -2051,6 +2258,7 @@ async fn execute_batch_oauth_token_refresh(
             items: Vec::new(),
         };
     }
+    let _awake_guard = ExecutionAwakeGuard::acquire();
     let ent = db.load_enterprise_settings();
     let throttle = Arc::new(ComplianceThrottle::new(
         ent.ip_concurrency,
@@ -2292,8 +2500,15 @@ fn save_all_settings(
 
     if let Some(win) = app.get_webview_window("main") {
         let _ = win.set_background_color(Some(theme_native_bg_color(&ui.theme_id)));
+        set_window_screen_capture_protection(&win, enterprise.privacy_screen_shield);
     }
+    let prev_ent = state.db.load_enterprise_settings();
+    let rule_changed = prev_ent.extract_keywords != enterprise.extract_keywords
+        || prev_ent.extract_pattern != enterprise.extract_pattern;
     state.db.save_enterprise_settings(&enterprise)?;
+    if rule_changed {
+        let _ = state.db.recompute_all_matched_values();
+    }
     state.db.save_ui_preferences(&ui)?;
     state.db.upsert_schedule(
         schedule_group_id,
@@ -2837,16 +3052,26 @@ fn confirm_close_window(
     Ok(())
 }
 
-#[tauri::command]
-fn reveal_main_window(app: AppHandle, state: State<'_, AppState>) {
+fn reveal_window_ready(app: &AppHandle, state: &AppState) {
     if state.started_minimized {
         return;
     }
     if !state.window_revealed.swap(true, Ordering::SeqCst) {
+        let should_max = state.pending_initial_maximize.swap(false, Ordering::SeqCst);
         if let Some(win) = app.get_webview_window("main") {
+            if should_max {
+                // 注意：Win32 下 maximize() 会调用 ShowWindow(SW_MAXIMIZE) 并立即显示窗口，
+                // 因此必须等前端首屏数据渲染就绪后再执行 maximize，彻底杜绝冷启动提前露出空白底色窗口
+                let _ = win.maximize();
+            }
             bring_window_to_front(&win);
         }
     }
+}
+
+#[tauri::command]
+fn reveal_main_window(app: AppHandle, state: State<'_, AppState>) {
+    reveal_window_ready(&app, &state);
 }
 
 fn dir_bytes_and_count(dir: &Path) -> (u64, usize) {
@@ -3003,6 +3228,24 @@ fn trigger_win11_snap_layouts_cmd(app: AppHandle) {
     }
 }
 
+#[tauri::command]
+fn start_window_drag_cmd(app: AppHandle) {
+    if let Some(win) = app.get_webview_window("main") {
+        let _ = app.run_on_main_thread(move || {
+            begin_smooth_window_drag(&win);
+        });
+    }
+}
+
+#[tauri::command]
+fn start_window_resize_cmd(app: AppHandle, direction: String) {
+    if let Some(win) = app.get_webview_window("main") {
+        let _ = app.run_on_main_thread(move || {
+            begin_smooth_window_resize(&win, &direction);
+        });
+    }
+}
+
 fn theme_native_bg_color(theme_id: &str) -> tauri::window::Color {
     match theme_id.trim().to_ascii_lowercase().as_str() {
         "sand" => tauri::window::Color(250, 245, 236, 255),
@@ -3016,28 +3259,75 @@ fn theme_native_bg_color(theme_id: &str) -> tauri::window::Color {
     }
 }
 
-fn persist_window_bounds(window: &tauri::Window, db: &Database) {
-    if window.is_minimized().unwrap_or(false) {
-        return;
+fn capture_window_bounds_in_memory(
+    window: &tauri::Window,
+    state: &AppState,
+) -> Option<WindowBoundsState> {
+    // 窗口尚未正式首帧唤醒或处于隐藏/最小化状态时，不回写几何尺寸，防止隐藏态 set_size 覆盖已保存的 maximized=true
+    if !state.window_revealed.load(Ordering::SeqCst)
+        || !window.is_visible().unwrap_or(false)
+        || window.is_minimized().unwrap_or(false)
+    {
+        return None;
     }
     let maximized = window.is_maximized().unwrap_or(false);
     if maximized {
-        if let Some(mut prev) = db.load_window_bounds() {
-            prev.maximized = true;
-            let _ = db.save_window_bounds(&prev);
+        if let Ok(mut guard) = state.cached_normal_bounds.lock() {
+            if let Some(ref mut prev) = *guard {
+                prev.maximized = true;
+                return Some(prev.clone());
+            }
         }
-        return;
+        if let (Ok(pos), Ok(size)) = (window.outer_position(), window.outer_size()) {
+            return Some(WindowBoundsState {
+                x: pos.x,
+                y: pos.y,
+                width: size.width.max(1280),
+                height: size.height.max(820),
+                maximized: true,
+            });
+        }
+        return None;
     }
     if let (Ok(pos), Ok(size)) = (window.outer_position(), window.outer_size()) {
         if size.width >= 900 && size.height >= 600 && pos.x > -15000 && pos.y > -15000 {
-            let _ = db.save_window_bounds(&WindowBoundsState {
+            let next = WindowBoundsState {
                 x: pos.x,
                 y: pos.y,
                 width: size.width,
                 height: size.height,
                 maximized: false,
-            });
+            };
+            if let Ok(mut guard) = state.cached_normal_bounds.lock() {
+                *guard = Some(next.clone());
+            }
+            return Some(next);
         }
+    }
+    None
+}
+
+/// 高频 WM_MOVE / WM_SIZE 事件零磁盘 I/O 异步防抖落盘：
+/// 避免在拖拽窗口每一像素的 Win32 主 UI 消息循环中同步加锁写入 SQLite 导致掉帧卡顿。
+fn schedule_persist_window_bounds(window: &tauri::Window, state: &AppState) {
+    let Some(next_bounds) = capture_window_bounds_in_memory(window, state) else {
+        return;
+    };
+    let seq = state.bounds_save_seq.fetch_add(1, Ordering::SeqCst) + 1;
+    let seq_ref = state.bounds_save_seq.clone();
+    let db = state.db.clone();
+    tauri::async_runtime::spawn(async move {
+        tokio::time::sleep(Duration::from_millis(450)).await;
+        if seq_ref.load(Ordering::SeqCst) == seq {
+            let _ = db.save_window_bounds(&next_bounds);
+        }
+    });
+}
+
+fn persist_window_bounds_now(window: &tauri::Window, state: &AppState) {
+    if let Some(next_bounds) = capture_window_bounds_in_memory(window, state) {
+        state.bounds_save_seq.fetch_add(1, Ordering::SeqCst);
+        let _ = state.db.save_window_bounds(&next_bounds);
     }
 }
 
@@ -3103,8 +3393,12 @@ pub fn run() {
         force_exit: Arc::new(AtomicBool::new(false)),
         staged_update_path: Arc::new(Mutex::new(None)),
         window_revealed: window_revealed.clone(),
+        pending_initial_maximize: AtomicBool::new(false),
         started_minimized,
+        bounds_save_seq: Arc::new(AtomicU64::new(0)),
+        cached_normal_bounds: Arc::new(Mutex::new(db.load_window_bounds())),
         hotkeys: Arc::new(Mutex::new(GlobalHotkeyController::default())),
+        tray_icon: Arc::new(Mutex::new(None)),
         tray_copy_item: Arc::new(Mutex::new(None)),
         tray_proxy_item: Arc::new(Mutex::new(None)),
         pending_launch_eml: Arc::new(Mutex::new(initial_eml_str)),
@@ -3120,9 +3414,12 @@ pub fn run() {
                 apply_win11_window_enhancements(&main_win);
                 let st = app.state::<AppState>();
                 let saved_ui = st.db.load_ui_preferences();
+                let saved_ent = st.db.load_enterprise_settings();
                 let _ = main_win
                     .set_background_color(Some(theme_native_bg_color(&saved_ui.theme_id)));
+                set_window_screen_capture_protection(&main_win, saved_ent.privacy_screen_shield);
 
+                let mut want_maximized = false;
                 if let Some(bounds) = st.db.load_window_bounds() {
                     let monitors: Vec<(i32, i32, u32, u32)> = main_win
                         .available_monitors()
@@ -3152,23 +3449,36 @@ pub fn run() {
                         // 外接副屏拔出后自动回归当前主屏正中央，彻底杜绝窗口跑到屏幕外看不见
                         let _ = main_win.center();
                     }
-                    if bounds.maximized {
-                        let _ = main_win.maximize();
-                    }
+                    want_maximized = bounds.maximized;
                 }
 
                 if started_minimized {
                     let _ = main_win.hide();
                 } else {
-                    let fallback_handle = app.handle().clone();
-                    let revealed_flag = window_revealed.clone();
-                    tauri::async_runtime::spawn(async move {
-                        tokio::time::sleep(Duration::from_millis(1100)).await;
-                        if !revealed_flag.swap(true, Ordering::SeqCst) {
-                            if let Some(w) = fallback_handle.get_webview_window("main") {
-                                bring_window_to_front(&w);
-                            }
+                    #[cfg(windows)]
+                    {
+                        // Windows 零闪屏预热架构：
+                        // 先把顶层窗口设为 Alpha=0 全透明隐形，再立即进入最终尺寸（含全屏最大化尺寸），
+                        // 让 WebView2 在真实可见状态与全屏分辨率下完成 DirectComposition GPU 首帧渲染，
+                        // 待前端首帧纹理就绪后再由 reveal_main_window 将 Alpha 切至 255 瞬间完整呈现。
+                        prepare_invisible_prewarm_window(&main_win);
+                        if want_maximized {
+                            let _ = main_win.maximize();
+                        } else {
+                            let _ = main_win.show();
                         }
+                    }
+                    #[cfg(not(windows))]
+                    {
+                        st.pending_initial_maximize
+                            .store(want_maximized, Ordering::SeqCst);
+                    }
+
+                    let fallback_handle = app.handle().clone();
+                    tauri::async_runtime::spawn(async move {
+                        tokio::time::sleep(Duration::from_millis(4000)).await;
+                        let st = fallback_handle.state::<AppState>();
+                        reveal_window_ready(&fallback_handle, &st);
                     });
                 }
             }
@@ -3379,7 +3689,14 @@ pub fn run() {
             if let Some(icon) = app.default_window_icon().cloned() {
                 tray_builder = tray_builder.icon(icon);
             }
-            let _ = tray_builder.build(app)?;
+            let built_tray = tray_builder.build(app)?;
+            {
+                let st = app.state::<AppState>();
+                if let Ok(mut g) = st.tray_icon.lock() {
+                    *g = Some(built_tray);
+                };
+            }
+            refresh_tray_dynamic_labels(app.handle());
 
             if is_startup_probe {
                 let probe_handle = app.handle().clone();
@@ -3554,10 +3871,10 @@ pub fn run() {
             let st = ah.state::<AppState>();
             match event {
                 WindowEvent::Resized(_) | WindowEvent::Moved(_) => {
-                    persist_window_bounds(window, &st.db);
+                    schedule_persist_window_bounds(window, &st);
                 }
                 WindowEvent::CloseRequested { api, .. } => {
-                    persist_window_bounds(window, &st.db);
+                    persist_window_bounds_now(window, &st);
                     if st.force_exit.load(Ordering::SeqCst) {
                         return;
                     }
@@ -3582,6 +3899,8 @@ pub fn run() {
             }
         })
         .invoke_handler(tauri::generate_handler![
+            bootstrap_workspace,
+            sync_window_theme_bg,
             get_preset_providers,
             get_dashboard_overview,
             list_groups,
@@ -3595,6 +3914,7 @@ pub fn run() {
             list_accounts,
             add_or_update_account,
             toggle_account_realtime_idle,
+            update_account_note_cmd,
             test_account_connection_cmd,
             preview_import_text,
             preview_import_file,
@@ -3607,6 +3927,7 @@ pub fn run() {
             is_fetch_running,
             list_messages,
             get_message_detail,
+            hydrate_message_remote_images,
             set_message_read_cmd,
             mark_all_messages_read_cmd,
             set_message_starred_cmd,
@@ -3666,6 +3987,8 @@ pub fn run() {
             parse_local_eml_file,
             take_pending_launch_eml,
             trigger_win11_snap_layouts_cmd,
+            start_window_drag_cmd,
+            start_window_resize_cmd,
         ])
         .run(tauri::generate_context!())
         .expect("运行 MailDesk Tauri 应用失败");

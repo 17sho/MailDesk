@@ -22,6 +22,7 @@ import {
   STATUS_LABELS,
   type AccountStatus,
   type DashboardOverview,
+  type EmailAccount,
   type EnterpriseSettings,
   type MailMessageSummary,
 } from "../types";
@@ -32,6 +33,11 @@ import {
   SpotlightCard,
   SPRING_SMOOTH,
 } from "./UiPrimitives";
+import {
+  formatFullLocalTime,
+  formatHourlyBucketLocal,
+  formatSmartLocalTime,
+} from "../timeFormat";
 
 function buildSmoothBezierPath(coords: Array<{ x: number; y: number }>): string {
   if (coords.length === 0) return "";
@@ -50,10 +56,12 @@ function buildSmoothBezierPath(coords: Array<{ x: number; y: number }>): string 
 
 interface DashboardTabProps {
   overview: DashboardOverview | null;
+  accounts?: EmailAccount[];
   settings: EnterpriseSettings;
   onRefresh: () => void;
   onToggleGlobalProxy: () => void;
   onQuickAction: (actionId: string) => void;
+  onRetryAbnormal?: () => void;
   onOpenRecentMessage: (msg: MailMessageSummary) => void;
   onToast?: (msg: string) => void;
 }
@@ -73,10 +81,12 @@ const itemVariants = {
 
 export const DashboardTab: React.FC<DashboardTabProps> = ({
   overview,
+  accounts = [],
   settings,
   onRefresh,
   onToggleGlobalProxy,
   onQuickAction,
+  onRetryAbnormal,
   onOpenRecentMessage,
   onToast,
 }) => {
@@ -154,31 +164,154 @@ export const DashboardTab: React.FC<DashboardTabProps> = ({
     };
   });
 
-  // 构建平滑面积趋势图路径
+  // 构建状态分布展示行（即使所有账号均为单一健康状态，也保持 3 行结构化进度条呈现，避免右侧大面积留白）
+  const statusCountsMap = overview?.statusCounts ?? {};
+  const healthyCnt = statusCountsMap.success ?? 0;
+  const idlePendingCnt =
+    (statusCountsMap.disconnected ?? 0) + (statusCountsMap.connecting ?? 0);
+  const abnormalSegments = donutSegments.filter(
+    (s) => s.st !== "success" && s.st !== "disconnected" && s.st !== "connecting",
+  );
+  const statusProgressRows: Array<{
+    key: string;
+    label: string;
+    count: number;
+    frac: number;
+    pct: string;
+    color: string;
+    hoverTarget?: { label: string; count: number; pct: string };
+  }> = [
+    {
+      key: "healthy",
+      label: STATUS_LABELS.success ?? "正常",
+      count: healthyCnt,
+      frac: sumStatus > 0 ? healthyCnt / sumStatus : 0,
+      pct: `${sumStatus > 0 ? Math.round((healthyCnt / sumStatus) * 100) : 0}%`,
+      color: STATUS_COLORS.success?.dot ?? "#10b981",
+      hoverTarget:
+        healthyCnt > 0
+          ? {
+              label: STATUS_LABELS.success ?? "正常",
+              count: healthyCnt,
+              pct: `${Math.round((healthyCnt / sumStatus) * 100)}%`,
+            }
+          : undefined,
+    },
+    ...(abnormalSegments.length > 0
+      ? abnormalSegments.map((seg) => ({
+          key: seg.st,
+          label: seg.label,
+          count: seg.count,
+          frac: sumStatus > 0 ? seg.count / sumStatus : 0,
+          pct: seg.pct,
+          color: seg.color,
+          hoverTarget: {
+            label: seg.label,
+            count: seg.count,
+            pct: seg.pct,
+          },
+        }))
+      : [
+          {
+            key: "abnormal-zero",
+            label: "异常待处理",
+            count: 0,
+            frac: 0,
+            pct: "0%",
+            color: "#f59e0b",
+          },
+        ]),
+    {
+      key: "pending",
+      label: "未连接 / 待检",
+      count: idlePendingCnt,
+      frac: sumStatus > 0 ? idlePendingCnt / sumStatus : 0,
+      pct: `${sumStatus > 0 ? Math.round((idlePendingCnt / sumStatus) * 100) : 0}%`,
+      color: STATUS_COLORS.disconnected?.dot ?? "#94a3b8",
+      hoverTarget:
+        idlePendingCnt > 0
+          ? {
+              label: "未连接 / 待检",
+              count: idlePendingCnt,
+              pct: `${Math.round((idlePendingCnt / sumStatus) * 100)}%`,
+            }
+          : undefined,
+    },
+  ];
+
+  // 统计账号鉴权构成与主流服务商分布
+  const oauthAccountCount = accounts.filter(
+    (a) => Boolean(a.refreshToken?.trim()) || Boolean(a.oauthProvider?.trim()),
+  ).length;
+  const passwordAccountCount = Math.max(0, accounts.length - oauthAccountCount);
+  const idleWatchCount = accounts.filter((a) => a.realtimeIdle).length;
+  const providerTopSummary = (() => {
+    const counts = new Map<string, number>();
+    for (const acc of accounts) {
+      const raw = (acc.provider || "Custom").trim();
+      const label =
+        raw.toLowerCase() === "outlook" || raw.toLowerCase() === "microsoft"
+          ? "Outlook"
+          : raw.toLowerCase() === "gmail"
+            ? "Gmail"
+            : raw.toLowerCase() === "icloud"
+              ? "iCloud"
+              : raw.charAt(0).toUpperCase() + raw.slice(1);
+      counts.set(label, (counts.get(label) ?? 0) + 1);
+    }
+    return Array.from(counts.entries())
+      .sort((a, b) => b[1] - a[1])
+      .slice(0, 3);
+  })();
+
+  // 构建平滑面积趋势图路径（当仅有 1 个活跃小时点时自动合成平滑脉冲山峰基线，避免孤点悬空）
   const points = overview?.messagesPerHour ?? [];
   const maxHrCount = Math.max(1, ...points.map((p) => p.count));
-  const chartW = 480;
-  const chartH = 152;
-  const padX = 24;
-  const padY = 22;
+  const chartW = 540;
+  const chartH = 160;
+  const leftPad = 32;
+  const rightPad = 16;
+  const topPad = 18;
+  const bottomPad = 24;
+  const baselineY = chartH - bottomPad;
+  const plotW = chartW - leftPad - rightPad;
+  const plotH = baselineY - topPad;
   const polyCoords = points.map((pt, idx) => {
     const x =
       points.length <= 1
-        ? chartW / 2
-        : padX + (idx / (points.length - 1)) * (chartW - padX * 2);
-    const y = chartH - padY - (pt.count / maxHrCount) * (chartH - padY * 2);
+        ? leftPad + plotW / 2
+        : leftPad + (idx / (points.length - 1)) * plotW;
+    const y = baselineY - (pt.count / maxHrCount) * plotH;
     return { x, y, pt };
   });
 
-  const linePath = buildSmoothBezierPath(polyCoords);
+  const linePath =
+    polyCoords.length === 1
+      ? buildSmoothBezierPath([
+          { x: leftPad, y: baselineY },
+          { x: polyCoords[0].x, y: polyCoords[0].y },
+          { x: chartW - rightPad, y: baselineY },
+        ])
+      : buildSmoothBezierPath(polyCoords);
   const areaPath =
-    polyCoords.length > 1
-      ? `${linePath} L ${polyCoords[polyCoords.length - 1].x.toFixed(1)} ${
-          chartH - padY
-        } L ${polyCoords[0].x.toFixed(1)} ${chartH - padY} Z`
-      : "";
+    polyCoords.length === 1
+      ? `${linePath} L ${(chartW - rightPad).toFixed(1)} ${baselineY} L ${leftPad.toFixed(1)} ${baselineY} Z`
+      : polyCoords.length > 1
+        ? `${linePath} L ${polyCoords[polyCoords.length - 1].x.toFixed(1)} ${baselineY} L ${polyCoords[0].x.toFixed(1)} ${baselineY} Z`
+        : "";
   const latestCoord =
     polyCoords.length > 0 ? polyCoords[polyCoords.length - 1] : null;
+  const xTickIndices = (() => {
+    const n = polyCoords.length;
+    if (n <= 0) return new Set<number>();
+    if (n <= 4) return new Set(polyCoords.map((_, i) => i));
+    return new Set([
+      0,
+      Math.round((n - 1) / 3),
+      Math.round(((n - 1) * 2) / 3),
+      n - 1,
+    ]);
+  })();
   const unreadMessages = overview?.unreadMessages ?? 0;
   const starredMessages = overview?.starredMessages ?? 0;
   const junkMessages = overview?.specialFolderMessages ?? 0;
@@ -189,7 +322,7 @@ export const DashboardTab: React.FC<DashboardTabProps> = ({
   return (
     <motion.div
       variants={containerVariants}
-      initial="hidden"
+      initial={false}
       animate="show"
       className="md-ambient-bg h-full overflow-y-auto p-6 space-y-5"
     >
@@ -232,10 +365,10 @@ export const DashboardTab: React.FC<DashboardTabProps> = ({
             onRefresh();
             setTimeout(() => setSpinning(false), 500);
           }}
-          className="md-card inline-flex items-center gap-1.5 rounded-xl px-3.5 py-1.5 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:border-blue-400/50 transition cursor-pointer"
+          className="md-card md-hover-accent-border inline-flex items-center gap-1.5 rounded-xl px-3.5 py-1.5 text-xs font-semibold text-slate-700 dark:text-slate-200 transition cursor-pointer"
         >
           <RefreshCw
-            className={`h-3.5 w-3.5 text-blue-500 transition-transform duration-500 ${
+            className={`md-text-accent h-3.5 w-3.5 transition-transform duration-500 ${
               spinning ? "rotate-180" : ""
             }`}
           />
@@ -352,13 +485,25 @@ export const DashboardTab: React.FC<DashboardTabProps> = ({
                 鉴权 / 超时 / 限流
               </div>
             </div>
-            <motion.button
-              whileTap={{ scale: 0.94 }}
-              onClick={() => onQuickAction("abnormal_accounts")}
-              className="shrink-0 rounded-xl bg-amber-500/15 px-2.5 py-1.5 text-xs font-bold text-amber-700 dark:text-amber-300 hover:bg-amber-500/25 transition cursor-pointer whitespace-nowrap"
-            >
-              定位
-            </motion.button>
+            <div className="flex flex-col gap-1 shrink-0">
+              {abnormalAccounts > 0 && onRetryAbnormal && (
+                <motion.button
+                  whileTap={{ scale: 0.94 }}
+                  onClick={onRetryAbnormal}
+                  title="仅针对异常账号单独重新执行并发取件"
+                  className="rounded-xl bg-amber-500 px-2.5 py-1 text-xs font-bold text-white hover:bg-amber-600 transition cursor-pointer whitespace-nowrap shadow-2xs"
+                >
+                  重试
+                </motion.button>
+              )}
+              <motion.button
+                whileTap={{ scale: 0.94 }}
+                onClick={() => onQuickAction("abnormal_accounts")}
+                className="rounded-xl bg-amber-500/15 px-2.5 py-1 text-xs font-bold text-amber-700 dark:text-amber-300 hover:bg-amber-500/25 transition cursor-pointer whitespace-nowrap"
+              >
+                定位
+              </motion.button>
+            </div>
           </SpotlightCard>
         </motion.div>
 
@@ -405,7 +550,7 @@ export const DashboardTab: React.FC<DashboardTabProps> = ({
             </span>
             <span className="md-fs-sm text-slate-400">可在设置中编排</span>
           </div>
-          <div className="grid gap-3 flex-1 [grid-template-columns:repeat(auto-fit,minmax(10.5rem,1fr))]">
+          <div className="grid grid-cols-2 gap-3 flex-1">
             {quickActionIds.map((aid) => {
               const def =
                 QUICK_ACTION_OPTIONS.find((o) => o.id === aid) ??
@@ -417,7 +562,7 @@ export const DashboardTab: React.FC<DashboardTabProps> = ({
                   whileHover={{ y: -2 }}
                   whileTap={{ scale: 0.97 }}
                   onClick={() => onQuickAction(def.id)}
-                  className="group relative flex flex-col justify-between rounded-xl border border-slate-200/70 dark:border-white/[0.07] bg-slate-50/70 dark:bg-white/[0.025] p-3.5 text-left hover:border-blue-400/60 dark:hover:border-sky-400/40 hover:bg-white dark:hover:bg-white/[0.05] transition cursor-pointer"
+                  className="md-hover-accent-border group relative flex flex-col justify-between rounded-xl border border-slate-200/70 dark:border-white/[0.07] bg-slate-50/70 dark:bg-white/[0.025] p-3.5 text-left hover:bg-white dark:hover:bg-white/[0.05] transition cursor-pointer"
                 >
                   <div className="flex items-center justify-between">
                     <div
@@ -425,7 +570,7 @@ export const DashboardTab: React.FC<DashboardTabProps> = ({
                     >
                       {st.icon}
                     </div>
-                    <ArrowUpRight className="h-4 w-4 text-slate-300 dark:text-slate-600 group-hover:translate-x-0.5 group-hover:-translate-y-0.5 group-hover:text-blue-500 transition-transform" />
+                    <ArrowUpRight className="h-4 w-4 text-slate-300 dark:text-slate-600 group-hover:translate-x-0.5 group-hover:-translate-y-0.5 group-hover:text-[var(--md-accent)] transition-transform" />
                   </div>
                   <div className="mt-3">
                     <div className="text-xs font-bold text-slate-900 dark:text-white">
@@ -486,11 +631,22 @@ export const DashboardTab: React.FC<DashboardTabProps> = ({
                         {msg.subject || "（无主题）"}
                       </div>
                     </div>
-                    <div className="md-fs-sm truncate text-slate-500 dark:text-slate-400">
+                    <div
+                      title={
+                        msg.senderDisplay
+                          ? `${msg.accountEmail} · ${msg.senderDisplay}`
+                          : msg.accountEmail
+                      }
+                      className="md-fs-sm truncate text-slate-500 dark:text-slate-400"
+                    >
                       <span className="font-medium text-slate-600 dark:text-slate-300">
                         {msg.accountEmail}
                       </span>{" "}
-                      · {msg.senderDisplay || "未知发件人"}
+                      ·{" "}
+                      {msg.senderName?.trim() ||
+                        msg.sender?.trim() ||
+                        msg.senderDisplay ||
+                        "未知发件人"}
                     </div>
                   </div>
                   <div className="flex shrink-0 items-center gap-2 whitespace-nowrap">
@@ -511,10 +667,13 @@ export const DashboardTab: React.FC<DashboardTabProps> = ({
                         onCopied={(v) => onToast?.(`已复制验证码 ${v}`)}
                       />
                     )}
-                    <span className="md-fs-xs tabular-nums text-slate-400">
-                      {(msg.receivedAt || msg.createdAt)
-                        .slice(5, 16)
-                        .replace("T", " ")}
+                    <span
+                      title={formatFullLocalTime(
+                        msg.receivedAt || msg.createdAt,
+                      )}
+                      className="md-fs-xs tabular-nums text-slate-400"
+                    >
+                      {formatSmartLocalTime(msg.receivedAt || msg.createdAt)}
                     </span>
                   </div>
                 </motion.div>
@@ -532,7 +691,7 @@ export const DashboardTab: React.FC<DashboardTabProps> = ({
         <SpotlightCard className="rounded-2xl p-5">
           <div className="mb-3 flex items-center justify-between gap-2">
             <div className="flex items-center gap-2">
-              <Activity className="h-4 w-4 shrink-0 text-blue-500" />
+              <Activity className="md-text-accent h-4 w-4 shrink-0" />
               <span className="text-sm font-bold text-slate-900 dark:text-white">
                 账号连接状态分布
               </span>
@@ -545,10 +704,10 @@ export const DashboardTab: React.FC<DashboardTabProps> = ({
               添加或导入邮箱账号后自动生成可视化分布
             </div>
           ) : (
-            <div className="flex flex-wrap items-center justify-around gap-6 py-2">
+            <div className="flex flex-col sm:flex-row items-center gap-6 py-1">
               <svg
                 viewBox="0 0 152 152"
-                className="h-[10.5rem] w-[10.5rem] shrink-0"
+                className="h-[10rem] w-[10rem] shrink-0"
               >
                 <circle
                   cx="76"
@@ -612,39 +771,91 @@ export const DashboardTab: React.FC<DashboardTabProps> = ({
                 </text>
               </svg>
 
-              <div className="space-y-2 text-xs min-w-[11rem]">
-                {donutSegments.map((seg) => (
-                  <div
-                    key={seg.st}
-                    onMouseEnter={() =>
-                      setHoveredSlice({
-                        label: seg.label,
-                        count: seg.count,
-                        pct: seg.pct,
-                      })
-                    }
-                    onMouseLeave={() => setHoveredSlice(null)}
-                    className="flex items-center justify-between gap-5 rounded-lg px-2 py-0.5 hover:bg-slate-100 dark:hover:bg-white/5 cursor-pointer transition"
-                  >
-                    <div className="flex items-center gap-2 whitespace-nowrap">
-                      <span
-                        className="inline-block h-2.5 w-2.5 shrink-0 rounded-full"
-                        style={{ backgroundColor: seg.color }}
-                      />
-                      <span className="text-slate-600 dark:text-slate-300">
-                        {seg.label}
-                      </span>
+              <div className="flex-1 w-full min-w-0 space-y-2.5">
+                <div className="space-y-2">
+                  {statusProgressRows.map((row) => (
+                    <div
+                      key={row.key}
+                      onMouseEnter={() =>
+                        row.hoverTarget && setHoveredSlice(row.hoverTarget)
+                      }
+                      onMouseLeave={() => setHoveredSlice(null)}
+                      className={`rounded-xl px-2.5 py-1.5 transition ${
+                        row.hoverTarget
+                          ? "hover:bg-slate-100/80 dark:hover:bg-white/[0.05] cursor-pointer"
+                          : "opacity-65"
+                      }`}
+                    >
+                      <div className="flex items-center justify-between gap-3 text-xs">
+                        <div className="flex items-center gap-2 min-w-0">
+                          <span
+                            className="inline-block h-2.5 w-2.5 shrink-0 rounded-full"
+                            style={{ backgroundColor: row.color }}
+                          />
+                          <span className="font-medium text-slate-700 dark:text-slate-200 truncate">
+                            {row.label}
+                          </span>
+                        </div>
+                        <div className="flex items-center gap-2 tabular-nums shrink-0">
+                          <span className="font-bold text-slate-900 dark:text-white">
+                            {row.count}
+                          </span>
+                          <span className="md-fs-xs text-slate-400 min-w-[2.4rem] text-right">
+                            {row.pct}
+                          </span>
+                        </div>
+                      </div>
+                      <div className="mt-1.5 h-1.5 w-full overflow-hidden rounded-full bg-slate-200/70 dark:bg-white/[0.07]">
+                        <motion.div
+                          initial={{ width: 0 }}
+                          animate={{
+                            width: `${Math.max(row.count > 0 ? 4 : 0, Math.round(row.frac * 100))}%`,
+                          }}
+                          transition={{ duration: 0.55, ease: "easeOut" }}
+                          className="h-full rounded-full"
+                          style={{ backgroundColor: row.color }}
+                        />
+                      </div>
                     </div>
-                    <div className="flex items-center gap-2 tabular-nums">
-                      <span className="font-bold text-slate-900 dark:text-white">
-                        {seg.count}
-                      </span>
-                      <span className="md-fs-xs text-slate-400 min-w-[2.4rem] text-right">
-                        {seg.pct}
-                      </span>
-                    </div>
+                  ))}
+                </div>
+
+                {accounts.length > 0 && (
+                  <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 border-t border-slate-200/70 dark:border-white/[0.06] pt-2 px-1 md-fs-xs text-slate-500 dark:text-slate-400">
+                    <span>
+                      OAuth{" "}
+                      <strong className="font-bold text-slate-700 dark:text-slate-200 tabular-nums">
+                        {oauthAccountCount}
+                      </strong>
+                    </span>
+                    <span className="text-slate-300 dark:text-slate-600">·</span>
+                    <span>
+                      密码{" "}
+                      <strong className="font-bold text-slate-700 dark:text-slate-200 tabular-nums">
+                        {passwordAccountCount}
+                      </strong>
+                    </span>
+                    <span className="text-slate-300 dark:text-slate-600">·</span>
+                    <span>
+                      实时 IDLE{" "}
+                      <strong className="font-bold text-emerald-600 dark:text-emerald-400 tabular-nums">
+                        {idleWatchCount}
+                      </strong>
+                    </span>
+                    {providerTopSummary.length > 0 && (
+                      <>
+                        <span className="text-slate-300 dark:text-slate-600">
+                          ·
+                        </span>
+                        <span className="truncate">
+                          {providerTopSummary
+                            .map(([name, cnt]) => `${name} ${cnt}`)
+                            .join(" / ")}
+                        </span>
+                      </>
+                    )}
                   </div>
-                ))}
+                )}
               </div>
             </div>
           )}
@@ -660,7 +871,7 @@ export const DashboardTab: React.FC<DashboardTabProps> = ({
             </div>
             <span className="md-fs-sm text-slate-400">
               {hoveredPointIdx !== null && polyCoords[hoveredPointIdx]
-                ? `${polyCoords[hoveredPointIdx].pt.hour.replace("T", " ")}:00 · ${polyCoords[hoveredPointIdx].pt.count} 封`
+                ? `${formatHourlyBucketLocal(polyCoords[hoveredPointIdx].pt.hour)} · ${polyCoords[hoveredPointIdx].pt.count} 封`
                 : `峰值：${maxHrCount} 封/小时`}
             </span>
           </div>
@@ -693,14 +904,14 @@ export const DashboardTab: React.FC<DashboardTabProps> = ({
                 </linearGradient>
               </defs>
 
-              {[0.25, 0.5, 0.75, 1].map((lv) => {
-                const gy = padY + lv * (chartH - padY * 2);
+              {[0, 0.25, 0.5, 0.75].map((lv) => {
+                const gy = topPad + lv * plotH;
                 return (
                   <line
                     key={lv}
-                    x1={padX}
+                    x1={leftPad}
                     y1={gy}
-                    x2={chartW - padX}
+                    x2={chartW - rightPad}
                     y2={gy}
                     stroke="currentColor"
                     strokeDasharray="3 3"
@@ -710,12 +921,52 @@ export const DashboardTab: React.FC<DashboardTabProps> = ({
                 );
               })}
 
+              {/* 清晰的底部实线零基线与左侧纵坐标刻度 */}
+              <line
+                x1={leftPad}
+                y1={baselineY}
+                x2={chartW - rightPad}
+                y2={baselineY}
+                stroke="currentColor"
+                className="text-slate-300/85 dark:text-slate-700"
+                strokeWidth="1.2"
+              />
+              <text
+                x={leftPad - 7}
+                y={topPad + 3.5}
+                textAnchor="end"
+                fontSize="9.5"
+                className="fill-slate-400 tabular-nums"
+              >
+                {maxHrCount}
+              </text>
+              {maxHrCount >= 2 && (
+                <text
+                  x={leftPad - 7}
+                  y={topPad + plotH * 0.5 + 3.5}
+                  textAnchor="end"
+                  fontSize="9.5"
+                  className="fill-slate-400 tabular-nums"
+                >
+                  {Math.round(maxHrCount / 2)}
+                </text>
+              )}
+              <text
+                x={leftPad - 7}
+                y={baselineY + 3.5}
+                textAnchor="end"
+                fontSize="9.5"
+                className="fill-slate-400 tabular-nums"
+              >
+                0
+              </text>
+
               {hoveredPointIdx !== null && polyCoords[hoveredPointIdx] && (
                 <line
                   x1={polyCoords[hoveredPointIdx].x}
-                  y1={padY - 4}
+                  y1={topPad - 4}
                   x2={polyCoords[hoveredPointIdx].x}
-                  y2={chartH - padY}
+                  y2={baselineY}
                   stroke="var(--md-accent)"
                   strokeOpacity="0.45"
                   strokeDasharray="3 3"
@@ -733,7 +984,7 @@ export const DashboardTab: React.FC<DashboardTabProps> = ({
                 />
               )}
 
-              {polyCoords.length > 1 && (
+              {polyCoords.length >= 1 && (
                 <motion.path
                   d={linePath}
                   fill="none"
@@ -770,7 +1021,7 @@ export const DashboardTab: React.FC<DashboardTabProps> = ({
                     onMouseEnter={() => setHoveredPointIdx(idx)}
                     onMouseLeave={() => setHoveredPointIdx(null)}
                   >
-                    <circle cx={c.x} cy={c.y} r="11" fill="transparent" />
+                    <circle cx={c.x} cy={c.y} r="13" fill="transparent" />
                     <circle
                       cx={c.x}
                       cy={c.y}
@@ -780,20 +1031,66 @@ export const DashboardTab: React.FC<DashboardTabProps> = ({
                       stroke="#ffffff"
                       strokeWidth="1.6"
                     />
-                    {(idx === 0 || isLast) && (
+                    {xTickIndices.has(idx) && (
                       <text
                         x={c.x}
-                        y={chartH - 4}
-                        textAnchor={idx === 0 ? "start" : "end"}
-                        fontSize="10"
-                        className="fill-slate-400"
+                        y={chartH - 5}
+                        textAnchor={
+                          polyCoords.length === 1
+                            ? "middle"
+                            : idx === 0
+                              ? "start"
+                              : isLast
+                                ? "end"
+                                : "middle"
+                        }
+                        fontSize="9.5"
+                        className="fill-slate-400 tabular-nums"
                       >
-                        {c.pt.hour.slice(5)}:00
+                        {formatHourlyBucketLocal(c.pt.hour)}
                       </text>
                     )}
                   </g>
                 );
               })}
+
+              {/* 悬停数据点跟随浮动胶囊气泡 */}
+              {hoveredPointIdx !== null &&
+                polyCoords[hoveredPointIdx] &&
+                (() => {
+                  const hp = polyCoords[hoveredPointIdx];
+                  const labelText = `${formatHourlyBucketLocal(hp.pt.hour)} · ${hp.pt.count} 封`;
+                  const pillW = 104;
+                  const pillH = 20;
+                  const pillX = Math.max(
+                    leftPad,
+                    Math.min(hp.x - pillW / 2, chartW - rightPad - pillW),
+                  );
+                  const pillY = Math.max(2, hp.y - pillH - 9);
+                  return (
+                    <g className="pointer-events-none">
+                      <rect
+                        x={pillX}
+                        y={pillY}
+                        width={pillW}
+                        height={pillH}
+                        rx="6"
+                        fill="var(--md-modal-bg)"
+                        stroke="var(--md-accent-border)"
+                        strokeWidth="1"
+                      />
+                      <text
+                        x={pillX + pillW / 2}
+                        y={pillY + 13.5}
+                        textAnchor="middle"
+                        fontSize="10"
+                        className="fill-slate-800 dark:fill-slate-100 font-bold"
+                      >
+                        {labelText}
+                      </text>
+                    </g>
+                  );
+                })()}
             </svg>
           )}
         </SpotlightCard>

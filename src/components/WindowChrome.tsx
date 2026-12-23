@@ -13,6 +13,7 @@ import {
   LayoutDashboard,
   MailPlus,
   Minus,
+  Monitor,
   Moon,
   Palette,
   Play,
@@ -26,9 +27,14 @@ import {
   Terminal,
   X,
 } from "lucide-react";
-import { getThemeById, THEMES } from "../themes";
+import { getThemeById, PAIRED_THEME_MAP, THEMES } from "../themes";
 import { IS_MAC, modCombo } from "../platform";
-import type { ThemeId, UpdateCheckOutcome } from "../types";
+import {
+  APP_VERSION,
+  type ThemeId,
+  type ThemeMode,
+  type UpdateCheckOutcome,
+} from "../types";
 import { SPRING_FAST } from "./UiPrimitives";
 
 type ResizeDir =
@@ -42,66 +48,59 @@ type ResizeDir =
   | "West";
 
 /**
- * 无边框窗口四周与四角 8 向原生缩放宽热区（最大化时自动隐藏，彻底解决无边框边缘难拖拽缩放问题）
+ * 无边框窗口四周与四角 8 向原生缩放宽热区（最大化时自动隐藏，直接走主线程 Win32 零阻塞缩放）
  */
-export const FramelessResizeGrips: React.FC = () => {
-  const [maximized, setMaximized] = useState(false);
-  const appWindow = getCurrentWindow();
-
-  useEffect(() => {
-    appWindow.isMaximized().then(setMaximized).catch(() => {});
-    const unlisten = appWindow.onResized(async () => {
-      try {
-        setMaximized(await appWindow.isMaximized());
-      } catch {
-        // ignore
-      }
-    });
-    return () => {
-      unlisten.then((u) => u());
-    };
-  }, []);
-
+export const FramelessResizeGrips: React.FC<{ maximized?: boolean }> = ({
+  maximized = false,
+}) => {
   if (IS_MAC || maximized) return null;
 
   const startResize = (dir: ResizeDir) => (e: React.MouseEvent) => {
     if (e.button !== 0) return;
     e.preventDefault();
     e.stopPropagation();
-    appWindow.startResizeDragging(dir).catch(() => {});
+    api.startWindowResize(dir).catch(() => {});
   };
 
   return (
     <>
       <div
+        data-no-drag
         onMouseDown={startResize("North")}
         className="fixed top-0 left-2.5 right-2.5 h-1.5 z-[70] cursor-ns-resize"
       />
       <div
+        data-no-drag
         onMouseDown={startResize("South")}
         className="fixed bottom-0 left-2.5 right-2.5 h-1.5 z-[70] cursor-ns-resize"
       />
       <div
+        data-no-drag
         onMouseDown={startResize("West")}
         className="fixed left-0 top-2.5 bottom-2.5 w-1.5 z-[70] cursor-ew-resize"
       />
       <div
+        data-no-drag
         onMouseDown={startResize("East")}
         className="fixed right-0 top-2.5 bottom-2.5 w-1.5 z-[70] cursor-ew-resize"
       />
       <div
+        data-no-drag
         onMouseDown={startResize("NorthWest")}
         className="fixed top-0 left-0 h-3 w-3 z-[71] cursor-nwse-resize"
       />
       <div
+        data-no-drag
         onMouseDown={startResize("NorthEast")}
         className="fixed top-0 right-0 h-3 w-3 z-[71] cursor-nesw-resize"
       />
       <div
+        data-no-drag
         onMouseDown={startResize("SouthWest")}
         className="fixed bottom-0 left-0 h-3 w-3 z-[71] cursor-nesw-resize"
       />
       <div
+        data-no-drag
         onMouseDown={startResize("SouthEast")}
         className="fixed bottom-0 right-0 h-3 w-3 z-[71] cursor-nwse-resize"
       />
@@ -118,10 +117,18 @@ interface CustomTitlebarProps {
   fetchStopping: boolean;
   fetchProgress: { completed: number; total: number } | null;
   themeId: ThemeId;
+  themeMode: ThemeMode;
+  preferredLightTheme: ThemeId;
+  preferredDarkTheme: ThemeId;
   onSelectTheme: (
     nextTheme: ThemeId,
     origin: { x: number; y: number },
   ) => void;
+  onSelectThemeMode: (
+    mode: ThemeMode,
+    origin: { x: number; y: number },
+  ) => void;
+  onFlipDayNight: (origin: { x: number; y: number }) => void;
   onOpenCommandPalette: () => void;
   onAddAccount: () => void;
   onImportFile: () => void;
@@ -133,6 +140,8 @@ interface CustomTitlebarProps {
   updateState: "available" | "downloading" | "ready" | "error";
   updatePercent?: number;
   onOpenUpdate: () => void;
+  onCheckUpdate?: () => void;
+  onMaximizedChange?: (maximized: boolean) => void;
 }
 
 export const CustomTitlebar: React.FC<CustomTitlebarProps> = ({
@@ -144,7 +153,12 @@ export const CustomTitlebar: React.FC<CustomTitlebarProps> = ({
   fetchStopping,
   fetchProgress,
   themeId,
+  themeMode,
+  preferredLightTheme,
+  preferredDarkTheme,
   onSelectTheme,
+  onSelectThemeMode,
+  onFlipDayNight,
   onOpenCommandPalette,
   onAddAccount,
   onImportFile,
@@ -156,22 +170,39 @@ export const CustomTitlebar: React.FC<CustomTitlebarProps> = ({
   updateState,
   updatePercent,
   onOpenUpdate,
+  onCheckUpdate,
+  onMaximizedChange,
 }) => {
   const [maximized, setMaximized] = useState(false);
   const [importOpen, setImportOpen] = useState(false);
   const [themeOpen, setThemeOpen] = useState(false);
   const snapHoverTimerRef = useRef<number | null>(null);
+  const resizeDebounceRef = useRef<number | null>(null);
   const appWindow = getCurrentWindow();
   const currentTheme = getThemeById(themeId);
 
   useEffect(() => {
-    appWindow.isMaximized().then(setMaximized).catch(() => {});
-    const unlistenPromise = appWindow.onResized(async () => {
-      try {
-        setMaximized(await appWindow.isMaximized());
-      } catch {
-        // ignore
+    appWindow
+      .isMaximized()
+      .then((val) => {
+        setMaximized(val);
+        onMaximizedChange?.(val);
+      })
+      .catch(() => {});
+    const unlistenPromise = appWindow.onResized(() => {
+      if (resizeDebounceRef.current !== null) {
+        window.clearTimeout(resizeDebounceRef.current);
       }
+      resizeDebounceRef.current = window.setTimeout(async () => {
+        resizeDebounceRef.current = null;
+        try {
+          const val = await appWindow.isMaximized();
+          setMaximized(val);
+          onMaximizedChange?.(val);
+        } catch {
+          // ignore
+        }
+      }, 80);
     });
     const closeMenus = () => {
       setImportOpen(false);
@@ -179,22 +210,20 @@ export const CustomTitlebar: React.FC<CustomTitlebarProps> = ({
     };
     window.addEventListener("click", closeMenus);
     return () => {
+      if (resizeDebounceRef.current !== null) {
+        window.clearTimeout(resizeDebounceRef.current);
+      }
       window.removeEventListener("click", closeMenus);
       unlistenPromise.then((u) => u());
     };
   }, []);
 
-  const handleDragMouseDown = (e: React.MouseEvent) => {
-    if (e.button !== 0) return;
+  const handleHeaderDoubleClick = (e: React.MouseEvent) => {
     const tag = (e.target as HTMLElement).closest(
-      "button, input, select, a, [data-no-drag]",
+      "button, input, select, a, [data-no-drag], .md-modal-surface",
     );
     if (tag) return;
-    if (e.detail === 2) {
-      appWindow.toggleMaximize();
-    } else {
-      appWindow.startDragging();
-    }
+    appWindow.toggleMaximize();
   };
 
   const progressPct =
@@ -202,26 +231,35 @@ export const CustomTitlebar: React.FC<CustomTitlebarProps> = ({
       ? Math.round((fetchProgress.completed / fetchProgress.total) * 100)
       : 0;
 
-  // 一键在日间/夜间对应主题之间快速翻转（同样触发光圈扩散波纹）
+  const lightThemeDef = getThemeById(
+    preferredLightTheme ||
+      (currentTheme.isDark ? PAIRED_THEME_MAP[currentTheme.id] : currentTheme.id),
+  );
+  const darkThemeDef = getThemeById(
+    preferredDarkTheme ||
+      (currentTheme.isDark ? currentTheme.id : PAIRED_THEME_MAP[currentTheme.id]),
+  );
+  const pairedTargetTheme = currentTheme.isDark ? lightThemeDef : darkThemeDef;
+
+  // 一键在已配对记忆的日间/夜间主题之间快速翻转（同样触发丝滑 GPU 波纹）
   const handleQuickDayNightFlip = (e: React.MouseEvent) => {
     const rect = (e.currentTarget as HTMLElement).getBoundingClientRect();
     const origin = {
       x: rect.left + rect.width / 2,
       y: rect.top + rect.height / 2,
     };
-    const next: ThemeId = currentTheme.isDark ? "snow" : "obsidian";
-    onSelectTheme(next, origin);
+    onFlipDayNight(origin);
   };
 
   return (
     <header
-      onMouseDown={handleDragMouseDown}
-      className={`md-chrome-surface relative flex min-h-[3rem] w-full items-center justify-between gap-2 border-b border-slate-200/80 dark:border-white/[0.07] backdrop-blur-xl ${
+      onDoubleClick={handleHeaderDoubleClick}
+      className={`md-chrome-surface relative flex min-h-[3rem] w-full items-center justify-between gap-2 border-b border-slate-200/80 dark:border-white/[0.07] ${
         IS_MAC ? "pl-[76px] pr-3.5" : "pl-3.5 pr-0"
       } py-1 shrink-0 select-none z-30`}
     >
       {/* 左侧品牌徽标 + 动态安全/取件/实时接码胶囊 */}
-      <div className="flex items-center gap-2 min-w-0 shrink">
+      <div className="flex flex-1 items-center gap-2 min-w-0">
         <div className="flex items-center gap-2 shrink-0">
           <div
             className="md-accent-gradient relative flex h-[1.95rem] w-[1.95rem] shrink-0 items-center justify-center rounded-[9px] shadow-sm ring-1 ring-white/25 overflow-visible"
@@ -299,13 +337,19 @@ export const CustomTitlebar: React.FC<CustomTitlebarProps> = ({
               </svg>
             </span>
           </div>
-          <div className="flex items-baseline gap-1.5 whitespace-nowrap">
-            <span className="md-fs-base font-extrabold tracking-tight text-slate-900 dark:text-white">
+          <div className="flex items-center gap-1.5 whitespace-nowrap">
+            <span className="md-fs-base font-extrabold tracking-tight text-slate-900 dark:text-white leading-none">
               MailDesk
             </span>
-            <span className="md-active-pill md-fs-xs hidden 2xl:inline-block rounded border px-1.5 py-0.2 font-bold">
-              v1.4
-            </span>
+            <button
+              type="button"
+              data-no-drag
+              onClick={onCheckUpdate}
+              title={`当前版本 v${APP_VERSION}（点击检查更新）`}
+              className="md-active-pill md-text-accent md-fs-xs hidden sm:inline-flex items-center rounded-md border px-1.5 py-0.5 font-bold leading-none tabular-nums hover:opacity-85 transition cursor-pointer"
+            >
+              v{APP_VERSION}
+            </button>
           </div>
         </div>
 
@@ -315,12 +359,12 @@ export const CustomTitlebar: React.FC<CustomTitlebarProps> = ({
           whileTap={{ scale: 0.97 }}
           onClick={onOpenCommandPalette}
           title={`打开全局命令与搜索面板 (${modCombo("K")})`}
-          className="md-fs-sm hidden lg:inline-flex items-center gap-1.5 rounded-xl border border-slate-200/85 dark:border-white/10 bg-slate-100/70 dark:bg-white/[0.04] px-2.5 py-1 text-slate-500 dark:text-slate-400 hover:border-blue-400/50 hover:text-slate-800 dark:hover:text-slate-200 transition cursor-pointer whitespace-nowrap min-w-0"
+          className="md-fs-sm md-hover-accent-border hidden lg:inline-flex items-center gap-1.5 rounded-xl border border-slate-200/85 dark:border-white/10 bg-slate-100/70 dark:bg-white/[0.04] px-2.5 py-1 text-slate-500 dark:text-slate-400 hover:text-slate-800 dark:hover:text-slate-200 transition cursor-pointer whitespace-nowrap min-w-0"
         >
           <Command className="h-3 w-3 shrink-0" />
           <span className="hidden 2xl:inline truncate">搜索账号、验证码或命令…</span>
           <span className="inline 2xl:hidden">命令</span>
-          <kbd className="md-fs-xs rounded bg-white/90 dark:bg-white/10 px-1.5 py-0.2 font-semibold text-slate-500 dark:text-slate-300 shadow-2xs shrink-0">
+          <kbd className="md-fs-xs rounded bg-white/90 dark:bg-white/10 px-1.5 py-0.5 font-semibold leading-none text-slate-500 dark:text-slate-300 shadow-2xs shrink-0">
             {modCombo("K")}
           </kbd>
         </motion.button>
@@ -333,11 +377,17 @@ export const CustomTitlebar: React.FC<CustomTitlebarProps> = ({
               initial={{ opacity: 0, scale: 0.92 }}
               animate={{ opacity: 1, scale: 1 }}
               exit={{ opacity: 0, scale: 0.92 }}
-              className="md-fs-sm hidden md:flex items-center gap-2 rounded-full border border-blue-500/25 bg-blue-500/10 px-2.5 py-1 font-semibold text-blue-700 dark:text-sky-300 whitespace-nowrap shrink-0"
+              className="md-fs-sm md-active-pill md-text-accent hidden md:flex items-center gap-2 rounded-full border px-2.5 py-1 font-semibold whitespace-nowrap shrink-0"
             >
               <span className="relative flex h-2 w-2 shrink-0">
-                <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-blue-400 opacity-75" />
-                <span className="relative inline-flex h-2 w-2 rounded-full bg-blue-500" />
+                <span
+                  className="absolute inline-flex h-full w-full animate-ping rounded-full opacity-75"
+                  style={{ backgroundColor: "var(--md-accent)" }}
+                />
+                <span
+                  className="relative inline-flex h-2 w-2 rounded-full"
+                  style={{ backgroundColor: "var(--md-accent)" }}
+                />
               </span>
               <span>
                 {fetchStopping
@@ -347,7 +397,10 @@ export const CustomTitlebar: React.FC<CustomTitlebarProps> = ({
                     : "并发连接中…"}
               </span>
               {fetchProgress && (
-                <div className="hidden xl:block h-1.5 w-12 overflow-hidden rounded-full bg-blue-500/20">
+                <div
+                  className="hidden xl:block h-1.5 w-12 overflow-hidden rounded-full"
+                  style={{ backgroundColor: "var(--md-accent-soft)" }}
+                >
                   <div
                     className="md-shimmer-bar h-full rounded-full transition-all duration-200"
                     style={{ width: `${progressPct}%` }}
@@ -384,14 +437,14 @@ export const CustomTitlebar: React.FC<CustomTitlebarProps> = ({
         </AnimatePresence>
       </div>
 
-      {/* 中部快捷命令栏 */}
-      <div className="flex items-center gap-1.5 shrink-0 whitespace-nowrap" data-no-drag>
+      {/* 中部快捷命令栏（仅实际按钮本身响应点击，四周与间隙空白均可顺滑拖动窗口） */}
+      <div className="flex items-center gap-1.5 shrink-0 whitespace-nowrap">
         <motion.button
           whileTap={{ scale: 0.96 }}
           onClick={onAddAccount}
-          className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200/80 dark:border-white/10 bg-white/90 dark:bg-white/[0.04] px-2.5 py-1.5 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:border-blue-400/60 hover:bg-blue-50/50 dark:hover:bg-white/[0.08] transition cursor-pointer shadow-2xs whitespace-nowrap"
+          className="md-hover-accent-border inline-flex items-center gap-1.5 rounded-xl border border-slate-200/80 dark:border-white/10 bg-white/90 dark:bg-white/[0.04] px-2.5 py-1.5 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-50/80 dark:hover:bg-white/[0.08] transition cursor-pointer shadow-2xs whitespace-nowrap"
         >
-          <MailPlus className="h-3.5 w-3.5 shrink-0 text-blue-600 dark:text-sky-400" />
+          <MailPlus className="md-text-accent h-3.5 w-3.5 shrink-0" />
           <span>添加邮箱</span>
         </motion.button>
 
@@ -507,8 +560,8 @@ export const CustomTitlebar: React.FC<CustomTitlebarProps> = ({
         </div>
       </div>
 
-      {/* 右侧：更新胶囊 + 多主题画廊色盘 + 日夜快切 + Windows 11 窗口控制键 */}
-      <div className="flex self-stretch items-center shrink-0" data-no-drag>
+      {/* 右侧：更新胶囊 + 多主题画廊色盘 + 日夜快切 + Windows 11 窗口控制键（左侧伸展空白区完整开放窗口拖动） */}
+      <div className="flex flex-1 self-stretch items-center justify-end shrink-0">
         {updateInfo?.hasUpdate && (
           <motion.button
             initial={{ scale: 0.9, opacity: 0 }}
@@ -545,7 +598,13 @@ export const CustomTitlebar: React.FC<CustomTitlebarProps> = ({
               setImportOpen(false);
               setThemeOpen((v) => !v);
             }}
-            title={`当前主题：${currentTheme.name}（点击切换 8 款定制主题）`}
+            title={`当前主题：${currentTheme.name}（${
+              themeMode === "system"
+                ? "跟随系统自动切换"
+                : currentTheme.isDark
+                  ? "深色模式"
+                  : "浅色模式"
+            }）`}
             className={`md-fs-sm inline-flex items-center gap-1.5 rounded-xl px-2 py-1.5 font-semibold transition cursor-pointer ${
               themeOpen
                 ? "bg-slate-200/80 dark:bg-white/12 text-slate-900 dark:text-white"
@@ -568,23 +627,61 @@ export const CustomTitlebar: React.FC<CustomTitlebarProps> = ({
                 animate={{ opacity: 1, y: 0, scale: 1 }}
                 exit={{ opacity: 0, y: 6, scale: 0.95 }}
                 transition={SPRING_FAST}
-                className="md-modal-surface absolute right-0 top-[calc(100%+0.4rem)] z-50 w-[20.5rem] max-w-[calc(100vw-1.5rem)] max-h-[calc(100vh-4rem)] overflow-y-auto rounded-2xl border border-slate-200/90 dark:border-white/12 backdrop-blur-2xl p-3 shadow-2xl text-xs"
+                className="md-modal-surface absolute right-0 top-[calc(100%+0.4rem)] z-50 w-[21.5rem] max-w-[calc(100vw-1.5rem)] max-h-[calc(100vh-4rem)] overflow-y-auto rounded-2xl border border-slate-200/90 dark:border-white/12 backdrop-blur-2xl p-3 shadow-2xl text-xs"
               >
-                <div className="mb-2 flex items-center justify-between px-1 gap-2">
+                <div className="mb-2 flex items-center justify-between px-0.5 gap-2">
                   <span className="font-bold text-slate-800 dark:text-white">
-                    选择界面主题
+                    外观模式与配对主题
                   </span>
-                  <span className="md-fs-xs text-slate-400">
-                    点击触发光圈波纹过渡
+                  <span className="md-fs-2xs text-slate-400 truncate">
+                    {lightThemeDef.name} ⇄ {darkThemeDef.name}
                   </span>
                 </div>
 
-                <div className="md-fs-xs mb-1.5 px-1 font-semibold text-slate-400">
-                  浅色主题 · 4 款
+                {/* 3 档外观模式胶囊切换（跟随系统 / 浅色 / 深色） */}
+                <div className="mb-2.5 grid grid-cols-3 gap-1 rounded-xl bg-slate-200/65 dark:bg-white/[0.06] p-1">
+                  {(
+                    [
+                      { id: "system" as const, label: "跟随系统", Icon: Monitor },
+                      { id: "light" as const, label: "浅色", Icon: Sun },
+                      { id: "dark" as const, label: "深色", Icon: Moon },
+                    ] as const
+                  ).map(({ id, label, Icon }) => {
+                    const modeActive = themeMode === id;
+                    return (
+                      <button
+                        key={id}
+                        type="button"
+                        onClick={(ev) => {
+                          const rect = (
+                            ev.currentTarget as HTMLElement
+                          ).getBoundingClientRect();
+                          onSelectThemeMode(id, {
+                            x: rect.left + rect.width / 2,
+                            y: rect.top + rect.height / 2,
+                          });
+                        }}
+                        className={`md-fs-xs flex items-center justify-center gap-1 rounded-lg py-1.5 px-1.5 font-bold transition cursor-pointer whitespace-nowrap ${
+                          modeActive
+                            ? "md-pane-1 md-text-accent shadow-xs"
+                            : "text-slate-500 dark:text-slate-400 hover:text-slate-800 dark:hover:text-slate-200"
+                        }`}
+                      >
+                        <Icon className="h-3.5 w-3.5 shrink-0" />
+                        <span>{label}</span>
+                      </button>
+                    );
+                  })}
+                </div>
+
+                <div className="md-fs-xs mb-1.5 px-1 flex items-center justify-between font-semibold text-slate-400">
+                  <span>浅色主题 · 4 款</span>
+                  <span className="md-fs-2xs">日间默认：{lightThemeDef.name}</span>
                 </div>
                 <div className="grid grid-cols-2 gap-1.5 mb-2.5">
                   {THEMES.filter((t) => !t.isDark).map((t) => {
                     const active = t.id === themeId;
+                    const paired = !active && t.id === lightThemeDef.id;
                     return (
                       <motion.button
                         key={t.id}
@@ -610,7 +707,9 @@ export const CustomTitlebar: React.FC<CustomTitlebarProps> = ({
                         className={`relative flex items-center gap-2 rounded-xl border p-2 text-left transition cursor-pointer ${
                           active
                             ? "md-active-pill"
-                            : "border-slate-200/80 dark:border-white/8 hover:bg-slate-100/70 dark:hover:bg-white/6"
+                            : paired
+                              ? "border-slate-300/90 dark:border-white/18 bg-slate-100/45 dark:bg-white/[0.035]"
+                              : "border-slate-200/80 dark:border-white/8 hover:bg-slate-100/70 dark:hover:bg-white/6"
                         }`}
                       >
                         <div
@@ -629,10 +728,10 @@ export const CustomTitlebar: React.FC<CustomTitlebarProps> = ({
                             {t.name}
                           </div>
                           <div className="md-fs-2xs truncate text-slate-400">
-                            {t.subtitle}
+                            {paired ? "日间配对主题" : t.subtitle}
                           </div>
                         </div>
-                        {active && (
+                        {active ? (
                           <span
                             className="h-2 w-2 shrink-0 rounded-full"
                             style={{
@@ -640,18 +739,26 @@ export const CustomTitlebar: React.FC<CustomTitlebarProps> = ({
                               boxShadow: `0 0 6px ${t.accentSwatch}`,
                             }}
                           />
-                        )}
+                        ) : paired ? (
+                          <span
+                            className="h-1.5 w-1.5 shrink-0 rounded-full opacity-75"
+                            style={{ backgroundColor: t.accentSwatch }}
+                            title="当前配对的日间主题"
+                          />
+                        ) : null}
                       </motion.button>
                     );
                   })}
                 </div>
 
-                <div className="md-fs-xs mb-1.5 px-1 font-semibold text-slate-400">
-                  深色主题 · 4 款
+                <div className="md-fs-xs mb-1.5 px-1 flex items-center justify-between font-semibold text-slate-400">
+                  <span>深色主题 · 4 款</span>
+                  <span className="md-fs-2xs">夜间默认：{darkThemeDef.name}</span>
                 </div>
                 <div className="grid grid-cols-2 gap-1.5">
                   {THEMES.filter((t) => t.isDark).map((t) => {
                     const active = t.id === themeId;
+                    const paired = !active && t.id === darkThemeDef.id;
                     return (
                       <motion.button
                         key={t.id}
@@ -677,7 +784,9 @@ export const CustomTitlebar: React.FC<CustomTitlebarProps> = ({
                         className={`relative flex items-center gap-2 rounded-xl border p-2 text-left transition cursor-pointer ${
                           active
                             ? "md-active-pill"
-                            : "border-slate-200/80 dark:border-white/8 hover:bg-slate-100/70 dark:hover:bg-white/6"
+                            : paired
+                              ? "border-slate-300/90 dark:border-white/18 bg-slate-100/45 dark:bg-white/[0.035]"
+                              : "border-slate-200/80 dark:border-white/8 hover:bg-slate-100/70 dark:hover:bg-white/6"
                         }`}
                       >
                         <div
@@ -696,10 +805,10 @@ export const CustomTitlebar: React.FC<CustomTitlebarProps> = ({
                             {t.name}
                           </div>
                           <div className="md-fs-2xs truncate text-slate-400">
-                            {t.subtitle}
+                            {paired ? "夜间配对主题" : t.subtitle}
                           </div>
                         </div>
-                        {active && (
+                        {active ? (
                           <span
                             className="h-2 w-2 shrink-0 rounded-full"
                             style={{
@@ -707,7 +816,13 @@ export const CustomTitlebar: React.FC<CustomTitlebarProps> = ({
                               boxShadow: `0 0 6px ${t.accentSwatch}`,
                             }}
                           />
-                        )}
+                        ) : paired ? (
+                          <span
+                            className="h-1.5 w-1.5 shrink-0 rounded-full opacity-75"
+                            style={{ backgroundColor: t.accentSwatch }}
+                            title="当前配对的夜间主题"
+                          />
+                        ) : null}
                       </motion.button>
                     );
                   })}
@@ -717,12 +832,20 @@ export const CustomTitlebar: React.FC<CustomTitlebarProps> = ({
           </AnimatePresence>
         </div>
 
-        {/* 日/夜一键快切按钮 */}
+        {/* 日/夜配对一键快切按钮（始终在已记住的浅色主题与深色主题之间精准互切） */}
         <motion.button
           whileTap={{ scale: 0.86, rotate: 28 }}
           onClick={handleQuickDayNightFlip}
-          title={currentTheme.isDark ? "快速切换至晨光浅色" : "快速切换至曜石深色"}
-          className="mr-1.5 flex h-8 w-8 items-center justify-center rounded-xl text-slate-500 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-white/8 transition cursor-pointer"
+          title={
+            currentTheme.isDark
+              ? `切换至配对浅色主题：${pairedTargetTheme.name}${
+                  themeMode === "system" ? "（当前跟随系统）" : ""
+                }`
+              : `切换至配对深色主题：${pairedTargetTheme.name}${
+                  themeMode === "system" ? "（当前跟随系统）" : ""
+                }`
+          }
+          className="relative mr-1.5 flex h-8 w-8 items-center justify-center rounded-xl text-slate-500 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-white/8 transition cursor-pointer"
         >
           <AnimatePresence mode="wait" initial={false}>
             {currentTheme.isDark ? (
@@ -747,6 +870,12 @@ export const CustomTitlebar: React.FC<CustomTitlebarProps> = ({
               </motion.span>
             )}
           </AnimatePresence>
+          {themeMode === "system" && (
+            <span
+              className="pointer-events-none absolute right-1.5 bottom-1.5 h-1.5 w-1.5 rounded-full bg-emerald-500 ring-1 ring-white dark:ring-slate-900"
+              title="当前已开启跟随系统明暗自动切换"
+            />
+          )}
         </motion.button>
 
         {/* Windows 标准标题栏三键（macOS 使用左上角系统原生红黄绿控制钮） */}
@@ -870,13 +999,12 @@ export const SlimNavRail: React.FC<SlimNavRailProps> = ({
       label: "邮箱工作区",
       icon: Inbox,
       badge: accountsCount,
-      badgeTone:
-        "bg-blue-600/15 text-blue-700 dark:bg-sky-400/20 dark:text-sky-300",
+      badgeTone: "md-active-pill md-text-accent border",
     },
   ];
 
   return (
-    <aside className="md-chrome-surface relative z-20 flex w-[4.15rem] shrink-0 flex-col items-center justify-between border-r border-slate-200/80 dark:border-white/[0.07] backdrop-blur-xl py-2.5 select-none">
+    <aside className="md-chrome-surface relative z-20 flex w-[4.15rem] shrink-0 flex-col items-center justify-between border-r border-slate-200/80 dark:border-white/[0.07] py-2.5 select-none">
       <div className="flex flex-col items-center gap-1.5 w-full px-1.5">
         {navItems.map((item) => {
           const Icon = item.icon;
@@ -905,7 +1033,7 @@ export const SlimNavRail: React.FC<SlimNavRailProps> = ({
               </span>
               {item.badge > 0 && (
                 <span
-                  className={`md-fs-2xs absolute -right-0.5 -top-0.5 z-20 min-w-[1.15rem] rounded-full px-1 text-center font-bold leading-4 ${item.badgeTone}`}
+                  className={`md-fs-2xs absolute top-1 right-1 z-20 flex h-[1.05rem] min-w-[1.05rem] items-center justify-center rounded-full px-1 text-center font-bold leading-none tabular-nums shadow-2xs ${item.badgeTone}`}
                 >
                   {item.badge > 99 ? "99+" : item.badge}
                 </span>
@@ -934,7 +1062,7 @@ export const SlimNavRail: React.FC<SlimNavRailProps> = ({
             title="安全导出数据与审计报告"
             className={`flex min-h-[2.65rem] w-full flex-col items-center justify-center rounded-xl py-1 px-1 transition cursor-pointer ${
               exportOpen
-                ? "bg-blue-500/12 text-blue-600 dark:text-sky-400"
+                ? "md-active-pill md-text-accent border"
                 : "text-slate-500 dark:text-slate-400 hover:bg-slate-100/80 dark:hover:bg-white/[0.05] hover:text-slate-900 dark:hover:text-white"
             }`}
           >

@@ -108,6 +108,7 @@ fn test_sqlite_v1_lazy_bodies_inline_cid_and_search() {
         has_totp: true,
         has_oauth: false,
         realtime_idle: false,
+        note: String::new(),
         group_id: None,
         tags: Vec::new(),
         status: AccountStatus::Disconnected,
@@ -613,6 +614,7 @@ fn test_v13_multimonitor_bounds_latest_code_vacuum_and_eml_viewer() {
         has_totp: false,
         has_oauth: false,
         realtime_idle: false,
+        note: String::new(),
         group_id: None,
         tags: vec![],
         status: AccountStatus::Success,
@@ -724,6 +726,7 @@ fn test_outlook_oauth_token_rotation_persistence_and_due_scheduler() {
         has_totp: false,
         has_oauth: true,
         realtime_idle: false,
+        note: String::new(),
         group_id: None,
         tags: vec![],
         status: AccountStatus::Disconnected,
@@ -772,4 +775,277 @@ fn test_outlook_oauth_token_rotation_persistence_and_due_scheduler() {
         .unwrap();
     assert!(!rotated_again);
     assert_eq!(same_rt, "M.C539_BAY.2.U.-BrandNewRotatedRefreshToken2026");
+}
+
+#[test]
+fn test_v15_account_notes_tray_summary_awake_guard_and_privacy_shield() {
+    use crate::crypto::CredentialCipher;
+    use crate::db::Database;
+    use crate::domain::{AccountStatus, EmailAccount, ProtocolType, SecurityMode};
+    use crate::enterprise::export_accounts_csv_file;
+    use crate::format_tray_tooltip_summary;
+    use crate::importer::import_accounts_file;
+    use crate::win_native::ExecutionAwakeGuard;
+
+    // 1. 托盘悬停动态摘要生成与 Windows 127 宽字符安全截断保护
+    let tip1 = format_tray_tooltip_summary(18, 2, 7, Some("849201"));
+    assert_eq!(tip1, "MailDesk · 账号 18 | 异常 2 | 未读 7 | 最新码 849201");
+    let tip2 = format_tray_tooltip_summary(5, 0, 0, None);
+    assert_eq!(tip2, "MailDesk · 账号 5 | 未读 0");
+    assert!(tip1.chars().count() < 127);
+
+    // 2. RAII 批量任务防休眠守卫引用计数与跨作用域释放
+    assert_eq!(ExecutionAwakeGuard::active_count(), 0);
+    {
+        let g1 = ExecutionAwakeGuard::acquire();
+        assert_eq!(ExecutionAwakeGuard::active_count(), 1);
+        {
+            let _g2 = ExecutionAwakeGuard::acquire();
+            assert_eq!(ExecutionAwakeGuard::active_count(), 2);
+        }
+        assert_eq!(ExecutionAwakeGuard::active_count(), 1);
+        drop(g1);
+    }
+    assert_eq!(ExecutionAwakeGuard::active_count(), 0);
+
+    // 3. 账号「备注」字段持久化、二次无备注导入不覆盖、CSV 导出导入往返与防截屏开关持久化
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let cipher = CredentialCipher::from_raw_key([15u8; 32]);
+    let db = Database::new(tmp.path().join("v15.db"), cipher);
+    db.initialize().expect("init db");
+
+    let mut ent = db.load_enterprise_settings();
+    assert!(!ent.privacy_screen_shield);
+    ent.privacy_screen_shield = true;
+    db.save_enterprise_settings(&ent).unwrap();
+    assert!(db.load_enterprise_settings().privacy_screen_shield);
+
+    let acc = EmailAccount {
+        account_id: None,
+        email: "note-user@outlook.com".to_string(),
+        provider: "outlook".to_string(),
+        protocol: ProtocolType::Imap,
+        host: "outlook.office365.com".to_string(),
+        port: 993,
+        security: SecurityMode::Ssl,
+        username: "note-user@outlook.com".to_string(),
+        secret: "Pass7788".to_string(),
+        refresh_token: String::new(),
+        client_id: String::new(),
+        tenant: "common".to_string(),
+        oauth_provider: String::new(),
+        smtp_host: "smtp.office365.com".to_string(),
+        smtp_port: 587,
+        smtp_security: SecurityMode::Starttls,
+        proxy_id: None,
+        web_auth_status: "not_configured".to_string(),
+        totp_secret: String::new(),
+        has_totp: false,
+        has_oauth: false,
+        realtime_idle: false,
+        note: "主力号·已绑GPT".to_string(),
+        group_id: None,
+        tags: vec![],
+        status: AccountStatus::Success,
+        status_label: String::new(),
+        status_detail: String::new(),
+        last_fetch_at: None,
+        token_refreshed_at: None,
+        created_at: None,
+        updated_at: None,
+    };
+    db.add_accounts(&[acc.clone()]).unwrap();
+    let stored = db.list_accounts().unwrap().remove(0);
+    let aid = stored.account_id.unwrap();
+    assert_eq!(stored.note, "主力号·已绑GPT");
+
+    // 批量再次导入不带备注的同账号更新密码时，原有备注必须完好保留
+    let mut reimport = acc;
+    reimport.secret = "Pass9900".to_string();
+    reimport.note.clear();
+    db.add_accounts(&[reimport]).unwrap();
+    let after_reimport = db.get_account(aid).unwrap().unwrap();
+    assert_eq!(after_reimport.secret, "Pass9900");
+    assert_eq!(after_reimport.note, "主力号·已绑GPT");
+
+    // 行内快速更新备注与 CSV 导出/导入往返保留备注
+    db.update_account_note(aid, "企业号·2027续费").unwrap();
+    let updated = db.get_account(aid).unwrap().unwrap();
+    assert_eq!(updated.note, "企业号·2027续费");
+
+    let csv_path = tmp.path().join("accounts-with-note.csv");
+    export_accounts_csv_file(&csv_path, &[updated]).unwrap();
+    let imported_rows = import_accounts_file(&csv_path).unwrap();
+    assert_eq!(imported_rows.len(), 1);
+    assert_eq!(
+        imported_rows[0].account.as_ref().unwrap().note,
+        "企业号·2027续费"
+    );
+}
+
+#[test]
+fn test_instant_image_cache_and_paired_theme_preferences() {
+    use crate::domain::UiPreferences;
+    use crate::enterprise::RemoteImageCache;
+    use crate::mail_parser::prepare_email_web_document;
+    use std::collections::HashMap;
+
+    // 1. 旧版升级 JSON 反序列化后自动推导日夜配对主题与模式
+    let legacy_json = r#"{"darkTheme":true,"themeId":"aurora","fontFamily":"","fontSize":12,"fontWeight":500}"#;
+    let parsed: UiPreferences = serde_json::from_str(legacy_json).unwrap();
+    let norm = parsed.normalized();
+    assert_eq!(norm.theme_id, "aurora");
+    assert!(norm.dark_theme);
+    assert_eq!(norm.preferred_dark_theme, "aurora");
+    assert_eq!(norm.preferred_light_theme, "mint");
+    assert_eq!(norm.theme_mode, "dark");
+
+    // 2. 跟随系统模式下保存自定义配对（如 雾樱微光 ⇄ 星云紫晶）完整保持
+    let sys_ui = UiPreferences {
+        dark_theme: false,
+        theme_id: "sakura".to_string(),
+        theme_mode: "system".to_string(),
+        preferred_light_theme: "sakura".to_string(),
+        preferred_dark_theme: "amethyst".to_string(),
+        email_dark_mode: "auto".to_string(),
+        font_family: String::new(),
+        font_size: 11,
+        font_weight: 500,
+    }
+    .normalized();
+    assert_eq!(sys_ui.theme_mode, "system");
+    assert_eq!(sys_ui.preferred_light_theme, "sakura");
+    assert_eq!(sys_ui.preferred_dark_theme, "amethyst");
+
+    // 3. 远程图片 0ms 内存缓存命中与 120s 失败负缓存冷却
+    let cache = RemoteImageCache::new();
+    let url_ok = "https://cdn.example.com/logo.png".to_string();
+    let url_fail = "https://unreachable.example.com/banner.png".to_string();
+    cache.insert(
+        url_ok.clone(),
+        "image/png".to_string(),
+        vec![0x89, 0x50, 0x4E, 0x47],
+    );
+    let hits = cache.cached_map(&[url_ok.clone(), url_fail.clone()]);
+    assert_eq!(hits.len(), 1);
+    assert_eq!(
+        hits.get(&url_ok).map(|(m, _)| m.as_str()),
+        Some("image/png")
+    );
+
+    let html = format!(r#"<p><img src="{url_ok}" /><img src="{url_fail}" /></p>"#);
+    let doc = prepare_email_web_document(&html, &HashMap::new(), &hits);
+    assert!(doc.contains("data:image/png;base64,"));
+
+    assert!(!cache.is_recently_failed(&url_fail));
+    cache.mark_failed(url_fail.clone());
+    assert!(cache.is_recently_failed(&url_fail));
+    cache.clear_failed_for(&[url_fail.clone()]);
+    assert!(!cache.is_recently_failed(&url_fail));
+}
+
+#[test]
+fn test_smart_otp_extraction_rejects_email_prefix_and_footer_year() {
+    use crate::crypto::CredentialCipher;
+    use crate::db::Database;
+    use crate::domain::{
+        AccountStatus, EmailAccount, EnterpriseSettings, ProtocolType, SecurityMode,
+    };
+    use crate::mail_parser::parse_raw_email;
+
+    let ent = EnterpriseSettings::default();
+
+    // 1. 普通 Google 安全提醒邮件（含纯数字邮箱前缀 6609993@gmail.com、街道门牌 1600、邮编 94043、年份 © 2026）不应误提取任何假验证码
+    let alert_eml = b"From: Google <no-reply@accounts.google.com>\r\n\
+To: 6609993@gmail.com\r\n\
+Subject: Security alert for tyhjjgzqw509@gmail.com\r\n\
+Message-ID: <sec-alert-1@google.com>\r\n\
+Content-Type: text/plain; charset=utf-8\r\n\r\n\
+This is a copy of a security alert sent to tyhjjgzqw509@gmail.com. 6609993@gmail.com is the recovery email for this account.\r\n\
+A new sign-in on Windows was detected.\r\n\
+You received this email to let you know about important changes to your Google Account and services.\r\n\
+(c) 2026 Google LLC, 1600 Amphitheatre Parkway, Mountain View, CA 94043, USA";
+
+    let parsed_alert =
+        parse_raw_email(alert_eml, "INBOX", &ent.extract_keywords, "", false).unwrap();
+    assert!(
+        parsed_alert.matched_values.is_empty(),
+        "普通安全通知不应误提取邮箱前缀或页脚年份，实际提取: {:?}",
+        parsed_alert.matched_values
+    );
+
+    // 2. 真实含验证码的邮件（即使同样含 6609993@gmail.com 与 © 2026），应仅精准提取真实验证码 582910，且不掺入触发词字面量
+    let otp_eml = b"From: Google <no-reply@accounts.google.com>\r\n\
+To: 6609993@gmail.com\r\n\
+Subject: Google Verification Code\r\n\
+Message-ID: <otp-real-1@google.com>\r\n\
+Content-Type: text/plain; charset=utf-8\r\n\r\n\
+Dear 6609993@gmail.com, your Google verification code is 582910.\r\n\
+(c) 2026 Google LLC, 1600 Amphitheatre Parkway, Mountain View, CA 94043, USA";
+
+    let parsed_otp = parse_raw_email(otp_eml, "INBOX", &ent.extract_keywords, "", false).unwrap();
+    assert_eq!(parsed_otp.matched_values, vec!["582910".to_string()]);
+
+    // 3. 验证历史数据库假阳性缓存一键重算清洗（recompute_all_matched_values）
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let cipher = CredentialCipher::from_raw_key([7u8; 32]);
+    let db = Database::new(tmp.path().join("clean_otp.db"), cipher);
+    db.initialize().expect("init db");
+
+    let acc = EmailAccount {
+        account_id: None,
+        email: "6609993@gmail.com".to_string(),
+        provider: "gmail".to_string(),
+        protocol: ProtocolType::Imap,
+        host: "imap.gmail.com".to_string(),
+        port: 993,
+        security: SecurityMode::Ssl,
+        username: "6609993@gmail.com".to_string(),
+        secret: "app-pass".to_string(),
+        refresh_token: String::new(),
+        client_id: String::new(),
+        tenant: "common".to_string(),
+        oauth_provider: String::new(),
+        smtp_host: String::new(),
+        smtp_port: 0,
+        smtp_security: SecurityMode::Ssl,
+        proxy_id: None,
+        web_auth_status: "not_configured".to_string(),
+        totp_secret: String::new(),
+        has_totp: false,
+        has_oauth: false,
+        realtime_idle: false,
+        note: String::new(),
+        group_id: None,
+        tags: vec![],
+        status: AccountStatus::Success,
+        status_label: String::new(),
+        status_detail: String::new(),
+        last_fetch_at: None,
+        token_refreshed_at: None,
+        created_at: None,
+        updated_at: None,
+    };
+    db.add_accounts(&[acc]).unwrap();
+    let aid = db.list_accounts().unwrap()[0].account_id.unwrap();
+
+    // 模拟旧版历史缓存中残留了 ["6609993", "2026"] 的脏数据
+    let mut polluted_alert = parsed_alert;
+    polluted_alert.matched_values = vec!["6609993".to_string(), "2026".to_string()];
+    db.save_messages(aid, &[polluted_alert, parsed_otp]).unwrap();
+
+    let updated_rows = db.recompute_all_matched_values().unwrap();
+    assert_eq!(updated_rows, 1);
+
+    let msgs = db.list_messages(Some(aid), 10).unwrap();
+    let cleaned_alert = msgs
+        .iter()
+        .find(|m| m.subject.contains("Security alert"))
+        .unwrap();
+    let kept_otp = msgs
+        .iter()
+        .find(|m| m.subject.contains("Verification Code"))
+        .unwrap();
+    assert!(cleaned_alert.matched_values.is_empty());
+    assert_eq!(kept_otp.matched_values, vec!["582910".to_string()]);
 }

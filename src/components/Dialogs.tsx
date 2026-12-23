@@ -56,6 +56,7 @@ import {
   UpdateCheckOutcome,
 } from "../types";
 import type { TranslatedMailResult } from "../emailTranslator";
+import { formatFullLocalTime, formatSmartLocalTime } from "../timeFormat";
 import { IsolatedEmailFrame } from "./IsolatedEmailFrame";
 import {
   AvatarBadge,
@@ -123,6 +124,7 @@ export const AddAccountModal: React.FC<{
   const [realtimeIdle, setRealtimeIdle] = useState<boolean>(
     Boolean(initial?.realtimeIdle),
   );
+  const [note, setNote] = useState<string>(initial?.note ?? "");
   const [oauthBusy, setOauthBusy] = useState(false);
   const [deviceChallenge, setDeviceChallenge] =
     useState<DeviceCodeChallenge | null>(null);
@@ -280,6 +282,7 @@ export const AddAccountModal: React.FC<{
       hasTotp: Boolean(totpSecret.trim()) || Boolean(initial?.hasTotp),
       hasOauth: authMode === "oauth",
       realtimeIdle: protocol === "imap" ? realtimeIdle : false,
+      note: note.trim(),
       groupId,
       tags: initial?.tags ?? [],
       status: initial?.status ?? "disconnected",
@@ -322,7 +325,7 @@ export const AddAccountModal: React.FC<{
       <div className="flex items-center justify-between border-b border-slate-200/70 dark:border-white/[0.08] px-5 py-3.5">
         <div className="flex items-center gap-2.5">
           {email.trim() && (
-            <AvatarBadge seed={email.trim()} sizeClass="h-7 w-7 text-[11px]" />
+            <AvatarBadge seed={email.trim()} sizeClass="h-7 w-7 md-fs-xs" />
           )}
           <h3 className="text-sm font-bold text-slate-900 dark:text-white">
             {initial ? "编辑与查看邮箱凭据" : "添加邮箱账号"}
@@ -332,7 +335,7 @@ export const AddAccountModal: React.FC<{
           <button
             type="button"
             onClick={() => setRevealCreds((v) => !v)}
-            className="inline-flex items-center gap-1 rounded-lg border border-slate-200 dark:border-white/10 px-2 py-1 text-[11px] font-medium text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-white/8 transition cursor-pointer"
+            className="md-fs-xs inline-flex items-center gap-1 rounded-lg border border-slate-200 dark:border-white/10 px-2 py-1 font-medium text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-white/8 transition cursor-pointer"
           >
             {revealCreds ? (
               <Eye className="h-3.5 w-3.5" />
@@ -350,7 +353,7 @@ export const AddAccountModal: React.FC<{
                   "完整账号凭据串",
                 )
               }
-              className="md-active-pill inline-flex items-center gap-1 rounded-lg border px-2 py-1 text-[11px] font-semibold transition cursor-pointer"
+              className="md-active-pill md-text-accent md-fs-xs inline-flex items-center gap-1 rounded-lg border px-2 py-1 font-semibold transition cursor-pointer"
             >
               <Copy className="h-3 w-3" />
               复制整串
@@ -794,6 +797,19 @@ export const AddAccountModal: React.FC<{
           </div>
         </div>
 
+        <div>
+          <label className="block mb-1 font-semibold text-slate-700 dark:text-slate-300">
+            备注 / 用途说明（可选，支持表格内直接展示与搜索）
+          </label>
+          <input
+            value={note}
+            onChange={(e) => setNote(e.target.value)}
+            maxLength={240}
+            placeholder="例如：主力工作号 / 已绑 ChatGPT / 2027-06 到期"
+            className={INPUT_CLS}
+          />
+        </div>
+
         {protocol === "imap" && (
           <div
             onClick={() => setRealtimeIdle((v) => !v)}
@@ -830,7 +846,7 @@ export const AddAccountModal: React.FC<{
             whileTap={{ scale: 0.96 }}
             disabled={saving || !email.trim()}
             onClick={handleSave}
-            className="rounded-xl bg-gradient-to-r from-blue-600 to-indigo-600 px-4 py-1.5 text-xs font-semibold text-white shadow-sm shadow-blue-500/20 hover:from-blue-500 hover:to-indigo-500 disabled:opacity-40 transition cursor-pointer"
+            className="md-accent-gradient rounded-xl px-4 py-1.5 text-xs font-semibold text-white shadow-sm hover:opacity-92 disabled:opacity-40 transition cursor-pointer"
           >
             {saving ? "保存中…" : "保存账号"}
           </motion.button>
@@ -945,7 +961,7 @@ export const ImportModal: React.FC<{
               whileTap={{ scale: 0.96 }}
               disabled={!pasteText.trim()}
               onClick={handleParseText}
-              className="rounded-xl bg-gradient-to-r from-blue-600 to-indigo-600 px-4 py-1.5 font-semibold text-white shadow-sm hover:from-blue-500 hover:to-indigo-500 disabled:opacity-40 transition cursor-pointer"
+              className="md-accent-gradient rounded-xl px-4 py-1.5 font-semibold text-white shadow-sm hover:opacity-92 disabled:opacity-40 transition cursor-pointer"
             >
               解析预览
             </motion.button>
@@ -1061,7 +1077,7 @@ export const ImportModal: React.FC<{
               {!initialRows && (
                 <button
                   onClick={() => setRows(null)}
-                  className="ml-2 font-medium text-blue-600 dark:text-sky-400 hover:underline cursor-pointer"
+                  className="md-text-accent ml-2 font-medium hover:underline cursor-pointer"
                 >
                   返回重新编辑文本
                 </button>
@@ -1078,7 +1094,7 @@ export const ImportModal: React.FC<{
                 whileTap={{ scale: 0.96 }}
                 disabled={submitting || selectedLines.size === 0}
                 onClick={handleConfirmImport}
-                className="rounded-xl bg-gradient-to-r from-blue-600 to-indigo-600 px-4 py-1.5 font-semibold text-white shadow-sm hover:from-blue-500 hover:to-indigo-500 disabled:opacity-40 transition cursor-pointer"
+                className="md-accent-gradient rounded-xl px-4 py-1.5 font-semibold text-white shadow-sm hover:opacity-92 disabled:opacity-40 transition cursor-pointer"
               >
                 {submitting
                   ? "写入中…"
@@ -1221,7 +1237,7 @@ export const ComposeModal: React.FC<{
           {senderAccounts.length === 1 && (
             <AvatarBadge
               seed={senderAccounts[0].email}
-              sizeClass="h-7 w-7 text-[11px]"
+              sizeClass="h-7 w-7 md-fs-xs"
             />
           )}
           <h3 className="text-sm font-bold text-slate-900 dark:text-white">
@@ -1284,7 +1300,7 @@ export const ComposeModal: React.FC<{
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="flex items-center gap-2">
               <label className="font-semibold">正文</label>
-              <div className="inline-flex rounded-lg bg-slate-100 dark:bg-white/8 p-0.5 text-[11px]">
+              <div className="md-fs-xs inline-flex rounded-lg bg-slate-100 dark:bg-white/8 p-0.5">
                 <button
                   type="button"
                   onClick={() => {
@@ -1293,7 +1309,7 @@ export const ComposeModal: React.FC<{
                   }}
                   className={`rounded-md px-2 py-0.5 font-semibold cursor-pointer ${
                     editorMode === "plain"
-                      ? "bg-white dark:bg-slate-800 text-blue-600 dark:text-sky-400 shadow-2xs"
+                      ? "md-pane-1 md-text-accent shadow-2xs"
                       : "text-slate-500"
                   }`}
                 >
@@ -1304,7 +1320,7 @@ export const ComposeModal: React.FC<{
                   onClick={() => setEditorMode("html")}
                   className={`rounded-md px-2 py-0.5 font-semibold cursor-pointer ${
                     editorMode === "html"
-                      ? "bg-white dark:bg-slate-800 text-blue-600 dark:text-sky-400 shadow-2xs"
+                      ? "md-pane-1 md-text-accent shadow-2xs"
                       : "text-slate-500"
                   }`}
                 >
@@ -1357,9 +1373,9 @@ export const ComposeModal: React.FC<{
                 <button
                   type="button"
                   onClick={() => setPreviewHtml((v) => !v)}
-                  className={`inline-flex items-center gap-1 rounded-lg border px-2 py-0.5 text-[11px] cursor-pointer ${
+                  className={`md-fs-xs inline-flex items-center gap-1 rounded-lg border px-2 py-0.5 cursor-pointer ${
                     previewHtml
-                      ? "border-blue-500/40 bg-blue-500/12 text-blue-600 dark:text-sky-300"
+                      ? "md-active-pill md-text-accent border"
                       : "border-slate-200 dark:border-white/10"
                   }`}
                 >
@@ -1448,7 +1464,7 @@ export const ComposeModal: React.FC<{
           whileTap={{ scale: 0.96 }}
           disabled={sending || !batchConfirmed || !body.trim()}
           onClick={handleSend}
-          className="inline-flex items-center gap-1.5 rounded-xl bg-gradient-to-r from-blue-600 to-indigo-600 px-4 py-1.5 text-xs font-semibold text-white shadow-sm hover:from-blue-500 hover:to-indigo-500 disabled:opacity-40 transition cursor-pointer"
+          className="md-accent-gradient inline-flex items-center gap-1.5 rounded-xl px-4 py-1.5 text-xs font-semibold text-white shadow-sm hover:opacity-92 disabled:opacity-40 transition cursor-pointer"
         >
           <Send className="h-3.5 w-3.5" />
           {sending ? "发送中…" : "确认发送"}
@@ -1642,11 +1658,14 @@ export const ContentFilterModal: React.FC<{
                   </td>
                   <td className="p-2.5 max-w-[14rem] truncate">{h.subject}</td>
                   <td className="p-2.5 max-w-[12rem] truncate">{h.sender}</td>
-                  <td className="p-2.5 font-mono text-blue-600 dark:text-sky-400 break-all">
+                  <td className="md-text-accent p-2.5 font-mono break-all">
                     {h.matchedContent}
                   </td>
-                  <td className="p-2.5 text-slate-400 whitespace-nowrap tabular-nums">
-                    {h.receivedAt.slice(0, 16).replace("T", " ")}
+                  <td
+                    title={formatFullLocalTime(h.receivedAt)}
+                    className="p-2.5 text-slate-400 whitespace-nowrap tabular-nums"
+                  >
+                    {formatSmartLocalTime(h.receivedAt)}
                   </td>
                 </tr>
               ))
@@ -1742,7 +1761,12 @@ export const MailViewerModal: React.FC<{
     "all" | "inbox" | "junk" | "sent"
   >("all");
   const [search, setSearch] = useState("");
+  const [activeMsgId, setActiveMsgId] = useState<number | null>(
+    initialMessageId ?? null,
+  );
   const [detail, setDetail] = useState<MailMessageDetail | null>(null);
+  const [loadingImages, setLoadingImages] = useState(false);
+  const reqSeqRef = React.useRef(0);
   const [translatedCache, setTranslatedCache] = useState<{
     cacheKey: string;
     result: TranslatedMailResult;
@@ -1750,13 +1774,54 @@ export const MailViewerModal: React.FC<{
   const [showingTranslation, setShowingTranslation] = useState(false);
   const [translating, setTranslating] = useState(false);
 
+  const openMessageInstant = async (targetId: number, forceImages = false) => {
+    const seq = ++reqSeqRef.current;
+    setActiveMsgId(targetId);
+    if (!forceImages) {
+      setShowingTranslation(false);
+      setTranslatedCache(null);
+    }
+    setList((prev) =>
+      prev.map((x) => (x.messageId === targetId ? { ...x, isRead: true } : x)),
+    );
+
+    let currentDetail = detail;
+    if (!forceImages || detail?.summary.messageId !== targetId) {
+      const localD = await api.getMessageDetail(targetId, false);
+      if (seq !== reqSeqRef.current) return;
+      setDetail(localD);
+      currentDetail = localD;
+      onMessagesChanged?.();
+    }
+
+    if (
+      (forceImages || settings.autoLoadImages) &&
+      currentDetail &&
+      currentDetail.remoteImageUrls.length > 0
+    ) {
+      setLoadingImages(true);
+      api
+        .hydrateMessageRemoteImages(targetId, forceImages)
+        .then((hydrated) => {
+          if (seq === reqSeqRef.current && hydrated) {
+            setDetail(hydrated);
+          }
+        })
+        .catch(() => {})
+        .finally(() => {
+          if (seq === reqSeqRef.current) setLoadingImages(false);
+        });
+    } else {
+      setLoadingImages(false);
+    }
+  };
+
   const loadList = async () => {
     const msgs = await api.listMessages(account.accountId, search, 500);
     setList(msgs);
     const targetId = initialMessageId ?? msgs[0]?.messageId;
     if (targetId) {
-      const d = await api.getMessageDetail(targetId, settings.autoLoadImages);
-      setDetail(d);
+      await openMessageInstant(targetId, false);
     }
   };
 
@@ -1792,7 +1857,7 @@ export const MailViewerModal: React.FC<{
           <motion.button
             whileTap={{ scale: 0.96 }}
             onClick={() => account.accountId && onFetchAccount(account.accountId)}
-            className="inline-flex items-center gap-1 rounded-xl bg-gradient-to-r from-blue-600 to-indigo-600 px-3 py-1.5 font-semibold text-white shadow-sm cursor-pointer"
+            className="md-accent-gradient inline-flex items-center gap-1 rounded-xl px-3 py-1.5 font-semibold text-white shadow-sm cursor-pointer"
           >
             <Play className="h-3.5 w-3.5 fill-current" /> 立即取件
           </motion.button>
@@ -1833,13 +1898,23 @@ export const MailViewerModal: React.FC<{
         <div className="w-[min(21rem,38%)] min-w-[15rem] shrink-0 border-r border-slate-200/70 dark:border-white/[0.08] flex flex-col">
           <div className="p-2.5 space-y-2 border-b border-slate-100 dark:border-white/[0.06]">
             <div className="relative">
-              <Search className="absolute left-2.5 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-slate-400" />
+              <Search className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-slate-400" />
               <input
                 value={search}
                 onChange={(e) => setSearch(e.target.value)}
                 placeholder="搜索当前邮箱主题、发件人或正文…"
-                className="md-input w-full rounded-xl border border-slate-200 dark:border-white/10 bg-slate-50 dark:bg-white/[0.04] pl-8 pr-2.5 py-1.5 text-xs"
+                className="md-input w-full rounded-xl border border-slate-200 dark:border-white/10 bg-slate-50 dark:bg-white/[0.04] pl-8 pr-7 py-1.5 text-xs"
               />
+              {search && (
+                <button
+                  type="button"
+                  onClick={() => setSearch("")}
+                  title="清空搜索"
+                  className="absolute right-2 top-1/2 -translate-y-1/2 rounded-md p-0.5 text-slate-400 hover:bg-slate-200/70 dark:hover:bg-white/10 hover:text-slate-700 dark:hover:text-slate-200 cursor-pointer"
+                >
+                  <X className="h-3 w-3" />
+                </button>
+              )}
             </div>
             <div className="md-fs-sm relative grid grid-cols-4 gap-0.5 rounded-xl bg-slate-100 dark:bg-white/[0.05] p-1">
               {(
@@ -1877,25 +1952,12 @@ export const MailViewerModal: React.FC<{
 
           <div className="flex-1 overflow-y-auto divide-y divide-slate-100 dark:divide-white/[0.05]">
             {filteredByTab.map((m) => {
-              const selected = detail?.summary.messageId === m.messageId;
+              const selected =
+                (activeMsgId ?? detail?.summary.messageId) === m.messageId;
               return (
                 <div
                   key={m.messageId}
-                  onClick={async () => {
-                    setShowingTranslation(false);
-                    setTranslatedCache(null);
-                    const d = await api.getMessageDetail(
-                      m.messageId,
-                      settings.autoLoadImages,
-                    );
-                    setDetail(d);
-                    setList((prev) =>
-                      prev.map((x) =>
-                        x.messageId === m.messageId ? { ...x, isRead: true } : x,
-                      ),
-                    );
-                    onMessagesChanged?.();
-                  }}
+                  onClick={() => openMessageInstant(m.messageId, false)}
                   className={`flex items-start gap-2.5 p-3 transition cursor-pointer ${
                     selected
                       ? "md-selected-row border-l-2"
@@ -1905,7 +1967,7 @@ export const MailViewerModal: React.FC<{
                   <AvatarBadge
                     seed={m.sender || m.senderDisplay}
                     label={m.senderName || m.senderDisplay}
-                    sizeClass="h-7 w-7 text-[11px] mt-0.5"
+                    sizeClass="h-7 w-7 md-fs-xs mt-0.5"
                   />
                   <div className="min-w-0 flex-1">
                     <div className="flex items-center justify-between gap-1.5">
@@ -1927,14 +1989,15 @@ export const MailViewerModal: React.FC<{
                         <Star className="h-3 w-3 shrink-0 fill-amber-400 text-amber-400" />
                       )}
                     </div>
-                    <div className="mt-0.5 truncate text-[11px] text-slate-500">
+                    <div className="md-fs-xs mt-0.5 truncate text-slate-500">
                       {m.senderDisplay}
                     </div>
                     <div className="mt-1 flex items-center justify-between gap-1">
-                      <span className="text-[10px] text-slate-400">
-                        {(m.receivedAt || m.createdAt)
-                          .slice(0, 16)
-                          .replace("T", " ")}
+                      <span
+                        title={formatFullLocalTime(m.receivedAt || m.createdAt)}
+                        className="md-fs-2xs tabular-nums text-slate-400"
+                      >
+                        {formatSmartLocalTime(m.receivedAt || m.createdAt)}
                       </span>
                       {m.matchedValues.length > 0 && (
                         <CopyChip
@@ -2059,16 +2122,18 @@ export const MailViewerModal: React.FC<{
                     {detail.remoteImageUrls.length > 0 && (
                       <motion.button
                         whileTap={{ scale: 0.96 }}
-                        onClick={async () => {
-                          const d = await api.getMessageDetail(
-                            detail.summary.messageId,
-                            true,
-                          );
-                          setDetail(d);
-                        }}
-                        className="inline-flex items-center gap-1 rounded-xl border border-slate-200 dark:border-white/10 px-2.5 py-1 hover:bg-slate-50 dark:hover:bg-white/6 transition cursor-pointer"
+                        disabled={loadingImages}
+                        onClick={() =>
+                          openMessageInstant(detail.summary.messageId, true)
+                        }
+                        className="inline-flex items-center gap-1 rounded-xl border border-slate-200 dark:border-white/10 px-2.5 py-1 hover:bg-slate-50 dark:hover:bg-white/6 disabled:opacity-55 transition cursor-pointer"
                       >
-                        <ImageIcon className="h-3.5 w-3.5" /> 加载远程图
+                        {loadingImages ? (
+                          <RefreshCw className="h-3.5 w-3.5 animate-spin text-sky-500" />
+                        ) : (
+                          <ImageIcon className="h-3.5 w-3.5 text-sky-500" />
+                        )}
+                        {loadingImages ? "加载远程图中…" : "加载远程图"}
                       </motion.button>
                     )}
                     <motion.button
@@ -2135,9 +2200,9 @@ export const MailViewerModal: React.FC<{
                         whileTap={{ scale: 0.96 }}
                         key={att.attachmentId ?? att.filename}
                         onClick={() => onSaveAttachment(att)}
-                        className="inline-flex items-center gap-1 rounded-lg border border-slate-200/80 dark:border-white/10 bg-slate-100/80 dark:bg-white/[0.05] px-2.5 py-1 text-[11px] hover:bg-blue-50 dark:hover:bg-white/10 transition cursor-pointer"
+                        className="md-fs-xs md-hover-accent-border inline-flex items-center gap-1 rounded-lg border border-slate-200/80 dark:border-white/10 bg-slate-100/80 dark:bg-white/[0.05] px-2.5 py-1 hover:bg-slate-200/60 dark:hover:bg-white/10 transition cursor-pointer"
                       >
-                        <Paperclip className="h-3 w-3 text-blue-500" />{" "}
+                        <Paperclip className="md-text-accent h-3 w-3" />{" "}
                         {att.filename}
                       </motion.button>
                     ))}
@@ -2147,12 +2212,17 @@ export const MailViewerModal: React.FC<{
 
               <div className="flex-1 min-h-0">
                 <IsolatedEmailFrame
+                  messageKey={`${detail.summary.messageId}:${
+                    activeTr ? "tr" : "orig"
+                  }`}
                   html={activeTr ? activeTr.html : detail.sanitizedWebHtml}
                   plainText={activeTr ? activeTr.plainText : detail.textBody}
                   usesHtml={activeTr ? activeTr.usesHtml : detail.usesHtml}
+                  matchedCodes={detail.summary.matchedValues}
                   fontSize={fontSize}
                   darkAdapt={isDarkTheme && emailDarkAdapt}
                   onExternalLink={onExternalLink}
+                  onNotify={onToast}
                 />
               </div>
             </>
@@ -2314,7 +2384,7 @@ export const SecurityAuditModal: React.FC<{
               <motion.button
                 whileTap={{ scale: 0.96 }}
                 onClick={handleStartReauth}
-                className="rounded-xl bg-gradient-to-r from-blue-600 to-indigo-600 px-3.5 py-1.5 font-semibold text-white shadow-sm cursor-pointer"
+                className="md-accent-gradient rounded-xl px-3.5 py-1.5 font-semibold text-white shadow-sm cursor-pointer"
               >
                 通过 Microsoft 设备码重新授权
               </motion.button>
@@ -2378,7 +2448,7 @@ export const UpdateModal: React.FC<{
           <div className="text-slate-500">
             当前版本：v{info.currentVersion} → 最新版本：v{info.latestVersion}
           </div>
-          <div className="text-[11px] text-emerald-600 dark:text-emerald-400 font-medium">
+          <div className="md-fs-xs text-emerald-600 dark:text-emerald-400 font-medium">
             免手动卸载 · 零安装向导弹窗：后台原位静默替换，本地账号与数据库 100% 保留
           </div>
         </div>
@@ -2397,7 +2467,7 @@ export const UpdateModal: React.FC<{
                 style={{ width: `${progress?.percent ?? 15}%` }}
               />
             </div>
-            <div className="flex justify-between text-[11px] text-slate-500">
+            <div className="md-fs-xs flex justify-between text-slate-500">
               <span>正在下载并校验 Ed25519 / SHA-256，完成后将自动替换重启…</span>
               <span>{progress ? `${progress.percent}%` : "准备中…"}</span>
             </div>
@@ -2436,7 +2506,7 @@ export const UpdateModal: React.FC<{
               <motion.button
                 whileTap={{ scale: 0.96 }}
                 onClick={onStartDownload}
-                className="inline-flex items-center gap-1 rounded-xl bg-gradient-to-r from-blue-600 to-indigo-600 px-4 py-1.5 font-semibold text-white shadow-sm cursor-pointer"
+                className="md-accent-gradient inline-flex items-center gap-1 rounded-xl px-4 py-1.5 font-semibold text-white shadow-sm cursor-pointer"
               >
                 <Download className="h-3.5 w-3.5" /> 一键自动升级并重启
               </motion.button>
@@ -2515,15 +2585,15 @@ export const CloseWindowModal: React.FC<{
             whileHover={{ y: -2 }}
             whileTap={{ scale: 0.97 }}
             onClick={() => onConfirm("tray", remember)}
-            className="group rounded-xl border border-slate-200/90 dark:border-white/10 bg-slate-50/50 dark:bg-white/[0.03] p-4 text-left hover:border-blue-500/60 hover:bg-blue-50/60 dark:hover:bg-blue-500/10 transition cursor-pointer"
+            className="md-hover-accent-border group rounded-xl border border-slate-200/90 dark:border-white/10 bg-slate-50/50 dark:bg-white/[0.03] p-4 text-left hover:bg-slate-100/70 dark:hover:bg-white/[0.06] transition cursor-pointer"
           >
-            <div className="mb-2 flex h-8 w-8 items-center justify-center rounded-lg bg-blue-500/12 text-blue-600 dark:text-sky-400">
+            <div className="md-active-pill md-text-accent mb-2 flex h-8 w-8 items-center justify-center rounded-lg border">
               <Minimize2 className="h-4 w-4" />
             </div>
             <div className="text-sm font-bold text-slate-900 dark:text-white">
               最小化到托盘
             </div>
-            <div className="mt-1 text-[11px] text-slate-500 leading-relaxed">
+            <div className="md-fs-xs mt-1 text-slate-500 leading-relaxed">
               应用在后台继续静默运行并执行定时收件
             </div>
           </motion.button>
@@ -2540,7 +2610,7 @@ export const CloseWindowModal: React.FC<{
             <div className="text-sm font-bold text-slate-900 dark:text-white">
               退出应用
             </div>
-            <div className="mt-1 text-[11px] text-slate-500 leading-relaxed">
+            <div className="md-fs-xs mt-1 text-slate-500 leading-relaxed">
               停止所有后台任务并完全关闭应用程序
             </div>
           </motion.button>
@@ -2598,11 +2668,11 @@ export const StandaloneEmlViewerModal: React.FC<{
       <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200/70 dark:border-white/[0.08] px-5 py-3 shrink-0">
         <div className="min-w-0 flex-1">
           <div className="flex items-center gap-2">
-            <span className="rounded-md bg-blue-500/12 px-2 py-0.5 text-[11px] font-bold text-blue-600 dark:text-sky-300 shrink-0">
+            <span className="md-active-pill md-text-accent md-fs-xs rounded-md border px-2 py-0.5 font-bold shrink-0">
               本地 EML
             </span>
             {activeTr && (
-              <span className="rounded-md bg-purple-500/15 px-1.5 py-0.5 text-[10px] font-bold text-purple-600 dark:text-purple-300 shrink-0">
+              <span className="md-fs-2xs rounded-md bg-purple-500/15 px-1.5 py-0.5 font-bold text-purple-600 dark:text-purple-300 shrink-0">
                 译文
               </span>
             )}
@@ -2612,7 +2682,7 @@ export const StandaloneEmlViewerModal: React.FC<{
                 : detail.summary.subject}
             </h3>
           </div>
-          <div className="mt-0.5 text-[11px] text-slate-500 dark:text-slate-400 truncate">
+          <div className="md-fs-xs mt-0.5 text-slate-500 dark:text-slate-400 truncate">
             发件人：{detail.summary.senderDisplay || detail.summary.sender || "未知"} · 文件：{detail.summary.accountEmail}
           </div>
         </div>
@@ -2692,12 +2762,15 @@ export const StandaloneEmlViewerModal: React.FC<{
 
       <div className="flex-1 min-h-0 overflow-hidden bg-slate-50/50 dark:bg-slate-950/35">
         <IsolatedEmailFrame
+          messageKey={`eml:${activeTr ? "tr" : "orig"}`}
           html={activeTr ? activeTr.html : detail.sanitizedWebHtml}
           plainText={activeTr ? activeTr.plainText : detail.textBody}
           usesHtml={activeTr ? activeTr.usesHtml : detail.usesHtml}
+          matchedCodes={detail.summary.matchedValues}
           fontSize={12}
           darkAdapt={adaptDark}
           onExternalLink={onExternalLink}
+          onNotify={onToast}
         />
       </div>
     </ModalShell>

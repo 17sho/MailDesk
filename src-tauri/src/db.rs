@@ -66,6 +66,7 @@ CREATE TABLE IF NOT EXISTS accounts (
     web_auth_status TEXT NOT NULL DEFAULT 'not_configured',
     totp_ciphertext TEXT NOT NULL DEFAULT '',
     realtime_idle INTEGER NOT NULL DEFAULT 0,
+    note TEXT NOT NULL DEFAULT '',
     group_id INTEGER REFERENCES groups(id) ON DELETE SET NULL,
     status TEXT NOT NULL DEFAULT 'disconnected',
     status_detail TEXT NOT NULL DEFAULT '',
@@ -361,6 +362,10 @@ impl Database {
                 "ALTER TABLE accounts ADD COLUMN token_refreshed_at TEXT",
                 [],
             );
+            let _ = conn.execute(
+                "ALTER TABLE accounts ADD COLUMN note TEXT NOT NULL DEFAULT ''",
+                [],
+            );
             let _ = conn.execute("ALTER TABLE proxies ADD COLUMN latency_ms INTEGER", []);
             let _ = conn.execute("ALTER TABLE proxies ADD COLUMN last_checked_at TEXT", []);
             let _ = conn.execute(
@@ -374,7 +379,7 @@ impl Database {
             let v: i32 = conn
                 .query_row("PRAGMA user_version", [], |r| r.get(0))
                 .unwrap_or(0);
-            conn.execute_batch("PRAGMA user_version = 14;")
+            conn.execute_batch("PRAGMA user_version = 16;")
                 .map_err(|e| format!("写入数据库版本失败: {e}"))?;
             v
         };
@@ -387,7 +392,75 @@ impl Database {
                 let _ = self.set_setting("enterprise_ui", &ent);
             }
         }
+
+        // 首次升级至 v16：使用新一代上下文感知验证码提取器自动清洗本地历史邮件中误提取的邮箱前缀（如 6609993@gmail.com）与页脚年份（2026）
+        if prev_ver > 0 && prev_ver < 16 {
+            let _ = self.recompute_all_matched_values();
+        }
         Ok(())
+    }
+
+    /// 非破坏性重算本地邮件的验证码提取缓存（清洗历史误提取的邮箱前缀与年份，保留真实接码结果）
+    pub fn recompute_all_matched_values(&self) -> Result<usize, String> {
+        let ent = self.load_enterprise_settings();
+        let rows: Vec<(i64, String, String, String)> = {
+            let conn = self.read_conn()?;
+            let mut stmt = conn
+                .prepare(
+                    "SELECT m.id, m.subject, COALESCE(b.text_body, ''), m.matched_values_json
+                     FROM messages m
+                     LEFT JOIN message_bodies b ON b.message_id = m.id
+                     WHERE m.matched_values_json <> '[]' AND m.matched_values_json <> ''",
+                )
+                .map_err(|e| e.to_string())?;
+            let mapped = stmt
+                .query_map([], |r| {
+                    Ok((
+                        r.get::<_, i64>(0)?,
+                        r.get::<_, String>(1)?,
+                        r.get::<_, String>(2)?,
+                        r.get::<_, String>(3)?,
+                    ))
+                })
+                .map_err(|e| e.to_string())?;
+            mapped.collect::<Result<Vec<_>, _>>().map_err(|e| e.to_string())?
+        };
+
+        if rows.is_empty() {
+            return Ok(0);
+        }
+
+        let mut updates: Vec<(i64, String)> = Vec::new();
+        for (mid, subject, text_body, old_json) in rows {
+            let combined = format!("{subject}\n{text_body}");
+            if let Ok(fresh) = crate::mail_parser::extract_matches(
+                &combined,
+                &ent.extract_keywords,
+                &ent.extract_pattern,
+            ) {
+                if let Ok(new_json) = serde_json::to_string(&fresh) {
+                    if new_json != old_json {
+                        updates.push((mid, new_json));
+                    }
+                }
+            }
+        }
+
+        if updates.is_empty() {
+            return Ok(0);
+        }
+
+        let mut conn = self.write_conn()?;
+        let tx = conn.transaction().map_err(|e| e.to_string())?;
+        for (mid, new_json) in &updates {
+            tx.execute(
+                "UPDATE messages SET matched_values_json = ?1 WHERE id = ?2",
+                params![new_json, mid],
+            )
+            .map_err(|e| e.to_string())?;
+        }
+        tx.commit().map_err(|e| e.to_string())?;
+        Ok(updates.len())
     }
 
     // ======================== Settings ========================
@@ -658,6 +731,11 @@ impl Database {
                 };
                 let expected_group = acc.group_id.or(existing.group_id);
                 let expected_proxy = acc.proxy_id.or(existing.proxy_id);
+                let expected_note = if acc.account_id.is_some() || !acc.note.trim().is_empty() {
+                    truncate_chars(acc.note.trim(), 240)
+                } else {
+                    existing.note.clone()
+                };
 
                 let same = existing.provider == acc.provider
                     && existing.protocol == acc.protocol
@@ -676,6 +754,7 @@ impl Database {
                     && existing.proxy_id == expected_proxy
                     && existing.totp_secret == expected_totp
                     && existing.realtime_idle == acc.realtime_idle
+                    && existing.note == expected_note
                     && existing.group_id == expected_group;
 
                 if same {
@@ -689,7 +768,7 @@ impl Database {
                             smtp_port = ?13, smtp_security = ?14, proxy_id = ?15, web_auth_status = ?16,
                             totp_ciphertext = ?17, group_id = ?18, status = 'disconnected',
                             status_detail = '配置已更新，等待重新连接', updated_at = ?19,
-                            realtime_idle = ?21
+                            realtime_idle = ?21, note = ?22
                          WHERE id = ?20",
                         params![
                             acc.provider,
@@ -713,6 +792,7 @@ impl Database {
                             now,
                             eid,
                             acc.realtime_idle as i32,
+                            expected_note,
                         ],
                     )
                     .map_err(|e| format!("更新邮箱账号配置失败: {e}"))?;
@@ -727,14 +807,14 @@ impl Database {
                         email, provider, protocol, host, port, security, username,
                         secret_ciphertext, refresh_token_ciphertext, client_id, tenant,
                         oauth_provider, smtp_host, smtp_port, smtp_security, proxy_id,
-                        web_auth_status, totp_ciphertext, realtime_idle, group_id, status, status_detail,
+                        web_auth_status, totp_ciphertext, realtime_idle, note, group_id, status, status_detail,
                         last_fetch_at, created_at, updated_at
                     ) VALUES (
                         ?1, ?2, ?3, ?4, ?5, ?6, ?7,
                         ?8, ?9, ?10, ?11,
                         ?12, ?13, ?14, ?15, ?16,
-                        ?17, ?18, ?19, ?20, ?21, ?22,
-                        ?23, ?24, ?25
+                        ?17, ?18, ?19, ?20, ?21, ?22, ?23,
+                        ?24, ?25, ?26
                     )",
                     params![
                         acc.email,
@@ -760,6 +840,7 @@ impl Database {
                         },
                         self.cipher.encrypt_text(&acc.totp_secret)?,
                         acc.realtime_idle as i32,
+                        truncate_chars(acc.note.trim(), 240),
                         acc.group_id,
                         acc.status.as_str(),
                         acc.status_detail,
@@ -791,7 +872,7 @@ impl Database {
                         oauth_provider, smtp_host, smtp_port, smtp_security, proxy_id,
                         web_auth_status, totp_ciphertext, group_id, status, status_detail,
                         last_fetch_at, created_at, updated_at, COALESCE(realtime_idle, 0),
-                        token_refreshed_at
+                        token_refreshed_at, COALESCE(note, '')
                  FROM accounts WHERE id = ?1",
                 params![account_id],
                 |row| self.row_to_account(row),
@@ -847,6 +928,7 @@ impl Database {
         let updated_at: Option<String> = row.get(24)?;
         let realtime_idle: bool = row.get::<_, i32>(25).unwrap_or(0) != 0;
         let token_refreshed_at: Option<String> = row.get::<_, Option<String>>(26).unwrap_or(None);
+        let note: String = row.get::<_, String>(27).unwrap_or_default();
 
         let secret = match self.cipher.decrypt_text(&secret_ct) {
             Ok(v) => v,
@@ -887,6 +969,7 @@ impl Database {
             has_totp,
             has_oauth,
             realtime_idle,
+            note,
             group_id,
             tags: Vec::new(),
             status,
@@ -947,7 +1030,7 @@ impl Database {
                         oauth_provider, smtp_host, smtp_port, smtp_security, proxy_id,
                         web_auth_status, totp_ciphertext, group_id, status, status_detail,
                         last_fetch_at, created_at, updated_at, COALESCE(realtime_idle, 0),
-                        token_refreshed_at
+                        token_refreshed_at, COALESCE(note, '')
                  FROM accounts ORDER BY id ASC",
             )
             .map_err(|e| e.to_string())?;
@@ -975,6 +1058,17 @@ impl Database {
         )
         .map_err(|e| format!("切换实时监听开关失败: {e}"))?;
         Ok(())
+    }
+
+    pub fn update_account_note(&self, account_id: i64, note: &str) -> Result<String, String> {
+        let clean = truncate_chars(note.trim(), 240);
+        let conn = self.write_conn()?;
+        conn.execute(
+            "UPDATE accounts SET note = ?1, updated_at = ?2 WHERE id = ?3",
+            params![clean, now_iso(), account_id],
+        )
+        .map_err(|e| format!("更新邮箱备注失败: {e}"))?;
+        Ok(clean)
     }
 
     pub fn list_realtime_idle_accounts(&self) -> Result<Vec<EmailAccount>, String> {

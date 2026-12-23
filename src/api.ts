@@ -29,6 +29,10 @@ import type {
 } from "./types";
 
 export const api = {
+  bootstrapWorkspace: () =>
+    invoke<import("./types").BootstrapSnapshot>("bootstrap_workspace"),
+  syncWindowThemeBg: (themeId: string) =>
+    invoke<void>("sync_window_theme_bg", { themeId }),
   getPresetProviders: () => invoke<ProviderPreset[]>("get_preset_providers"),
   getDashboardOverview: () => invoke<DashboardOverview>("get_dashboard_overview"),
 
@@ -51,6 +55,8 @@ export const api = {
     invoke<AddAccountsResult>("add_or_update_account", { account }),
   toggleAccountRealtimeIdle: (accountId: number, enabled: boolean) =>
     invoke<void>("toggle_account_realtime_idle", { accountId, enabled }),
+  updateAccountNote: (accountId: number, note: string) =>
+    invoke<string>("update_account_note_cmd", { accountId, note }),
   testAccountConnection: (account: EmailAccount) =>
     invoke<string>("test_account_connection_cmd", { account }),
 
@@ -79,6 +85,11 @@ export const api = {
     invoke<MailMessageDetail | null>("get_message_detail", {
       messageId,
       loadRemoteImages,
+    }),
+  hydrateMessageRemoteImages: (messageId: number, forceRetry: boolean = false) =>
+    invoke<MailMessageDetail | null>("hydrate_message_remote_images", {
+      messageId,
+      forceRetry,
     }),
   setMessageRead: (messageId: number, isRead: boolean) =>
     invoke<void>("set_message_read_cmd", { messageId, isRead }),
@@ -281,4 +292,7 @@ export const api = {
     invoke<MailMessageDetail | null>("take_pending_launch_eml"),
   triggerWin11SnapLayouts: () =>
     invoke<void>("trigger_win11_snap_layouts_cmd"),
+  startWindowDrag: () => invoke<void>("start_window_drag_cmd"),
+  startWindowResize: (direction: string) =>
+    invoke<void>("start_window_resize_cmd", { direction }),
 };

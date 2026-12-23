@@ -71,6 +71,7 @@ export const ModalShell: React.FC<{
 
   return (
     <motion.div
+      data-no-drag
       initial={{ opacity: 0 }}
       animate={{ opacity: 1 }}
       exit={{ opacity: 0 }}
@@ -86,8 +87,8 @@ export const ModalShell: React.FC<{
         exit={{ opacity: 0, scale: 0.965, y: 8 }}
         transition={SPRING_FAST}
         style={{
-          maxWidth: `${resolvedMaxW}px`,
-          maxHeight: "calc(100vh - 32px)",
+          maxWidth: `min(calc(100vw - 24px), calc(${resolvedMaxW}px * var(--md-scale, 1)))`,
+          maxHeight: "calc(100vh - 28px)",
         }}
         className={`md-modal-surface w-full ${heightClass} rounded-2xl border border-slate-200/80 dark:border-white/10 backdrop-blur-xl shadow-2xl overflow-hidden flex flex-col`}
       >
@@ -262,12 +263,31 @@ export const DialogProvider: React.FC<{ children: React.ReactNode }> = ({
 
     const onKeyDown = (e: KeyboardEvent) => {
       const key = e.key.toLowerCase();
-      // 屏蔽浏览器专属快捷键（F5 刷新、Ctrl+P 打印、Ctrl+S 另存网页、Ctrl+U 源码、Ctrl+G 查找、Alt+左右历史导航）
+      // Ctrl+F / F3 转交应用内原生搜索框，杜绝弹出 Edge 白色浏览器查找条
+      if (e.key === "F3" || ((e.ctrlKey || e.metaKey) && key === "f")) {
+        e.preventDefault();
+        const searchEl = document.querySelector<HTMLInputElement>(
+          "[data-md-primary-search]",
+        );
+        if (searchEl) {
+          searchEl.focus();
+          searchEl.select();
+        }
+        return;
+      }
+      // 屏蔽浏览器专属快捷键（F5/BrowserRefresh 刷新、F12/Ctrl+Shift+I 开发者工具、Ctrl+P 打印、Ctrl+S 另存网页、Ctrl+U 源码、Ctrl+G 查找、Alt+左右历史导航）
       if (
         e.key === "F5" ||
         e.key === "F7" ||
+        e.key === "F12" ||
+        e.key === "BrowserBack" ||
+        e.key === "BrowserForward" ||
+        e.key === "BrowserRefresh" ||
         ((e.ctrlKey || e.metaKey) &&
           ["p", "s", "u", "g", "j"].includes(key)) ||
+        ((e.ctrlKey || e.metaKey) &&
+          e.shiftKey &&
+          ["i", "j", "c", "r"].includes(key)) ||
         (e.altKey && (e.key === "ArrowLeft" || e.key === "ArrowRight"))
       ) {
         e.preventDefault();
@@ -456,7 +476,7 @@ export const DialogProvider: React.FC<{ children: React.ReactNode }> = ({
                   className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-xl ${
                     confirmState.opts.danger
                       ? "bg-red-500/15 text-red-600 dark:text-red-400"
-                      : "bg-blue-500/15 text-blue-600 dark:text-blue-400"
+                      : "md-active-pill md-text-accent border"
                   }`}
                 >
                   {confirmState.opts.danger ? (
@@ -494,7 +514,7 @@ export const DialogProvider: React.FC<{ children: React.ReactNode }> = ({
                   className={`rounded-xl px-4 py-1.5 font-semibold text-white shadow-sm transition cursor-pointer ${
                     confirmState.opts.danger
                       ? "bg-red-600 hover:bg-red-700"
-                      : "bg-blue-600 hover:bg-blue-700"
+                      : "md-accent-gradient hover:opacity-92"
                   }`}
                 >
                   {confirmState.opts.confirmLabel ?? "确认"}
@@ -566,7 +586,7 @@ export const DialogProvider: React.FC<{ children: React.ReactNode }> = ({
                         style={{ backgroundColor: sw }}
                         className={`h-6 w-6 rounded-full transition-transform cursor-pointer ${
                           promptColor === sw
-                            ? "scale-110 ring-2 ring-offset-2 ring-blue-500 dark:ring-offset-slate-900"
+                            ? "scale-110 ring-2 ring-offset-2 ring-[var(--md-accent)] dark:ring-offset-slate-900"
                             : "opacity-75 hover:opacity-100"
                         }`}
                       />
@@ -595,7 +615,7 @@ export const DialogProvider: React.FC<{ children: React.ReactNode }> = ({
                     });
                     setPromptState(null);
                   }}
-                  className="rounded-xl bg-blue-600 px-4 py-1.5 font-semibold text-white hover:bg-blue-700 disabled:opacity-40 cursor-pointer"
+                  className="md-accent-gradient rounded-xl px-4 py-1.5 font-semibold text-white hover:opacity-92 disabled:opacity-40 cursor-pointer"
                 >
                   {promptState.opts.confirmLabel ?? "确定"}
                 </motion.button>
@@ -764,7 +784,7 @@ export interface UiRowSelectorProps {
   checked: boolean;
   indeterminate?: boolean;
   disabled?: boolean;
-  onChange: () => void;
+  onChange: (ev?: React.MouseEvent<HTMLButtonElement>) => void;
   title?: string;
 }
 
@@ -784,7 +804,7 @@ export const UiRowSelector: React.FC<UiRowSelectorProps> = ({
       title={title}
       onClick={(e) => {
         e.stopPropagation();
-        if (!disabled) onChange();
+        if (!disabled) onChange(e);
       }}
       className={`relative inline-flex h-[1.08rem] w-[1.08rem] shrink-0 items-center justify-center rounded-[6px] border transition-all duration-150 ${
         checked
@@ -1125,16 +1145,154 @@ export const SpotlightCard: React.FC<
   );
 };
 
-// ======================== Sonner 风格堆叠式弹簧通知中心 ========================
+// ======================== Sonner 风格堆叠式弹簧通知中心（悬停自动暂停计时 + 智能语义色彩） ========================
+
+export type ToastTone = "accent" | "success" | "warn" | "error";
 
 export interface ToastItem {
   id: string;
   message: string;
   code?: string;
+  tone?: ToastTone;
   actionLabel?: string;
   onAction?: () => void;
   durationMs?: number;
 }
+
+function inferToastTone(item: ToastItem): ToastTone {
+  if (item.tone) return item.tone;
+  const m = item.message;
+  if (/(失败|错误|异常|无效|无法|拒绝|损坏)/.test(m)) return "error";
+  if (/(警告|跳过|停止|频繁|超时|限流|未连接)/.test(m)) return "warn";
+  if (
+    /(成功|已复制|已完成|已保存|已开启|已导出|已更新|已恢复|已添加|已生成|就绪|✅|✨|⚡)/.test(
+      m,
+    )
+  ) {
+    return "success";
+  }
+  return "accent";
+}
+
+const TOAST_TONE_STYLES: Record<
+  ToastTone,
+  { dotCls: string; barBg: string }
+> = {
+  accent: {
+    dotCls: "md-dot-accent",
+    barBg: "linear-gradient(90deg, var(--md-accent), var(--md-accent-2))",
+  },
+  success: {
+    dotCls: "bg-emerald-500 shadow-[0_0_8px_rgba(16,185,129,0.65)]",
+    barBg: "linear-gradient(90deg, #10b981, #14b8a6)",
+  },
+  warn: {
+    dotCls: "bg-amber-500 shadow-[0_0_8px_rgba(245,158,11,0.65)]",
+    barBg: "linear-gradient(90deg, #f59e0b, #ea580c)",
+  },
+  error: {
+    dotCls: "bg-rose-500 shadow-[0_0_8px_rgba(244,63,94,0.65)]",
+    barBg: "linear-gradient(90deg, #f43f5e, #e11d48)",
+  },
+};
+
+const ToastCard: React.FC<{
+  item: ToastItem;
+  idx: number;
+  expanded: boolean;
+  onDismiss: (id: string) => void;
+}> = ({ item, idx, expanded, onDismiss }) => {
+  const totalMs = item.durationMs ?? 3800;
+  const remainingRef = useRef(totalMs);
+  const startedAtRef = useRef(performance.now());
+  const onDismissRef = useRef(onDismiss);
+  onDismissRef.current = onDismiss;
+
+  useEffect(() => {
+    if (expanded) {
+      return;
+    }
+    startedAtRef.current = performance.now();
+    const waitMs = Math.max(120, remainingRef.current);
+    const timer = window.setTimeout(() => {
+      onDismissRef.current(item.id);
+    }, waitMs);
+    return () => {
+      window.clearTimeout(timer);
+      const elapsed = performance.now() - startedAtRef.current;
+      remainingRef.current = Math.max(180, remainingRef.current - elapsed);
+    };
+  }, [expanded, item.id]);
+
+  const tone = inferToastTone(item);
+  const toneStyle = TOAST_TONE_STYLES[tone];
+  const stackScale = expanded ? 1 : Math.max(0.88, 1 - idx * 0.045);
+  const stackY = expanded ? 0 : idx * 10;
+  const stackOpacity = expanded ? 1 : Math.max(0.45, 1 - idx * 0.2);
+
+  return (
+    <motion.div
+      layout
+      initial={{ opacity: 0, y: 24, scale: 0.92 }}
+      animate={{
+        opacity: stackOpacity,
+        y: -stackY,
+        scale: stackScale,
+      }}
+      exit={{ opacity: 0, x: 36, scale: 0.92 }}
+      transition={SPRING_FAST}
+      style={{
+        zIndex: 50 - idx,
+        marginTop: expanded ? "0.5rem" : idx === 0 ? 0 : "-2.9rem",
+      }}
+      className="md-modal-surface pointer-events-auto relative w-full overflow-hidden rounded-2xl border border-slate-200/85 dark:border-white/12 px-3.5 py-2.5 shadow-xl backdrop-blur-xl"
+    >
+      <div className="flex items-center gap-2.5">
+        <span
+          className={`h-2 w-2 shrink-0 rounded-full ${toneStyle.dotCls}`}
+        />
+        <div className="min-w-0 flex-1 text-xs font-medium text-slate-800 dark:text-slate-100 leading-snug break-words">
+          {item.message}
+        </div>
+
+        {item.code && <CopyChip compact value={item.code} />}
+
+        {item.actionLabel && item.onAction && (
+          <button
+            type="button"
+            onClick={() => {
+              item.onAction?.();
+              onDismiss(item.id);
+            }}
+            className="md-active-pill md-text-accent md-fs-sm shrink-0 rounded-lg border px-2 py-1 font-bold transition hover:opacity-85 cursor-pointer"
+          >
+            {item.actionLabel}
+          </button>
+        )}
+
+        <button
+          type="button"
+          onClick={() => onDismiss(item.id)}
+          className="shrink-0 rounded-md p-1 text-slate-400 hover:bg-slate-200/60 dark:hover:bg-white/10 hover:text-slate-600 dark:hover:text-slate-200 transition cursor-pointer"
+          title="关闭通知"
+        >
+          <X className="h-3.5 w-3.5" />
+        </button>
+      </div>
+
+      {/* 底部倒计时收缩进度细线（鼠标悬停展开堆栈时自动冻结暂停） */}
+      <div
+        style={{
+          transformOrigin: "left",
+          background: toneStyle.barBg,
+          animation: `md-toast-countdown ${totalMs}ms linear forwards`,
+          animationPlayState: expanded ? "paused" : "running",
+        }}
+        className="absolute inset-x-0 bottom-0 h-[2px] opacity-80"
+      />
+    </motion.div>
+  );
+};
 
 export const ToastStack: React.FC<{
   toasts: ToastItem[];
@@ -1150,78 +1308,15 @@ export const ToastStack: React.FC<{
       className="fixed bottom-5 right-5 z-[75] flex w-[min(24rem,calc(100vw-2rem))] flex-col-reverse items-end pointer-events-none"
     >
       <AnimatePresence initial={false}>
-        {visible.map((item, idx) => {
-          const stackScale = expanded ? 1 : Math.max(0.88, 1 - idx * 0.045);
-          const stackY = expanded ? 0 : idx * 10;
-          const stackOpacity = expanded ? 1 : Math.max(0.45, 1 - idx * 0.2);
-
-          return (
-            <motion.div
-              key={item.id}
-              layout
-              initial={{ opacity: 0, y: 24, scale: 0.92 }}
-              animate={{
-                opacity: stackOpacity,
-                y: -stackY,
-                scale: stackScale,
-              }}
-              exit={{ opacity: 0, x: 36, scale: 0.92 }}
-              transition={SPRING_FAST}
-              style={{
-                zIndex: 50 - idx,
-                marginTop: expanded ? "0.5rem" : idx === 0 ? 0 : "-2.9rem",
-              }}
-              className="md-modal-surface pointer-events-auto relative w-full overflow-hidden rounded-2xl border border-slate-200/85 dark:border-white/12 px-3.5 py-2.5 shadow-xl backdrop-blur-xl"
-            >
-              <div className="flex items-center gap-2.5">
-                <span className="md-dot-accent h-2 w-2 shrink-0 rounded-full" />
-                <div className="min-w-0 flex-1 text-xs font-medium text-slate-800 dark:text-slate-100 leading-snug break-words">
-                  {item.message}
-                </div>
-
-                {item.code && <CopyChip compact value={item.code} />}
-
-                {item.actionLabel && item.onAction && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      item.onAction?.();
-                      onDismiss(item.id);
-                    }}
-                    className="md-active-pill md-fs-sm shrink-0 rounded-lg px-2 py-1 font-bold transition hover:opacity-85 cursor-pointer"
-                  >
-                    {item.actionLabel}
-                  </button>
-                )}
-
-                <button
-                  type="button"
-                  onClick={() => onDismiss(item.id)}
-                  className="shrink-0 rounded-md p-1 text-slate-400 hover:bg-slate-200/60 dark:hover:bg-white/10 hover:text-slate-600 dark:hover:text-slate-200 transition cursor-pointer"
-                  title="关闭通知"
-                >
-                  <X className="h-3.5 w-3.5" />
-                </button>
-              </div>
-
-              {/* 底部倒计时收缩进度细线 */}
-              <motion.div
-                initial={{ scaleX: 1 }}
-                animate={{ scaleX: 0 }}
-                transition={{
-                  duration: (item.durationMs ?? 3600) / 1000,
-                  ease: "linear",
-                }}
-                style={{
-                  transformOrigin: "left",
-                  background:
-                    "linear-gradient(90deg, var(--md-accent), var(--md-accent-2))",
-                }}
-                className="absolute inset-x-0 bottom-0 h-[2px] opacity-75"
-              />
-            </motion.div>
-          );
-        })}
+        {visible.map((item, idx) => (
+          <ToastCard
+            key={item.id}
+            item={item}
+            idx={idx}
+            expanded={expanded}
+            onDismiss={onDismiss}
+          />
+        ))}
       </AnimatePresence>
     </div>
   );

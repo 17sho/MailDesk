@@ -261,6 +261,8 @@ pub struct EmailAccount {
     pub has_oauth: bool,
     #[serde(default)]
     pub realtime_idle: bool,
+    #[serde(default)]
+    pub note: String,
     pub group_id: Option<i64>,
     #[serde(default)]
     pub tags: Vec<Tag>,
@@ -873,6 +875,8 @@ pub struct EnterpriseSettings {
     pub auto_refresh_outlook_token: bool,
     #[serde(default = "default_token_refresh_hours")]
     pub outlook_token_refresh_hours: u32,
+    #[serde(default)]
+    pub privacy_screen_shield: bool,
 }
 
 fn default_true() -> bool {
@@ -951,6 +955,7 @@ impl Default for EnterpriseSettings {
             auto_update_enabled: true,
             auto_refresh_outlook_token: true,
             outlook_token_refresh_hours: 24,
+            privacy_screen_shield: false,
         }
     }
 }
@@ -980,6 +985,12 @@ pub struct UiPreferences {
     pub dark_theme: bool,
     #[serde(default)]
     pub theme_id: String,
+    #[serde(default)]
+    pub theme_mode: String, // "system" | "light" | "dark"
+    #[serde(default)]
+    pub preferred_light_theme: String,
+    #[serde(default)]
+    pub preferred_dark_theme: String,
     #[serde(default = "default_email_dark_mode")]
     pub email_dark_mode: String,
     pub font_family: String,
@@ -991,6 +1002,28 @@ fn default_email_dark_mode() -> String {
     "auto".to_string()
 }
 
+fn is_valid_light_theme(id: &str) -> bool {
+    matches!(id, "snow" | "sand" | "mint" | "sakura")
+}
+
+fn is_valid_dark_theme(id: &str) -> bool {
+    matches!(id, "obsidian" | "aurora" | "amethyst" | "oled")
+}
+
+fn paired_theme_for(id: &str) -> &'static str {
+    match id {
+        "snow" => "obsidian",
+        "mint" => "aurora",
+        "sakura" => "amethyst",
+        "sand" => "oled",
+        "obsidian" => "snow",
+        "aurora" => "mint",
+        "amethyst" => "sakura",
+        "oled" => "sand",
+        _ => "obsidian",
+    }
+}
+
 impl UiPreferences {
     pub fn normalized(mut self) -> Self {
         if self.theme_id.trim().is_empty() {
@@ -1000,10 +1033,46 @@ impl UiPreferences {
                 "snow".to_string()
             };
         }
-        self.dark_theme = matches!(
-            self.theme_id.as_str(),
-            "obsidian" | "aurora" | "amethyst" | "oled"
-        );
+        let cur_is_dark = is_valid_dark_theme(&self.theme_id);
+        let cur_is_light = is_valid_light_theme(&self.theme_id);
+        if !cur_is_dark && !cur_is_light {
+            self.theme_id = if self.dark_theme {
+                "obsidian".to_string()
+            } else {
+                "snow".to_string()
+            };
+        }
+        let cur_is_dark = is_valid_dark_theme(&self.theme_id);
+        self.dark_theme = cur_is_dark;
+
+        // 当前生效主题若为浅色，则它必然是当前激活的日间配对主题；反之必然是夜间配对主题
+        if !cur_is_dark {
+            self.preferred_light_theme = self.theme_id.clone();
+            if !is_valid_dark_theme(&self.preferred_dark_theme) {
+                self.preferred_dark_theme = paired_theme_for(&self.theme_id).to_string();
+            }
+        } else {
+            self.preferred_dark_theme = self.theme_id.clone();
+            if !is_valid_light_theme(&self.preferred_light_theme) {
+                self.preferred_light_theme = paired_theme_for(&self.theme_id).to_string();
+            }
+        }
+
+        if !is_valid_light_theme(&self.preferred_light_theme) {
+            self.preferred_light_theme = "snow".to_string();
+        }
+        if !is_valid_dark_theme(&self.preferred_dark_theme) {
+            self.preferred_dark_theme = "obsidian".to_string();
+        }
+
+        if !matches!(self.theme_mode.as_str(), "system" | "light" | "dark") {
+            self.theme_mode = if cur_is_dark {
+                "dark".to_string()
+            } else {
+                "light".to_string()
+            };
+        }
+
         if self.email_dark_mode.trim().is_empty() {
             self.email_dark_mode = "auto".to_string();
         }
@@ -1016,6 +1085,9 @@ impl Default for UiPreferences {
         Self {
             dark_theme: false,
             theme_id: "snow".to_string(),
+            theme_mode: "system".to_string(),
+            preferred_light_theme: "snow".to_string(),
+            preferred_dark_theme: "obsidian".to_string(),
             email_dark_mode: "auto".to_string(),
             font_family: String::new(),
             font_size: 10,

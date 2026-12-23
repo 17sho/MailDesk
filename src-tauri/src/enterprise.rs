@@ -180,12 +180,14 @@ const CACHE_MAX_BYTES: usize = 24 * 1024 * 1024;
 
 pub struct RemoteImageCache {
     lru: Mutex<(LruCache<String, (String, Vec<u8>)>, usize)>,
+    failed: Mutex<HashMap<String, std::time::Instant>>,
 }
 
 impl RemoteImageCache {
     pub fn new() -> Self {
         Self {
-            lru: Mutex::new((LruCache::new(NonZeroUsize::new(64).unwrap()), 0)),
+            lru: Mutex::new((LruCache::new(NonZeroUsize::new(96).unwrap()), 0)),
+            failed: Mutex::new(HashMap::new()),
         }
     }
 
@@ -194,14 +196,65 @@ impl RemoteImageCache {
         guard.0.get(url).cloned()
     }
 
+    /// 零网络纯内存命中提取：在 <0.05ms 内返回当前已缓存的远程图片，供点信首屏瞬时直出
+    pub fn cached_map(&self, urls: &[String]) -> HashMap<String, (String, Vec<u8>)> {
+        let mut out = HashMap::new();
+        let mut total_bytes = 0usize;
+        for u in urls.iter().take(MAX_REMOTE_IMAGES) {
+            if let Some((mime, bytes)) = self.get(u) {
+                if total_bytes + bytes.len() <= MAX_REMOTE_TOTAL_BYTES {
+                    total_bytes += bytes.len();
+                    out.insert(u.clone(), (mime, bytes));
+                }
+            }
+        }
+        out
+    }
+
+    pub fn is_recently_failed(&self, url: &str) -> bool {
+        let Ok(mut guard) = self.failed.lock() else {
+            return false;
+        };
+        if let Some(&ts) = guard.get(url) {
+            if ts.elapsed() < Duration::from_secs(120) {
+                return true;
+            }
+            guard.remove(url);
+        }
+        false
+    }
+
+    pub fn mark_failed(&self, url: String) {
+        if let Ok(mut guard) = self.failed.lock() {
+            if guard.len() > 512 {
+                guard.clear();
+            }
+            guard.insert(url, std::time::Instant::now());
+        }
+    }
+
+    pub fn clear_failed_for(&self, urls: &[String]) {
+        if let Ok(mut guard) = self.failed.lock() {
+            for u in urls {
+                guard.remove(u);
+            }
+        }
+    }
+
     pub fn clear(&self) {
         if let Ok(mut guard) = self.lru.lock() {
             guard.0.clear();
             guard.1 = 0;
         }
+        if let Ok(mut guard) = self.failed.lock() {
+            guard.clear();
+        }
     }
 
     pub fn insert(&self, url: String, mime: String, data: Vec<u8>) {
+        if let Ok(mut f) = self.failed.lock() {
+            f.remove(&url);
+        }
         if let Ok(mut guard) = self.lru.lock() {
             let new_len = data.len();
             if new_len > MAX_REMOTE_IMAGE_BYTES {
@@ -210,7 +263,7 @@ impl RemoteImageCache {
             if let Some((_, old)) = guard.0.pop(&url) {
                 guard.1 = guard.1.saturating_sub(old.len());
             }
-            while guard.1 + new_len > CACHE_MAX_BYTES || guard.0.len() >= 64 {
+            while guard.1 + new_len > CACHE_MAX_BYTES || guard.0.len() >= 96 {
                 if let Some((_, (_, evicted))) = guard.0.pop_lru() {
                     guard.1 = guard.1.saturating_sub(evicted.len());
                 } else {
@@ -237,7 +290,7 @@ pub fn sniff_image_magic(bytes: &[u8]) -> Option<&'static str> {
     }
 }
 
-fn validate_safe_image_url(raw_url: &str) -> Result<Url, String> {
+async fn validate_safe_image_url_async(raw_url: &str, via_proxy: bool) -> Result<Url, String> {
     if raw_url.len() > 4096 || raw_url.chars().any(|c| c.is_control()) {
         return Err("图片 URL 超长或含控制字符".to_string());
     }
@@ -248,17 +301,53 @@ fn validate_safe_image_url(raw_url: &str) -> Result<Url, String> {
     if !parsed.username().is_empty() || parsed.password().is_some() {
         return Err("禁止包含凭据的图片 URL".to_string());
     }
-    let host = parsed.host_str().ok_or_else(|| "图片 URL 缺少主机名".to_string())?;
-    let port = parsed.port_or_known_default().unwrap_or(80);
-    verify_host_resolves_public(host, port)?;
+    let host_raw = parsed.host_str().ok_or_else(|| "图片 URL 缺少主机名".to_string())?;
+    let host = host_raw.trim_matches(['[', ']']).trim_end_matches('.').to_ascii_lowercase();
+    if host.is_empty()
+        || host == "localhost"
+        || host.ends_with(".localhost")
+        || host.ends_with(".local")
+        || host.ends_with(".internal")
+    {
+        return Err("禁止访问本地或内网保留主机名".to_string());
+    }
+    if let Ok(ip) = host.parse::<IpAddr>() {
+        if !is_public_ip(&ip) {
+            return Err("禁止加载私网或保留网段 IP 图片".to_string());
+        }
+        return Ok(parsed);
+    }
+
+    // 直连模式下使用异步非阻塞 DNS 解析校验公网地址（限时 2.2s，绝不阻塞 Tokio 工作线程）；代理模式下由远端代理解析避免本机 DNS 污染卡死
+    if !via_proxy {
+        let port = parsed.port_or_known_default().unwrap_or(80);
+        let addrs = tokio::time::timeout(
+            Duration::from_millis(2200),
+            tokio::net::lookup_host((host.as_str(), port)),
+        )
+        .await
+        .map_err(|_| "图片域名 DNS 解析超时".to_string())?
+        .map_err(|e| format!("图片域名 DNS 解析失败: {e}"))?;
+        let mut count = 0usize;
+        for sa in addrs {
+            count += 1;
+            if !is_public_ip(&sa.ip()) {
+                return Err("图片域名解析结果包含非公网 IP".to_string());
+            }
+        }
+        if count == 0 {
+            return Err("图片域名未返回可用 IP".to_string());
+        }
+    }
     Ok(parsed)
 }
 
 async fn download_one_remote_image(
     client: &reqwest::Client,
     initial_url: &str,
+    via_proxy: bool,
 ) -> Option<(String, Vec<u8>)> {
-    let mut current = validate_safe_image_url(initial_url).ok()?;
+    let mut current = validate_safe_image_url_async(initial_url, via_proxy).await.ok()?;
     for _hop in 0..=3 {
         let mut resp = client
             .get(current.as_str())
@@ -270,7 +359,7 @@ async fn download_one_remote_image(
         if matches!(code, 301 | 302 | 303 | 307 | 308) {
             let loc = resp.headers().get("location")?.to_str().ok()?;
             let next_url = current.join(loc).ok()?;
-            current = validate_safe_image_url(next_url.as_str()).ok()?;
+            current = validate_safe_image_url_async(next_url.as_str(), via_proxy).await.ok()?;
             continue;
         }
         if !(200..300).contains(&code) {
@@ -309,7 +398,7 @@ pub async fn download_remote_images_for_html(
                 total_bytes += bytes.len();
                 result.insert(u.clone(), (mime, bytes));
             }
-        } else {
+        } else if !cache.is_recently_failed(u) {
             pending.push(u.clone());
         }
     }
@@ -317,27 +406,35 @@ pub async fn download_remote_images_for_html(
         return result;
     }
 
-    let Ok(client) = build_http_client(proxy, 10) else {
+    let via_proxy = proxy.is_some();
+    let Ok(client) = build_http_client(proxy, 5) else {
         return result;
     };
 
-    // 每批 4 个并发请求
-    for chunk in pending.chunks(4) {
+    // 每批 8 个并发请求（5 秒快速超时 + 失败负缓存，绝不拖累其它操作）
+    for chunk in pending.chunks(8) {
         let mut handles = Vec::new();
         for url in chunk {
             let c = client.clone();
             let u = url.clone();
             handles.push(tokio::spawn(async move {
-                let got = download_one_remote_image(&c, &u).await;
+                let got = download_one_remote_image(&c, &u, via_proxy).await;
                 (u, got)
             }));
         }
         for h in handles {
-            if let Ok((u, Some((mime, bytes)))) = h.await {
-                if total_bytes + bytes.len() <= MAX_REMOTE_TOTAL_BYTES {
-                    total_bytes += bytes.len();
-                    cache.insert(u.clone(), mime.clone(), bytes.clone());
-                    result.insert(u, (mime, bytes));
+            if let Ok((u, outcome)) = h.await {
+                match outcome {
+                    Some((mime, bytes)) => {
+                        if total_bytes + bytes.len() <= MAX_REMOTE_TOTAL_BYTES {
+                            total_bytes += bytes.len();
+                            cache.insert(u.clone(), mime.clone(), bytes.clone());
+                            result.insert(u, (mime, bytes));
+                        }
+                    }
+                    None => {
+                        cache.mark_failed(u);
+                    }
                 }
             }
         }
@@ -1496,6 +1593,7 @@ pub fn export_accounts_csv_file(path: &Path, accounts: &[EmailAccount]) -> Resul
             "client_id",
             "refresh_token",
             "totp_secret",
+            "note",
             "provider",
             "protocol",
             "host",
@@ -1513,6 +1611,7 @@ pub fn export_accounts_csv_file(path: &Path, accounts: &[EmailAccount]) -> Resul
                 sanitize_csv_cell(&a.client_id),
                 sanitize_csv_cell(&a.refresh_token),
                 sanitize_csv_cell(&a.totp_secret),
+                sanitize_csv_cell(&a.note),
                 sanitize_csv_cell(&a.provider),
                 a.protocol.as_str().to_string(),
                 sanitize_csv_cell(&a.host),

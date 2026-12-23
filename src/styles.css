@@ -207,9 +207,12 @@ body,
 
 .md-theme-shockwave {
   position: fixed;
-  transform: translate(-50%, -50%);
+  width: 240px;
+  height: 240px;
+  transform: translate(-50%, -50%) scale(0.04);
   border-radius: 9999px;
-  border: 2px solid var(--md-accent);
+  border: 1.5px solid var(--md-accent);
+  will-change: transform, opacity;
   pointer-events: none;
   z-index: 9999;
 }
@@ -259,9 +262,26 @@ body,
   color: var(--md-accent);
 }
 
+.md-hover-accent-text:hover {
+  color: var(--md-accent);
+}
+
+.md-hover-accent-border:hover {
+  border-color: var(--md-accent-border);
+}
+
 .md-dot-accent {
   background-color: var(--md-accent);
   box-shadow: 0 0 8px var(--md-accent);
+}
+
+@keyframes md-toast-countdown {
+  from {
+    transform: scaleX(1);
+  }
+  to {
+    transform: scaleX(0);
+  }
 }
 
 /* 精致卡片质感 + 光标追光微高光 (Cursor Spotlight) */
@@ -303,9 +323,9 @@ body,
   opacity: 1;
 }
 
-/* 可拖拽分栏手柄 */
+/* 可拖拽分栏手柄（悬停发光导轨 + 中心胶囊握把微光点，支持双击复位） */
 .md-resizer-x {
-  width: 5px;
+  width: 6px;
   cursor: col-resize;
   position: relative;
   flex-shrink: 0;
@@ -318,21 +338,41 @@ body,
   position: absolute;
   top: 0;
   bottom: 0;
-  left: 2px;
+  left: 2.5px;
   width: 1px;
-  background: rgba(148, 163, 184, 0.24);
+  background: rgba(148, 163, 184, 0.22);
   transition: all 150ms ease;
+}
+.md-resizer-x::before {
+  content: "";
+  position: absolute;
+  top: 50%;
+  left: 1px;
+  width: 4px;
+  height: 26px;
+  margin-top: -13px;
+  border-radius: 9999px;
+  background: var(--md-accent);
+  opacity: 0;
+  transform: scaleY(0.65);
+  transition: opacity 160ms ease, transform 160ms ease;
+  z-index: 2;
 }
 .md-resizer-x:hover::after,
 .md-resizer-x.dragging::after {
-  left: 1px;
-  width: 3px;
+  left: 2px;
+  width: 2px;
   background: var(--md-accent);
-  box-shadow: 0 0 8px var(--md-accent);
+  box-shadow: 0 0 8px var(--md-accent-soft);
+}
+.md-resizer-x:hover::before,
+.md-resizer-x.dragging::before {
+  opacity: 0.95;
+  transform: scaleY(1);
 }
 
 .md-resizer-y {
-  height: 5px;
+  height: 6px;
   cursor: row-resize;
   position: relative;
   flex-shrink: 0;
@@ -345,17 +385,37 @@ body,
   position: absolute;
   left: 0;
   right: 0;
-  top: 2px;
+  top: 2.5px;
   height: 1px;
-  background: rgba(148, 163, 184, 0.24);
+  background: rgba(148, 163, 184, 0.22);
   transition: all 150ms ease;
+}
+.md-resizer-y::before {
+  content: "";
+  position: absolute;
+  left: 50%;
+  top: 1px;
+  width: 26px;
+  height: 4px;
+  margin-left: -13px;
+  border-radius: 9999px;
+  background: var(--md-accent);
+  opacity: 0;
+  transform: scaleX(0.65);
+  transition: opacity 160ms ease, transform 160ms ease;
+  z-index: 2;
 }
 .md-resizer-y:hover::after,
 .md-resizer-y.dragging::after {
-  top: 1px;
-  height: 3px;
+  top: 2px;
+  height: 2px;
   background: var(--md-accent);
-  box-shadow: 0 0 8px var(--md-accent);
+  box-shadow: 0 0 8px var(--md-accent-soft);
+}
+.md-resizer-y:hover::before,
+.md-resizer-y.dragging::before {
+  opacity: 0.95;
+  transform: scaleX(1);
 }
 
 /* 统一输入控件与主题色焦点环 */

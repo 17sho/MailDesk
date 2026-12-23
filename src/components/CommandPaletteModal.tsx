@@ -10,6 +10,7 @@ import {
   LayoutDashboard,
   Mail,
   MailPlus,
+  Monitor,
   Palette,
   Play,
   RefreshCw,
@@ -24,6 +25,7 @@ import type {
   EmailAccount,
   MailMessageSummary,
   ThemeId,
+  ThemeMode,
 } from "../types";
 import { CopyChip, SPRING_FAST } from "./UiPrimitives";
 
@@ -43,6 +45,7 @@ interface CommandPaletteModalProps {
   accounts: EmailAccount[];
   messages: MailMessageSummary[];
   currentThemeId: ThemeId;
+  themeMode?: ThemeMode;
   proxyEnabled: boolean;
   onClose: () => void;
   onNavigateTab: (tab: "dashboard" | "workspace") => void;
@@ -60,6 +63,10 @@ interface CommandPaletteModalProps {
   onOpenLocalEml?: () => void;
   onRefreshAllOutlookTokens?: () => void;
   onSelectTheme: (themeId: ThemeId, origin: { x: number; y: number }) => void;
+  onSelectThemeMode?: (
+    mode: ThemeMode,
+    origin: { x: number; y: number },
+  ) => void;
   onToast: (msg: string) => void;
 }
 
@@ -67,6 +74,7 @@ export const CommandPaletteModal: React.FC<CommandPaletteModalProps> = ({
   accounts,
   messages,
   currentThemeId,
+  themeMode,
   proxyEnabled,
   onClose,
   onNavigateTab,
@@ -84,6 +92,7 @@ export const CommandPaletteModal: React.FC<CommandPaletteModalProps> = ({
   onOpenLocalEml,
   onRefreshAllOutlookTokens,
   onSelectTheme,
+  onSelectThemeMode,
   onToast,
 }) => {
   const [query, setQuery] = useState("");
@@ -250,7 +259,21 @@ export const CommandPaletteModal: React.FC<CommandPaletteModalProps> = ({
       },
     ];
 
-    // 8 款主题切换项
+    // 跟随系统明暗自动切换 + 8 款主题切换项
+    items.push({
+      id: "theme-mode-system",
+      category: "界面主题",
+      title: `切换外观模式：跟随系统明暗自动切换${
+        themeMode === "system" ? "（当前已开启）" : ""
+      }`,
+      subtitle: "随 Windows 系统浅色 / 深色模式自动在已配对的日夜主题之间实时切换",
+      keywords: "theme system auto 跟随系统 自动 黑白 日夜 主题 模式",
+      icon: <Monitor className="h-4 w-4 text-emerald-500" />,
+      onExecute: (origin) => {
+        onClose();
+        onSelectThemeMode?.("system", origin);
+      },
+    });
     for (const t of THEMES) {
       items.push({
         id: `theme-${t.id}`,
@@ -312,6 +335,7 @@ export const CommandPaletteModal: React.FC<CommandPaletteModalProps> = ({
     accounts,
     messages,
     currentThemeId,
+    themeMode,
     proxyEnabled,
     onClose,
     onNavigateTab,
@@ -326,7 +350,10 @@ export const CommandPaletteModal: React.FC<CommandPaletteModalProps> = ({
     onOpenSettings,
     onExportEncryptedBackup,
     onImportEncryptedBackup,
+    onOpenLocalEml,
+    onRefreshAllOutlookTokens,
     onSelectTheme,
+    onSelectThemeMode,
   ]);
 
   const filtered = useMemo(() => {
@@ -384,6 +411,7 @@ export const CommandPaletteModal: React.FC<CommandPaletteModalProps> = ({
 
   return (
     <motion.div
+      data-no-drag
       initial={{ opacity: 0 }}
       animate={{ opacity: 1 }}
       exit={{ opacity: 0 }}

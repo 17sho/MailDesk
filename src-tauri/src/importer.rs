@@ -95,6 +95,7 @@ fn build_base_account(email: &str) -> EmailAccount {
         has_totp: false,
         has_oauth: false,
         realtime_idle: false,
+        note: String::new(),
         group_id: None,
         tags: Vec::new(),
         status: AccountStatus::Disconnected,
@@ -512,6 +513,7 @@ fn canonical_field(raw_key: &str) -> Option<&'static str> {
         "provider" | "mailboxtype" | "emailtype" | "邮箱类型" | "服务商" | "邮箱服务商" => {
             Some("provider")
         }
+        "note" | "notes" | "remark" | "memo" | "备注" | "说明" | "用途" => Some("note"),
         _ => None,
     }
 }
@@ -542,6 +544,9 @@ fn parse_record_map(line_number: usize, map: &HashMap<String, String>) -> Import
     if let Some(totp) = map.get("totp_secret") {
         acc.totp_secret = totp.trim().to_string();
         acc.has_totp = !acc.totp_secret.is_empty();
+    }
+    if let Some(note_val) = map.get("note").filter(|s| !s.trim().is_empty()) {
+        acc.note = note_val.trim().chars().take(240).collect();
     }
 
     let hint_preset = map

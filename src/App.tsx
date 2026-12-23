@@ -35,7 +35,13 @@ import {
 } from "./emailTranslator";
 import {
   applyThemeToDom,
+  computeUiAfterPickingTheme,
+  computeUiAfterSettingMode,
   getThemeById,
+  normalizeUiThemePreferences,
+  PAIRED_THEME_MAP,
+  persistThemePrefsToLocalStorage,
+  readBootThemeIdFromLocalStorage,
   runThemeRippleTransition,
 } from "./themes";
 import {
@@ -56,6 +62,7 @@ import {
   type ProxyConfig,
   type Tag,
   type ThemeId,
+  type ThemeMode,
   type UiPreferences,
   type UpdateCheckOutcome,
 } from "./types";
@@ -137,11 +144,17 @@ const DEFAULT_ENTERPRISE: EnterpriseSettings = {
   autoUpdateEnabled: true,
   autoRefreshOutlookToken: true,
   outlookTokenRefreshHours: 24,
+  privacyScreenShield: false,
 };
 
+const BOOT_THEME_ID = readBootThemeIdFromLocalStorage();
+
 const DEFAULT_UI: UiPreferences = {
-  darkTheme: false,
-  themeId: "snow",
+  darkTheme: getThemeById(BOOT_THEME_ID).isDark,
+  themeId: BOOT_THEME_ID,
+  themeMode: "system",
+  preferredLightTheme: "snow",
+  preferredDarkTheme: "obsidian",
   emailDarkMode: "auto",
   fontFamily: "",
   fontSize: 10,
@@ -169,8 +182,14 @@ export const App: React.FC = () => {
   );
   const [messages, setMessages] = useState<MailMessageSummary[]>([]);
   const [messageQuery, setMessageQuery] = useState("");
+  const [selectedMessageId, setSelectedMessageId] = useState<number | null>(
+    null,
+  );
   const [selectedMessageDetail, setSelectedMessageDetail] =
     useState<MailMessageDetail | null>(null);
+  const [hydratingRemoteImages, setHydratingRemoteImages] = useState(false);
+  const msgReqSeqRef = useRef(0);
+  const didBootMessagesRef = useRef(false);
 
   const [concurrency, setConcurrency] = useState(5);
   const [fetchRunning, setFetchRunning] = useState(false);
@@ -185,7 +204,7 @@ export const App: React.FC = () => {
   const [logs, setLogs] = useState<string[]>([]);
   const [toasts, setToasts] = useState<ToastItem[]>([]);
   const [isDraggingFile, setIsDraggingFile] = useState(false);
-  const toastTimers = useRef<Map<string, number>>(new Map());
+  const [windowMaximized, setWindowMaximized] = useState(false);
 
   // 各类业务弹窗与全局命令面板开关
   const [commandPaletteOpen, setCommandPaletteOpen] = useState(false);
@@ -232,11 +251,6 @@ export const App: React.FC = () => {
   const [updateError, setUpdateError] = useState("");
 
   const dismissToast = useCallback((id: string) => {
-    const t = toastTimers.current.get(id);
-    if (t) {
-      window.clearTimeout(t);
-      toastTimers.current.delete(id);
-    }
     setToasts((prev) => prev.filter((x) => x.id !== id));
   }, []);
 
@@ -263,11 +277,6 @@ export const App: React.FC = () => {
           durationMs,
         },
       ]);
-      const timer = window.setTimeout(() => {
-        toastTimers.current.delete(id);
-        setToasts((prev) => prev.filter((x) => x.id !== id));
-      }, durationMs);
-      toastTimers.current.set(id, timer);
     },
     [],
   );
@@ -283,23 +292,72 @@ export const App: React.FC = () => {
   useEffect(() => {
     applyThemeToDom(ui.themeId);
     applyFontPreferencesToDom(ui);
+    persistThemePrefsToLocalStorage(ui);
   }, [ui]);
 
-  // 触发带全屏圆形光圈扩散波纹的主题切换
-  const handleSelectThemeWithRipple = useCallback(
-    (nextThemeId: ThemeId, origin: { x: number; y: number }) => {
-      if (nextThemeId === ui.themeId) return;
-      runThemeRippleTransition(origin, nextThemeId, (themeDef) => {
-        const nextUi: UiPreferences = {
-          ...ui,
-          themeId: themeDef.id,
-          darkTheme: themeDef.isDark,
-        };
+  // 实时监听 Windows 系统浅色 / 深色模式切换（当处于“跟随系统”模式时秒级自动响应）
+  useEffect(() => {
+    if (!window.matchMedia) return;
+    const mq = window.matchMedia("(prefers-color-scheme: dark)");
+    const onSysThemeChange = (ev: MediaQueryListEvent) => {
+      if (ui.themeMode !== "system") return;
+      const nextUi = computeUiAfterSettingMode(ui, "system", ev.matches);
+      persistThemePrefsToLocalStorage(nextUi);
+      applyThemeToDom(nextUi.themeId);
+      api.syncWindowThemeBg(nextUi.themeId).catch(() => {});
+      setUi(nextUi);
+      api.saveAllSettings(enterprise, nextUi, null).catch(() => {});
+    };
+    mq.addEventListener("change", onSysThemeChange);
+    return () => mq.removeEventListener("change", onSysThemeChange);
+  }, [enterprise, ui]);
+
+  // 统一提交主题状态并触发纯 GPU 圆形光圈扩散过渡
+  const commitUiThemeWithRipple = useCallback(
+    (nextUi: UiPreferences, origin: { x: number; y: number } | null) => {
+      persistThemePrefsToLocalStorage(nextUi);
+      api.syncWindowThemeBg(nextUi.themeId).catch(() => {});
+      if (nextUi.themeId === ui.themeId) {
+        setUi(nextUi);
+        api.saveAllSettings(enterprise, nextUi, null).catch(() => {});
+        return;
+      }
+      runThemeRippleTransition(origin, nextUi.themeId, () => {
         setUi(nextUi);
         api.saveAllSettings(enterprise, nextUi, null).catch(() => {});
       });
     },
-    [enterprise, ui],
+    [enterprise, ui.themeId],
+  );
+
+  const handleSelectThemeWithRipple = useCallback(
+    (nextThemeId: ThemeId, origin: { x: number; y: number }) => {
+      const nextUi = computeUiAfterPickingTheme(ui, nextThemeId);
+      commitUiThemeWithRipple(nextUi, origin);
+    },
+    [commitUiThemeWithRipple, ui],
+  );
+
+  const handleSelectThemeModeWithRipple = useCallback(
+    (mode: ThemeMode, origin: { x: number; y: number }) => {
+      const nextUi = computeUiAfterSettingMode(ui, mode);
+      commitUiThemeWithRipple(nextUi, origin);
+      if (mode === "system") {
+        const lName = getThemeById(nextUi.preferredLightTheme).name;
+        const dName = getThemeById(nextUi.preferredDarkTheme).name;
+        showToast(`已开启跟随系统切换（日间：${lName} ⇄ 夜间：${dName}）`);
+      }
+    },
+    [commitUiThemeWithRipple, showToast, ui],
+  );
+
+  const handleFlipDayNightWithRipple = useCallback(
+    (origin: { x: number; y: number }) => {
+      const targetMode: ThemeMode = currentTheme.isDark ? "light" : "dark";
+      const nextUi = computeUiAfterSettingMode(ui, targetMode);
+      commitUiThemeWithRipple(nextUi, origin);
+    },
+    [commitUiThemeWithRipple, currentTheme.isDark, ui],
   );
 
   const handleToggleEmailDarkAdapt = useCallback(async () => {
@@ -337,38 +395,41 @@ export const App: React.FC = () => {
     [],
   );
 
-  // 初始化加载（首帧完整合成后再唤醒显示原生窗口，彻底杜绝冷启动闪黑框）
+  // 零闪屏单次快照冷启动：后台单次 IPC (< 8ms) 注入全量数据并完成首帧真实 DOM 绘制后，再一次性最大化/唤出原生窗口
   useEffect(() => {
     (async () => {
       let autoUpdateOn = true;
       try {
-        const [prov, [ent, uiPref, hidden], recentLogs, running] =
-          await Promise.all([
-            api.getPresetProviders(),
-            api.getAllSettings(),
-            api.getRecentLogs(),
-            api.isFetchRunning(),
-          ]);
-        autoUpdateOn = ent.autoUpdateEnabled !== false;
-        setPresets(prov);
-        setEnterprise(ent);
-        setUi(uiPref);
-        applyThemeToDom(uiPref.themeId);
-        setHiddenColumns(hidden);
-        setLogs(recentLogs);
-        setFetchRunning(running);
-        await reloadCoreData();
-        await reloadMessages(null, "");
-        try {
-          const launchEml = await api.takePendingLaunchEml();
-          if (launchEml) setStandaloneEmlDetail(launchEml);
-        } catch {
-          // ignore
+        const snap = await api.bootstrapWorkspace();
+        autoUpdateOn = snap.enterprise.autoUpdateEnabled !== false;
+        const normUi = normalizeUiThemePreferences(snap.ui);
+        applyThemeToDom(normUi.themeId);
+        persistThemePrefsToLocalStorage(normUi);
+        api.syncWindowThemeBg(normUi.themeId).catch(() => {});
+
+        setPresets(snap.presets);
+        setEnterprise(snap.enterprise);
+        setUi(normUi);
+        setHiddenColumns(snap.hiddenColumns);
+        setLogs(snap.recentLogs);
+        setFetchRunning(snap.fetchRunning);
+        setOverview(snap.overview);
+        setAccounts(snap.accounts);
+        setGroups(snap.groups);
+        setTags(snap.tags);
+        setProxies(snap.proxies);
+        setMessages(snap.messages);
+        if (snap.launchEml) {
+          setStandaloneEmlDetail(snap.launchEml);
         }
       } finally {
+        // 窗口已在 Alpha=0 全透明预热态处于最终全屏/常规分辨率，
+        // 等待两轮动画帧 + 36ms 让 WebView2 独立 GPU 进程将全屏 DirectComposition 纹理彻底提交到窗口表面后再显形
         requestAnimationFrame(() => {
           requestAnimationFrame(() => {
-            api.revealMainWindow().catch(() => {});
+            window.setTimeout(() => {
+              api.revealMainWindow().catch(() => {});
+            }, 36);
           });
         });
       }
@@ -413,9 +474,13 @@ export const App: React.FC = () => {
         }
       }, 1500);
     })();
-  }, [reloadCoreData, reloadMessages, showToast]);
+  }, [showToast]);
 
   useEffect(() => {
+    if (!didBootMessagesRef.current) {
+      didBootMessagesRef.current = true;
+      return;
+    }
     reloadMessages(selectedAccountId, messageQuery);
   }, [selectedAccountId, messageQuery, reloadMessages]);
 
@@ -432,9 +497,12 @@ export const App: React.FC = () => {
       try {
         const out = await api.importEncryptedBackup(filePath, pw.value);
         const [ent, uiPref, hidden] = await api.getAllSettings();
+        const normUi = normalizeUiThemePreferences(uiPref);
         setEnterprise(ent);
-        setUi(uiPref);
-        applyThemeToDom(uiPref.themeId);
+        setUi(normUi);
+        applyThemeToDom(normUi.themeId);
+        persistThemePrefsToLocalStorage(normUi);
+        api.syncWindowThemeBg(normUi.themeId).catch(() => {});
         setHiddenColumns(hidden);
         await reloadCoreData();
         await reloadMessages(selectedAccountId, messageQuery);
@@ -812,26 +880,116 @@ export const App: React.FC = () => {
     selectedAccountId,
   ]);
 
-  const handleSelectMessage = async (
-    messageId: number,
-    forceRemote = false,
-  ) => {
-    try {
-      const d = await api.getMessageDetail(
-        messageId,
-        forceRemote || enterprise.autoLoadImages,
-      );
-      setSelectedMessageDetail(d);
+  // 主界面直接 Ctrl+V 智能剪贴板秒识别导入（当焦点不在任何输入框且无其他弹窗遮挡时，自动识别四件套 / 账号密码串并一步弹出导入预览）
+  useEffect(() => {
+    const onGlobalPaste = async (e: ClipboardEvent) => {
+      const activeEl = document.activeElement as HTMLElement | null;
+      const targetEl = e.target as HTMLElement | null;
+      const isEditable = (el: HTMLElement | null) =>
+        Boolean(
+          el &&
+            (el instanceof HTMLInputElement ||
+              el instanceof HTMLTextAreaElement ||
+              el.isContentEditable ||
+              el.closest("[contenteditable='true']")),
+        );
+      if (isEditable(activeEl) || isEditable(targetEl)) return;
+      if (
+        addAccountModal.open ||
+        importModal.open ||
+        Boolean(composeState) ||
+        settingsOpen ||
+        commandPaletteOpen ||
+        filterAccountId !== undefined ||
+        Boolean(auditAccount)
+      ) {
+        return;
+      }
+
+      const text = e.clipboardData?.getData("text/plain")?.trim() ?? "";
+      if (!text || text.length < 8 || !text.includes("@")) return;
+      // 仅对包含常见凭据分隔特征（----、冒号、制表符、逗号或多行账号文本）的内容触发智能解析
+      if (!text.includes("----") && !/[:,\t;| ]/.test(text) && !text.includes("\n")) {
+        return;
+      }
+      try {
+        const rows = await api.previewImportText(text);
+        const validCount = rows.filter((r) => r.account !== null).length;
+        if (validCount > 0) {
+          e.preventDefault();
+          setImportModal({ open: true, rows });
+          showToast(
+            `📋 已自动识别剪贴板中的 ${validCount} 个邮箱账号，确认即可一键导入`,
+            { durationMs: 4500 },
+          );
+        }
+      } catch {
+        // 非账号格式剪贴板静默忽略
+      }
+    };
+    window.addEventListener("paste", onGlobalPaste);
+    return () => window.removeEventListener("paste", onGlobalPaste);
+  }, [
+    addAccountModal.open,
+    auditAccount,
+    commandPaletteOpen,
+    composeState,
+    filterAccountId,
+    importModal.open,
+    settingsOpen,
+    showToast,
+  ]);
+
+  const handleSelectMessage = useCallback(
+    async (messageId: number, forceRemote = false) => {
+      const seq = ++msgReqSeqRef.current;
+      setSelectedMessageId(messageId);
       setMessages((prev) =>
         prev.map((m) =>
-          m.messageId === messageId ? { ...m, isRead: true } : m,
+          m.messageId === messageId && !m.isRead ? { ...m, isRead: true } : m,
         ),
       );
-      api.getDashboardOverview().then(setOverview).catch(() => {});
-    } catch (e) {
-      showToast(`读取邮件失败：${String(e)}`);
-    }
-  };
+
+      let baseDetail: MailMessageDetail | null = null;
+      try {
+        if (!forceRemote || selectedMessageDetail?.summary.messageId !== messageId) {
+          // 第一阶段：走只读 WAL 连接 < 1ms 瞬时渲染本地正文与已命中内存缓存的图片，绝不等待外网 HTTP 或写锁
+          const localDetail = await api.getMessageDetail(messageId, false);
+          if (seq !== msgReqSeqRef.current) return;
+          setSelectedMessageDetail(localDetail);
+          baseDetail = localDetail;
+          api.getDashboardOverview().then(setOverview).catch(() => {});
+        } else {
+          baseDetail = selectedMessageDetail;
+        }
+
+        // 第二阶段：后台异步并行拉取未缓存远程图片，下载完成后无感热替换，不阻塞任何点击交互
+        const shouldHydrate =
+          (forceRemote || enterprise.autoLoadImages) &&
+          Boolean(baseDetail && baseDetail.remoteImageUrls.length > 0);
+        if (shouldHydrate) {
+          setHydratingRemoteImages(true);
+          const hydrated = await api
+            .hydrateMessageRemoteImages(messageId, forceRemote)
+            .catch(() => null);
+          if (seq === msgReqSeqRef.current) {
+            if (hydrated) {
+              setSelectedMessageDetail(hydrated);
+            }
+            setHydratingRemoteImages(false);
+          }
+        } else {
+          setHydratingRemoteImages(false);
+        }
+      } catch (e) {
+        if (seq === msgReqSeqRef.current) {
+          setHydratingRemoteImages(false);
+          showToast(`读取邮件失败：${String(e)}`);
+        }
+      }
+    },
+    [enterprise.autoLoadImages, selectedMessageDetail, showToast],
+  );
 
   const handleToggleMessageRead = useCallback(
     async (messageId: number, isRead: boolean) => {
@@ -1067,10 +1225,100 @@ export const App: React.FC = () => {
     [accounts],
   );
 
+  // 全局空白区域顺滑拖动窗口：识别任意非交互背景空白（顶栏全宽空白、左侧导航空白、底栏、概览页背景与卡片空白、工作区空白表格/空阅读器等），
+  // 采用 3px 物理屏幕位移阈值触发 Win32 主线程零阻塞拖动，既彻底消除误触吞单击/双击，又实现 120Hz/240Hz 丝滑跟手移动。
+  const handleGlobalBlankDragMouseDown = useCallback(
+    (e: React.MouseEvent<HTMLDivElement>) => {
+      if (e.button !== 0 || e.defaultPrevented) return;
+      const target = e.target as Element | null;
+      if (!target) return;
+
+      if (
+        target.closest(
+          "button, a, input, textarea, select, option, label, summary, details, iframe, audio, video, canvas, [contenteditable='true'], [role='button'], [role='menuitem'], [role='option'], [role='switch'], [role='slider'], [role='checkbox'], [role='tab'], [data-no-drag], .md-resizer-x, .md-resizer-y, .md-modal-surface, .select-text, pre, code",
+        )
+      ) {
+        return;
+      }
+
+      let node: Element | null = target;
+      while (node && node !== document.documentElement) {
+        if (node instanceof HTMLElement) {
+          if (node.scrollHeight > node.clientHeight && node.clientWidth > 0) {
+            const rect = node.getBoundingClientRect();
+            if (e.clientX >= rect.left + node.clientLeft + node.clientWidth) {
+              return;
+            }
+          }
+          if (node.scrollWidth > node.clientWidth && node.clientHeight > 0) {
+            const rect = node.getBoundingClientRect();
+            if (e.clientY >= rect.top + node.clientTop + node.clientHeight) {
+              return;
+            }
+          }
+        }
+        const cursor = window.getComputedStyle(node).cursor;
+        if (
+          cursor === "pointer" ||
+          cursor === "text" ||
+          cursor === "vertical-text" ||
+          cursor === "grab" ||
+          cursor === "grabbing" ||
+          cursor === "move" ||
+          cursor.endsWith("-resize")
+        ) {
+          return;
+        }
+        node = node.parentElement;
+      }
+
+      const startX = e.screenX;
+      const startY = e.screenY;
+
+      const preventSelect = (ev: Event) => {
+        ev.preventDefault();
+      };
+
+      const cleanup = () => {
+        window.removeEventListener("mousemove", onMove, true);
+        window.removeEventListener("mouseup", cleanup, true);
+        window.removeEventListener("blur", cleanup);
+        document.removeEventListener("selectstart", preventSelect, true);
+      };
+
+      const onMove = (ev: MouseEvent) => {
+        if ((ev.buttons & 1) !== 1) {
+          cleanup();
+          return;
+        }
+        const dx = ev.screenX - startX;
+        const dy = ev.screenY - startY;
+        if (dx * dx + dy * dy >= 9) {
+          cleanup();
+          window.getSelection()?.removeAllRanges();
+          api.startWindowDrag().catch(() => {});
+        }
+      };
+
+      document.addEventListener("selectstart", preventSelect, true);
+      window.addEventListener("mousemove", onMove, true);
+      window.addEventListener("mouseup", cleanup, true);
+      window.addEventListener("blur", cleanup, { once: true });
+    },
+    [],
+  );
+
   return (
-    <div className="md-ambient-bg relative flex h-screen w-screen flex-col overflow-hidden text-slate-900 dark:text-slate-100 border border-slate-300/60 dark:border-white/[0.08]">
+    <div
+      onMouseDown={handleGlobalBlankDragMouseDown}
+      className={`md-ambient-bg relative flex h-screen w-screen flex-col overflow-hidden text-slate-900 dark:text-slate-100 ${
+        windowMaximized
+          ? "border-0"
+          : "border border-slate-300/60 dark:border-white/[0.08]"
+      }`}
+    >
       {/* 无边框窗口八向宽热区缩放手柄 */}
-      <FramelessResizeGrips />
+      <FramelessResizeGrips maximized={windowMaximized} />
 
       {/* 一体化沉浸式无边框顶栏 */}
       <CustomTitlebar
@@ -1082,7 +1330,24 @@ export const App: React.FC = () => {
         fetchStopping={fetchStopping}
         fetchProgress={fetchProgress}
         themeId={ui.themeId}
+        themeMode={
+          ui.themeMode ?? (currentTheme.isDark ? "dark" : "light")
+        }
+        preferredLightTheme={
+          ui.preferredLightTheme ??
+          (currentTheme.isDark
+            ? PAIRED_THEME_MAP[currentTheme.id]
+            : currentTheme.id)
+        }
+        preferredDarkTheme={
+          ui.preferredDarkTheme ??
+          (currentTheme.isDark
+            ? currentTheme.id
+            : PAIRED_THEME_MAP[currentTheme.id])
+        }
         onSelectTheme={handleSelectThemeWithRipple}
+        onSelectThemeMode={handleSelectThemeModeWithRipple}
+        onFlipDayNight={handleFlipDayNightWithRipple}
         onOpenCommandPalette={() => setCommandPaletteOpen(true)}
         onAddAccount={() => setAddAccountModal({ open: true, editing: null })}
         onImportFile={handleImportFromFile}
@@ -1109,6 +1374,8 @@ export const App: React.FC = () => {
             setUpdateModalOpen(true);
           }
         }}
+        onCheckUpdate={handleManualCheckUpdate}
+        onMaximizedChange={setWindowMaximized}
       />
 
       {/* 左侧精简导航栏 + 右侧主画布 */}
@@ -1141,6 +1408,7 @@ export const App: React.FC = () => {
                 >
                   <DashboardTab
                     overview={overview}
+                    accounts={accounts}
                     settings={enterprise}
                     onRefresh={reloadCoreData}
                     onToggleGlobalProxy={handleToggleGlobalProxy}
@@ -1158,6 +1426,20 @@ export const App: React.FC = () => {
                         setAddAccountModal({ open: true, editing: null });
                       else if (actionId === "content_filter")
                         setFilterAccountId(null);
+                    }}
+                    onRetryAbnormal={() => {
+                      const abIds = accounts
+                        .filter(
+                          (a) =>
+                            a.accountId != null &&
+                            a.status !== "success" &&
+                            a.status !== "disconnected" &&
+                            a.status !== "connecting",
+                        )
+                        .map((a) => a.accountId!);
+                      if (abIds.length > 0) {
+                        handleStartFetch(abIds);
+                      }
                     }}
                     onOpenRecentMessage={(msg) => {
                       const acc = accounts.find(
@@ -1262,8 +1544,11 @@ export const App: React.FC = () => {
                           selectedAccountId &&
                           aids.includes(selectedAccountId)
                         ) {
+                          msgReqSeqRef.current += 1;
                           setSelectedAccountId(null);
+                          setSelectedMessageId(null);
                           setSelectedMessageDetail(null);
+                          setHydratingRemoteImages(false);
                         }
                         await reloadCoreData();
                         await reloadMessages(null, messageQuery);
@@ -1386,10 +1671,15 @@ export const App: React.FC = () => {
                     messages={messages}
                     selectedAccountId={selectedAccountId}
                     onSelectAccount={(aid) => {
+                      msgReqSeqRef.current += 1;
                       setSelectedAccountId(aid);
+                      setSelectedMessageId(null);
                       setSelectedMessageDetail(null);
+                      setHydratingRemoteImages(false);
                     }}
+                    selectedMessageId={selectedMessageId}
                     selectedMessageDetail={selectedMessageDetail}
+                    hydratingRemoteImages={hydratingRemoteImages}
                     onSelectMessage={handleSelectMessage}
                     messageQuery={messageQuery}
                     onMessageQueryChange={setMessageQuery}
@@ -1411,6 +1701,19 @@ export const App: React.FC = () => {
                         );
                       } catch (e) {
                         showToast(String(e));
+                      }
+                    }}
+                    onUpdateAccountNote={async (aid, noteText) => {
+                      try {
+                        const saved = await api.updateAccountNote(aid, noteText);
+                        setAccounts((prev) =>
+                          prev.map((a) =>
+                            a.accountId === aid ? { ...a, note: saved } : a,
+                          ),
+                        );
+                        showToast(saved ? "备注已更新" : "备注已清空");
+                      } catch (e) {
+                        showToast(`保存备注失败：${String(e)}`);
                       }
                     }}
                     onReplyMessage={handleReplyMessage}
@@ -1481,16 +1784,38 @@ export const App: React.FC = () => {
           </AnimatePresence>
 
           {/* 底部精致状态栏（自适应字号与窄宽溢出裁剪） */}
-          <footer className="md-chrome-surface md-fs-sm flex min-h-[1.75rem] items-center justify-between gap-3 border-t border-slate-200/80 dark:border-white/[0.07] backdrop-blur-xl px-3.5 py-0.5 text-slate-500 shrink-0 select-none overflow-hidden">
-            <div className="flex items-center gap-3 min-w-0 truncate">
-              <span className="shrink-0">账号：{accounts.length}</span>
+          <footer className="md-chrome-surface md-fs-sm flex min-h-[1.75rem] items-center justify-between gap-3 border-t border-slate-200/80 dark:border-white/[0.07] px-3.5 py-0.5 text-slate-500 shrink-0 select-none overflow-hidden">
+            <div className="flex items-center gap-2.5 min-w-0 truncate">
               <span className="shrink-0">
-                邮件：{overview?.totalMessages ?? 0}（未读{" "}
-                {overview?.unreadMessages ?? 0}）
+                账号{" "}
+                <strong className="font-bold text-slate-700 dark:text-slate-200 tabular-nums">
+                  {accounts.length}
+                </strong>
               </span>
+              <span className="h-2.5 w-px bg-slate-300/75 dark:bg-white/10 shrink-0" />
+              <span className="shrink-0">
+                邮件{" "}
+                <strong className="font-bold text-slate-700 dark:text-slate-200 tabular-nums">
+                  {overview?.totalMessages ?? 0}
+                </strong>
+                <span className="text-slate-400">
+                  （未读{" "}
+                  <strong className="font-semibold text-slate-600 dark:text-slate-300 tabular-nums">
+                    {overview?.unreadMessages ?? 0}
+                  </strong>
+                  ）
+                </span>
+              </span>
+              <span className="hidden sm:inline-block h-2.5 w-px bg-slate-300/75 dark:bg-white/10 shrink-0" />
               <span className="hidden sm:inline shrink-0">
-                主题：{currentTheme.name} · {fontMetrics.pt}pt
+                主题{" "}
+                <strong className="font-semibold text-slate-700 dark:text-slate-200">
+                  {currentTheme.name}
+                </strong>
+                {ui.themeMode === "system" ? "（跟随系统）" : ""} ·{" "}
+                <span className="tabular-nums">{fontMetrics.pt}pt</span>
               </span>
+              <span className="hidden xl:inline-block h-2.5 w-px bg-slate-300/75 dark:bg-white/10 shrink-0" />
               <span className="hidden xl:inline truncate text-slate-400">
                 快捷键：{modCombo("K")} 命令 · J/K 翻信 · C 复制码 · S 星标 · R 回复
               </span>
@@ -1503,7 +1828,7 @@ export const App: React.FC = () => {
                   正在安全停止任务…
                 </span>
               ) : fetchRunning ? (
-                <span className="font-semibold text-blue-600 dark:text-sky-400 truncate">
+                <span className="md-text-accent font-semibold truncate">
                   后台多线程并发取件中…
                 </span>
               ) : (
@@ -1562,12 +1887,16 @@ export const App: React.FC = () => {
               accounts={accounts}
               messages={messages}
               currentThemeId={ui.themeId}
+              themeMode={ui.themeMode}
               proxyEnabled={enterprise.proxyFetchEnabled}
               onClose={() => setCommandPaletteOpen(false)}
               onNavigateTab={setActiveTab}
               onSelectAccount={(aid) => {
+                msgReqSeqRef.current += 1;
                 setSelectedAccountId(aid);
+                setSelectedMessageId(null);
                 setSelectedMessageDetail(null);
+                setHydratingRemoteImages(false);
               }}
               onOpenMessage={(msg) => {
                 const acc = accounts.find((a) => a.accountId === msg.accountId);
@@ -1607,6 +1936,7 @@ export const App: React.FC = () => {
                 }
               }}
               onSelectTheme={handleSelectThemeWithRipple}
+              onSelectThemeMode={handleSelectThemeModeWithRipple}
               onToast={showToast}
             />
           )}
@@ -1723,10 +2053,20 @@ export const App: React.FC = () => {
                 setSettingsOpen(false);
               }}
               onSaved={(newEnt, newUi) => {
+                const ruleChanged =
+                  newEnt.extractKeywords !== enterprise.extractKeywords ||
+                  newEnt.extractPattern !== enterprise.extractPattern;
+                const normUi = normalizeUiThemePreferences(newUi);
                 setEnterprise(newEnt);
-                setUi(newUi);
+                setUi(normUi);
+                persistThemePrefsToLocalStorage(normUi);
+                if (ruleChanged) {
+                  reloadCoreData();
+                  reloadMessages(selectedAccountId, messageQuery);
+                }
               }}
               onSelectThemeLive={handleSelectThemeWithRipple}
+              onSelectThemeModeLive={handleSelectThemeModeWithRipple}
               onPreviewUiLive={(previewUi) =>
                 applyFontPreferencesToDom(previewUi)
               }

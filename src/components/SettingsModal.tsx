@@ -8,12 +8,15 @@ import {
   Languages,
   LayoutDashboard,
   Minus,
+  Monitor,
+  Moon,
   Palette,
   Plus,
   RefreshCw,
   ShieldCheck,
   ShieldX,
   Sparkles,
+  Sun,
   Trash2,
   Webhook,
   Workflow,
@@ -21,7 +24,13 @@ import {
 } from "lucide-react";
 import { api } from "../api";
 import { IS_MAC } from "../platform";
-import { THEMES } from "../themes";
+import {
+  computeUiAfterPickingTheme,
+  computeUiAfterSettingMode,
+  getThemeById,
+  PAIRED_THEME_MAP,
+  THEMES,
+} from "../themes";
 import {
   QUICK_ACTION_OPTIONS,
   TRANSLATION_LANGUAGES,
@@ -32,6 +41,7 @@ import {
   type ProxyType,
   type StorageStats,
   type ThemeId,
+  type ThemeMode,
   type UiPreferences,
   type WebhookConfig,
 } from "../types";
@@ -50,6 +60,10 @@ interface SettingsModalProps {
   onSaved: (ent: EnterpriseSettings, ui: UiPreferences) => void;
   onSelectThemeLive: (
     themeId: ThemeId,
+    origin: { x: number; y: number },
+  ) => void;
+  onSelectThemeModeLive: (
+    mode: ThemeMode,
     origin: { x: number; y: number },
   ) => void;
   onPreviewUiLive?: (ui: UiPreferences) => void;
@@ -147,6 +161,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   onClose,
   onSaved,
   onSelectThemeLive,
+  onSelectThemeModeLive,
   onPreviewUiLive,
   onProxiesChanged,
   onCheckUpdate,
@@ -155,6 +170,23 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   const [activeNav, setActiveNav] = useState("appearance");
   const [ent, setEnt] = useState<EnterpriseSettings>(initialEnterprise);
   const [ui, setUi] = useState<UiPreferences>(initialUi);
+
+  useEffect(() => {
+    setUi((prev) => ({
+      ...prev,
+      themeId: initialUi.themeId,
+      darkTheme: initialUi.darkTheme,
+      themeMode: initialUi.themeMode,
+      preferredLightTheme: initialUi.preferredLightTheme,
+      preferredDarkTheme: initialUi.preferredDarkTheme,
+    }));
+  }, [
+    initialUi.themeId,
+    initialUi.darkTheme,
+    initialUi.themeMode,
+    initialUi.preferredLightTheme,
+    initialUi.preferredDarkTheme,
+  ]);
 
   const updateUiLive = (patch: Partial<UiPreferences>) => {
     setUi((prev) => {
@@ -361,7 +393,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     <ModalShell
       onClose={onClose}
       maxWidthPx={660}
-      heightClass="h-[min(520px,80vh)]"
+      heightClass="h-[min(calc(520px*var(--md-scale,1)),84vh)]"
     >
       {/* 紧凑精致顶栏 */}
       <div className="flex items-center justify-between border-b border-slate-200/70 dark:border-white/[0.08] px-4 py-2.5 shrink-0">
@@ -380,8 +412,8 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
       </div>
 
       <div className="flex-1 flex min-h-0">
-        {/* 左侧精简分类导航（跟随当前主题色高亮） */}
-        <nav className="w-[140px] shrink-0 border-r border-slate-200/70 dark:border-white/[0.08] p-2 space-y-0.5 bg-slate-50/65 dark:bg-white/[0.018] overflow-y-auto select-none">
+        {/* 左侧精简分类导航（基于 rem 随全局字号等比伸缩，14pt-18pt 大字号下绝不截断） */}
+        <nav className="w-[10.2rem] shrink-0 border-r border-slate-200/70 dark:border-white/[0.08] p-2 space-y-0.5 bg-slate-50/65 dark:bg-white/[0.018] overflow-y-auto select-none">
           {NAV_TABS.map((t) => {
             const Icon = t.icon;
             const active = activeNav === t.id;
@@ -420,8 +452,81 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               transition={{ duration: 0.13 }}
               className="space-y-3.5"
             >
-              {activeNav === "appearance" && (
+              {activeNav === "appearance" && (() => {
+                const curTheme = getThemeById(ui.themeId);
+                const lightThemeDef = getThemeById(
+                  ui.preferredLightTheme ||
+                    (curTheme.isDark
+                      ? PAIRED_THEME_MAP[curTheme.id]
+                      : curTheme.id),
+                );
+                const darkThemeDef = getThemeById(
+                  ui.preferredDarkTheme ||
+                    (curTheme.isDark
+                      ? curTheme.id
+                      : PAIRED_THEME_MAP[curTheme.id]),
+                );
+                const activeMode: ThemeMode =
+                  ui.themeMode === "system" ||
+                  ui.themeMode === "light" ||
+                  ui.themeMode === "dark"
+                    ? ui.themeMode
+                    : curTheme.isDark
+                      ? "dark"
+                      : "light";
+
+                return (
                 <>
+                  {/* 外观明暗模式（跟随系统 / 浅色 / 深色）与日夜配对联动 */}
+                  <SettingGroup title="外观模式与日夜配对">
+                    <SettingRow
+                      title="外观明暗模式"
+                      desc={`配对组合：${lightThemeDef.name}（浅色）⇄ ${darkThemeDef.name}（深色）`}
+                    >
+                      <div className="inline-flex items-center rounded-xl bg-slate-200/65 dark:bg-white/[0.06] p-0.5">
+                        {(
+                          [
+                            {
+                              id: "system" as const,
+                              label: "跟随系统",
+                              Icon: Monitor,
+                            },
+                            { id: "light" as const, label: "浅色", Icon: Sun },
+                            { id: "dark" as const, label: "深色", Icon: Moon },
+                          ] as const
+                        ).map(({ id, label, Icon }) => {
+                          const modeActive = activeMode === id;
+                          return (
+                            <button
+                              key={id}
+                              type="button"
+                              onClick={(ev) => {
+                                const rect = (
+                                  ev.currentTarget as HTMLElement
+                                ).getBoundingClientRect();
+                                setUi((prev) =>
+                                  computeUiAfterSettingMode(prev, id),
+                                );
+                                onSelectThemeModeLive(id, {
+                                  x: rect.left + rect.width / 2,
+                                  y: rect.top + rect.height / 2,
+                                });
+                              }}
+                              className={`md-fs-xs inline-flex items-center gap-1 rounded-lg px-2.5 py-1 font-bold transition cursor-pointer whitespace-nowrap ${
+                                modeActive
+                                  ? "md-pane-1 md-text-accent shadow-2xs"
+                                  : "text-slate-500 dark:text-slate-400 hover:text-slate-800 dark:hover:text-slate-200"
+                              }`}
+                            >
+                              <Icon className="h-3.5 w-3.5 shrink-0" />
+                              <span>{label}</span>
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </SettingRow>
+                  </SettingGroup>
+
                   {/* 4×2 对称双排主题画廊（上排 4 浅色 + 下排 4 深色，无孤行、无打勾） */}
                   <div className="space-y-1.5">
                     <div className="flex items-center justify-between px-1">
@@ -429,12 +534,16 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                         界面主题（4 款浅色 · 4 款深色）
                       </span>
                       <span className="md-fs-2xs text-slate-400">
-                        点击即时波纹切换
+                        点选任意浅色/深色将自动记忆为日夜配对主题
                       </span>
                     </div>
                     <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
                       {THEMES.map((t) => {
                         const active = ui.themeId === t.id;
+                        const paired =
+                          !active &&
+                          (t.id === lightThemeDef.id ||
+                            t.id === darkThemeDef.id);
                         return (
                           <motion.button
                             key={t.id}
@@ -445,11 +554,9 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                               const rect = (
                                 ev.currentTarget as HTMLElement
                               ).getBoundingClientRect();
-                              setUi((prev) => ({
-                                ...prev,
-                                themeId: t.id,
-                                darkTheme: t.isDark,
-                              }));
+                              setUi((prev) =>
+                                computeUiAfterPickingTheme(prev, t.id),
+                              );
                               onSelectThemeLive(t.id, {
                                 x: rect.left + rect.width / 2,
                                 y: rect.top + rect.height / 2,
@@ -466,7 +573,9 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                             className={`relative flex flex-col rounded-xl border p-2 text-left transition cursor-pointer ${
                               active
                                 ? "md-active-pill"
-                                : "border-slate-200/80 dark:border-white/10 bg-slate-50/40 dark:bg-white/[0.02] hover:border-slate-300 dark:hover:border-white/20"
+                                : paired
+                                  ? "border-slate-300/90 dark:border-white/18 bg-slate-100/50 dark:bg-white/[0.035]"
+                                  : "border-slate-200/80 dark:border-white/10 bg-slate-50/40 dark:bg-white/[0.02] hover:border-slate-300 dark:hover:border-white/20"
                             }`}
                           >
                             <div
@@ -493,7 +602,13 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                                       : "bg-black/8 text-slate-700"
                                   }`}
                                 >
-                                  {t.isDark ? "深色" : "浅色"}
+                                  {paired
+                                    ? t.isDark
+                                      ? "夜间配对"
+                                      : "日间配对"
+                                    : t.isDark
+                                      ? "深色"
+                                      : "浅色"}
                                 </span>
                               </div>
                               <div
@@ -513,7 +628,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                               <span className="font-bold text-slate-900 dark:text-white truncate">
                                 {t.name}
                               </span>
-                              {active && (
+                              {active ? (
                                 <span
                                   className="h-2 w-2 shrink-0 rounded-full"
                                   style={{
@@ -521,7 +636,12 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                                     boxShadow: `0 0 6px ${t.accentSwatch}`,
                                   }}
                                 />
-                              )}
+                              ) : paired ? (
+                                <span
+                                  className="h-1.5 w-1.5 shrink-0 rounded-full opacity-75"
+                                  style={{ backgroundColor: t.accentSwatch }}
+                                />
+                              ) : null}
                             </div>
                             <span className="md-fs-2xs text-slate-400 truncate">
                               {t.subtitle}
@@ -671,7 +791,8 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     </SettingRow>
                   </SettingGroup>
                 </>
-              )}
+                );
+              })()}
 
               {activeNav === "fetch" && (
                 <>
@@ -1601,6 +1722,27 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                             }
                           />
                         </SettingRow>
+
+                        <SettingRow
+                          title="防截屏 / 防录屏隐私护盾 (Windows 原生)"
+                          desc="开启后在微信/QQ截图、OBS 录屏及远程桌面共享画面中本窗口将自动隐身，彻底防止明文密码与 Refresh Token 意外入镜泄露"
+                          accentTone="amber"
+                          onClickRow={() =>
+                            setEnt({
+                              ...ent,
+                              privacyScreenShield: !(
+                                ent.privacyScreenShield ?? false
+                              ),
+                            })
+                          }
+                        >
+                          <UiSwitch
+                            checked={ent.privacyScreenShield ?? false}
+                            onChange={(on) =>
+                              setEnt({ ...ent, privacyScreenShield: on })
+                            }
+                          />
+                        </SettingRow>
                       </>
                     )}
                   </SettingGroup>
@@ -1774,7 +1916,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                               setOptimizingStorage(false);
                             }
                           }}
-                          className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200/90 dark:border-white/12 bg-white dark:bg-white/[0.06] px-3 py-1.5 font-semibold text-slate-800 dark:text-slate-100 hover:border-blue-400/50 disabled:opacity-50 transition cursor-pointer shadow-2xs"
+                          className="md-hover-accent-border inline-flex items-center gap-1.5 rounded-xl border border-slate-200/90 dark:border-white/12 bg-white dark:bg-white/[0.06] px-3 py-1.5 font-semibold text-slate-800 dark:text-slate-100 disabled:opacity-50 transition cursor-pointer shadow-2xs"
                         >
                           <Sparkles className="h-3.5 w-3.5 text-emerald-500" />
                           {optimizingStorage

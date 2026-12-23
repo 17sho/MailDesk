@@ -190,10 +190,153 @@ pub fn apply_win11_window_enhancements(win: &tauri::WebviewWindow) {
 #[cfg(not(windows))]
 pub fn apply_win11_window_enhancements(_win: &tauri::WebviewWindow) {}
 
-/// 强制唤出并置顶聚焦主窗口（解决从系统托盘或全局热键唤醒时停留在后台闪烁不置顶的问题）
+/// 冷启动零闪屏预热：将顶层 HWND 设为 WS_EX_LAYERED + Alpha=0（屏幕上 100% 透明隐形），
+/// 并临时禁用 DWM 开窗动画。随后即可在全透明态直接执行 maximize() / show()，
+/// 让 WebView2 在真实可见态与最终全屏分辨率下提前完成 GPU DirectComposition 首帧合成，
+/// 彻底解决隐藏窗口不触发 rAF 以及全屏最大化瞬间露出空白底色背景的问题。
+#[cfg(windows)]
+pub fn prepare_invisible_prewarm_window(win: &tauri::WebviewWindow) {
+    use windows_sys::Win32::Graphics::Dwm::{
+        DwmSetWindowAttribute, DWMWA_TRANSITIONS_FORCEDISABLED,
+    };
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        GetWindowLongW, SetLayeredWindowAttributes, SetWindowLongW, GWL_EXSTYLE, LWA_ALPHA,
+        WS_EX_LAYERED,
+    };
+
+    if let Ok(hwnd) = win.hwnd() {
+        let raw_hwnd = hwnd.0 as *mut core::ffi::c_void;
+        let disable_transitions: i32 = 1;
+        unsafe {
+            let _ = DwmSetWindowAttribute(
+                raw_hwnd,
+                DWMWA_TRANSITIONS_FORCEDISABLED as u32,
+                &disable_transitions as *const _ as *const _,
+                std::mem::size_of_val(&disable_transitions) as u32,
+            );
+            let cur_ex = GetWindowLongW(raw_hwnd, GWL_EXSTYLE) as u32;
+            let _ = SetWindowLongW(raw_hwnd, GWL_EXSTYLE, (cur_ex | WS_EX_LAYERED) as i32);
+            let _ = SetLayeredWindowAttributes(raw_hwnd, 0, 0, LWA_ALPHA);
+        }
+    }
+}
+
+#[cfg(not(windows))]
+pub fn prepare_invisible_prewarm_window(_win: &tauri::WebviewWindow) {}
+
+/// 当 WebView2 已在最终全屏/常规尺寸下完成真实首帧 GPU 渲染后，将窗口 Alpha 恢复为 255 显形，
+/// 随即剥离临时 WS_EX_LAYERED 扩展位以切回 DWM 零拷贝 DirectComposition 硬件翻转通道（保障窗口高频拖拽丝滑不掉帧），
+/// 并重新开启 DWM 原生最小化/还原过渡动画。
+#[cfg(windows)]
+pub fn unveil_prewarmed_window(win: &tauri::WebviewWindow) {
+    use windows_sys::Win32::Graphics::Dwm::{
+        DwmSetWindowAttribute, DWMWA_TRANSITIONS_FORCEDISABLED,
+    };
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        GetWindowLongW, SetLayeredWindowAttributes, SetWindowLongW, GWL_EXSTYLE, LWA_ALPHA,
+        WS_EX_LAYERED,
+    };
+
+    if let Ok(hwnd) = win.hwnd() {
+        let raw_hwnd = hwnd.0 as *mut core::ffi::c_void;
+        let enable_transitions: i32 = 0;
+        unsafe {
+            let cur_ex = GetWindowLongW(raw_hwnd, GWL_EXSTYLE) as u32;
+            if (cur_ex & WS_EX_LAYERED) != 0 {
+                let _ = SetLayeredWindowAttributes(raw_hwnd, 0, 255, LWA_ALPHA);
+                let _ = SetWindowLongW(raw_hwnd, GWL_EXSTYLE, (cur_ex & !WS_EX_LAYERED) as i32);
+            }
+            let _ = DwmSetWindowAttribute(
+                raw_hwnd,
+                DWMWA_TRANSITIONS_FORCEDISABLED as u32,
+                &enable_transitions as *const _ as *const _,
+                std::mem::size_of_val(&enable_transitions) as u32,
+            );
+        }
+    }
+}
+
+#[cfg(not(windows))]
+pub fn unveil_prewarmed_window(_win: &tauri::WebviewWindow) {}
+
+/// 在 Win32 主 UI 线程直接发起零阻塞原生窗口拖拽：
+/// 规避 tao 0.38 内部 `guard.dragging` 点击未移动卡死锁及 `LPARAM(&points)` 悬垂指针坐标缺陷，
+/// 精准打包当前屏幕光标 `POINTS(x, y)`，完美支持高刷显示器零延迟跟手移动、最大化窗口平滑撕下还原与 Win11 贴边分屏。
+#[cfg(windows)]
+pub fn begin_smooth_window_drag(win: &tauri::WebviewWindow) {
+    use windows_sys::Win32::Foundation::POINT;
+    use windows_sys::Win32::UI::Input::KeyboardAndMouse::ReleaseCapture;
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        GetCursorPos, PostMessageW, HTCAPTION, WM_NCLBUTTONDOWN,
+    };
+
+    if let Ok(hwnd) = win.hwnd() {
+        let raw_hwnd = hwnd.0 as *mut core::ffi::c_void;
+        unsafe {
+            let mut pt = POINT { x: 0, y: 0 };
+            let _ = GetCursorPos(&mut pt);
+            let x_bits = (pt.x as i16 as u16) as usize;
+            let y_bits = (pt.y as i16 as u16) as usize;
+            let lparam = ((y_bits << 16) | x_bits) as isize;
+            let _ = ReleaseCapture();
+            let _ = PostMessageW(raw_hwnd, WM_NCLBUTTONDOWN, HTCAPTION as usize, lparam);
+        }
+    }
+}
+
+#[cfg(not(windows))]
+pub fn begin_smooth_window_drag(win: &tauri::WebviewWindow) {
+    let _ = win.start_dragging();
+}
+
+/// 在 Win32 主 UI 线程直接发起八向边缘无边框窗口原生缩放拖拽
+#[cfg(windows)]
+pub fn begin_smooth_window_resize(win: &tauri::WebviewWindow, dir: &str) {
+    use windows_sys::Win32::Foundation::POINT;
+    use windows_sys::Win32::UI::Input::KeyboardAndMouse::ReleaseCapture;
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        GetCursorPos, PostMessageW, HTBOTTOM, HTBOTTOMLEFT, HTBOTTOMRIGHT, HTLEFT, HTRIGHT, HTTOP,
+        HTTOPLEFT, HTTOPRIGHT, WM_NCLBUTTONDOWN,
+    };
+
+    let ht = match dir {
+        "North" => HTTOP,
+        "South" => HTBOTTOM,
+        "West" => HTLEFT,
+        "East" => HTRIGHT,
+        "NorthWest" => HTTOPLEFT,
+        "NorthEast" => HTTOPRIGHT,
+        "SouthWest" => HTBOTTOMLEFT,
+        "SouthEast" => HTBOTTOMRIGHT,
+        _ => return,
+    };
+
+    if let Ok(hwnd) = win.hwnd() {
+        let raw_hwnd = hwnd.0 as *mut core::ffi::c_void;
+        unsafe {
+            let mut pt = POINT { x: 0, y: 0 };
+            let _ = GetCursorPos(&mut pt);
+            let x_bits = (pt.x as i16 as u16) as usize;
+            let y_bits = (pt.y as i16 as u16) as usize;
+            let lparam = ((y_bits << 16) | x_bits) as isize;
+            let _ = ReleaseCapture();
+            let _ = PostMessageW(raw_hwnd, WM_NCLBUTTONDOWN, ht as usize, lparam);
+        }
+    }
+}
+
+#[cfg(not(windows))]
+pub fn begin_smooth_window_resize(_win: &tauri::WebviewWindow, _dir: &str) {}
+
+/// 强制唤出并置顶聚焦主窗口（避免对已最大化窗口误调 unminimize 导致还原尺寸跳变，并确保恢复不透明度）
 pub fn bring_window_to_front(win: &tauri::WebviewWindow) {
-    let _ = win.show();
-    let _ = win.unminimize();
+    if !win.is_visible().unwrap_or(false) {
+        let _ = win.show();
+    }
+    if win.is_minimized().unwrap_or(false) {
+        let _ = win.unminimize();
+    }
+    unveil_prewarmed_window(win);
     let _ = win.set_focus();
     #[cfg(windows)]
     {
@@ -321,6 +464,115 @@ pub fn trim_app_and_webview_working_set() {
 
 #[cfg(not(windows))]
 pub fn trim_app_and_webview_working_set() {}
+
+// ======================== Windows 原生防截屏 / 防录屏隐私护盾 ========================
+
+/// 动态开关主窗口防截屏 / 防录屏保护（开启后微信/QQ截图、OBS 录屏及远程桌面共享中窗口自动隐身，本机肉眼正常可见）
+#[cfg(windows)]
+pub fn set_window_screen_capture_protection(win: &tauri::WebviewWindow, enabled: bool) {
+    use windows_sys::Win32::UI::WindowsAndMessaging::SetWindowDisplayAffinity;
+
+    const WDA_NONE: u32 = 0x0000_0000;
+    const WDA_MONITOR: u32 = 0x0000_0001;
+    const WDA_EXCLUDEFROMCAPTURE: u32 = 0x0000_0011;
+
+    let Ok(hwnd) = win.hwnd() else {
+        return;
+    };
+    let raw_hwnd = hwnd.0 as *mut core::ffi::c_void;
+    unsafe {
+        if enabled {
+            // Win10 2004+ / Win11 支持 WDA_EXCLUDEFROMCAPTURE（截图完全透明隐身且不留黑块）
+            if SetWindowDisplayAffinity(raw_hwnd, WDA_EXCLUDEFROMCAPTURE) == 0 {
+                let _ = SetWindowDisplayAffinity(raw_hwnd, WDA_MONITOR);
+            }
+        } else {
+            let _ = SetWindowDisplayAffinity(raw_hwnd, WDA_NONE);
+        }
+    }
+}
+
+#[cfg(not(windows))]
+pub fn set_window_screen_capture_protection(_win: &tauri::WebviewWindow, _enabled: bool) {}
+
+// ======================== 批量任务期间阻止 Windows 系统自动休眠断网 ========================
+
+static ACTIVE_AWAKE_TASKS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
+#[cfg(windows)]
+fn dispatch_execution_awake_state(keep_awake: bool) {
+    use std::sync::{mpsc, Mutex, OnceLock};
+
+    #[link(name = "kernel32")]
+    extern "system" {
+        fn SetThreadExecutionState(es_flags: u32) -> u32;
+    }
+
+    const ES_CONTINUOUS: u32 = 0x8000_0000;
+    const ES_SYSTEM_REQUIRED: u32 = 0x0000_0001;
+
+    // SetThreadExecutionState(ES_CONTINUOUS) 绑定调用它的 OS 线程，因此必须在固定单一线程上成对加锁与释放
+    static POWER_TX: OnceLock<Mutex<Option<mpsc::Sender<bool>>>> = OnceLock::new();
+    let cell = POWER_TX.get_or_init(|| {
+        let (tx, rx) = mpsc::channel::<bool>();
+        let spawned = std::thread::Builder::new()
+            .name("maildesk-win-awake".to_string())
+            .spawn(move || {
+                while let Ok(awake) = rx.recv() {
+                    unsafe {
+                        if awake {
+                            let _ = SetThreadExecutionState(ES_CONTINUOUS | ES_SYSTEM_REQUIRED);
+                        } else {
+                            let _ = SetThreadExecutionState(ES_CONTINUOUS);
+                        }
+                    }
+                }
+            });
+        Mutex::new(if spawned.is_ok() { Some(tx) } else { None })
+    });
+
+    if let Ok(guard) = cell.lock() {
+        if let Some(ref tx) = *guard {
+            let _ = tx.send(keep_awake);
+        }
+    }
+}
+
+/// RAII 防休眠守卫：大批量收件或批量刷新 Token 期间阻止系统进入睡眠断网（不阻止显示器正常熄屏省电），任务结束自动释放
+pub struct ExecutionAwakeGuard {
+    active: bool,
+}
+
+impl ExecutionAwakeGuard {
+    pub fn acquire() -> Self {
+        use std::sync::atomic::Ordering;
+        let prev = ACTIVE_AWAKE_TASKS.fetch_add(1, Ordering::SeqCst);
+        if prev == 0 {
+            #[cfg(windows)]
+            dispatch_execution_awake_state(true);
+        }
+        Self { active: true }
+    }
+
+    pub fn active_count() -> usize {
+        ACTIVE_AWAKE_TASKS.load(std::sync::atomic::Ordering::SeqCst)
+    }
+}
+
+impl Drop for ExecutionAwakeGuard {
+    fn drop(&mut self) {
+        if !self.active {
+            return;
+        }
+        self.active = false;
+        use std::sync::atomic::Ordering;
+        let prev = ACTIVE_AWAKE_TASKS.fetch_sub(1, Ordering::SeqCst);
+        if prev == 1 {
+            #[cfg(windows)]
+            dispatch_execution_awake_state(false);
+        }
+    }
+}
 
 // ======================== Windows 全局快捷键守护线程 ========================
 // Hotkey 1: Alt + X (若被占用回退为 Ctrl + Alt + M) -> 任意界面秒呼出 / 秒隐藏主窗口

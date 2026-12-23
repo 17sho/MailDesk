@@ -19,6 +19,12 @@ const TRACKING_PIXEL_URI: &str =
 
 struct MailRegexes {
     code_4_8: Regex,
+    alphanum_otp_cue: Regex,
+    email_span: Regex,
+    url_span: Regex,
+    otp_context_cue: Regex,
+    false_code_word_before: Regex,
+    us_zip_state_before: Regex,
     unsafe_regex: Regex,
     script_style_blocks: Regex,
     active_tags: Regex,
@@ -36,6 +42,24 @@ fn regexes() -> &'static MailRegexes {
     static RE: OnceLock<MailRegexes> = OnceLock::new();
     RE.get_or_init(|| MailRegexes {
         code_4_8: Regex::new(r"\b\d{4,8}\b").unwrap(),
+        alphanum_otp_cue: Regex::new(
+            r"(?i)(?:验证码|校验码|动态码|确认码|安全码|激活码|认证码|code|otp|passcode|pin)\s*(?:为|是|is|:|：)?\s*([A-Z0-9]{5,8})\b",
+        )
+        .unwrap(),
+        email_span: Regex::new(r"(?i)[a-z0-9._%+-]+@[a-z0-9.-]+\.[a-z]{2,}").unwrap(),
+        url_span: Regex::new(r#"(?i)https?://[^\s<>"')）\]]+"#).unwrap(),
+        otp_context_cue: Regex::new(
+            r"(?i)(?:验证码|校验码|动态码|确认码|安全码|激活码|认证码|识别码|口令|\b(?:verification|verify|otp|passcode|one-time|2fa|mfa|totp|security\s+code|login\s+code|sign-in\s+code|confirmation\s+code|auth(?:entication)?\s+code|access\s+code|reset\s+code|recovery\s+code|your\s+code|code\s+is|pin\s+code)\b|(?:^|[^a-z])code\s*[:：])",
+        )
+        .unwrap(),
+        false_code_word_before: Regex::new(
+            r"(?i)(?:zip|postal|area|country|error|status|port|rfc|iso|©|\(c\)|copyright)\s*[:#-]?\s*$",
+        )
+        .unwrap(),
+        us_zip_state_before: Regex::new(
+            r"\b(?:CA|WA|NY|TX|MA|FL|IL|OR|VA|GA|PA|OH|NC|MI|NJ|AZ|CO|UT|NV|DE)\s+$",
+        )
+        .unwrap(),
         unsafe_regex: Regex::new(r"\([^)]*[+*][^)]*\)[+*{]|\\[1-9]").unwrap(),
         script_style_blocks: Regex::new(
             r"(?is)<(?:script|iframe|object|applet|audio|video|canvas|svg|template|head|noscript)\b[^>]*>.*?</(?:script|iframe|object|applet|audio|video|canvas|svg|template|head|noscript)>",
@@ -174,32 +198,183 @@ pub fn extract_matches(
     custom_pattern: &str,
 ) -> Result<Vec<String>, String> {
     let sample: String = text.chars().take(MATCH_TEXT_LIMIT).collect();
+    let re_set = regexes();
     let mut seen = HashSet::new();
     let mut out = Vec::new();
 
-    for m in regexes().code_4_8.find_iter(&sample) {
-        let val = m.as_str().to_string();
-        if seen.insert(val.to_lowercase()) {
-            out.push(val);
-        }
-    }
-
-    let lowered = sample.to_lowercase();
-    for kw in keywords {
-        let k = kw.trim();
-        if !k.is_empty() && lowered.contains(&k.to_lowercase()) && seen.insert(k.to_lowercase()) {
-            out.push(k.to_string());
-        }
-    }
-
+    // 1. 若用户配置了自定义提取正则，始终优先按自定义正则精确提取
     if let Some(re) = validate_custom_regex(custom_pattern)? {
         for m in re.find_iter(&sample) {
-            let val = m.as_str().to_string();
+            let val = m.as_str().trim().to_string();
             if !val.is_empty() && seen.insert(val.to_lowercase()) {
                 out.push(val);
             }
         }
     }
+
+    // 2. 收集全部邮箱地址与 URL 字节区间，彻底杜绝将邮箱前缀（如 6609993@gmail.com）或链接路径数字误判为验证码
+    let mut excluded_spans: Vec<(usize, usize)> = Vec::new();
+    for m in re_set.email_span.find_iter(&sample) {
+        excluded_spans.push((m.start(), m.end()));
+    }
+    for m in re_set.url_span.find_iter(&sample) {
+        excluded_spans.push((m.start(), m.end()));
+    }
+    let overlaps_excluded = |s: usize, e: usize| -> bool {
+        excluded_spans
+            .iter()
+            .any(|&(es, ee)| s < ee && e > es)
+    };
+
+    // 3. 收集验证码上下文锚点位置（内置接码语境词 + 用户配置的提取关键词）
+    let lowered = sample.to_lowercase();
+    let mut cue_positions: Vec<usize> = re_set
+        .otp_context_cue
+        .find_iter(&sample)
+        .map(|m| m.start())
+        .collect();
+    for kw in keywords {
+        let k = kw.trim().to_lowercase();
+        if k.len() >= 2 {
+            let mut search_from = 0usize;
+            while let Some(rel) = lowered[search_from..].find(&k) {
+                let abs = search_from + rel;
+                cue_positions.push(abs);
+                search_from = abs + k.len();
+            }
+        }
+    }
+
+    // 仅在邮件确实具备验证码/校验/重置等接码语境时才提取 4-8 位候选码，彻底告别普通安全通知/账单误挂年份与门牌号
+    if !cue_positions.is_empty() {
+        let mut scored_candidates: Vec<(usize, usize, String)> = Vec::new();
+
+        for m in re_set.code_4_8.find_iter(&sample) {
+            let s = m.start();
+            let e = m.end();
+            if overlaps_excluded(s, e) {
+                continue;
+            }
+            let val = m.as_str();
+
+            // 取匹配前后的局部上下文窗口做噪声剔除
+            let prev_char = sample[..s].chars().next_back();
+            let next_char = sample[e..].chars().next();
+
+            // 紧贴连字符/斜杠/冒号/井号/货币符/小数点/艾特符（日期 2026-12-23、时间 10:24、色值 #123456、金额、邮箱）
+            if matches!(
+                prev_char,
+                Some('#' | '$' | '¥' | '€' | '-' | '/' | ':' | '.' | '@' | '+')
+            ) {
+                continue;
+            }
+            if matches!(next_char, Some('-' | '/' | ':' | '@' | '%')) {
+                continue;
+            }
+
+            let before_window: String = sample[..s]
+                .chars()
+                .rev()
+                .take(28)
+                .collect::<Vec<_>>()
+                .into_iter()
+                .rev()
+                .collect();
+            let after_window: String = sample[e..].chars().take(24).collect();
+            let after_trim_low = after_window.trim_start().to_lowercase();
+            let before_low = before_window.to_lowercase();
+
+            // 剔除后接单位/日期词（如 2026年、12月、24px、500mb）
+            if after_window.starts_with('年')
+                || after_window.starts_with('月')
+                || after_window.starts_with('日')
+                || after_window.starts_with('号')
+                || after_trim_low.starts_with("px")
+                || after_trim_low.starts_with("pt")
+                || after_trim_low.starts_with("em")
+                || after_trim_low.starts_with("rem")
+                || after_trim_low.starts_with("kb")
+                || after_trim_low.starts_with("mb")
+                || after_trim_low.starts_with("gb")
+            {
+                continue;
+            }
+
+            // 剔除版权年份、邮编、州缩写（CA 94043 / WA 98052）、著名页脚街道门牌号（1600 Amphitheatre）
+            if re_set.false_code_word_before.is_match(&before_window)
+                || re_set.us_zip_state_before.is_match(&before_window)
+                || before_low.contains("©")
+                || before_low.contains("copyright")
+                || after_trim_low.starts_with("amphitheatre")
+                || after_trim_low.starts_with("microsoft way")
+                || after_trim_low.starts_with("google")
+                || after_trim_low.starts_with("llc")
+                || after_trim_low.starts_with("inc")
+                || after_trim_low.starts_with("all rights")
+            {
+                continue;
+            }
+
+            // 4 位年份段 (1990..=2039) 额外严格校验：若处于英文月份/日期后（如 "Dec 23, 2026"）或离接码关键词过远则剔除
+            let min_cue_dist = cue_positions
+                .iter()
+                .map(|&cp| s.abs_diff(cp))
+                .min()
+                .unwrap_or(usize::MAX);
+
+            if val.len() == 4 {
+                if let Ok(num) = val.parse::<u16>() {
+                    if (1990..=2039).contains(&num) {
+                        let date_like = [
+                            "jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct",
+                            "nov", "dec", "utc", "gmt", "pst", "est", "cst",
+                        ]
+                        .iter()
+                        .any(|mon| before_low.contains(mon));
+                        if date_like || min_cue_dist > 96 {
+                            continue;
+                        }
+                    }
+                }
+            }
+
+            scored_candidates.push((min_cue_dist, s, val.to_string()));
+        }
+
+        // 支持紧跟在“验证码：AB92K1”后的字母数字混合型验证码（至少含 1 位数字）
+        for cap in re_set.alphanum_otp_cue.captures_iter(&sample) {
+            if let Some(m) = cap.get(1) {
+                if !overlaps_excluded(m.start(), m.end())
+                    && m.as_str().chars().any(|c| c.is_ascii_digit())
+                {
+                    scored_candidates.push((0, m.start(), m.as_str().to_string()));
+                }
+            }
+        }
+
+        // 按距离验证码关键词由近到远排序（优先提取紧邻“验证码 is:”后的核心码，剔除超过 360 字节的尾部无关数字）
+        scored_candidates.sort_by_key(|(dist, pos, _)| (*dist, *pos));
+        let has_close_hit = scored_candidates
+            .first()
+            .map(|(d, _, _)| *d <= 180)
+            .unwrap_or(false);
+
+        for (dist, _, val) in scored_candidates {
+            if has_close_hit && dist > 260 {
+                continue;
+            }
+            if dist > 600 {
+                continue;
+            }
+            if seen.insert(val.to_lowercase()) {
+                out.push(val);
+                if out.len() >= 4 {
+                    break;
+                }
+            }
+        }
+    }
+
     Ok(out)
 }
 

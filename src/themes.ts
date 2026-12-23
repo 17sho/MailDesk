@@ -1,5 +1,5 @@
 import { flushSync } from "react-dom";
-import type { ThemeId } from "./types";
+import type { ThemeId, ThemeMode, UiPreferences } from "./types";
 
 export interface ThemeDefinition {
   id: ThemeId;
@@ -11,6 +11,17 @@ export interface ThemeDefinition {
   accentSwatch: string;
   accentSecondary: string;
 }
+
+export const PAIRED_THEME_MAP: Record<ThemeId, ThemeId> = {
+  snow: "obsidian",
+  mint: "aurora",
+  sakura: "amethyst",
+  sand: "oled",
+  obsidian: "snow",
+  aurora: "mint",
+  amethyst: "sakura",
+  oled: "sand",
+};
 
 export const THEMES: ThemeDefinition[] = [
   {
@@ -99,11 +110,158 @@ export function getThemeById(id?: string): ThemeDefinition {
   return THEMES.find((t) => t.id === id) ?? THEMES[0];
 }
 
+export function isLightThemeId(id?: string): id is ThemeId {
+  return id === "snow" || id === "sand" || id === "mint" || id === "sakura";
+}
+
+export function isDarkThemeId(id?: string): id is ThemeId {
+  return (
+    id === "obsidian" || id === "aurora" || id === "amethyst" || id === "oled"
+  );
+}
+
+export function getSystemPrefersDark(): boolean {
+  if (typeof window === "undefined" || !window.matchMedia) return false;
+  return window.matchMedia("(prefers-color-scheme: dark)").matches;
+}
+
+export function normalizeUiThemePreferences(
+  ui: UiPreferences,
+  sysDark: boolean = getSystemPrefersDark(),
+): UiPreferences {
+  const current = getThemeById(ui.themeId);
+  const lightPref: ThemeId = isLightThemeId(ui.preferredLightTheme)
+    ? ui.preferredLightTheme
+    : !current.isDark
+      ? current.id
+      : PAIRED_THEME_MAP[current.id];
+  const darkPref: ThemeId = isDarkThemeId(ui.preferredDarkTheme)
+    ? ui.preferredDarkTheme
+    : current.isDark
+      ? current.id
+      : PAIRED_THEME_MAP[current.id];
+  const mode: ThemeMode =
+    ui.themeMode === "system" ||
+    ui.themeMode === "light" ||
+    ui.themeMode === "dark"
+      ? ui.themeMode
+      : current.isDark
+        ? "dark"
+        : "light";
+
+  const resolvedId: ThemeId =
+    mode === "system"
+      ? sysDark
+        ? darkPref
+        : lightPref
+      : mode === "dark"
+        ? darkPref
+        : lightPref;
+  const resolvedDef = getThemeById(resolvedId);
+
+  return {
+    ...ui,
+    themeId: resolvedDef.id,
+    darkTheme: resolvedDef.isDark,
+    themeMode: mode,
+    preferredLightTheme: lightPref,
+    preferredDarkTheme: darkPref,
+  };
+}
+
+export function computeUiAfterPickingTheme(
+  prev: UiPreferences,
+  pickedId: ThemeId,
+  sysDark: boolean = getSystemPrefersDark(),
+): UiPreferences {
+  const norm = normalizeUiThemePreferences(prev, sysDark);
+  const picked = getThemeById(pickedId);
+  const nextLight = picked.isDark ? norm.preferredLightTheme! : picked.id;
+  const nextDark = picked.isDark ? picked.id : norm.preferredDarkTheme!;
+
+  // 若当前处于“跟随系统”且所选主题的明暗属性恰好与当前系统一致，则保留“跟随系统”状态并更新该侧默认配对主题；
+  // 若所选主题与当前系统明暗相反（例如白天系统下主动点选深色主题），立即切为该明暗模式以即刻呈现用户所选效果
+  let nextMode: ThemeMode = norm.themeMode ?? "light";
+  if (nextMode === "system") {
+    if (picked.isDark !== sysDark) {
+      nextMode = picked.isDark ? "dark" : "light";
+    }
+  } else {
+    nextMode = picked.isDark ? "dark" : "light";
+  }
+
+  return {
+    ...norm,
+    themeId: picked.id,
+    darkTheme: picked.isDark,
+    themeMode: nextMode,
+    preferredLightTheme: nextLight,
+    preferredDarkTheme: nextDark,
+  };
+}
+
+export function computeUiAfterSettingMode(
+  prev: UiPreferences,
+  nextMode: ThemeMode,
+  sysDark: boolean = getSystemPrefersDark(),
+): UiPreferences {
+  const norm = normalizeUiThemePreferences(prev, sysDark);
+  const targetId: ThemeId =
+    nextMode === "system"
+      ? sysDark
+        ? norm.preferredDarkTheme!
+        : norm.preferredLightTheme!
+      : nextMode === "dark"
+        ? norm.preferredDarkTheme!
+        : norm.preferredLightTheme!;
+  const targetDef = getThemeById(targetId);
+  return {
+    ...norm,
+    themeMode: nextMode,
+    themeId: targetDef.id,
+    darkTheme: targetDef.isDark,
+  };
+}
+
+export function persistThemePrefsToLocalStorage(ui: UiPreferences): void {
+  try {
+    localStorage.setItem("md.themeId", ui.themeId);
+    if (ui.themeMode) localStorage.setItem("md.themeMode", ui.themeMode);
+    if (ui.preferredLightTheme) {
+      localStorage.setItem("md.preferredLightTheme", ui.preferredLightTheme);
+    }
+    if (ui.preferredDarkTheme) {
+      localStorage.setItem("md.preferredDarkTheme", ui.preferredDarkTheme);
+    }
+  } catch {
+    // ignore
+  }
+}
+
+export function readBootThemeIdFromLocalStorage(): ThemeId {
+  try {
+    const mode = localStorage.getItem("md.themeMode") as ThemeMode | null;
+    const savedId = localStorage.getItem("md.themeId") || "snow";
+    const lightPref = localStorage.getItem("md.preferredLightTheme") || "snow";
+    const darkPref =
+      localStorage.getItem("md.preferredDarkTheme") || "obsidian";
+    if (mode === "system") {
+      return getThemeById(getSystemPrefersDark() ? darkPref : lightPref).id;
+    }
+    if (mode === "dark") return getThemeById(darkPref).id;
+    if (mode === "light") return getThemeById(lightPref).id;
+    return getThemeById(savedId).id;
+  } catch {
+    return "snow";
+  }
+}
+
 export function applyThemeToDom(themeId?: string): ThemeDefinition {
   const theme = getThemeById(themeId);
   const root = document.documentElement;
   root.setAttribute("data-theme", theme.id);
   root.classList.toggle("dark", theme.isDark);
+  root.style.colorScheme = theme.isDark ? "dark" : "light";
   root.style.backgroundColor = theme.canvasSwatch;
   try {
     localStorage.setItem("md.themeId", theme.id);
@@ -121,8 +279,8 @@ type ViewTransitionDoc = Document & {
 };
 
 /**
- * 全屏圆形光圈扩散 + 流光波纹环主题切换动画：
- * 从点击坐标 (x, y) 以物理减速度向屏幕最远角平滑裁切展开新主题画面，零闪烁 60/120fps。
+ * 全屏圆形光圈扩散 + 纯 GPU 合成波纹环主题切换动画：
+ * 仅使用 clipPath 与 transform: scale()，零布局重排、零大尺寸阴影重绘，高分屏稳定满帧 120fps。
  */
 export function runThemeRippleTransition(
   origin: { x: number; y: number } | null,
@@ -148,13 +306,12 @@ export function runThemeRippleTransition(
     return;
   }
 
-  // 生成跟随扩散前沿的流光冲击波光环
+  // 固定 240x240 几何尺寸，纯 GPU transform: scale() 扩散，彻底消除 layout thrashing
   const ring = document.createElement("div");
   ring.className = "md-theme-shockwave";
   ring.style.left = `${x}px`;
   ring.style.top = `${y}px`;
   ring.style.borderColor = nextTheme.accentSwatch;
-  ring.style.boxShadow = `0 0 28px ${nextTheme.accentSwatch}88, inset 0 0 18px ${nextTheme.accentSecondary}66`;
   document.body.appendChild(ring);
 
   const vt = doc.startViewTransition(() => {
@@ -163,6 +320,8 @@ export function runThemeRippleTransition(
       commitState(nextTheme);
     });
   });
+
+  const endScale = Math.max(1, (maxRadius * 2) / 240);
 
   vt.ready
     .then(() => {
@@ -176,7 +335,7 @@ export function runThemeRippleTransition(
           },
         ],
         {
-          duration: 560,
+          duration: 340,
           easing: "cubic-bezier(0.22, 1, 0.36, 1)",
           pseudoElement: "::view-transition-new(root)",
         },
@@ -185,18 +344,16 @@ export function runThemeRippleTransition(
       ring.animate(
         [
           {
-            width: "0px",
-            height: "0px",
-            opacity: 0.95,
+            transform: "translate(-50%, -50%) scale(0.04)",
+            opacity: 0.85,
           },
           {
-            width: `${Math.ceil(maxRadius * 2)}px`,
-            height: `${Math.ceil(maxRadius * 2)}px`,
+            transform: `translate(-50%, -50%) scale(${endScale.toFixed(2)})`,
             opacity: 0,
           },
         ],
         {
-          duration: 600,
+          duration: 360,
           easing: "cubic-bezier(0.22, 1, 0.36, 1)",
           fill: "forwards",
         },

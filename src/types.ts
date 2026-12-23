@@ -1,3 +1,12 @@
+declare global {
+  const __APP_VERSION__: string | undefined;
+}
+
+export const APP_VERSION: string =
+  typeof __APP_VERSION__ !== "undefined" && __APP_VERSION__
+    ? __APP_VERSION__
+    : "1.5.0";
+
 export type ProtocolType = "imap" | "pop3" | "graph";
 export type SecurityMode = "ssl" | "starttls" | "plain";
 export type ProxyType = "http" | "socks5";
@@ -67,6 +76,7 @@ export interface EmailAccount {
   hasTotp: boolean;
   hasOauth: boolean;
   realtimeIdle?: boolean;
+  note?: string;
   groupId: number | null;
   tags: Tag[];
   status: AccountStatus;
@@ -340,6 +350,7 @@ export interface EnterpriseSettings {
   autoUpdateEnabled?: boolean;
   autoRefreshOutlookToken?: boolean;
   outlookTokenRefreshHours?: number;
+  privacyScreenShield?: boolean;
 }
 
 export interface OAuthTokenRefreshItem {
@@ -388,15 +399,36 @@ export type ThemeId =
   | "amethyst"
   | "oled";
 
+export type ThemeMode = "system" | "light" | "dark";
+
 export type EmailDarkMode = "auto" | "light";
 
 export interface UiPreferences {
   darkTheme: boolean;
   themeId: ThemeId;
+  themeMode?: ThemeMode;
+  preferredLightTheme?: ThemeId;
+  preferredDarkTheme?: ThemeId;
   emailDarkMode: EmailDarkMode;
   fontFamily: string;
   fontSize: number;
   fontWeight: number;
+}
+
+export interface BootstrapSnapshot {
+  presets: ProviderPreset[];
+  enterprise: EnterpriseSettings;
+  ui: UiPreferences;
+  hiddenColumns: string[];
+  recentLogs: string[];
+  fetchRunning: boolean;
+  overview: DashboardOverview;
+  accounts: EmailAccount[];
+  groups: Group[];
+  tags: Tag[];
+  proxies: ProxyConfig[];
+  messages: MailMessageSummary[];
+  launchEml: MailMessageDetail | null;
 }
 
 export interface UpdateCheckOutcome {

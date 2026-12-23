@@ -1,45 +1,167 @@
-import React, { useEffect, useMemo, useRef } from "react";
-import { computeFontMetrics } from "../types";
+import React, { useEffect, useMemo, useRef, useState } from "react";
+import { computeFontMetrics, type ThemeId } from "../types";
+import { CopyChip } from "./UiPrimitives";
 
 interface IsolatedEmailFrameProps {
+  /** 同一封信标识（如 `${messageId}:${isTranslated}`）：后台远程图补齐时保持不变，触发无刷新 DOM 原地换图 */
+  messageKey?: string | number;
   html: string;
   plainText: string;
   usesHtml: boolean;
   darkAdapt?: boolean;
+  themeId?: ThemeId;
   fontSize?: number;
+  matchedCodes?: string[];
   placeholder?: string;
   onExternalLink: (url: string) => void;
   onNotify?: (msg: string) => void;
 }
 
-const SMART_DARK_STYLE = `<style id="maildesk-smart-dark">
-  html {
-    background-color: #efebe4 !important;
-    filter: invert(0.915) hue-rotate(180deg) !important;
-    color-scheme: light !important;
-  }
-  img, video, picture, svg, canvas, [style*="background-image"] {
-    filter: invert(1) hue-rotate(180deg) !important;
-  }
+const SCROLLBAR_STYLE = `<style id="maildesk-scrollbar">
+  ::-webkit-scrollbar { width: 6px; height: 6px; }
+  ::-webkit-scrollbar-track { background: transparent; }
+  ::-webkit-scrollbar-thumb { background: rgba(128, 138, 154, 0.36); border-radius: 9999px; }
+  ::-webkit-scrollbar-thumb:hover { background: rgba(100, 116, 139, 0.62); }
 </style>`;
 
 /**
- * 严格隔离的邮件正文阅读器（支持智能深色模式护眼反色与图片保真还原）：
+ * 根据当前激活的深色主题定制反色前的底色与色相微调，
+ * 使 invert + hue-rotate 后的阅读器背景与极光翡翠 / 星云紫晶 / 纯粹黑曜 / 曜石深空的面板背景自然衔接。
+ */
+function buildSmartDarkStyle(themeId: string): {
+  css: string;
+  nativeDarkBg: string;
+  hostBgClass: string;
+} {
+  switch (themeId) {
+    case "aurora":
+      return {
+        css: `<style id="maildesk-smart-dark">
+          html { background-color: #f7ece8 !important; filter: invert(0.935) hue-rotate(180deg) !important; color-scheme: light !important; }
+          body { background-color: transparent !important; }
+          img, video, picture, svg, canvas, [style*="background-image"] { filter: invert(1) hue-rotate(180deg) !important; }
+        </style>`,
+        nativeDarkBg: "#061612",
+        hostBgClass: "bg-[#061612]",
+      };
+    case "amethyst":
+      return {
+        css: `<style id="maildesk-smart-dark">
+          html { background-color: #eeeef8 !important; filter: invert(0.93) hue-rotate(180deg) !important; color-scheme: light !important; }
+          body { background-color: transparent !important; }
+          img, video, picture, svg, canvas, [style*="background-image"] { filter: invert(1) hue-rotate(180deg) !important; }
+        </style>`,
+        nativeDarkBg: "#100a1e",
+        hostBgClass: "bg-[#100a1e]",
+      };
+    case "oled":
+      return {
+        css: `<style id="maildesk-smart-dark">
+          html { background-color: #f7f7f7 !important; filter: invert(0.968) hue-rotate(180deg) !important; color-scheme: light !important; }
+          body { background-color: transparent !important; }
+          img, video, picture, svg, canvas, [style*="background-image"] { filter: invert(1) hue-rotate(180deg) !important; }
+        </style>`,
+        nativeDarkBg: "#000000",
+        hostBgClass: "bg-black",
+      };
+    default:
+      return {
+        css: `<style id="maildesk-smart-dark">
+          html { background-color: #f3efe9 !important; filter: invert(0.93) hue-rotate(180deg) !important; color-scheme: light !important; }
+          body { background-color: transparent !important; }
+          img, video, picture, svg, canvas, [style*="background-image"] { filter: invert(1) hue-rotate(180deg) !important; }
+        </style>`,
+        nativeDarkBg: "#0b101b",
+        hostBgClass: "bg-[#0b101b]",
+      };
+  }
+}
+
+/** 将纯文本邮件中的网址与提取到的验证码拆分为可交互片段 */
+function renderEnhancedPlainText(
+  text: string,
+  codes: string[],
+  onExternalLink: (url: string) => void,
+  onNotify?: (msg: string) => void,
+): React.ReactNode {
+  const cleanCodes = Array.from(
+    new Set(codes.map((c) => c.trim()).filter((c) => c.length >= 4)),
+  );
+  const escapedCodes = cleanCodes.map((c) =>
+    c.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"),
+  );
+  const urlSource = "https?:\\/\\/[^\\s<>\"'）)】]+";
+  const combined =
+    escapedCodes.length > 0
+      ? new RegExp(`(${urlSource}|${escapedCodes.join("|")})`, "g")
+      : new RegExp(`(${urlSource})`, "g");
+
+  const codeSet = new Set(cleanCodes);
+  const parts = text.split(combined);
+  return parts.map((seg, i) => {
+    if (!seg) return null;
+    if (seg.startsWith("http://") || seg.startsWith("https://")) {
+      return (
+        <a
+          key={i}
+          href={seg}
+          onClick={(e) => {
+            e.preventDefault();
+            onExternalLink(seg);
+          }}
+          title={`在系统默认浏览器打开：${seg}`}
+          className="md-text-accent underline decoration-current/45 underline-offset-2 hover:decoration-current break-all cursor-pointer"
+        >
+          {seg}
+        </a>
+      );
+    }
+    if (codeSet.has(seg)) {
+      return (
+        <span key={i} className="mx-0.5 inline-block align-baseline">
+          <CopyChip
+            compact
+            value={seg}
+            onCopied={(v) => onNotify?.(`已复制验证码 ${v}`)}
+          />
+        </span>
+      );
+    }
+    return <React.Fragment key={i}>{seg}</React.Fragment>;
+  });
+}
+
+/**
+ * 严格隔离的邮件正文阅读器（支持 8 主题底色无缝衔接、沉浸式细滚动条与远程图片零闪烁原地热替换）：
  * - HTML 邮件在禁用脚本 (`sandbox="allow-same-origin"`，不含 `allow-scripts`) 且注入 `CSP default-src 'none'` 的沙箱 iframe 中渲染；
  * - 所有外链点击由宿主拦截并转交外部系统浏览器打开，邮件内部零网络外联、零脚本执行；
- * - 支持智能护眼暗色适配：自动将刺眼纯白背景 HTML 邮件转换为柔和暗色且保持图片/Logo 原色不失真。
+ * - 同一封邮件后台补齐远程图片时，直接通过 `contentDocument` 原地替换 `<img src>`，零白闪、不丢失阅读滚动位置。
  */
 export const IsolatedEmailFrame: React.FC<IsolatedEmailFrameProps> = ({
+  messageKey,
   html,
   plainText,
   usesHtml,
   darkAdapt = false,
+  themeId,
   fontSize = 10,
+  matchedCodes = [],
   placeholder = "选择一封邮件查看完整内容",
   onExternalLink,
+  onNotify,
 }) => {
   const iframeRef = useRef<HTMLIFrameElement | null>(null);
   const scale = useMemo(() => computeFontMetrics(fontSize).scale, [fontSize]);
+
+  const resolvedThemeId =
+    themeId ||
+    (typeof document !== "undefined"
+      ? document.documentElement.getAttribute("data-theme") || "obsidian"
+      : "obsidian");
+  const darkPreset = useMemo(
+    () => buildSmartDarkStyle(resolvedThemeId),
+    [resolvedThemeId],
+  );
 
   const effectiveHtml = useMemo(() => {
     if (!usesHtml) return html;
@@ -47,24 +169,92 @@ export const IsolatedEmailFrame: React.FC<IsolatedEmailFrameProps> = ({
       Math.abs(scale - 1) > 0.02
         ? `<style id="maildesk-font-scale">body{zoom:${scale.toFixed(3)};}</style>`
         : "";
-    let injected = zoomHint;
+    let injected = `${SCROLLBAR_STYLE}${zoomHint}`;
     if (darkAdapt) {
-      // 若邮件本身已内置 prefers-color-scheme: dark，尊重作者原生暗色设计，仅补底色
       const low = html.toLowerCase();
       if (
         low.includes("prefers-color-scheme: dark") ||
         low.includes("prefers-color-scheme:dark")
       ) {
-        injected += `<style>html,body{background-color:#111726;color:#e2e8f0;color-scheme:dark;}</style>`;
+        injected += `<style>html,body{background-color:${darkPreset.nativeDarkBg};color:#e2e8f0;color-scheme:dark;}</style>`;
       } else {
-        injected += SMART_DARK_STYLE;
+        injected += darkPreset.css;
       }
     }
-    if (!injected) return html;
     return html.includes("</head>")
       ? html.replace("</head>", `${injected}</head>`)
       : `${injected}${html}`;
-  }, [html, usesHtml, darkAdapt, scale]);
+  }, [html, usesHtml, darkAdapt, scale, darkPreset]);
+
+  // 维护实际交给 iframe 的 srcDoc，使同一封信后台远程图补齐时走 DOM 原地热替换而非整页重载
+  const renderSessionKey = `${messageKey ?? ""}|${usesHtml ? "h" : "t"}|${
+    darkAdapt ? "1" : "0"
+  }|${resolvedThemeId}|${scale.toFixed(3)}`;
+  const [srcDocState, setSrcDocState] = useState<{
+    sessionKey: string;
+    docHtml: string;
+  }>({ sessionKey: renderSessionKey, docHtml: effectiveHtml });
+  const pendingPatchHtmlRef = useRef<string | null>(null);
+
+  const tryPatchImagesInPlace = (nextFullHtml: string): boolean => {
+    const doc = iframeRef.current?.contentDocument;
+    if (!doc || !doc.body) return false;
+    try {
+      const parsed = new DOMParser().parseFromString(nextFullHtml, "text/html");
+      const liveImgs = doc.querySelectorAll("img");
+      const nextImgs = parsed.querySelectorAll("img");
+      if (liveImgs.length === 0 || liveImgs.length !== nextImgs.length) {
+        return false;
+      }
+      let patchedAny = false;
+      for (let i = 0; i < liveImgs.length; i++) {
+        const nextSrc = nextImgs[i].getAttribute("src") || "";
+        const curSrc = liveImgs[i].getAttribute("src") || "";
+        if (nextSrc && nextSrc !== curSrc) {
+          liveImgs[i].setAttribute("src", nextSrc);
+          patchedAny = true;
+        }
+        const nextSrcset = nextImgs[i].getAttribute("srcset");
+        if (nextSrcset === null && liveImgs[i].hasAttribute("srcset")) {
+          liveImgs[i].removeAttribute("srcset");
+        } else if (
+          nextSrcset !== null &&
+          nextSrcset !== liveImgs[i].getAttribute("srcset")
+        ) {
+          liveImgs[i].setAttribute("srcset", nextSrcset);
+        }
+      }
+      return patchedAny || true;
+    } catch {
+      return false;
+    }
+  };
+
+  useEffect(() => {
+    if (!usesHtml) return;
+    if (
+      messageKey === undefined ||
+      srcDocState.sessionKey !== renderSessionKey
+    ) {
+      pendingPatchHtmlRef.current = null;
+      setSrcDocState({ sessionKey: renderSessionKey, docHtml: effectiveHtml });
+      return;
+    }
+    if (effectiveHtml === srcDocState.docHtml) return;
+
+    // 同一封信且外观参数未变（后台远程图片补齐到达）：优先原地替换 DOM 中的 <img src>，保持滚动条不动且零白闪
+    if (!tryPatchImagesInPlace(effectiveHtml)) {
+      pendingPatchHtmlRef.current = effectiveHtml;
+      setSrcDocState({ sessionKey: renderSessionKey, docHtml: effectiveHtml });
+    }
+  }, [
+    effectiveHtml,
+    messageKey,
+    renderSessionKey,
+    srcDocState.docHtml,
+    srcDocState.sessionKey,
+    usesHtml,
+  ]);
 
   useEffect(() => {
     const frame = iframeRef.current;
@@ -73,6 +263,11 @@ export const IsolatedEmailFrame: React.FC<IsolatedEmailFrameProps> = ({
     const bindLinks = () => {
       const doc = frame.contentDocument;
       if (!doc) return;
+      if (pendingPatchHtmlRef.current) {
+        const latest = pendingPatchHtmlRef.current;
+        pendingPatchHtmlRef.current = null;
+        tryPatchImagesInPlace(latest);
+      }
       const handler = (ev: MouseEvent) => {
         const target = (ev.target as HTMLElement | null)?.closest("a");
         if (!target) return;
@@ -104,9 +299,30 @@ export const IsolatedEmailFrame: React.FC<IsolatedEmailFrameProps> = ({
         );
       };
       doc.addEventListener("contextmenu", ctxHandler);
+      const keyHandler = (ev: KeyboardEvent) => {
+        const k = ev.key.toLowerCase();
+        if (
+          ev.key === "F5" ||
+          ev.key === "F3" ||
+          ev.key === "F7" ||
+          ev.key === "F12" ||
+          ((ev.ctrlKey || ev.metaKey) &&
+            ["r", "p", "s", "u", "g", "f", "j"].includes(k)) ||
+          (ev.altKey && (ev.key === "ArrowLeft" || ev.key === "ArrowRight"))
+        ) {
+          ev.preventDefault();
+        }
+      };
+      const wheelHandler = (ev: WheelEvent) => {
+        if (ev.ctrlKey) ev.preventDefault();
+      };
+      doc.addEventListener("keydown", keyHandler);
+      doc.addEventListener("wheel", wheelHandler, { passive: false });
       return () => {
         doc.removeEventListener("click", handler);
         doc.removeEventListener("contextmenu", ctxHandler);
+        doc.removeEventListener("keydown", keyHandler);
+        doc.removeEventListener("wheel", wheelHandler);
       };
     };
 
@@ -120,7 +336,7 @@ export const IsolatedEmailFrame: React.FC<IsolatedEmailFrameProps> = ({
       frame.removeEventListener("load", onLoad);
       if (cleanup) cleanup();
     };
-  }, [effectiveHtml, usesHtml, onExternalLink]);
+  }, [srcDocState.docHtml, usesHtml, onExternalLink]);
 
   if (!usesHtml && !plainText.trim()) {
     return (
@@ -139,19 +355,29 @@ export const IsolatedEmailFrame: React.FC<IsolatedEmailFrameProps> = ({
             : "bg-white text-slate-800 dark:bg-white/95 dark:text-slate-900"
         }`}
       >
-        {plainText}
+        {renderEnhancedPlainText(
+          plainText,
+          matchedCodes,
+          onExternalLink,
+          onNotify,
+        )}
       </div>
     );
   }
+
+  const activeDoc =
+    srcDocState.sessionKey === renderSessionKey
+      ? srcDocState.docHtml
+      : effectiveHtml;
 
   return (
     <iframe
       ref={iframeRef}
       title="隔离邮件正文"
       sandbox="allow-same-origin"
-      srcDoc={effectiveHtml}
+      srcDoc={activeDoc}
       className={`h-full w-full border-0 transition-colors ${
-        darkAdapt ? "bg-[#121621]" : "bg-white"
+        darkAdapt ? darkPreset.hostBgClass : "bg-white"
       }`}
     />
   );
