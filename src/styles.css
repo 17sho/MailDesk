@@ -211,7 +211,8 @@ body,
   height: 240px;
   transform: translate(-50%, -50%) scale(0.04);
   border-radius: 9999px;
-  border: 1.5px solid var(--md-accent);
+  border: 2px solid var(--md-accent);
+  box-shadow: 0 0 18px var(--md-accent-soft);
   will-change: transform, opacity;
   pointer-events: none;
   z-index: 9999;
@@ -690,20 +691,67 @@ input[type="checkbox"] {
   cursor: pointer;
 }
 
+@keyframes md-reader-micro-fade {
+  0% {
+    opacity: 0;
+    transform: translate3d(0, 8px, 0) scale(0.996);
+  }
+  100% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+}
+
+.md-reader-switch-anim {
+  will-change: transform, opacity;
+  animation: md-reader-micro-fade 220ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+@keyframes md-maillist-glide {
+  0% {
+    opacity: 0.15;
+    transform: translate3d(0, 6px, 0);
+  }
+  100% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+.md-maillist-switch-anim {
+  will-change: transform, opacity;
+  animation: md-maillist-glide 195ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
 ::-webkit-scrollbar {
-  width: 6px;
-  height: 6px;
+  width: 5px;
+  height: 5px;
 }
 
 ::-webkit-scrollbar-track {
   background: transparent;
 }
 
-::-webkit-scrollbar-thumb {
-  background: rgba(148, 163, 184, 0.35);
-  border-radius: 9999px;
+::-webkit-scrollbar-corner {
+  background: transparent;
 }
 
+::-webkit-scrollbar-thumb {
+  background: rgba(148, 163, 184, 0.24);
+  border-radius: 9999px;
+  transition: background-color 150ms ease;
+}
+
+*:hover > ::-webkit-scrollbar-thumb,
 ::-webkit-scrollbar-thumb:hover {
-  background: rgba(100, 116, 139, 0.65);
+  background: rgba(100, 116, 139, 0.52);
+}
+
+.dark ::-webkit-scrollbar-thumb {
+  background: rgba(148, 163, 184, 0.16);
+}
+
+.dark *:hover > ::-webkit-scrollbar-thumb,
+.dark ::-webkit-scrollbar-thumb:hover {
+  background: rgba(148, 163, 184, 0.38);
 }

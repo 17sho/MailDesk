@@ -305,7 +305,7 @@ export const CustomTitlebar: React.FC<CustomTitlebarProps> = ({
           </kbd>
         </motion.button>
 
-        {/* 动态状态胶囊 */}
+        {/* 动态状态胶囊（仅在并发取件或 IDLE 实时守护运行时按需显示） */}
         <AnimatePresence mode="wait">
           {fetchRunning ? (
             <motion.div
@@ -358,18 +358,7 @@ export const CustomTitlebar: React.FC<CustomTitlebarProps> = ({
               </span>
               <span>IDLE 秒级接码 ({idleActiveCount})</span>
             </motion.div>
-          ) : (
-            <motion.div
-              key="dpapi"
-              initial={{ opacity: 0, scale: 0.95 }}
-              animate={{ opacity: 1, scale: 1 }}
-              exit={{ opacity: 0, scale: 0.95 }}
-              className="md-fs-sm hidden 2xl:flex items-center gap-1.5 rounded-full border border-emerald-500/20 bg-emerald-500/8 px-2.5 py-0.5 font-medium text-emerald-700 dark:text-emerald-400 whitespace-nowrap shrink-0"
-            >
-              <ShieldCheck className="h-3.5 w-3.5 shrink-0" />
-              <span>DPAPI 加密就绪</span>
-            </motion.div>
-          )}
+          ) : null}
         </AnimatePresence>
       </div>
 

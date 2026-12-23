@@ -18,15 +18,17 @@ interface IsolatedEmailFrameProps {
 }
 
 const SCROLLBAR_STYLE = `<style id="maildesk-scrollbar">
-  ::-webkit-scrollbar { width: 6px; height: 6px; }
+  ::-webkit-scrollbar { width: 5px; height: 5px; }
   ::-webkit-scrollbar-track { background: transparent; }
-  ::-webkit-scrollbar-thumb { background: rgba(128, 138, 154, 0.36); border-radius: 9999px; }
-  ::-webkit-scrollbar-thumb:hover { background: rgba(100, 116, 139, 0.62); }
+  ::-webkit-scrollbar-corner { background: transparent; }
+  ::-webkit-scrollbar-thumb { background: rgba(128, 138, 154, 0.3); border-radius: 9999px; }
+  ::-webkit-scrollbar-thumb:hover { background: rgba(100, 116, 139, 0.58); }
 </style>`;
 
 /**
- * 根据当前激活的深色主题定制反色前的底色与色相微调，
- * 使 invert + hue-rotate 后的阅读器背景与极光翡翠 / 星云紫晶 / 纯粹黑曜 / 曜石深空的面板背景自然衔接。
+ * 根据当前激活的深色主题，精确求解 CSS `invert(k) + hue-rotate(180deg)` W3C 亮度矩阵的数学逆变换底色：
+ * （注意：`invert` 自身已翻转色相 180°，叠加 `hue-rotate(180deg)` 后会还原输入底色的冷暖色相倾向；
+ *   因此输入必须采用与目标深色面板同色相的冷晶蓝 / 极光薄荷 / 星云淡紫底色，彻底消除旧版暖米底色反色后发黄发褐的色差断层。）
  */
 function buildSmartDarkStyle(themeId: string): {
   css: string;
@@ -37,7 +39,7 @@ function buildSmartDarkStyle(themeId: string): {
     case "aurora":
       return {
         css: `<style id="maildesk-smart-dark">
-          html { background-color: #f7ece8 !important; filter: invert(0.935) hue-rotate(180deg) !important; color-scheme: light !important; }
+          html { background-color: #e9faf5 !important; filter: invert(0.958) hue-rotate(180deg) !important; color-scheme: light !important; }
           body { background-color: transparent !important; }
           img, video, picture, svg, canvas, [style*="background-image"] { filter: invert(1) hue-rotate(180deg) !important; }
         </style>`,
@@ -47,7 +49,7 @@ function buildSmartDarkStyle(themeId: string): {
     case "amethyst":
       return {
         css: `<style id="maildesk-smart-dark">
-          html { background-color: #eeeef8 !important; filter: invert(0.93) hue-rotate(180deg) !important; color-scheme: light !important; }
+          html { background-color: #f4edff !important; filter: invert(0.96) hue-rotate(180deg) !important; color-scheme: light !important; }
           body { background-color: transparent !important; }
           img, video, picture, svg, canvas, [style*="background-image"] { filter: invert(1) hue-rotate(180deg) !important; }
         </style>`,
@@ -57,7 +59,7 @@ function buildSmartDarkStyle(themeId: string): {
     case "oled":
       return {
         css: `<style id="maildesk-smart-dark">
-          html { background-color: #f7f7f7 !important; filter: invert(0.968) hue-rotate(180deg) !important; color-scheme: light !important; }
+          html { background-color: #ffffff !important; filter: invert(0.985) hue-rotate(180deg) !important; color-scheme: light !important; }
           body { background-color: transparent !important; }
           img, video, picture, svg, canvas, [style*="background-image"] { filter: invert(1) hue-rotate(180deg) !important; }
         </style>`,
@@ -67,7 +69,7 @@ function buildSmartDarkStyle(themeId: string): {
     default:
       return {
         css: `<style id="maildesk-smart-dark">
-          html { background-color: #f3efe9 !important; filter: invert(0.93) hue-rotate(180deg) !important; color-scheme: light !important; }
+          html { background-color: #edf5ff !important; filter: invert(0.956) hue-rotate(180deg) !important; color-scheme: light !important; }
           body { background-color: transparent !important; }
           img, video, picture, svg, canvas, [style*="background-image"] { filter: invert(1) hue-rotate(180deg) !important; }
         </style>`,

@@ -1000,7 +1000,7 @@ async fn bootstrap_workspace(state: State<'_, AppState>) -> Result<BootstrapSnap
         let ui = db.load_ui_preferences();
         let hidden_columns = db
             .get_setting::<Vec<String>>("hidden_account_columns")?
-            .unwrap_or_default();
+            .unwrap_or_else(|| vec!["protocol".to_string(), "server".to_string()]);
         let recent_logs = logger.recent_lines();
         let overview = db.dashboard_overview()?;
         let accounts = db.list_accounts()?;
@@ -2659,6 +2659,28 @@ async fn copy_fresh_oauth_access_token(
     Ok(item)
 }
 
+/// 原生系统级剪贴板文本读取（彻底绕过 WebView2 `http://tauri.localhost` 网页剪贴板权限弹窗）
+#[tauri::command]
+fn read_clipboard_text_cmd() -> Result<String, String> {
+    let mut cb = arboard::Clipboard::new().map_err(|e| format!("无法访问系统剪贴板: {e}"))?;
+    match cb.get_text() {
+        Ok(text) => Ok(text),
+        // 剪贴板为空或当前存放图片/文件等非纯文本内容时静默返回空串
+        Err(_) => Ok(String::new()),
+    }
+}
+
+/// 原生系统级剪贴板文本写入（保留完整换行与缩进，无浏览器焦点与权限限制）
+#[tauri::command]
+fn write_clipboard_text_cmd(text: String) -> Result<(), String> {
+    if text.is_empty() {
+        return Ok(());
+    }
+    let mut cb = arboard::Clipboard::new().map_err(|e| format!("无法访问系统剪贴板: {e}"))?;
+    cb.set_text(text)
+        .map_err(|e| format!("写入剪贴板失败: {e}"))
+}
+
 #[tauri::command]
 fn list_webhooks(state: State<'_, AppState>) -> Result<Vec<WebhookConfig>, String> {
     Ok(state
@@ -4275,6 +4297,8 @@ pub fn run() {
             trigger_win11_snap_layouts_cmd,
             start_window_drag_cmd,
             start_window_resize_cmd,
+            read_clipboard_text_cmd,
+            write_clipboard_text_cmd,
         ])
         .run(tauri::generate_context!())
         .expect("运行 MailDesk Tauri 应用失败");

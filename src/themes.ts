@@ -347,8 +347,8 @@ export function runThemeRippleTransition(
           },
         ],
         {
-          duration: 340,
-          easing: "cubic-bezier(0.22, 1, 0.36, 1)",
+          duration: 520,
+          easing: "cubic-bezier(0.25, 1, 0.35, 1)",
           pseudoElement: "::view-transition-new(root)",
         },
       );
@@ -357,7 +357,7 @@ export function runThemeRippleTransition(
         [
           {
             transform: "translate(-50%, -50%) scale(0.04)",
-            opacity: 0.85,
+            opacity: 0.92,
           },
           {
             transform: `translate(-50%, -50%) scale(${endScale.toFixed(2)})`,
@@ -365,8 +365,8 @@ export function runThemeRippleTransition(
           },
         ],
         {
-          duration: 360,
-          easing: "cubic-bezier(0.22, 1, 0.36, 1)",
+          duration: 540,
+          easing: "cubic-bezier(0.25, 1, 0.35, 1)",
           fill: "forwards",
         },
       );

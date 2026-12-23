@@ -327,4 +327,7 @@ export const api = {
   startWindowDrag: () => invoke<void>("start_window_drag_cmd"),
   startWindowResize: (direction: string) =>
     invoke<void>("start_window_resize_cmd", { direction }),
+  readClipboardText: () => invoke<string>("read_clipboard_text_cmd"),
+  writeClipboardText: (text: string) =>
+    invoke<void>("write_clipboard_text_cmd", { text }),
 };

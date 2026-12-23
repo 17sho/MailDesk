@@ -153,7 +153,10 @@ export const App: React.FC = () => {
   const [enterprise, setEnterprise] =
     useState<EnterpriseSettings>(DEFAULT_ENTERPRISE);
   const [ui, setUi] = useState<UiPreferences>(DEFAULT_UI);
-  const [hiddenColumns, setHiddenColumns] = useState<string[]>([]);
+  const [hiddenColumns, setHiddenColumns] = useState<string[]>([
+    "protocol",
+    "server",
+  ]);
 
   const [selectedAccountId, setSelectedAccountId] = useState<number | null>(
     null,
@@ -249,7 +252,7 @@ export const App: React.FC = () => {
   const [closeModalOpen, setCloseModalOpen] = useState(false);
   const [externalStatusFilter, setExternalStatusFilter] = useState("");
   const [externalMailFilter, setExternalMailFilter] = useState<
-    "all" | "unread" | "junk" | "sent" | "starred" | ""
+    "all" | "otp" | "unread" | "junk" | "sent" | "starred" | ""
   >("");
 
   // 在线更新状态与版本更新日志面板
@@ -1763,16 +1766,21 @@ export const App: React.FC = () => {
         />
 
         <div className="flex flex-1 flex-col min-w-0 min-h-0 overflow-hidden">
-          <main className="flex-1 min-h-0 overflow-hidden">
-            <AnimatePresence mode="wait" initial={false}>
+          <main className="relative grid flex-1 min-h-0 overflow-hidden">
+            <AnimatePresence initial={false}>
               {activeTab === "dashboard" ? (
                 <motion.div
                   key="dashboard-view"
-                  initial={{ opacity: 0, y: 6 }}
-                  animate={{ opacity: 1, y: 0 }}
-                  exit={{ opacity: 0, y: -4 }}
-                  transition={{ duration: 0.15 }}
-                  className="h-full w-full overflow-hidden"
+                  initial={{ opacity: 0, y: -18, scale: 0.992 }}
+                  animate={{ opacity: 1, y: 0, scale: 1 }}
+                  exit={{
+                    opacity: 0,
+                    y: -14,
+                    scale: 0.994,
+                    transition: { duration: 0.18, ease: [0.32, 0, 0.67, 0] },
+                  }}
+                  transition={{ duration: 0.28, ease: [0.22, 1, 0.36, 1] }}
+                  className="col-start-1 row-start-1 h-full w-full overflow-hidden"
                 >
                   <DashboardTab
                     overview={overview}
@@ -1827,13 +1835,19 @@ export const App: React.FC = () => {
               ) : (
                 <motion.div
                   key="workspace-view"
-                  initial={{ opacity: 0, y: 6 }}
-                  animate={{ opacity: 1, y: 0 }}
-                  exit={{ opacity: 0, y: -4 }}
-                  transition={{ duration: 0.15 }}
-                  className="h-full w-full overflow-hidden"
+                  initial={{ opacity: 0, y: 18, scale: 0.992 }}
+                  animate={{ opacity: 1, y: 0, scale: 1 }}
+                  exit={{
+                    opacity: 0,
+                    y: 14,
+                    scale: 0.994,
+                    transition: { duration: 0.18, ease: [0.32, 0, 0.67, 0] },
+                  }}
+                  transition={{ duration: 0.28, ease: [0.22, 1, 0.36, 1] }}
+                  className="col-start-1 row-start-1 h-full w-full overflow-hidden"
                 >
                   <WorkspaceTab
+                    themeId={ui.themeId}
                     accounts={accounts}
                     groups={groups}
                     tags={tags}

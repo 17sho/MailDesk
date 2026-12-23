@@ -72,13 +72,17 @@ const containerVariants = {
   hidden: { opacity: 0 },
   show: {
     opacity: 1,
-    transition: { staggerChildren: 0.045 },
+    transition: { staggerChildren: 0.035 },
   },
 };
 
 const itemVariants = {
-  hidden: { opacity: 0, y: 12 },
-  show: { opacity: 1, y: 0, transition: SPRING_SMOOTH },
+  hidden: { opacity: 0, y: 10 },
+  show: {
+    opacity: 1,
+    y: 0,
+    transition: { duration: 0.26, ease: [0.22, 1, 0.36, 1] as const },
+  },
 };
 
 export const DashboardTab: React.FC<DashboardTabProps> = ({
@@ -325,7 +329,7 @@ export const DashboardTab: React.FC<DashboardTabProps> = ({
   return (
     <motion.div
       variants={containerVariants}
-      initial={false}
+      initial="hidden"
       animate="show"
       className="md-ambient-bg h-full overflow-y-auto p-6 space-y-5"
     >

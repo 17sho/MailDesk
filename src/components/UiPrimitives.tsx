@@ -11,6 +11,7 @@ import { createPortal } from "react-dom";
 import { AnimatePresence, motion } from "framer-motion";
 import {
   AlertTriangle,
+  Check,
   ChevronDown,
   Copy,
   ExternalLink,
@@ -18,6 +19,7 @@ import {
   Sparkles,
   X,
 } from "lucide-react";
+import { api } from "../api";
 
 export const SPRING_FAST = {
   type: "spring" as const,
@@ -373,7 +375,10 @@ export const DialogProvider: React.FC<{ children: React.ReactNode }> = ({
               left: Math.max(8, Math.min(editMenu.x, window.innerWidth - 156)),
               zIndex: 140,
             }}
-            onMouseDown={(e) => e.stopPropagation()}
+            onMouseDown={(e) => {
+              e.preventDefault();
+              e.stopPropagation();
+            }}
             onClick={(e) => e.stopPropagation()}
             className="md-popover-surface w-36 rounded-xl border border-slate-200/90 dark:border-white/14 p-1 text-xs text-slate-700 dark:text-slate-200 select-none"
           >
@@ -382,7 +387,7 @@ export const DialogProvider: React.FC<{ children: React.ReactNode }> = ({
                 type="button"
                 onClick={async () => {
                   try {
-                    await navigator.clipboard.writeText(editMenu.selectedText);
+                    await api.writeClipboardText(editMenu.selectedText);
                   } catch {
                     // ignore
                   }
@@ -400,7 +405,7 @@ export const DialogProvider: React.FC<{ children: React.ReactNode }> = ({
                 onClick={async () => {
                   const el = editMenu.inputEl!;
                   try {
-                    await navigator.clipboard.writeText(editMenu.selectedText);
+                    await api.writeClipboardText(editMenu.selectedText);
                     const s = el.selectionStart ?? 0;
                     const end = el.selectionEnd ?? 0;
                     const nextVal = el.value.slice(0, s) + el.value.slice(end);
@@ -412,6 +417,12 @@ export const DialogProvider: React.FC<{ children: React.ReactNode }> = ({
                     )?.set;
                     setter?.call(el, nextVal);
                     el.dispatchEvent(new Event("input", { bubbles: true }));
+                    el.focus();
+                    try {
+                      el.setSelectionRange(s, s);
+                    } catch {
+                      // non-text input fallback
+                    }
                   } catch {
                     // ignore
                   }
@@ -429,14 +440,21 @@ export const DialogProvider: React.FC<{ children: React.ReactNode }> = ({
                 onClick={async () => {
                   const el = editMenu.inputEl!;
                   try {
-                    const clip = await navigator.clipboard.readText();
+                    const rawClip = await api.readClipboardText();
+                    const clip =
+                      el instanceof HTMLTextAreaElement
+                        ? rawClip
+                        : rawClip.replace(/[\r\n]+/g, "");
                     if (clip) {
+                      el.focus();
                       let nextVal = el.value + clip;
+                      let caretPos = nextVal.length;
                       try {
                         const s = el.selectionStart ?? el.value.length;
                         const end = el.selectionEnd ?? el.value.length;
                         nextVal =
                           el.value.slice(0, s) + clip + el.value.slice(end);
+                        caretPos = s + clip.length;
                       } catch {
                         // number input fallback
                       }
@@ -448,6 +466,11 @@ export const DialogProvider: React.FC<{ children: React.ReactNode }> = ({
                       )?.set;
                       setter?.call(el, nextVal);
                       el.dispatchEvent(new Event("input", { bubbles: true }));
+                      try {
+                        el.setSelectionRange(caretPos, caretPos);
+                      } catch {
+                        // non-text input fallback
+                      }
                     }
                   } catch {
                     // ignore
@@ -781,7 +804,7 @@ export const CopyChip: React.FC<{
   const handleClick = async (e: React.MouseEvent) => {
     e.stopPropagation();
     try {
-      await navigator.clipboard.writeText(value);
+      await api.writeClipboardText(value);
       setCopied(true);
       onCopied?.(value);
       setTimeout(() => setCopied(false), 1500);
@@ -804,14 +827,32 @@ export const CopyChip: React.FC<{
       } ${compact ? "md-fs-xs px-1.5 py-0.5" : "px-2 py-0.5 text-xs"} font-bold`}
     >
       <span>{value}</span>
-      {copied ? (
-        <span className="md-fs-2xs inline-flex items-center gap-1 font-extrabold text-emerald-600 dark:text-emerald-300">
-          <span className="h-1.5 w-1.5 rounded-full bg-emerald-500" />
-          已复制
-        </span>
-      ) : (
-        <Copy className="h-2.5 w-2.5 opacity-75" />
-      )}
+      <AnimatePresence mode="wait" initial={false}>
+        {copied ? (
+          <motion.span
+            key="copied"
+            initial={{ scale: 0.55, opacity: 0, rotate: -18 }}
+            animate={{ scale: 1, opacity: 1, rotate: 0 }}
+            exit={{ scale: 0.7, opacity: 0 }}
+            transition={{ duration: 0.15, ease: [0.16, 1, 0.3, 1] }}
+            className="md-fs-2xs inline-flex items-center gap-0.5 font-extrabold text-emerald-600 dark:text-emerald-300"
+          >
+            <Check className="h-3 w-3 stroke-[2.75]" />
+            <span>已复制</span>
+          </motion.span>
+        ) : (
+          <motion.span
+            key="idle"
+            initial={{ scale: 0.75, opacity: 0 }}
+            animate={{ scale: 1, opacity: 0.75 }}
+            exit={{ scale: 0.75, opacity: 0 }}
+            transition={{ duration: 0.12 }}
+            className="inline-flex items-center"
+          >
+            <Copy className="h-2.5 w-2.5" />
+          </motion.span>
+        )}
+      </AnimatePresence>
     </motion.button>
   );
 };
@@ -844,7 +885,7 @@ export const ActionLinkChip: React.FC<{
   const handleCopy = async (e: React.MouseEvent) => {
     e.stopPropagation();
     try {
-      await navigator.clipboard.writeText(url);
+      await api.writeClipboardText(url);
       setCopied(true);
       onCopied?.(url);
       setTimeout(() => setCopied(false), 1500);
@@ -872,14 +913,32 @@ export const ActionLinkChip: React.FC<{
       >
         <Link2 className="h-2.5 w-2.5 shrink-0 opacity-85" />
         <span>{label}</span>
-        {copied ? (
-          <span className="md-fs-2xs inline-flex items-center gap-0.5 font-extrabold text-emerald-600 dark:text-emerald-300">
-            <span className="h-1.5 w-1.5 rounded-full bg-emerald-500" />
-            已复制
-          </span>
-        ) : (
-          <Copy className="h-2.5 w-2.5 opacity-70" />
-        )}
+        <AnimatePresence mode="wait" initial={false}>
+          {copied ? (
+            <motion.span
+              key="copied"
+              initial={{ scale: 0.55, opacity: 0, rotate: -18 }}
+              animate={{ scale: 1, opacity: 1, rotate: 0 }}
+              exit={{ scale: 0.7, opacity: 0 }}
+              transition={{ duration: 0.15, ease: [0.16, 1, 0.3, 1] }}
+              className="md-fs-2xs inline-flex items-center gap-0.5 font-extrabold text-emerald-600 dark:text-emerald-300"
+            >
+              <Check className="h-3 w-3 stroke-[2.75]" />
+              <span>已复制</span>
+            </motion.span>
+          ) : (
+            <motion.span
+              key="idle"
+              initial={{ scale: 0.75, opacity: 0 }}
+              animate={{ scale: 1, opacity: 0.7 }}
+              exit={{ scale: 0.75, opacity: 0 }}
+              transition={{ duration: 0.12 }}
+              className="inline-flex items-center"
+            >
+              <Copy className="h-2.5 w-2.5" />
+            </motion.span>
+          )}
+        </AnimatePresence>
       </button>
       {onOpenExternal && (
         <button
@@ -968,7 +1027,15 @@ export const TotpCountdownChip: React.FC<{
       </svg>
       <span className="tracking-tight">{formatted}</span>
       {copied ? (
-        <span className="font-sans text-[10px] font-extrabold">已复制</span>
+        <motion.span
+          initial={{ scale: 0.6, opacity: 0 }}
+          animate={{ scale: 1, opacity: 1 }}
+          transition={{ duration: 0.14, ease: [0.16, 1, 0.3, 1] }}
+          className="inline-flex items-center gap-0.5 font-sans text-[10px] font-extrabold"
+        >
+          <Check className="h-2.5 w-2.5 stroke-[2.75]" />
+          已复制
+        </motion.span>
       ) : (
         <span className="font-sans text-[10px] opacity-70 tabular-nums">
           {clampedRem}s

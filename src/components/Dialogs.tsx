@@ -145,7 +145,7 @@ export const AddAccountModal: React.FC<{
   const copyField = async (val: string, label: string) => {
     if (!val.trim()) return;
     try {
-      await navigator.clipboard.writeText(val.trim());
+      await api.writeClipboardText(val.trim());
       onToast(`${label}已复制到剪贴板`);
     } catch {
       onToast("复制失败");
@@ -328,7 +328,7 @@ export const AddAccountModal: React.FC<{
   // 打开官方应用专用密码生成直达页，并自动挂载窗口焦点剪贴板捕获器
   const handleOpenOfficialAppPasswordPage = async (url: string, name: string) => {
     try {
-      baselineClipRef.current = (await navigator.clipboard.readText()).trim();
+      baselineClipRef.current = (await api.readClipboardText()).trim();
     } catch {
       baselineClipRef.current = "";
     }
@@ -344,7 +344,7 @@ export const AddAccountModal: React.FC<{
 
   const handlePasteAppPasswordManual = async () => {
     try {
-      const raw = await navigator.clipboard.readText();
+      const raw = await api.readClipboardText();
       const cleaned = extractCleanAppPasswordFromClipboard(raw) ?? raw.trim();
       if (!cleaned) {
         onToast("剪贴板为空");
@@ -364,7 +364,7 @@ export const AddAccountModal: React.FC<{
     const tryCaptureFromClipboard = async () => {
       if (document.visibilityState === "hidden") return;
       try {
-        const raw = (await navigator.clipboard.readText()).trim();
+        const raw = (await api.readClipboardText()).trim();
         if (!raw || raw === baselineClipRef.current) return;
         const cleaned = extractCleanAppPasswordFromClipboard(raw);
         if (!cleaned) return;
@@ -379,7 +379,7 @@ export const AddAccountModal: React.FC<{
           }授权码`,
         );
       } catch {
-        // ignore clipboard permission transient failure
+        // ignore clipboard transient failure
       }
     };
     window.addEventListener("focus", tryCaptureFromClipboard);
@@ -2159,7 +2159,7 @@ export const ContentFilterModal: React.FC<{
           `${h.accountEmail}\t${h.folder || "INBOX"}\t${h.subject}\t${h.sender}\t${h.matchedContent}\t${h.receivedAt}`,
       ),
     ];
-    await navigator.clipboard.writeText(lines.join("\n"));
+    await api.writeClipboardText(lines.join("\n"));
     onToast(`已复制全部 ${hits.length} 条结果`);
   };
 

@@ -6,12 +6,13 @@ import React, {
   useState,
 } from "react";
 import { useVirtualizer } from "@tanstack/react-virtual";
-import { AnimatePresence, motion } from "framer-motion";
+import { AnimatePresence, LayoutGroup, motion } from "framer-motion";
 import {
   AlertTriangle,
   ArrowDown,
   ArrowUp,
   ArrowUpDown,
+  Check,
   CheckCheck,
   Columns3,
   Copy,
@@ -50,6 +51,7 @@ import {
   X,
   Zap,
 } from "lucide-react";
+import { api } from "../api";
 import { formatFullLocalTime, formatSmartLocalTime } from "../timeFormat";
 import {
   classifyFolderKind,
@@ -64,9 +66,11 @@ import {
   type MailMessageSummary,
   type ProxyConfig,
   type Tag,
+  type ThemeId,
   type TotpLivePreview,
 } from "../types";
 import type { TranslatedMailResult } from "../emailTranslator";
+import { BrandLogoMark } from "./BrandLogo";
 import { IsolatedEmailFrame } from "./IsolatedEmailFrame";
 import {
   ActionLinkChip,
@@ -83,6 +87,7 @@ import {
 } from "./UiPrimitives";
 
 interface WorkspaceTabProps {
+  themeId?: ThemeId;
   accounts: EmailAccount[];
   groups: Group[];
   tags: Tag[];
@@ -90,7 +95,7 @@ interface WorkspaceTabProps {
   settings: EnterpriseSettings;
   hiddenColumns: string[];
   statusFilterExternal: string;
-  mailFilterExternal?: "all" | "unread" | "junk" | "sent" | "starred" | "";
+  mailFilterExternal?: "all" | "otp" | "unread" | "junk" | "sent" | "starred" | "";
   onClearExternalFilter: () => void;
   onExportAccounts?: (
     kind: "accounts_txt" | "accounts_csv",
@@ -243,6 +248,8 @@ export const WorkspaceTab: React.FC<WorkspaceTabProps> = (props) => {
   const [showColumnMenu, setShowColumnMenu] = useState(false);
   const [copiedEmailId, setCopiedEmailId] = useState<number | null>(null);
   const copiedEmailTimerRef = useRef<number | null>(null);
+  const [copiedCredKey, setCopiedCredKey] = useState<string | null>(null);
+  const copiedCredTimerRef = useRef<number | null>(null);
 
   const [ctxMenu, setCtxMenu] = useState<{
     x: number;
@@ -347,7 +354,7 @@ export const WorkspaceTab: React.FC<WorkspaceTabProps> = (props) => {
   };
 
   const [mailViewFilter, setMailViewFilter] = useState<
-    "all" | "unread" | "junk" | "sent" | "starred"
+    "all" | "otp" | "unread" | "junk" | "sent" | "starred"
   >("all");
 
   useEffect(() => {
@@ -357,6 +364,13 @@ export const WorkspaceTab: React.FC<WorkspaceTabProps> = (props) => {
     }
   }, [props.mailFilterExternal, onClearExternalFilter]);
 
+  const otpCountInScope = useMemo(
+    () =>
+      messages.filter(
+        (m) => m.matchedValues.length > 0 || (m.actionLinks?.length ?? 0) > 0,
+      ).length,
+    [messages],
+  );
   const unreadCountInScope = useMemo(
     () => messages.filter((m) => !m.isRead).length,
     [messages],
@@ -375,6 +389,11 @@ export const WorkspaceTab: React.FC<WorkspaceTabProps> = (props) => {
   );
 
   const visibleMessages = useMemo(() => {
+    if (mailViewFilter === "otp") {
+      return messages.filter(
+        (m) => m.matchedValues.length > 0 || (m.actionLinks?.length ?? 0) > 0,
+      );
+    }
     if (mailViewFilter === "unread") {
       return messages.filter((m) => !m.isRead);
     }
@@ -450,14 +469,14 @@ export const WorkspaceTab: React.FC<WorkspaceTabProps> = (props) => {
         const firstLink = selectedMessageDetail.summary.actionLinks?.[0];
         if (firstCode) {
           e.preventDefault();
-          navigator.clipboard
-            .writeText(firstCode)
+          api
+            .writeClipboardText(firstCode)
             .then(() => onToast(`⚡ 已复制验证码 ${firstCode}`))
             .catch(() => {});
         } else if (firstLink) {
           e.preventDefault();
-          navigator.clipboard
-            .writeText(firstLink)
+          api
+            .writeClipboardText(firstLink)
             .then(() => onToast("🔗 已复制验证 / 激活链接"))
             .catch(() => {});
         }
@@ -802,7 +821,7 @@ export const WorkspaceTab: React.FC<WorkspaceTabProps> = (props) => {
 
   const copyText = async (val: string, label: string) => {
     try {
-      await navigator.clipboard.writeText(val);
+      await api.writeClipboardText(val);
       onToast(`${label}已复制`);
     } catch {
       onToast("复制失败");
@@ -884,11 +903,19 @@ export const WorkspaceTab: React.FC<WorkspaceTabProps> = (props) => {
 
   const isColVisible = (key: string) => !hiddenColumns.includes(key);
 
-  // 共享 CSS Grid 列宽规范（以 rem 为基准随字号等比伸缩，表头与虚拟行 100% 严丝合缝对齐）
+  // 共享 CSS Grid 列宽规范（以 rem 为基准随字号等比伸缩，当存在 2FA / 实时徽章时智能拓宽邮箱列可读空间，彻底消除邮箱被挤成 a...）
   const hasAnyRevealedSecret = showPlainSecrets || revealedRowIds.size > 0;
+  const hasRichAccountBadges = useMemo(
+    () => accounts.some((a) => a.hasTotp || a.realtimeIdle),
+    [accounts],
+  );
   const accountGridSpec = useMemo(() => {
-    const cols: string[] = ["2.1rem", "minmax(12.5rem, 2.2fr)"];
-    let minRem = 2.1 + 12.5;
+    const emailMinRem = hasRichAccountBadges ? 18.2 : 14.0;
+    const emailTrack = hasRichAccountBadges
+      ? "minmax(18.2rem, 2.75fr)"
+      : "minmax(14rem, 2.25fr)";
+    const cols: string[] = ["2.1rem", emailTrack];
+    let minRem = 2.1 + emailMinRem;
     let count = 2;
     const addCol = (track: string, rem: number) => {
       cols.push(track);
@@ -898,27 +925,27 @@ export const WorkspaceTab: React.FC<WorkspaceTabProps> = (props) => {
     if (!hiddenColumns.includes("credentials")) {
       addCol(
         hasAnyRevealedSecret
-          ? "minmax(13.5rem, 1.9fr)"
-          : "minmax(10.8rem, 1.45fr)",
-        hasAnyRevealedSecret ? 13.5 : 10.8,
+          ? "minmax(13.2rem, 1.85fr)"
+          : "minmax(10.5rem, 1.4fr)",
+        hasAnyRevealedSecret ? 13.2 : 10.5,
       );
     }
     if (!hiddenColumns.includes("note")) {
-      addCol("minmax(7.4rem, 1.15fr)", 7.4);
+      addCol("minmax(6.8rem, 1.05fr)", 6.8);
     }
-    if (!hiddenColumns.includes("provider")) addCol("5.8rem", 5.8);
-    if (!hiddenColumns.includes("protocol")) addCol("4.3rem", 4.3);
+    if (!hiddenColumns.includes("provider")) addCol("5.6rem", 5.6);
+    if (!hiddenColumns.includes("protocol")) addCol("4.1rem", 4.1);
     if (!hiddenColumns.includes("server"))
-      addCol("minmax(9.2rem, 1.35fr)", 9.2);
-    if (!hiddenColumns.includes("tags")) addCol("6.8rem", 6.8);
-    if (!hiddenColumns.includes("lastFetch")) addCol("7.4rem", 7.4);
-    if (!hiddenColumns.includes("status")) addCol("7.4rem", 7.4);
+      addCol("minmax(8.8rem, 1.25fr)", 8.8);
+    if (!hiddenColumns.includes("tags")) addCol("6.2rem", 6.2);
+    if (!hiddenColumns.includes("lastFetch")) addCol("5.8rem", 5.8);
+    if (!hiddenColumns.includes("status")) addCol("6.2rem", 6.2);
     const totalGapRem = Math.max(0, count - 1) * 0.5 + 1.75;
     return {
       gridTemplateColumns: cols.join(" "),
       minWidthRem: Number((minRem + totalGapRem).toFixed(2)),
     };
-  }, [hiddenColumns, hasAnyRevealedSecret]);
+  }, [hiddenColumns, hasAnyRevealedSecret, hasRichAccountBadges]);
 
   const renderGroupNodes = (parentId: number | null, depth: number) => {
     const nodes = groups.filter((g) => g.parentId === parentId);
@@ -1826,15 +1853,20 @@ export const WorkspaceTab: React.FC<WorkspaceTabProps> = (props) => {
                             title={`复制邮箱地址：${acc.email}`}
                             className={`shrink-0 inline-flex items-center gap-1 rounded-md border transition cursor-pointer ${
                               copiedEmailId === aid
-                                ? "md-fs-2xs border-emerald-500/35 bg-emerald-500/12 px-1.5 py-0.5 font-bold leading-none text-emerald-700 dark:text-emerald-300"
-                                : "border-slate-200/80 dark:border-white/10 bg-slate-100/75 dark:bg-white/[0.04] p-1 text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 hover:bg-white dark:hover:bg-white/10 md-hover-accent-border"
+                                ? "md-fs-2xs border-emerald-500/35 bg-emerald-500/15 px-1.5 py-0.5 font-bold leading-none text-emerald-700 dark:text-emerald-300"
+                                : "border-slate-200/80 dark:border-white/10 bg-slate-100/75 dark:bg-white/[0.04] p-1 text-slate-400 opacity-75 group-hover:opacity-100 hover:text-slate-700 dark:hover:text-slate-200 hover:bg-white dark:hover:bg-white/10 md-hover-accent-border"
                             }`}
                           >
                             {copiedEmailId === aid ? (
-                              <>
-                                <span className="h-1.5 w-1.5 rounded-full bg-emerald-500" />
+                              <motion.span
+                                initial={{ scale: 0.55, opacity: 0, rotate: -18 }}
+                                animate={{ scale: 1, opacity: 1, rotate: 0 }}
+                                transition={{ duration: 0.14, ease: [0.16, 1, 0.3, 1] }}
+                                className="inline-flex items-center gap-0.5"
+                              >
+                                <Check className="h-3 w-3 stroke-[2.75] text-emerald-500" />
                                 <span>已复制</span>
-                              </>
+                              </motion.span>
                             ) : (
                               <Copy className="h-3 w-3" />
                             )}
@@ -1913,20 +1945,40 @@ export const WorkspaceTab: React.FC<WorkspaceTabProps> = (props) => {
                                 {acc.secret ? (
                                   <button
                                     type="button"
-                                    onClick={() =>
-                                      copyText(acc.secret ?? "", "密码 / 授权码")
-                                    }
+                                    onClick={() => {
+                                      copyText(acc.secret ?? "", "密码 / 授权码");
+                                      const key = `${aid}:sec`;
+                                      setCopiedCredKey(key);
+                                      if (copiedCredTimerRef.current !== null) {
+                                        window.clearTimeout(copiedCredTimerRef.current);
+                                      }
+                                      copiedCredTimerRef.current = window.setTimeout(
+                                        () =>
+                                          setCopiedCredKey((cur) =>
+                                            cur === key ? null : cur,
+                                          ),
+                                        1400,
+                                      );
+                                    }}
                                     title={
                                       isRowRevealed
                                         ? `单击复制密码/应用授权码：${acc.secret}`
                                         : "已隐藏保护（单击直接复制密码，或点左侧小眼睛查看）"
                                     }
-                                    className="md-fs-xs md-hover-accent-border inline-flex min-w-0 max-w-[9rem] items-center gap-1 rounded-md border border-slate-200/80 dark:border-white/10 bg-slate-100/80 dark:bg-white/[0.05] px-1.5 py-0.5 font-mono text-slate-700 dark:text-slate-200 transition cursor-pointer"
+                                    className={`md-fs-xs inline-flex min-w-0 max-w-[9rem] items-center gap-1 rounded-md border px-1.5 py-0.5 font-mono transition cursor-pointer ${
+                                      copiedCredKey === `${aid}:sec`
+                                        ? "border-emerald-500/40 bg-emerald-500/15 text-emerald-700 dark:text-emerald-300"
+                                        : "md-hover-accent-border border-slate-200/80 dark:border-white/10 bg-slate-100/80 dark:bg-white/[0.05] text-slate-700 dark:text-slate-200"
+                                    }`}
                                   >
                                     <span className="truncate">
                                       {isRowRevealed ? acc.secret : "••••••"}
                                     </span>
-                                    <Copy className="h-2.5 w-2.5 shrink-0 opacity-60" />
+                                    {copiedCredKey === `${aid}:sec` ? (
+                                      <Check className="h-2.5 w-2.5 shrink-0 stroke-[2.75] text-emerald-500" />
+                                    ) : (
+                                      <Copy className="h-2.5 w-2.5 shrink-0 opacity-60" />
+                                    )}
                                   </button>
                                 ) : null}
 
@@ -1934,12 +1986,24 @@ export const WorkspaceTab: React.FC<WorkspaceTabProps> = (props) => {
                                   <div className="inline-flex min-w-0 items-center gap-1">
                                     <button
                                       type="button"
-                                      onClick={() =>
+                                      onClick={() => {
                                         copyText(
                                           acc.refreshToken ?? "",
                                           "Refresh Token",
-                                        )
-                                      }
+                                        );
+                                        const key = `${aid}:rt`;
+                                        setCopiedCredKey(key);
+                                        if (copiedCredTimerRef.current !== null) {
+                                          window.clearTimeout(copiedCredTimerRef.current);
+                                        }
+                                        copiedCredTimerRef.current = window.setTimeout(
+                                          () =>
+                                            setCopiedCredKey((cur) =>
+                                              cur === key ? null : cur,
+                                            ),
+                                          1400,
+                                        );
+                                      }}
                                       title={
                                         (isRowRevealed
                                           ? `单击复制最新完整 Refresh Token：\n${acc.refreshToken.slice(0, 80)}…`
@@ -1948,7 +2012,11 @@ export const WorkspaceTab: React.FC<WorkspaceTabProps> = (props) => {
                                           ? `\n最近自动刷新：${acc.tokenRefreshedAt.slice(0, 16).replace("T", " ")}`
                                           : "")
                                       }
-                                      className="md-fs-xs inline-flex min-w-0 max-w-[9.5rem] items-center gap-1 rounded-md border border-sky-500/25 bg-sky-500/10 px-1.5 py-0.5 font-mono text-sky-700 dark:text-sky-300 hover:bg-sky-500/20 transition cursor-pointer"
+                                      className={`md-fs-xs inline-flex min-w-0 max-w-[9.5rem] items-center gap-1 rounded-md border px-1.5 py-0.5 font-mono transition cursor-pointer ${
+                                        copiedCredKey === `${aid}:rt`
+                                          ? "border-emerald-500/40 bg-emerald-500/15 text-emerald-700 dark:text-emerald-300"
+                                          : "border-sky-500/25 bg-sky-500/10 text-sky-700 dark:text-sky-300 hover:bg-sky-500/20"
+                                      }`}
                                     >
                                       <span className="md-fs-2xs font-sans font-bold opacity-80 shrink-0">
                                         RT
@@ -1958,7 +2026,11 @@ export const WorkspaceTab: React.FC<WorkspaceTabProps> = (props) => {
                                           ? acc.refreshToken
                                           : "••••••"}
                                       </span>
-                                      <Copy className="h-2.5 w-2.5 shrink-0 opacity-70" />
+                                      {copiedCredKey === `${aid}:rt` ? (
+                                        <Check className="h-2.5 w-2.5 shrink-0 stroke-[2.75] text-emerald-500" />
+                                      ) : (
+                                        <Copy className="h-2.5 w-2.5 shrink-0 opacity-70" />
+                                      )}
                                     </button>
                                     {acc.hasOauth && props.onRefreshOauthTokens && (
                                       <button
@@ -2208,47 +2280,50 @@ export const WorkspaceTab: React.FC<WorkspaceTabProps> = (props) => {
                 )}
               </div>
 
-              {/* 全部 / 未读 / 垃圾箱 / 已发送 / 星标 分段快速筛选胶囊（自适应折行不溢出） */}
+              {/* 全部 / 验证码 / 未读 / 垃圾箱 / 已发送 / 星标 分段快速筛选胶囊（弹簧滑块跟随 + 自适应折行不溢出） */}
               <div className="flex items-center justify-between gap-1">
-                <div className="md-fs-xs relative flex flex-1 flex-wrap items-center gap-1 rounded-xl bg-slate-100/90 dark:bg-white/[0.04] p-1">
-                  {(
-                    [
-                      { id: "all", text: "全部", count: messages.length },
-                      { id: "unread", text: "未读", count: unreadCountInScope },
-                      { id: "junk", text: "垃圾箱", count: junkCountInScope },
-                      { id: "sent", text: "已发", count: sentCountInScope },
-                      { id: "starred", text: "★", count: starredCountInScope },
-                    ] as const
-                  ).map((seg) => {
-                    const active = mailViewFilter === seg.id;
-                    return (
-                      <button
-                        key={seg.id}
-                        type="button"
-                        onClick={() => setMailViewFilter(seg.id)}
-                        className={`relative flex-1 min-w-[3.25rem] rounded-lg px-1.5 py-1 text-center font-semibold transition cursor-pointer whitespace-nowrap ${
-                          active
-                            ? "md-text-accent"
-                            : "text-slate-500 dark:text-slate-400 hover:text-slate-800 dark:hover:text-slate-200"
-                        }`}
-                      >
-                        {active && (
-                          <motion.div
-                            layoutId="mailFilterPill"
-                            transition={SPRING_FAST}
-                            className="md-pane-1 absolute inset-0 rounded-lg shadow-2xs border border-slate-200/70 dark:border-white/10"
-                          />
-                        )}
-                        <span className="relative z-10 inline-flex items-center justify-center gap-0.5">
-                          <span>{seg.text}</span>
-                          <span className="tabular-nums opacity-80">
-                            {seg.count}
+                <LayoutGroup id="mail-filter-group">
+                  <div className="md-fs-xs relative flex flex-1 flex-wrap items-center gap-1 rounded-xl bg-slate-100/90 dark:bg-white/[0.04] p-1">
+                    {(
+                      [
+                        { id: "all", text: "全部", count: messages.length },
+                        { id: "otp", text: "验证码", count: otpCountInScope },
+                        { id: "unread", text: "未读", count: unreadCountInScope },
+                        { id: "junk", text: "垃圾箱", count: junkCountInScope },
+                        { id: "sent", text: "已发", count: sentCountInScope },
+                        { id: "starred", text: "★", count: starredCountInScope },
+                      ] as const
+                    ).map((seg) => {
+                      const active = mailViewFilter === seg.id;
+                      return (
+                        <button
+                          key={seg.id}
+                          type="button"
+                          onClick={() => setMailViewFilter(seg.id)}
+                          className={`relative flex-1 min-w-[2.95rem] rounded-lg px-1.5 py-1 text-center font-semibold transition cursor-pointer whitespace-nowrap ${
+                            active
+                              ? "md-text-accent"
+                              : "text-slate-500 dark:text-slate-400 hover:text-slate-800 dark:hover:text-slate-200"
+                          }`}
+                        >
+                          {active && (
+                            <motion.div
+                              layoutId="mailFilterPill"
+                              transition={SPRING_FAST}
+                              className="md-pane-1 absolute inset-0 rounded-lg shadow-2xs border border-slate-200/70 dark:border-white/10"
+                            />
+                          )}
+                          <span className="relative z-10 inline-flex items-center justify-center gap-0.5">
+                            <span>{seg.text}</span>
+                            <span className="tabular-nums opacity-80">
+                              {seg.count}
+                            </span>
                           </span>
-                        </span>
-                      </button>
-                    );
-                  })}
-                </div>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </LayoutGroup>
               </div>
             </div>
 
@@ -2262,8 +2337,10 @@ export const WorkspaceTab: React.FC<WorkspaceTabProps> = (props) => {
                   <span>
                     {messageQuery.trim()
                       ? `未找到包含“${messageQuery.trim()}”的邮件`
-                      : mailViewFilter === "unread"
-                        ? "太棒了，当前没有未读邮件"
+                      : mailViewFilter === "otp"
+                        ? "当前列表中暂未提取到含验证码或验证链接的邮件"
+                        : mailViewFilter === "unread"
+                          ? "太棒了，当前没有未读邮件"
                         : mailViewFilter === "junk"
                           ? "当前垃圾箱暂无邮件（点击“并发取件”自动同步垃圾箱）"
                           : mailViewFilter === "sent"
@@ -2287,6 +2364,8 @@ export const WorkspaceTab: React.FC<WorkspaceTabProps> = (props) => {
                 </div>
               ) : (
                 <div
+                  key={`${selectedAccountId ?? "all"}:${mailViewFilter}`}
+                  className="md-maillist-switch-anim"
                   style={{
                     height: `${mailVirtualizer.getTotalSize()}px`,
                     width: "100%",
@@ -2528,14 +2607,17 @@ export const WorkspaceTab: React.FC<WorkspaceTabProps> = (props) => {
             className={`md-resizer-x ${activeDrag === "maillist" ? "dragging" : ""}`}
           />
 
-          {/* Spark Mail 风格信件详情与隔离阅读器（主次分层工具栏 + 毫秒级直出） */}
+          {/* Spark Mail 风格信件详情与隔离阅读器（主次分层工具栏 + 115ms GPU 微淡入切换） */}
           <div
             className={`md-pane-2 flex-1 flex flex-col min-w-0 ${
               activeDrag ? "pointer-events-none" : ""
             }`}
           >
             {selectedMessageDetail ? (
-              <div className="flex h-full flex-col">
+              <div
+                key={selectedMessageDetail.summary.messageId}
+                className="md-reader-switch-anim flex h-full flex-col"
+              >
                   <div className="md-pane-subtle border-b border-slate-200/70 dark:border-white/[0.07] px-5 py-3 space-y-2.5">
                     <div className="flex flex-wrap items-start justify-between gap-2.5">
                       <h3 className="md-fs-lg min-w-[12rem] flex-1 font-extrabold tracking-tight text-slate-900 dark:text-white select-text leading-snug break-words flex items-center gap-2">
@@ -2872,20 +2954,21 @@ export const WorkspaceTab: React.FC<WorkspaceTabProps> = (props) => {
               </div>
             ) : (
               <div className="flex h-full flex-col items-center justify-center p-6 text-center select-none">
-                <div className="relative mb-4 flex h-16 w-16 items-center justify-center">
+                <div className="relative mb-4 flex h-17 w-17 items-center justify-center">
                   <div
-                    className="absolute inset-0 rounded-2xl opacity-15 blur-md"
+                    className="pointer-events-none absolute -inset-2 rounded-3xl opacity-20 blur-xl animate-pulse"
                     style={{ backgroundColor: "var(--md-accent)" }}
                   />
-                  <div className="md-card relative flex h-14 w-14 items-center justify-center rounded-2xl border border-slate-200/80 dark:border-white/10 shadow-sm">
-                    <Mail className="md-text-accent h-6 w-6 opacity-85" />
-                  </div>
+                  <BrandLogoMark
+                    themeId={props.themeId}
+                    className="relative h-15 w-15"
+                  />
                 </div>
-                <div className="text-sm font-bold text-slate-700 dark:text-slate-200">
+                <div className="text-sm font-extrabold text-slate-700 dark:text-slate-200">
                   在左侧列表选择一封邮件阅读
                 </div>
                 <div className="md-fs-sm mt-1 text-slate-400 dark:text-slate-500">
-                  沙箱隔离渲染 · 毫秒级直出 · 双击邮件可弹出独立阅读窗口
+                  沙箱隔离渲染 · 无损原样式翻译 · 双击邮件可弹出独立阅读窗口
                 </div>
                 <div className="mt-5 grid grid-cols-2 sm:grid-cols-3 gap-2 max-w-[26rem]">
                   {(
