@@ -289,7 +289,7 @@ fn parse_delimited_line(line_number: usize, line: &str) -> ImportPreviewRow {
         } else {
             (parts[1].to_string(), "high")
         };
-        if p.key == "gmail" {
+        if matches!(p.key, "gmail" | "yahoo" | "yahoo_jp" | "aol") {
             secret = secret.chars().filter(|c| !c.is_whitespace()).collect();
         }
         let mut acc = build_base_account(&email);

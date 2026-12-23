@@ -57,7 +57,10 @@ use crate::protocols_mail::{
     classify_protocol_error, discover_custom_imap, fetch_imap_account, fetch_pop3_account,
     send_smtp_probe, send_via_smtp, test_imap_connection, wait_imap_idle_signal, ImapIdleSignal,
 };
-use crate::providers::{official_webmail_url, PRESET_PROVIDERS, ProviderPreset};
+use crate::providers::{
+    official_webmail_url, resolve_email_provider_smart, ProviderPreset, ResolvedProviderSuggestion,
+    PRESET_PROVIDERS,
+};
 use crate::win_native::{
     acquire_single_instance_or_wake, apply_win11_window_enhancements, begin_smooth_window_drag,
     begin_smooth_window_resize, bring_window_to_front, find_cli_eml_argument,
@@ -1200,6 +1203,24 @@ async fn test_account_connection_cmd(
 }
 
 #[tauri::command]
+async fn resolve_email_provider_cmd(
+    state: State<'_, AppState>,
+    email: String,
+) -> Result<Option<ResolvedProviderSuggestion>, String> {
+    let settings = state.db.load_enterprise_settings();
+    let proxy = if settings.proxy_fetch_enabled {
+        state
+            .db
+            .list_proxies()
+            .ok()
+            .and_then(|list| list.into_iter().find(|p| p.enabled))
+    } else {
+        None
+    };
+    Ok(resolve_email_provider_smart(&email, proxy.as_ref()).await)
+}
+
+#[tauri::command]
 fn preview_import_text(text: String) -> Result<Vec<ImportPreviewRow>, String> {
     parse_import_text(&text)
 }
@@ -1210,17 +1231,50 @@ fn preview_import_file(path: String) -> Result<Vec<ImportPreviewRow>, String> {
 }
 
 #[tauri::command]
-fn confirm_import_accounts(
+async fn confirm_import_accounts(
     app: AppHandle,
     state: State<'_, AppState>,
     accounts: Vec<EmailAccount>,
     group_id: Option<i64>,
 ) -> Result<AddAccountsResult, String> {
     let mut prepared = accounts;
-    if let Some(gid) = group_id {
-        for a in &mut prepared {
+    let settings = state.db.load_enterprise_settings();
+    let proxy = if settings.proxy_fetch_enabled {
+        state
+            .db
+            .list_proxies()
+            .ok()
+            .and_then(|list| list.into_iter().find(|p| p.enabled))
+    } else {
+        None
+    };
+
+    for a in &mut prepared {
+        if let Some(gid) = group_id {
             if a.group_id.is_none() {
                 a.group_id = Some(gid);
+            }
+        }
+        // 对未知后缀的自定义域名邮箱自动通过 DNS MX 识别背后托管企业邮局（按域名进程缓存，批量同域名仅查一次）
+        if a.provider == "custom" && !a.has_oauth {
+            if let Some(sug) = resolve_email_provider_smart(&a.email, proxy.as_ref()).await {
+                let p = sug.preset;
+                let default_imap = a
+                    .email
+                    .rsplit_once('@')
+                    .map(|(_, d)| format!("imap.{}", d.trim().to_lowercase()))
+                    .unwrap_or_default();
+                if a.host.is_empty() || a.host.eq_ignore_ascii_case(&default_imap) {
+                    a.provider = p.key.to_string();
+                    a.host = p.imap_host.to_string();
+                    a.port = p.imap_port;
+                    a.security = p.imap_security;
+                    if a.smtp_host.is_empty() {
+                        a.smtp_host = p.smtp_host.to_string();
+                        a.smtp_port = p.smtp_port;
+                        a.smtp_security = p.smtp_security;
+                    }
+                }
             }
         }
     }
@@ -3902,6 +3956,7 @@ pub fn run() {
             bootstrap_workspace,
             sync_window_theme_bg,
             get_preset_providers,
+            resolve_email_provider_cmd,
             get_dashboard_overview,
             list_groups,
             create_group,

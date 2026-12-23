@@ -220,6 +220,8 @@ export const WorkspaceTab: React.FC<WorkspaceTabProps> = (props) => {
   const [statusFilter, setStatusFilter] = useState<string>("all");
   const [moveTargetGroup, setMoveTargetGroup] = useState<string>("");
   const [showColumnMenu, setShowColumnMenu] = useState(false);
+  const [copiedEmailId, setCopiedEmailId] = useState<number | null>(null);
+  const copiedEmailTimerRef = useRef<number | null>(null);
 
   const [ctxMenu, setCtxMenu] = useState<{
     x: number;
@@ -1372,7 +1374,7 @@ export const WorkspaceTab: React.FC<WorkspaceTabProps> = (props) => {
                     title="全选 / 取消全选当前列表"
                   />
                 </div>
-                <div className="truncate">邮箱账号（单击复制）</div>
+                <div className="truncate">邮箱账号</div>
                 {isColVisible("credentials") && (
                   <div className="flex items-center gap-1.5 min-w-0">
                     <span className="truncate">密码 / Token</span>
@@ -1502,28 +1504,57 @@ export const WorkspaceTab: React.FC<WorkspaceTabProps> = (props) => {
                         </div>
 
                         <div
-                          className="md-hover-accent-text min-w-0 flex items-center gap-1.5 font-semibold text-slate-800 dark:text-slate-100 transition-colors"
-                          title="单击复制邮箱地址，双击打开独立阅读器"
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            onSelectAccount(aid);
-                            copyText(acc.email, "邮箱地址");
-                          }}
+                          className="min-w-0 flex items-center gap-1.5 font-semibold text-slate-800 dark:text-slate-100"
+                          title="单击切换查看该账号邮件，双击打开独立阅读器"
                         >
                           <span className="truncate">{acc.email}</span>
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              copyText(acc.email, "邮箱地址");
+                              setCopiedEmailId(aid);
+                              if (copiedEmailTimerRef.current !== null) {
+                                window.clearTimeout(copiedEmailTimerRef.current);
+                              }
+                              copiedEmailTimerRef.current = window.setTimeout(
+                                () => {
+                                  setCopiedEmailId((cur) =>
+                                    cur === aid ? null : cur,
+                                  );
+                                },
+                                1400,
+                              );
+                            }}
+                            title={`复制邮箱地址：${acc.email}`}
+                            className={`shrink-0 inline-flex items-center gap-1 rounded-md border transition cursor-pointer ${
+                              copiedEmailId === aid
+                                ? "md-fs-2xs border-emerald-500/35 bg-emerald-500/12 px-1.5 py-0.5 font-bold leading-none text-emerald-700 dark:text-emerald-300"
+                                : "border-slate-200/80 dark:border-white/10 bg-slate-100/75 dark:bg-white/[0.04] p-1 text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 hover:bg-white dark:hover:bg-white/10 md-hover-accent-border"
+                            }`}
+                          >
+                            {copiedEmailId === aid ? (
+                              <>
+                                <span className="h-1.5 w-1.5 rounded-full bg-emerald-500" />
+                                <span>已复制</span>
+                              </>
+                            ) : (
+                              <Copy className="h-3 w-3" />
+                            )}
+                          </button>
                           {acc.realtimeIdle && (
-                            <span className="md-fs-2xs inline-flex shrink-0 items-center gap-0.5 rounded bg-emerald-500/15 px-1.5 py-0.2 font-bold text-emerald-600 dark:text-emerald-300">
+                            <span className="md-fs-2xs inline-flex shrink-0 items-center gap-0.5 rounded bg-emerald-500/15 px-1.5 py-0.5 leading-none font-bold text-emerald-600 dark:text-emerald-300">
                               <Zap className="h-2.5 w-2.5 fill-current" />
                               实时
                             </span>
                           )}
                           {acc.proxyId && (
-                            <span className="md-fs-2xs shrink-0 rounded bg-purple-500/15 px-1.5 py-0.2 font-bold text-purple-600 dark:text-purple-300">
+                            <span className="md-fs-2xs shrink-0 rounded bg-purple-500/15 px-1.5 py-0.5 leading-none font-bold text-purple-600 dark:text-purple-300">
                               代理
                             </span>
                           )}
                           {acc.hasTotp && (
-                            <span className="md-fs-2xs shrink-0 rounded bg-amber-500/15 px-1 py-0.2 font-bold text-amber-600 dark:text-amber-300">
+                            <span className="md-fs-2xs shrink-0 rounded bg-amber-500/15 px-1 py-0.5 leading-none font-bold text-amber-600 dark:text-amber-300">
                               2FA
                             </span>
                           )}

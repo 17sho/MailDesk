@@ -39,6 +39,14 @@ export interface ProviderPreset {
   smtpPort: number;
   smtpSecurity: SecurityMode;
   webmailUrl: string | null;
+  appPasswordUrl?: string | null;
+  appPasswordHint?: string | null;
+}
+
+export interface ResolvedProviderSuggestion {
+  preset: ProviderPreset;
+  source: "preset" | "regional_family" | "mx_record";
+  matchedMx: string | null;
 }
 
 export interface Group {

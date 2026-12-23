@@ -19,6 +19,7 @@ import type {
   ProxyConfig,
   ProxySpeedOutcome,
   ProxyType,
+  ResolvedProviderSuggestion,
   SecurityAuditOutcome,
   StorageOptimizeOutcome,
   StorageStats,
@@ -34,6 +35,10 @@ export const api = {
   syncWindowThemeBg: (themeId: string) =>
     invoke<void>("sync_window_theme_bg", { themeId }),
   getPresetProviders: () => invoke<ProviderPreset[]>("get_preset_providers"),
+  resolveEmailProvider: (email: string) =>
+    invoke<ResolvedProviderSuggestion | null>("resolve_email_provider_cmd", {
+      email,
+    }),
   getDashboardOverview: () => invoke<DashboardOverview>("get_dashboard_overview"),
 
   listGroups: () => invoke<Group[]>("list_groups"),

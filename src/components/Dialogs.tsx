@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import { open as openDialog, save as saveDialog } from "@tauri-apps/plugin-dialog";
 import { motion } from "framer-motion";
 import {
@@ -51,6 +51,7 @@ import {
   OutgoingAttachment,
   ProviderPreset,
   ProtocolType,
+  ResolvedProviderSuggestion,
   SecurityAuditOutcome,
   SecurityMode,
   UpdateCheckOutcome,
@@ -72,6 +73,31 @@ import {
 
 const INPUT_CLS =
   "md-input w-full rounded-xl border border-slate-200/90 dark:border-white/10 bg-slate-50/90 dark:bg-white/[0.04] px-3 py-1.5 text-slate-900 dark:text-white";
+
+function extractCleanAppPasswordFromClipboard(rawText: string): string | null {
+  const trimmed = rawText.trim();
+  if (!trimmed || trimmed.includes("\n") || trimmed.includes("\r")) return null;
+  if (
+    trimmed.includes("@") ||
+    /^https?:\/\//i.test(trimmed) ||
+    trimmed.length > 44
+  ) {
+    return null;
+  }
+  // Gmail / Yahoo / AOL 等 4x4 空格分组应用专用密码 (如 "abcd efgh ijkl mnop")
+  if (/^[A-Za-z0-9]{4}(\s+[A-Za-z0-9]{4}){3}$/.test(trimmed)) {
+    return trimmed.replace(/\s+/g, "");
+  }
+  // Apple iCloud 4x4 连字符应用专用密码 (如 "abcd-efgh-ijkl-mnop")
+  if (/^[A-Za-z0-9]{4}(-[A-Za-z0-9]{4}){3}$/.test(trimmed)) {
+    return trimmed;
+  }
+  // QQ / 163 / 126 / Mail.ru / Yandex / Fastmail / 阿里云 等 10~36 位应用授权码
+  if (/^[A-Za-z0-9!#$%^&*_+-]{10,36}$/.test(trimmed)) {
+    return trimmed;
+  }
+  return null;
+}
 
 // ======================== 1. 添加 / 编辑邮箱账号弹窗 ========================
 
@@ -128,8 +154,99 @@ export const AddAccountModal: React.FC<{
   const [oauthBusy, setOauthBusy] = useState(false);
   const [deviceChallenge, setDeviceChallenge] =
     useState<DeviceCodeChallenge | null>(null);
+  const [resolvedSuggestion, setResolvedSuggestion] =
+    useState<ResolvedProviderSuggestion | null>(null);
+  const [resolvingMx, setResolvingMx] = useState(false);
+  const [waitingClipboardCode, setWaitingClipboardCode] = useState(false);
+  const [clipboardAutoCaptured, setClipboardAutoCaptured] = useState(false);
+  const baselineClipRef = useRef<string>("");
   const [testing, setTesting] = useState(false);
   const [saving, setSaving] = useState(false);
+
+  const finalizeOAuthOutcome = async (
+    res: {
+      email: string;
+      clientId: string;
+      refreshToken: string;
+      tenant: string;
+    },
+    prov: "microsoft" | "google",
+  ) => {
+    const targetEmail = (res.email || email).trim().toLowerCase();
+    if (res.email) setEmail(res.email);
+    setAuthMode("oauth");
+    setClientId(res.clientId);
+    setRefreshToken(res.refreshToken);
+    setTenant(res.tenant || "common");
+    if (prov === "google") {
+      setProvider("gmail");
+      setProtocol("imap");
+      setHost("imap.gmail.com");
+      setPort(993);
+      setSmtpHost("smtp.gmail.com");
+      setSmtpPort(465);
+      setSmtpSecurity("ssl");
+    } else {
+      setProvider("outlook");
+      setProtocol("graph");
+      setHost("outlook.office365.com");
+      setPort(993);
+      setSmtpHost("smtp.office365.com");
+      setSmtpPort(587);
+      setSmtpSecurity("starttls");
+    }
+
+    // 新增账号模式下，一旦登录成功拿到邮箱地址与 Refresh Token，直接全自动加密入库并关闭弹窗，真正零手填！
+    if (!initial && targetEmail.includes("@") && res.refreshToken.trim()) {
+      try {
+        const autoAcc: EmailAccount = {
+          accountId: null,
+          email: targetEmail,
+          provider: prov === "google" ? "gmail" : "outlook",
+          protocol: prov === "google" ? "imap" : "graph",
+          host: prov === "google" ? "imap.gmail.com" : "outlook.office365.com",
+          port: 993,
+          security: "ssl",
+          username: targetEmail,
+          secret: secret.trim(),
+          refreshToken: res.refreshToken.trim(),
+          clientId: res.clientId.trim(),
+          tenant: (res.tenant || "common").trim(),
+          oauthProvider: prov,
+          smtpHost:
+            prov === "google" ? "smtp.gmail.com" : "smtp.office365.com",
+          smtpPort: prov === "google" ? 465 : 587,
+          smtpSecurity: prov === "google" ? "ssl" : "starttls",
+          proxyId: null,
+          webAuthStatus: "not_configured",
+          totpSecret: totpSecret.trim(),
+          hasTotp: Boolean(totpSecret.trim()),
+          hasOauth: true,
+          realtimeIdle: false,
+          note: note.trim(),
+          groupId,
+          tags: [],
+          status: "disconnected",
+          statusLabel: "未连接",
+          statusDetail: "",
+          lastFetchAt: null,
+          createdAt: null,
+          updatedAt: null,
+        };
+        await api.addOrUpdateAccount(autoAcc);
+        onToast(
+          `✨ 已自动登录并添加 ${targetEmail}（Refresh Token 已加密保存，支持随时查看与导出）`,
+        );
+        onSaved();
+        onClose();
+        return;
+      } catch (err) {
+        onToast(`已获取令牌，请点击保存完成入库：${String(err)}`);
+      }
+    } else {
+      onToast(`OAuth2 授权成功：已自动填入 ${targetEmail || "最新令牌"}`);
+    }
+  };
 
   // 自动轮询添加账号弹窗内的 Microsoft 设备码授权结果
   useEffect(() => {
@@ -146,13 +263,7 @@ export const AddAccountModal: React.FC<{
         if (res && !cancelled) {
           clearInterval(timer);
           setDeviceChallenge(null);
-          if (res.email) setEmail(res.email);
-          setClientId(res.clientId);
-          setRefreshToken(res.refreshToken);
-          setTenant(res.tenant);
-          setProtocol("graph");
-          setProvider("outlook");
-          onToast(`Microsoft 授权成功：已自动填入 ${res.email || "令牌"}`);
+          await finalizeOAuthOutcome(res, "microsoft");
         }
       } catch (e) {
         if (!cancelled) {
@@ -166,7 +277,7 @@ export const AddAccountModal: React.FC<{
       cancelled = true;
       clearInterval(timer);
     };
-  }, [deviceChallenge, clientId, tenant, initial?.proxyId, onToast]);
+  }, [deviceChallenge, clientId, tenant, initial?.proxyId]);
 
   const handleBrowserPkceLogin = async (prov: "microsoft" | "google") => {
     setOauthBusy(true);
@@ -177,22 +288,7 @@ export const AddAccountModal: React.FC<{
         tenant,
         initial?.proxyId ?? null,
       );
-      if (res.email) setEmail(res.email);
-      setClientId(res.clientId);
-      setRefreshToken(res.refreshToken);
-      setTenant(res.tenant);
-      if (prov === "google") {
-        setProvider("gmail");
-        setProtocol("imap");
-        setHost("imap.gmail.com");
-        setPort(993);
-      } else {
-        setProvider("outlook");
-        setProtocol("graph");
-        setHost("");
-        setPort(0);
-      }
-      onToast(`浏览器 OAuth2 授权成功：${res.email || "已获取令牌"}`);
+      await finalizeOAuthOutcome(res, prov);
     } catch (e) {
       onToast(String(e));
     } finally {
@@ -217,13 +313,83 @@ export const AddAccountModal: React.FC<{
     }
   };
 
-  // 根据邮箱后缀自动填充预置服务商参数
+  // 打开官方应用专用密码生成直达页，并自动挂载窗口焦点剪贴板捕获器
+  const handleOpenOfficialAppPasswordPage = async (url: string, name: string) => {
+    try {
+      baselineClipRef.current = (await navigator.clipboard.readText()).trim();
+    } catch {
+      baselineClipRef.current = "";
+    }
+    setWaitingClipboardCode(true);
+    setClipboardAutoCaptured(false);
+    try {
+      await api.openExternalUrl(url);
+      onToast(`已打开 ${name} 授权码专页：在网页生成并复制后切回本窗口即可自动填入`);
+    } catch (e) {
+      onToast(String(e));
+    }
+  };
+
+  const handlePasteAppPasswordManual = async () => {
+    try {
+      const raw = await navigator.clipboard.readText();
+      const cleaned = extractCleanAppPasswordFromClipboard(raw) ?? raw.trim();
+      if (!cleaned) {
+        onToast("剪贴板为空");
+        return;
+      }
+      setSecret(cleaned);
+      setWaitingClipboardCode(false);
+      setClipboardAutoCaptured(true);
+      onToast("已从剪贴板填入授权码");
+    } catch {
+      onToast("无法读取剪贴板，请直接在输入框 Ctrl+V 粘贴");
+    }
+  };
+
   useEffect(() => {
-    if (initial) return;
-    const domain = email.split("@")[1]?.trim().toLowerCase();
-    if (!domain) return;
-    const found = presets.find((p) => p.domain === domain);
-    if (found) {
+    if (!waitingClipboardCode) return;
+    const tryCaptureFromClipboard = async () => {
+      if (document.visibilityState === "hidden") return;
+      try {
+        const raw = (await navigator.clipboard.readText()).trim();
+        if (!raw || raw === baselineClipRef.current) return;
+        const cleaned = extractCleanAppPasswordFromClipboard(raw);
+        if (!cleaned) return;
+        setSecret(cleaned);
+        setWaitingClipboardCode(false);
+        setClipboardAutoCaptured(true);
+        onToast(
+          `✨ 已自动识别并填入刚复制的${
+            resolvedSuggestion?.preset.name
+              ? ` ${resolvedSuggestion.preset.name} `
+              : ""
+          }授权码`,
+        );
+      } catch {
+        // ignore clipboard permission transient failure
+      }
+    };
+    window.addEventListener("focus", tryCaptureFromClipboard);
+    document.addEventListener("visibilitychange", tryCaptureFromClipboard);
+    return () => {
+      window.removeEventListener("focus", tryCaptureFromClipboard);
+      document.removeEventListener("visibilitychange", tryCaptureFromClipboard);
+    };
+  }, [waitingClipboardCode, resolvedSuggestion, onToast]);
+
+  // 根据邮箱后缀（精确匹配 + 全球地区后缀家族 + 自定义企业域名 DNS MX 智能识别）自动填充服务商参数
+  useEffect(() => {
+    const cleanEmail = email.trim().toLowerCase();
+    const domain = cleanEmail.split("@")[1]?.trim().toLowerCase();
+    if (!domain || !domain.includes(".")) {
+      setResolvedSuggestion(null);
+      setResolvingMx(false);
+      return;
+    }
+
+    const applyPresetToForm = (found: ProviderPreset) => {
+      if (initial) return;
       setProvider(found.key);
       if (authMode === "oauth" && found.key === "outlook") {
         setProtocol("graph");
@@ -238,20 +404,63 @@ export const AddAccountModal: React.FC<{
       setSmtpHost(found.smtpHost);
       setSmtpPort(found.smtpPort);
       setSmtpSecurity(found.smtpSecurity);
-    } else if (provider === "auto") {
+    };
+
+    const exact = presets.find((p) => p.domain === domain);
+    if (exact) {
+      setResolvingMx(false);
+      setResolvedSuggestion({
+        preset: exact,
+        source: "preset",
+        matchedMx: null,
+      });
+      applyPresetToForm(exact);
+      return;
+    }
+
+    // 临时占位默认主机，同时后台发起地区后缀家族 + DNS MX 企业邮探测
+    if (!initial) {
+      setProvider("custom");
       setHost(`imap.${domain}`);
       setPort(993);
       setSecurity("ssl");
       setSmtpHost(`smtp.${domain}`);
       setSmtpPort(465);
     }
-  }, [email, authMode, initial, presets, provider]);
+
+    let cancelled = false;
+    setResolvingMx(true);
+    const timer = window.setTimeout(async () => {
+      try {
+        const sug = await api.resolveEmailProvider(cleanEmail);
+        if (cancelled) return;
+        setResolvedSuggestion(sug);
+        if (sug) {
+          applyPresetToForm(sug.preset);
+        }
+      } catch {
+        if (!cancelled) setResolvedSuggestion(null);
+      } finally {
+        if (!cancelled) setResolvingMx(false);
+      }
+    }, 200);
+
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, [email, authMode, initial, presets]);
 
   const buildPayload = (): EmailAccount => {
     const domain = email.split("@")[1]?.trim().toLowerCase() || "";
-    const found = presets.find((p) => p.domain === domain);
+    const found =
+      resolvedSuggestion?.preset ?? presets.find((p) => p.domain === domain);
     const resolvedProvider =
-      provider === "auto" ? (found ? found.key : "custom") : provider;
+      provider === "auto" || provider === "custom"
+        ? found
+          ? found.key
+          : "custom"
+        : provider;
     const isGraph = protocol === "graph";
 
     return {
@@ -369,16 +578,93 @@ export const AddAccountModal: React.FC<{
       </div>
 
       <div className="max-h-[75vh] overflow-y-auto p-5 space-y-3.5 text-xs">
+        {/* 顶置一级快捷入口：免手填账密，直接网页登录微软账号自动抓取邮箱 + Refresh Token 并入库 */}
+        {!initial && (
+          <div className="rounded-2xl border border-sky-500/25 bg-gradient-to-r from-sky-500/[0.08] via-blue-500/[0.06] to-indigo-500/[0.08] p-3.5 space-y-2">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="min-w-0">
+                <div className="flex items-center gap-1.5 font-bold text-slate-900 dark:text-white">
+                  <Zap className="h-3.5 w-3.5 text-sky-500 shrink-0" />
+                  <span>免填账密 · 登录微软邮箱一键自动添加</span>
+                </div>
+                <div className="md-fs-xs mt-0.5 text-slate-500 dark:text-slate-400">
+                  支持 @outlook.* / @hotmail.* / @live.* 各国后缀及 Microsoft 365，登录后自动获取 Token 入库并可随时导出
+                </div>
+              </div>
+              <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+                <motion.button
+                  type="button"
+                  whileTap={{ scale: 0.96 }}
+                  disabled={oauthBusy}
+                  onClick={() => handleBrowserPkceLogin("microsoft")}
+                  className="inline-flex items-center gap-1.5 rounded-xl bg-sky-600 px-3 py-1.5 text-xs font-bold text-white shadow-2xs hover:bg-sky-500 disabled:opacity-40 transition cursor-pointer whitespace-nowrap"
+                >
+                  <ExternalLink className="h-3.5 w-3.5 shrink-0" />
+                  {oauthBusy ? "等待浏览器授权…" : "浏览器登录一键添加"}
+                </motion.button>
+                <motion.button
+                  type="button"
+                  whileTap={{ scale: 0.96 }}
+                  disabled={oauthBusy}
+                  onClick={handleStartDeviceCodeLogin}
+                  title="生成一次性设备码，可在任意独立浏览器/指纹浏览器中登录授权"
+                  className="inline-flex items-center gap-1 rounded-xl border border-sky-500/30 bg-white/85 dark:bg-white/[0.07] px-2.5 py-1.5 text-xs font-semibold text-sky-700 dark:text-sky-300 hover:bg-white dark:hover:bg-white/12 disabled:opacity-40 transition cursor-pointer whitespace-nowrap"
+                >
+                  <KeyRound className="h-3.5 w-3.5 shrink-0" />
+                  设备码登录
+                </motion.button>
+              </div>
+            </div>
+
+            {deviceChallenge && authMode === "password" && (
+              <div className="flex items-center justify-between gap-2 rounded-xl border border-emerald-500/25 bg-emerald-500/10 px-3 py-2">
+                <div className="flex items-center gap-2">
+                  <span className="font-semibold text-emerald-800 dark:text-emerald-300">
+                    请在打开的网页输入设备码完成授权：
+                  </span>
+                  <CopyChip
+                    value={deviceChallenge.userCode}
+                    onCopied={(v) => onToast(`已复制设备码 ${v}`)}
+                  />
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setDeviceChallenge(null)}
+                  className="md-fs-xs text-slate-500 hover:underline cursor-pointer"
+                >
+                  取消
+                </button>
+              </div>
+            )}
+          </div>
+        )}
+
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
           <div>
-            <label className="block mb-1 font-semibold text-slate-700 dark:text-slate-300">
-              邮箱地址
-            </label>
+            <div className="mb-1 flex items-center justify-between gap-1.5">
+              <label className="font-semibold text-slate-700 dark:text-slate-300">
+                邮箱地址
+              </label>
+              {resolvingMx ? (
+                <span className="md-fs-2xs text-slate-400 animate-pulse">
+                  正在通过 MX 识别邮局…
+                </span>
+              ) : resolvedSuggestion ? (
+                <span className="md-fs-2xs inline-flex items-center gap-1 rounded-md bg-emerald-500/12 px-1.5 py-0.5 font-semibold text-emerald-700 dark:text-emerald-300">
+                  <CheckCircle2 className="h-3 w-3 shrink-0" />
+                  {resolvedSuggestion.source === "mx_record"
+                    ? `MX 识别：${resolvedSuggestion.preset.name}`
+                    : resolvedSuggestion.source === "regional_family"
+                      ? `地区后缀：${resolvedSuggestion.preset.name}`
+                      : `已匹配：${resolvedSuggestion.preset.name}`}
+                </span>
+              ) : null}
+            </div>
             <input
               autoFocus={!initial}
               value={email}
               onChange={(e) => setEmail(e.target.value)}
-              placeholder="example@outlook.com"
+              placeholder="支持 @icloud / @yahoo / @mail.ru / @yandex / @outlook.jp / 企业域名…"
               className={INPUT_CLS}
             />
           </div>
@@ -445,42 +731,107 @@ export const AddAccountModal: React.FC<{
         </div>
 
         {authMode === "password" ? (
-          <div>
-            <div className="mb-1 flex items-center justify-between gap-2">
-              <label className="font-semibold text-slate-700 dark:text-slate-300">
-                密码 / 应用专用授权码
-              </label>
-              {secret.trim() && (
+          <div className="space-y-2">
+            <div>
+              <div className="mb-1 flex items-center justify-between gap-2">
+                <div className="flex items-center gap-1.5">
+                  <label className="font-semibold text-slate-700 dark:text-slate-300">
+                    密码 / 应用专用授权码
+                  </label>
+                  {clipboardAutoCaptured && (
+                    <span className="md-fs-2xs rounded bg-emerald-500/15 px-1.5 py-0.5 font-bold text-emerald-700 dark:text-emerald-300">
+                      已自动回填
+                    </span>
+                  )}
+                </div>
+                <div className="flex items-center gap-2.5">
+                  <button
+                    type="button"
+                    onClick={handlePasteAppPasswordManual}
+                    className="md-text-accent md-fs-sm inline-flex items-center gap-1 font-semibold hover:underline cursor-pointer"
+                  >
+                    从剪贴板填入
+                  </button>
+                  {secret.trim() && (
+                    <button
+                      type="button"
+                      onClick={() => copyField(secret, "密码 / 授权码")}
+                      className="md-text-accent md-fs-sm inline-flex items-center gap-1 font-semibold hover:underline cursor-pointer"
+                    >
+                      <Copy className="h-3 w-3" /> 复制密码
+                    </button>
+                  )}
+                </div>
+              </div>
+              <div className="relative">
+                <input
+                  type={revealCreds ? "text" : "password"}
+                  value={secret}
+                  onChange={(e) => {
+                    setSecret(e.target.value);
+                    setClipboardAutoCaptured(false);
+                  }}
+                  placeholder={PLATFORM_CREDENTIAL_PLACEHOLDER}
+                  className={`${INPUT_CLS} pr-9 font-mono`}
+                />
                 <button
                   type="button"
-                  onClick={() => copyField(secret, "密码 / 授权码")}
-                  className="md-text-accent md-fs-sm inline-flex items-center gap-1 font-semibold hover:underline cursor-pointer"
+                  onClick={() => setRevealCreds((v) => !v)}
+                  title={revealCreds ? "点击隐藏密码" : "点击小眼睛查看明文"}
+                  className="absolute right-2.5 top-1/2 -translate-y-1/2 rounded-md p-1 text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 transition cursor-pointer"
                 >
-                  <Copy className="h-3 w-3" /> 复制密码
+                  {revealCreds ? (
+                    <Eye className="h-3.5 w-3.5" />
+                  ) : (
+                    <EyeOff className="h-3.5 w-3.5" />
+                  )}
                 </button>
+              </div>
+            </div>
+
+            {/* 针对当前已识别邮箱服务商的官方授权码直达向导 + 切回窗口自动捕获剪贴板 */}
+            {resolvedSuggestion &&
+              (resolvedSuggestion.preset.appPasswordUrl ||
+                resolvedSuggestion.preset.appPasswordHint) && (
+                <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-200/85 dark:border-white/10 bg-slate-50/85 dark:bg-white/[0.03] px-3 py-2">
+                  <div className="md-fs-xs flex-1 min-w-[13rem] text-slate-600 dark:text-slate-300 leading-relaxed">
+                    {waitingClipboardCode ? (
+                      <span className="font-semibold text-emerald-700 dark:text-emerald-300">
+                        ● 正在监听剪贴板：请在浏览器复制新生成的{" "}
+                        {resolvedSuggestion.preset.name} 授权码，切回本窗口即可自动填入…
+                      </span>
+                    ) : (
+                      resolvedSuggestion.preset.appPasswordHint ||
+                      `前往 ${resolvedSuggestion.preset.name} 安全中心开启 IMAP 并生成客户端专用密码`
+                    )}
+                  </div>
+                  {resolvedSuggestion.preset.key === "outlook" ? (
+                    <button
+                      type="button"
+                      disabled={oauthBusy}
+                      onClick={() => handleBrowserPkceLogin("microsoft")}
+                      className="md-active-pill md-text-accent md-fs-xs shrink-0 inline-flex items-center gap-1 rounded-lg border px-2.5 py-1 font-bold hover:opacity-90 transition cursor-pointer whitespace-nowrap"
+                    >
+                      <ExternalLink className="h-3 w-3" />
+                      一键微软登录拿 Token
+                    </button>
+                  ) : resolvedSuggestion.preset.appPasswordUrl ? (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        handleOpenOfficialAppPasswordPage(
+                          resolvedSuggestion.preset.appPasswordUrl!,
+                          resolvedSuggestion.preset.name,
+                        )
+                      }
+                      className="md-active-pill md-text-accent md-fs-xs shrink-0 inline-flex items-center gap-1 rounded-lg border px-2.5 py-1 font-bold hover:opacity-90 transition cursor-pointer whitespace-nowrap"
+                    >
+                      <ExternalLink className="h-3 w-3" />
+                      去官方专页生成授权码
+                    </button>
+                  ) : null}
+                </div>
               )}
-            </div>
-            <div className="relative">
-              <input
-                type={revealCreds ? "text" : "password"}
-                value={secret}
-                onChange={(e) => setSecret(e.target.value)}
-                placeholder={PLATFORM_CREDENTIAL_PLACEHOLDER}
-                className={`${INPUT_CLS} pr-9 font-mono`}
-              />
-              <button
-                type="button"
-                onClick={() => setRevealCreds((v) => !v)}
-                title={revealCreds ? "点击隐藏密码" : "点击小眼睛查看明文"}
-                className="absolute right-2.5 top-1/2 -translate-y-1/2 rounded-md p-1 text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 transition cursor-pointer"
-              >
-                {revealCreds ? (
-                  <Eye className="h-3.5 w-3.5" />
-                ) : (
-                  <EyeOff className="h-3.5 w-3.5" />
-                )}
-              </button>
-            </div>
           </div>
         ) : (
           <div className="space-y-2.5 rounded-xl border border-slate-200/80 dark:border-white/10 bg-slate-50/50 dark:bg-white/[0.02] p-3">

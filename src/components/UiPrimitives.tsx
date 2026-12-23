@@ -659,26 +659,89 @@ export const AvatarBadge: React.FC<{
   );
 };
 
+const PROVIDER_DISPLAY_LABELS: Record<string, string> = {
+  outlook: "Outlook",
+  microsoft: "Outlook",
+  gmail: "Gmail",
+  google: "Gmail",
+  icloud: "iCloud",
+  yahoo: "Yahoo",
+  yahoo_jp: "Yahoo! JP",
+  aol: "AOL",
+  mailru: "Mail.ru",
+  yandex: "Yandex",
+  rambler: "Rambler",
+  gmx: "GMX",
+  gmx_de: "GMX",
+  webde: "WEB.DE",
+  mailcom: "mail.com",
+  zoho: "Zoho",
+  zoho_cn: "Zoho 中国",
+  fastmail: "Fastmail",
+  aliyun: "阿里云",
+  qiye_aliyun: "阿里企业邮",
+  qq: "QQ 邮箱",
+  foxmail: "Foxmail",
+  exmail_qq: "腾讯企业邮",
+  "163": "网易 163",
+  "126": "网易 126",
+  yeah: "Yeah.net",
+  qiye_163: "网易企业邮",
+  feishu: "飞书邮箱",
+  sina: "新浪邮箱",
+  sohu: "搜狐邮箱",
+  "88": "88 邮箱",
+  "139": "139 邮箱",
+  "189": "189 邮箱",
+  "21cn": "21CN",
+  custom: "自定义",
+};
+
 export const ProviderBadge: React.FC<{ provider: string }> = ({ provider }) => {
-  const low = provider.toLowerCase();
+  const low = provider.trim().toLowerCase();
+  const displayLabel = PROVIDER_DISPLAY_LABELS[low] ?? provider;
   let tone =
     "bg-slate-500/10 text-slate-600 dark:text-slate-300 border-slate-500/15";
   if (low.includes("outlook") || low.includes("microsoft")) {
     tone = "bg-sky-500/12 text-sky-700 dark:text-sky-300 border-sky-500/20";
   } else if (low.includes("gmail") || low.includes("google")) {
     tone = "bg-rose-500/12 text-rose-700 dark:text-rose-300 border-rose-500/20";
-  } else if (low.includes("qq") || low.includes("foxmail")) {
+  } else if (low === "icloud") {
+    tone =
+      "bg-cyan-500/12 text-cyan-700 dark:text-cyan-300 border-cyan-500/20";
+  } else if (low.startsWith("yahoo") || low === "aol") {
+    tone =
+      "bg-purple-500/12 text-purple-700 dark:text-purple-300 border-purple-500/20";
+  } else if (low === "mailru" || low === "rambler") {
+    tone =
+      "bg-blue-500/12 text-blue-700 dark:text-blue-300 border-blue-500/20";
+  } else if (low === "yandex" || low.includes("aliyun") || low === "sina") {
+    tone =
+      "bg-amber-500/12 text-amber-700 dark:text-amber-300 border-amber-500/20";
+  } else if (
+    low.includes("qq") ||
+    low.includes("foxmail") ||
+    low === "feishu"
+  ) {
     tone =
       "bg-indigo-500/12 text-indigo-700 dark:text-indigo-300 border-indigo-500/20";
-  } else if (low.includes("163") || low.includes("126") || low.includes("yeah")) {
+  } else if (
+    low.includes("163") ||
+    low.includes("126") ||
+    low.includes("yeah") ||
+    low.startsWith("zoho")
+  ) {
     tone =
       "bg-emerald-500/12 text-emerald-700 dark:text-emerald-300 border-emerald-500/20";
+  } else if (low.startsWith("gmx") || low === "webde" || low === "fastmail") {
+    tone =
+      "bg-teal-500/12 text-teal-700 dark:text-teal-300 border-teal-500/20";
   }
   return (
     <span
-      className={`md-fs-xs inline-flex items-center rounded-md border px-1.5 py-0.5 font-semibold capitalize whitespace-nowrap ${tone}`}
+      className={`md-fs-xs inline-flex items-center rounded-md border px-1.5 py-0.5 font-semibold whitespace-nowrap ${tone}`}
     >
-      {provider}
+      {displayLabel}
     </span>
   );
 };

@@ -827,12 +827,26 @@ pub async fn discover_custom_imap(
         .filter(|d| d.contains('.'))
         .ok_or_else(|| "邮箱域名格式无效".to_string())?;
 
-    let candidates = [
+    let mut candidates: Vec<(String, u16, SecurityMode)> = Vec::new();
+    if let Some((mx_preset, _)) =
+        crate::providers::resolve_provider_via_dns_mx(&domain, proxy).await
+    {
+        candidates.push((
+            mx_preset.imap_host.to_string(),
+            mx_preset.imap_port,
+            mx_preset.imap_security,
+        ));
+    }
+    for cand in [
         (format!("imap.{domain}"), 993u16, SecurityMode::Ssl),
         (format!("imap.{domain}"), 143u16, SecurityMode::Starttls),
         (format!("mail.{domain}"), 993u16, SecurityMode::Ssl),
         (format!("mail.{domain}"), 143u16, SecurityMode::Starttls),
-    ];
+    ] {
+        if !candidates.iter().any(|c| c.0 == cand.0 && c.1 == cand.1) {
+            candidates.push(cand);
+        }
+    }
 
     let probe_timeout = Duration::from_secs(8);
     for (host, port, sec) in candidates {

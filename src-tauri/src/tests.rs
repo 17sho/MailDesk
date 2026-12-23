@@ -1049,3 +1049,113 @@ Dear 6609993@gmail.com, your Google verification code is 582910.\r\n\
     assert!(cleaned_alert.matched_values.is_empty());
     assert_eq!(kept_otp.matched_values, vec!["582910".to_string()]);
 }
+
+#[test]
+fn test_global_regional_providers_and_mx_enterprise_matching() {
+    use crate::providers::{
+        lookup_provider_by_email, lookup_provider_with_source, match_provider_by_mx_exchange,
+    };
+
+    // 1. 全球主流邮箱与国家地区后缀自动匹配
+    assert_eq!(
+        lookup_provider_by_email("demo@icloud.com").map(|p| (p.key, p.imap_host)),
+        Some(("icloud", "imap.mail.me.com"))
+    );
+    assert_eq!(
+        lookup_provider_by_email("demo@me.com").map(|p| p.key),
+        Some("icloud")
+    );
+    assert_eq!(
+        lookup_provider_by_email("demo@yahoo.co.uk").map(|p| (p.key, p.imap_host)),
+        Some(("yahoo", "imap.mail.yahoo.com"))
+    );
+    assert_eq!(
+        lookup_provider_by_email("tanaka@yahoo.co.jp").map(|p| (p.key, p.imap_host)),
+        Some(("yahoo_jp", "imap.mail.yahoo.co.jp"))
+    );
+    assert_eq!(
+        lookup_provider_by_email("ivan@mail.ru").map(|p| (p.key, p.imap_host)),
+        Some(("mailru", "imap.mail.ru"))
+    );
+    assert_eq!(
+        lookup_provider_by_email("ivan@bk.ru").map(|p| p.key),
+        Some("mailru")
+    );
+    assert_eq!(
+        lookup_provider_by_email("user@yandex.com").map(|p| (p.key, p.imap_host)),
+        Some(("yandex", "imap.yandex.com"))
+    );
+    assert_eq!(
+        lookup_provider_by_email("user@yandex.kz").map(|p| (p.key, p.imap_host)),
+        Some(("yandex", "imap.yandex.ru"))
+    );
+    assert_eq!(
+        lookup_provider_by_email("cloud@aliyun.com").map(|p| (p.key, p.imap_host)),
+        Some(("aliyun", "imap.aliyun.com"))
+    );
+    assert_eq!(
+        lookup_provider_with_source("outlook.jp").map(|(p, s)| (p.key, s)),
+        Some(("outlook", "regional_family"))
+    );
+    assert_eq!(
+        lookup_provider_with_source("hotmail.co.uk").map(|(p, s)| (p.key, s)),
+        Some(("outlook", "regional_family"))
+    );
+    assert_eq!(
+        lookup_provider_with_source("live.cn").map(|(p, s)| (p.key, s)),
+        Some(("outlook", "regional_family"))
+    );
+
+    // 2. 批量导入免配置识别 iCloud 连字符密码、Yahoo 分组密码与地区后缀 Outlook
+    let batch_text = "\
+apple@icloud.com----abcd-efgh-ijkl-mnop\n\
+uk@yahoo.co.uk----wxyz efgh ijkl mnop\n\
+ru@mail.ru----MyAppSecret12345\n\
+jp@outlook.jp----LoginPw----9e5f94bc-e8a4-4e73-b8be-63364c29d753----M.C515_SN1.0.U.long_refresh_token_sample_12345";
+    let rows = parse_import_text(batch_text).unwrap();
+    assert_eq!(rows.len(), 4);
+    let icloud_acc = rows[0].account.as_ref().unwrap();
+    assert_eq!(icloud_acc.provider, "icloud");
+    assert_eq!(icloud_acc.host, "imap.mail.me.com");
+    assert_eq!(icloud_acc.secret, "abcd-efgh-ijkl-mnop");
+
+    let yahoo_acc = rows[1].account.as_ref().unwrap();
+    assert_eq!(yahoo_acc.provider, "yahoo");
+    assert_eq!(yahoo_acc.secret, "wxyzefghijklmnop");
+
+    let mailru_acc = rows[2].account.as_ref().unwrap();
+    assert_eq!(mailru_acc.provider, "mailru");
+    assert_eq!(mailru_acc.host, "imap.mail.ru");
+
+    let jp_outlook = rows[3].account.as_ref().unwrap();
+    assert_eq!(jp_outlook.provider, "outlook");
+    assert!(jp_outlook.has_oauth);
+
+    // 3. 自定义企业域名 DNS MX 记录到托管邮局映射
+    assert_eq!(
+        match_provider_by_mx_exchange("10 brand-com.mail.protection.outlook.com.")
+            .map(|p| p.key),
+        Some("outlook")
+    );
+    assert_eq!(
+        match_provider_by_mx_exchange("5 aspmx.l.google.com.").map(|p| p.key),
+        Some("gmail")
+    );
+    assert_eq!(
+        match_provider_by_mx_exchange("10 mxbiz1.qq.com.").map(|p| (p.key, p.imap_host)),
+        Some(("exmail_qq", "imap.exmail.qq.com"))
+    );
+    assert_eq!(
+        match_provider_by_mx_exchange("10 mx1.qiye.aliyun.com.").map(|p| (p.key, p.imap_host)),
+        Some(("qiye_aliyun", "imap.qiye.aliyun.com"))
+    );
+    assert_eq!(
+        match_provider_by_mx_exchange("10 mx1.feishu.cn.").map(|p| (p.key, p.imap_host)),
+        Some(("feishu", "imap.feishu.cn"))
+    );
+    assert_eq!(
+        match_provider_by_mx_exchange("10 qiye163mx01.mxmail.netease.com.")
+            .map(|p| (p.key, p.imap_host)),
+        Some(("qiye_163", "imap.qiye.163.com"))
+    );
+}
