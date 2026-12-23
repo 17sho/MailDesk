@@ -2001,6 +2001,15 @@ pub async fn check_github_update(is_packaged: bool) -> Result<UpdateCheckOutcome
         .to_lowercase();
     let expected_size = meta.get("size").and_then(|v| v.as_u64()).unwrap_or(0);
 
+    let resolved_notes = manifest
+        .get("releaseNotes")
+        .and_then(|v| v.as_str())
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .or_else(|| rel.get("body").and_then(|v| v.as_str()))
+        .unwrap_or("")
+        .to_string();
+
     Ok(UpdateCheckOutcome {
         has_update: true,
         current_version: current_ver,
@@ -2010,11 +2019,7 @@ pub async fn check_github_update(is_packaged: bool) -> Result<UpdateCheckOutcome
             .and_then(|v| v.as_str())
             .unwrap_or(&asset_name)
             .to_string(),
-        release_notes: rel
-            .get("body")
-            .and_then(|v| v.as_str())
-            .unwrap_or("")
-            .to_string(),
+        release_notes: resolved_notes,
         asset_name,
         asset_url,
         asset_size: expected_size,

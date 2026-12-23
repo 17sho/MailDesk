@@ -59,8 +59,14 @@ import {
   ResolvedProviderSuggestion,
   SecurityAuditOutcome,
   SecurityMode,
+  type ThemeId,
   UpdateCheckOutcome,
 } from "../types";
+import {
+  BUNDLED_CHANGELOG,
+  cleanReleaseNotesForModal,
+} from "../releaseNotes";
+import { BrandLogoMark } from "./BrandLogo";
 import type { TranslatedMailResult } from "../emailTranslator";
 import { formatFullLocalTime, formatSmartLocalTime } from "../timeFormat";
 import { IsolatedEmailFrame } from "./IsolatedEmailFrame";
@@ -3061,8 +3067,95 @@ export const SecurityAuditModal: React.FC<{
 
 // ======================== 7. 在线更新弹窗与关闭窗口确认弹窗 ========================
 
+function renderInlineMarkdownSegments(text: string): React.ReactNode[] {
+  const tokens = text.split(/(\*\*[^*]+\*\*|`[^`]+`)/g);
+  return tokens.map((tok, idx) => {
+    if (tok.startsWith("**") && tok.endsWith("**") && tok.length > 4) {
+      return (
+        <strong
+          key={idx}
+          className="font-bold text-slate-900 dark:text-white"
+        >
+          {tok.slice(2, -2)}
+        </strong>
+      );
+    }
+    if (tok.startsWith("`") && tok.endsWith("`") && tok.length > 2) {
+      return (
+        <code
+          key={idx}
+          className="mx-0.5 rounded bg-slate-200/75 dark:bg-white/10 px-1.5 py-0.5 font-mono text-[0.92em] text-slate-800 dark:text-slate-100"
+        >
+          {tok.slice(1, -1)}
+        </code>
+      );
+    }
+    return <React.Fragment key={idx}>{tok}</React.Fragment>;
+  });
+}
+
+const ReleaseNotesStructuredList: React.FC<{ markdown: string }> = ({
+  markdown,
+}) => {
+  const lines = markdown
+    .replace(/\r\n/g, "\n")
+    .split("\n")
+    .map((l) => l.trim())
+    .filter((l) => l && !l.startsWith("|"));
+
+  if (lines.length === 0) {
+    return (
+      <div className="text-slate-500 dark:text-slate-400">
+        常规体验优化与稳定性提升。
+      </div>
+    );
+  }
+
+  return (
+    <div className="space-y-2.5">
+      {lines.map((line, i) => {
+        if (/^#{2,4}\s+/.test(line)) {
+          const title = line.replace(/^#{2,4}\s+/, "").trim();
+          return (
+            <div
+              key={i}
+              className="md-fs-sm pt-1 first:pt-0 font-extrabold text-slate-800 dark:text-slate-100 flex items-center gap-1.5"
+            >
+              <span>{title}</span>
+            </div>
+          );
+        }
+        if (/^[-*•]\s+/.test(line)) {
+          const item = line.replace(/^[-*•]\s+/, "").trim();
+          return (
+            <div
+              key={i}
+              className="flex items-start gap-2 pl-0.5 text-slate-600 dark:text-slate-300 leading-relaxed"
+            >
+              <span className="md-dot-accent mt-[0.48rem] h-1.5 w-1.5 shrink-0 rounded-full" />
+              <div className="min-w-0 flex-1">
+                {renderInlineMarkdownSegments(item)}
+              </div>
+            </div>
+          );
+        }
+        const quoteClean = line.replace(/^>\s*/, "");
+        return (
+          <p
+            key={i}
+            className="text-slate-600 dark:text-slate-300 leading-relaxed"
+          >
+            {renderInlineMarkdownSegments(quoteClean)}
+          </p>
+        );
+      })}
+    </div>
+  );
+};
+
 export const UpdateModal: React.FC<{
   info: UpdateCheckOutcome;
+  themeId?: ThemeId;
   progress: { downloaded: number; total: number; percent: number } | null;
   state: "available" | "downloading" | "ready" | "error";
   errorMsg: string;
@@ -3072,6 +3165,7 @@ export const UpdateModal: React.FC<{
   onClose: () => void;
 }> = ({
   info,
+  themeId = "snow",
   progress,
   state,
   errorMsg,
@@ -3080,38 +3174,67 @@ export const UpdateModal: React.FC<{
   onSkipVersion,
   onClose,
 }) => {
+  const cleanedNotes = useMemo(
+    () => cleanReleaseNotesForModal(info.releaseNotes, info.latestVersion),
+    [info.latestVersion, info.releaseNotes],
+  );
+  const sizeMb =
+    info.assetSize > 0 ? `${(info.assetSize / (1024 * 1024)).toFixed(2)} MB` : "";
+
   return (
-    <ModalShell onClose={onClose} maxWidthClass="max-w-md">
-      <div className="p-5 space-y-4 text-xs">
-        <div className="flex items-center justify-between">
-          <div className="flex items-center gap-2">
-            <ShieldCheck className="h-5 w-5 text-emerald-500" />
-            <h3 className="text-sm font-bold text-slate-900 dark:text-white">
-              发现新版本 v{info.latestVersion}（Ed25519 签名已验证）
-            </h3>
+    <ModalShell onClose={onClose} maxWidthPx={560}>
+      <div className="p-5 space-y-3.5 text-xs">
+        <div className="flex items-start justify-between gap-3">
+          <div className="flex items-center gap-3 min-w-0">
+            <BrandLogoMark themeId={themeId} className="h-10 w-10 shrink-0" />
+            <div className="min-w-0 space-y-1">
+              <div className="flex flex-wrap items-center gap-2">
+                <h3 className="text-sm font-extrabold text-slate-900 dark:text-white">
+                  发现新版本 v{info.latestVersion}
+                </h3>
+                <span className="md-fs-2xs inline-flex items-center gap-1 rounded-full border border-emerald-500/30 bg-emerald-500/12 px-2 py-0.5 font-bold text-emerald-700 dark:text-emerald-300">
+                  <ShieldCheck className="h-3 w-3 shrink-0" />
+                  Ed25519 签名已验证
+                </span>
+              </div>
+              <div className="md-fs-xs flex flex-wrap items-center gap-2 text-slate-500 dark:text-slate-400">
+                <span className="tabular-nums">
+                  当前 v{info.currentVersion} → 最新{" "}
+                  <strong className="md-text-accent font-bold">
+                    v{info.latestVersion}
+                  </strong>
+                </span>
+                {sizeMb && (
+                  <>
+                    <span>·</span>
+                    <span className="tabular-nums">增量包 {sizeMb}</span>
+                  </>
+                )}
+              </div>
+            </div>
           </div>
           <button
             onClick={onClose}
-            className="rounded-lg p-1 text-slate-400 hover:bg-slate-100 dark:hover:bg-white/8 cursor-pointer"
+            className="rounded-lg p-1 text-slate-400 hover:bg-slate-100 dark:hover:bg-white/8 cursor-pointer shrink-0"
           >
             <X className="h-4 w-4" />
           </button>
         </div>
 
-        <div className="space-y-1">
-          <div className="text-slate-500">
-            当前版本：v{info.currentVersion} → 最新版本：v{info.latestVersion}
+        {/* 本次更新详情清单 */}
+        <div className="rounded-2xl border border-slate-200/85 dark:border-white/10 bg-slate-50/85 dark:bg-white/[0.035] overflow-hidden">
+          <div className="flex items-center justify-between border-b border-slate-200/70 dark:border-white/[0.07] px-3.5 py-2 bg-white/60 dark:bg-white/[0.02]">
+            <span className="font-bold text-slate-800 dark:text-slate-100">
+              📝 本次更新内容（v{info.latestVersion}）
+            </span>
+            <span className="md-fs-2xs text-emerald-600 dark:text-emerald-400 font-semibold">
+              免手动卸载 · 100% 保留本地数据
+            </span>
           </div>
-          <div className="md-fs-xs text-emerald-600 dark:text-emerald-400 font-medium">
-            免手动卸载 · 零安装向导弹窗：后台原位静默替换，本地账号与数据库 100% 保留
+          <div className="max-h-64 overflow-y-auto p-3.5">
+            <ReleaseNotesStructuredList markdown={cleanedNotes} />
           </div>
         </div>
-
-        {info.releaseNotes && (
-          <div className="max-h-48 overflow-y-auto rounded-xl border border-slate-200/70 dark:border-white/10 bg-slate-50/80 dark:bg-white/[0.04] p-3 whitespace-pre-wrap text-slate-700 dark:text-slate-200 leading-relaxed">
-            {info.releaseNotes}
-          </div>
-        )}
 
         {state === "downloading" && (
           <div className="space-y-1.5">
@@ -3122,16 +3245,20 @@ export const UpdateModal: React.FC<{
               />
             </div>
             <div className="md-fs-xs flex justify-between text-slate-500">
-              <span>正在下载并校验 Ed25519 / SHA-256，完成后将自动替换重启…</span>
-              <span>{progress ? `${progress.percent}%` : "准备中…"}</span>
+              <span>正在下载并校验 Ed25519 / SHA-256，完成后可一键无感重启…</span>
+              <span className="tabular-nums">
+                {progress ? `${progress.percent}%` : "准备中…"}
+              </span>
             </div>
           </div>
         )}
 
         {state === "ready" && (
-          <div className="flex items-center gap-2 rounded-xl border border-emerald-500/25 bg-emerald-500/10 p-3 text-emerald-700 dark:text-emerald-300 font-semibold">
+          <div className="flex items-center gap-2 rounded-xl border border-emerald-500/25 bg-emerald-500/10 px-3.5 py-2.5 text-emerald-700 dark:text-emerald-300 font-semibold">
             <CheckCircle2 className="h-4 w-4 shrink-0" />
-            更新包已在后台校验就绪！点击下方按钮或下次退出应用时将自动无感完成升级。
+            <span>
+              更新包已在后台下载并完成 SHA-256 校验！点击下方按钮立即无感替换重启，或在退出软件时自动生效。
+            </span>
           </div>
         )}
 
@@ -3142,7 +3269,7 @@ export const UpdateModal: React.FC<{
           </div>
         )}
 
-        <div className="flex items-center justify-end gap-2 pt-1">
+        <div className="flex items-center justify-end gap-2 pt-0.5">
           {state === "available" && (
             <>
               <button
@@ -3160,7 +3287,7 @@ export const UpdateModal: React.FC<{
               <motion.button
                 whileTap={{ scale: 0.96 }}
                 onClick={onStartDownload}
-                className="md-accent-gradient inline-flex items-center gap-1 rounded-xl px-4 py-1.5 font-semibold text-white shadow-sm cursor-pointer"
+                className="md-accent-gradient inline-flex items-center gap-1.5 rounded-xl px-4 py-1.5 font-semibold text-white shadow-sm cursor-pointer"
               >
                 <Download className="h-3.5 w-3.5" /> 一键自动升级并重启
               </motion.button>
@@ -3178,14 +3305,14 @@ export const UpdateModal: React.FC<{
             <>
               <button
                 onClick={onClose}
-                className="rounded-xl px-3 py-1.5 text-slate-600 dark:text-slate-300 cursor-pointer"
+                className="rounded-xl px-3 py-1.5 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-white/6 cursor-pointer"
               >
                 退出时自动生效
               </button>
               <motion.button
                 whileTap={{ scale: 0.96 }}
                 onClick={onInstallRestart}
-                className="rounded-xl bg-emerald-600 px-4 py-1.5 font-semibold text-white hover:bg-emerald-700 cursor-pointer"
+                className="rounded-xl bg-emerald-600 px-4 py-1.5 font-semibold text-white hover:bg-emerald-700 shadow-sm cursor-pointer"
               >
                 立即无感替换并重启
               </motion.button>
@@ -3208,6 +3335,107 @@ export const UpdateModal: React.FC<{
               </motion.button>
             </>
           )}
+        </div>
+      </div>
+    </ModalShell>
+  );
+};
+
+export const ChangelogModal: React.FC<{
+  currentVersion: string;
+  themeId?: ThemeId;
+  onCheckUpdate: () => void;
+  onClose: () => void;
+}> = ({ currentVersion, themeId = "snow", onCheckUpdate, onClose }) => {
+  return (
+    <ModalShell onClose={onClose} maxWidthPx={580}>
+      <div className="p-5 space-y-3.5 text-xs">
+        <div className="flex items-start justify-between gap-3">
+          <div className="flex items-center gap-3 min-w-0">
+            <BrandLogoMark themeId={themeId} className="h-10 w-10 shrink-0" />
+            <div className="space-y-0.5">
+              <div className="flex items-center gap-2">
+                <h3 className="text-sm font-extrabold text-slate-900 dark:text-white">
+                  MailDesk 版本更新说明
+                </h3>
+                <span className="md-active-pill md-text-accent md-fs-2xs rounded-md border px-2 py-0.5 font-bold tabular-nums">
+                  当前运行 v{currentVersion}
+                </span>
+              </div>
+              <p className="md-fs-xs text-slate-500 dark:text-slate-400">
+                记录每一次版本更新的新增功能、流畅度打磨与安全升级详情
+              </p>
+            </div>
+          </div>
+          <button
+            onClick={onClose}
+            className="rounded-lg p-1 text-slate-400 hover:bg-slate-100 dark:hover:bg-white/8 cursor-pointer shrink-0"
+          >
+            <X className="h-4 w-4" />
+          </button>
+        </div>
+
+        <div className="max-h-[24rem] overflow-y-auto space-y-3 pr-1">
+          {BUNDLED_CHANGELOG.map((entry, idx) => {
+            const isCurrent = entry.version === currentVersion;
+            return (
+              <div
+                key={entry.version}
+                className={`rounded-2xl border overflow-hidden ${
+                  isCurrent || idx === 0
+                    ? "border-slate-300/90 dark:border-white/15 bg-slate-50/90 dark:bg-white/[0.04]"
+                    : "border-slate-200/75 dark:border-white/8 bg-white/60 dark:bg-white/[0.02]"
+                }`}
+              >
+                <div className="flex items-center justify-between border-b border-slate-200/70 dark:border-white/[0.07] px-3.5 py-2 bg-white/70 dark:bg-white/[0.025]">
+                  <div className="flex items-center gap-2">
+                    <span className="text-xs font-extrabold text-slate-900 dark:text-white tabular-nums">
+                      v{entry.version}
+                    </span>
+                    {isCurrent && (
+                      <span className="md-fs-2xs rounded-full bg-emerald-500/15 px-2 py-0.5 font-bold text-emerald-700 dark:text-emerald-300">
+                        当前版本
+                      </span>
+                    )}
+                  </div>
+                  {entry.date && (
+                    <span className="md-fs-2xs text-slate-400 tabular-nums">
+                      {entry.date}
+                    </span>
+                  )}
+                </div>
+                <div className="p-3.5">
+                  <ReleaseNotesStructuredList markdown={entry.notes} />
+                </div>
+              </div>
+            );
+          })}
+        </div>
+
+        <div className="flex items-center justify-between gap-2 pt-0.5">
+          <span className="md-fs-2xs text-slate-400">
+            支持 Ed25519 离线签名验证与免卸载后台原位热升级
+          </span>
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={() => {
+                onClose();
+                onCheckUpdate();
+              }}
+              className="md-active-pill md-text-accent inline-flex items-center gap-1.5 rounded-xl border px-3.5 py-1.5 font-bold hover:opacity-85 transition cursor-pointer"
+            >
+              <RefreshCw className="h-3.5 w-3.5" />
+              检查新版本
+            </button>
+            <button
+              type="button"
+              onClick={onClose}
+              className="md-accent-gradient rounded-xl px-4 py-1.5 font-semibold text-white shadow-sm cursor-pointer"
+            >
+              我知道了
+            </button>
+          </div>
         </div>
       </div>
     </ModalShell>

@@ -1,20 +1,24 @@
 <div align="center">
 
-<img src="docs/assets/hero-banner.svg" alt="MailDesk v1.2 Banner" width="100%" />
+<img src="src-tauri/icons/128x128@2x.png" alt="MailDesk Logo" width="96" height="96" />
+
+# MailDesk
+
+**超轻量多邮箱极速工作台 · 双栈 OAuth2 自愈 · 秒级接码与 2FA 读秒 · 无损原样式邮件翻译**
+
+[![Latest Release](https://img.shields.io/github/v/release/17sho/MailDesk?style=flat-square&logo=github&label=Latest%20Release&color=2563eb)](https://github.com/17sho/MailDesk/releases/latest)
+[![Changelog](https://img.shields.io/badge/Changelog-更新日志-0ea5e9?style=flat-square&logo=readthedocs&logoColor=white)](CHANGELOG.md)
+[![CI Status](https://img.shields.io/github/actions/workflow/status/17sho/MailDesk/ci.yml?branch=main&style=flat-square&logo=githubactions&label=CI)](https://github.com/17sho/MailDesk/actions/workflows/ci.yml)
+[![Windows](https://img.shields.io/badge/Windows-10%20%7C%2011%20(x64)-0078d4?style=flat-square&logo=windows11&logoColor=white)](https://github.com/17sho/MailDesk/releases/latest)
+[![macOS](https://img.shields.io/badge/macOS-Apple%20Silicon%20%7C%20Intel-111111?style=flat-square&logo=apple&logoColor=white)](docs/MACOS.md)
+[![Tauri v2](https://img.shields.io/badge/Tauri%20v2-Rust%20%2B%20React%2019-10b981?style=flat-square&logo=tauri&logoColor=white)](#架构换代对比v1x-tauri-rust-vs-v0x-python)
+[![License](https://img.shields.io/badge/License-MIT-f59e0b?style=flat-square)](LICENSE)
+
+[📦 立即下载](#立即下载) · [🖼️ 实机界面演示](#实机界面演示) · [✨ 核心特性](#核心特性) · [🌐 支持邮箱矩阵](#支持邮箱与智能识别矩阵) · [🔐 安全架构](#安全与本地加密架构) · [📝 版本更新日志](CHANGELOG.md)
 
 <br />
 
-[![Latest Release](https://img.shields.io/github/v/release/17sho/MailDesk?style=flat-square&logo=github&label=Release&color=2563eb)](https://github.com/17sho/MailDesk/releases/latest)
-[![CI Status](https://img.shields.io/github/actions/workflow/status/17sho/MailDesk/ci.yml?branch=main&style=flat-square&logo=githubactions&label=CI)](https://github.com/17sho/MailDesk/actions/workflows/ci.yml)
-[![Release Pipeline](https://img.shields.io/github/actions/workflow/status/17sho/MailDesk/release.yml?style=flat-square&logo=rust&label=Release%20Build)](https://github.com/17sho/MailDesk/actions/workflows/release.yml)
-[![Windows](https://img.shields.io/badge/Windows-10%20%7C%2011%20(x64)-0078d4?style=flat-square&logo=windows11&logoColor=white)](https://github.com/17sho/MailDesk/releases/latest)
-[![macOS](https://img.shields.io/badge/macOS-Apple%20Silicon%20%7C%20Intel-111111?style=flat-square&logo=apple&logoColor=white)](docs/MACOS.md)
-[![Architecture](https://img.shields.io/badge/Tauri%20v2-Rust%20%2B%20React%2019-10b981?style=flat-square&logo=tauri&logoColor=white)](#架构换代对比-v1x-tauri-rust-vs-v0x-python)
-[![License](https://img.shields.io/badge/License-MIT-f59e0b?style=flat-square)](LICENSE)
-
-**超轻量 · 零闪烁冷启动 · 双栈 OAuth2 · 秒级接码 · 无损原样式邮件翻译 · Windows & macOS 原生加密**
-
-[📦 立即下载](#立即下载) · [✨ 核心特性](#核心特性) · [🚀 架构对比](#架构换代对比-v1x-tauri-rust-vs-v0x-python) · [🔐 数据安全](#安全与加密架构) · [🔄 在线更新与一键发版](#在线自更新与一键发版指南) · [🍎 macOS 指南](docs/MACOS.md)
+<img src="docs/assets/live-dashboard-light.png" alt="MailDesk 工作台总览实机截图（极简晨光浅色主题）" width="100%" />
 
 </div>
 
@@ -22,138 +26,167 @@
 
 ## 项目简介
 
-**MailDesk** 是一款基于 **Tauri v2 + Rust + React 19** 构建的跨平台本地多邮箱桌面工作台，专为集中管理用户本人拥有或已获明确授权的多个邮箱而设计。它将 **智能批量导入、Gmail / Outlook 双栈 OAuth2、高并发增量收件、IMAP IDLE 秒级接码、无损原样式 HTML 翻译、垃圾箱与已发送统计、代理池测速轮询、分组定时调度与跨设备加密迁移** 浓缩在仅 **~4 MB** 的原生桌面客户端中。
+**MailDesk** 是一款基于 **Tauri v2 + Rust + React 19** 原生构建的轻量级跨平台多邮箱桌面工作台，专为高效管理个人或团队已获明确授权的多个邮箱账号打造。
+
+在仅 **~3–4 MB** 的安装包内，集成了 **50+ 全球邮箱与企业域名 `MX` 自动识别、微软/谷歌双栈 OAuth2 与 Token 自动续期、多线程流式收件、`IMAP IDLE` 秒级接码、验证码与激活链接智能提取、实时 `2FA TOTP` 动态码读秒、100% 保留原排版的 HTML 邮件无损翻译、8 款日夜配对高定主题以及 `Ed25519` 签名免卸载无感热更新**。
 
 > [!IMPORTANT]
-> **合规使用声明**：MailDesk 仅适用于合法、获明确授权的邮箱管理与个人效率自动化场景。项目不提供任何验证码绕过、风控/封禁规避、隐藏式网页登录、批量改密或绕过服务商安全机制的能力。请严格遵守各邮箱服务商条款与适用法律法规。
-
-<div align="center">
-  <img src="docs/assets/ui-showcase.svg" alt="MailDesk v1.2 工作区与隔离阅读器界面示意" width="100%" />
-</div>
+> **合规使用声明**：MailDesk 仅适用于合法、由用户本人拥有或已获明确授权的邮箱管理与效率办公场景。项目不提供任何验证码绕过、风控规避、隐藏式网页登录或绕过服务商安全机制的能力，请严格遵守各邮箱服务商服务条款与适用法律法规。
 
 ---
 
 ## 立即下载
 
-前往 [**GitHub Releases 最新正式版页面**](https://github.com/17sho/MailDesk/releases/latest) 按你的系统选择对应安装包（Windows 与 macOS 保持同版本号同步发布，并支持应用内一键在线自更新）：
+前往 [**GitHub Releases 最新正式版页面**](https://github.com/17sho/MailDesk/releases/latest) 下载对应系统的发行包（每次发布均附带完整的结构化更新说明与 `Ed25519` 离线签名校验清单）：
 
-| 操作系统 | 架构 / 形态 | 发行文件名 | 体积 | 适用场景说明 |
+| 操作系统 | 架构 / 形态 | 发行文件名 | 安装包体积 | 适用场景说明 |
 | :--- | :--- | :--- | :---: | :--- |
-| **Windows 10 / 11** | `x64` 绿色便携版 | `MailDesk-v*-windows-x64-portable.zip` | **~3.5 MB** | **推荐**：解压即用，数据存于同级 `MailDesk Data`，支持应用内无弹窗原位替换自更新 |
-| **Windows 10 / 11** | `x64` 标准安装版 | `MailDesk-v*-windows-x64-setup.exe` | **~3.2 MB** | NSIS 安装向导，自动创建桌面/开始菜单快捷方式 |
-| **Windows 10 / 11** | `x64` 极限压缩包 | `MailDesk-v*-windows-x64-portable.7z` | **~2.8 MB** | `LZMA2` 极限压缩绿色版 |
-| **macOS 12+** | `arm64` Apple Silicon | `MailDesk-v*-macos-arm64.dmg` | **~4.8 MB** | **推荐 M1 / M2 / M3 / M4** 全系 Apple 芯片 Mac 使用 |
-| **macOS 12+** | `x64` Intel | `MailDesk-v*-macos-x64.dmg` | **~5.2 MB** | 适用于 Intel 处理器老款 Mac |
-| **macOS 12+** | `universal` 双芯通用 | `MailDesk-v*-macos-universal.dmg` | **~9.3 MB** | Apple Silicon + Intel 二合一通用镜像 |
-
-> **macOS 首次打开提示**：由于未绑定商业 Apple Developer ID 公证证书，首次将 `MailDesk.app` 拖入「应用程序」后，请在访达按住 `Control`（或右键）点击 `MailDesk` ➔ 选择「打开」（若在 macOS 15 提示拦截，前往「系统设置 ➔ 隐私与安全性」底部点一次「仍要打开」即可）。详见 [docs/MACOS.md](docs/MACOS.md)。
+| **Windows 10 / 11** | `x64` 绿色便携版 | `MailDesk-v*-windows-x64-portable.zip` | **~3.9 MB** | **推荐**：解压即用，数据保存在同级 `MailDesk Data`，支持应用内免卸载原位热升级 |
+| **Windows 10 / 11** | `x64` 标准安装版 | `MailDesk-v*-windows-x64-setup.exe` | **~3.3 MB** | NSIS 向导安装版，自动配置桌面与开始菜单快捷方式及 `.eml` 文件关联 |
+| **Windows 10 / 11** | `x64` 极限压缩包 | `MailDesk-v*-windows-x64-portable.7z` | **~2.8 MB** | `LZMA2` 高压缩绿色便携包 |
+| **macOS 12+** | `arm64` Apple Silicon | `MailDesk-v*-macos-arm64.dmg` | **~5.0 MB** | 适用于 **M1 / M2 / M3 / M4** 全系 Apple 芯片 Mac |
+| **macOS 12+** | `x64` Intel | `MailDesk-v*-macos-x64.dmg` | **~5.4 MB** | 适用于 Intel 处理器 Mac |
+| **macOS 12+** | `universal` 双芯通用 | `MailDesk-v*-macos-universal.dmg` | **~9.6 MB** | Apple Silicon + Intel 二合一通用镜像（详见 [macOS 使用指南](docs/MACOS.md)） |
 
 ---
 
-## 架构换代对比（v1.x Tauri Rust vs v0.x Python）
+## 实机界面演示
 
-> 历史 Python + PySide6 版本（`v0.4.1`）已完整归档保留在 [`legacy/python-v0.4.1`](https://github.com/17sho/MailDesk/tree/legacy/python-v0.4.1) 分支。
+> 以下全部为 Windows 11 桌面环境下的真实运行实机截图（演示数据均为隔离沙箱生成的测试账号）。
 
-| 维度 | 旧版 `v0.4.x` (PySide6 + QtWebEngine) | 新版 `v1.2.x` (Tauri v2 + Rust + React 19) | 提升幅度 |
-| :--- | :--- | :--- | :--- |
-| **安装包体积** | ~280 MB – 320 MB | **~3.0 MB – 5.2 MB**（双端均无需捆绑 Chromium） | **体积缩减 ~98%** |
-| **冷启动速度** | ~2.8s – 4.5s | **< 0.3s 零闪烁唤醒**（后台预涂主题底色 + 原生圆角） | **提速 ~10 倍** |
-| **常驻内存占用** | ~320 MB+ | **~42 MB – 65 MB**（读写分离 `SQLite WAL` + 虚拟列表） | **内存节省 ~80%** |
-| **邮件翻译体验** | 单接口易触发 `429`，翻译丢失 HTML 排版 | **四级多源容灾 + `LRU` 缓存 + `DOM` 原位无损样式翻译** | **100% 保留原邮件卡片样式** |
-| **Outlook OAuth2** | 单一协议受 Token Audience 限制易失败 | **`Microsoft Graph ⇄ IMAP/SMTP XOAUTH2` 双栈自动自愈** | **自动探测权限并持久化最优通道** |
-| **主题与排版** | 基础亮暗切换 | **8 款定制主题光圈波纹过渡 + `9pt`–`18pt` 全界面等比自适应** | **原生级丝滑交互** |
+### 1. 多邮箱工作区 · 实时 2FA 动态码 · 沙箱暗色护眼阅读器（曜石深空主题）
+支持左侧多级分组与彩色标签树过滤；上方虚拟滚动账号表支持 **密码 / `Refresh Token` 默认掩码防窥、独立复制按钮防误触、6 位 `2FA TOTP` 动态码与 30 秒倒计时圆环**；下方邮件流与沙箱隔离阅读器实时提取 **4–8 位验证码** 与 **注册激活 / Magic Link 直达按钮**，深色模式下自动对白底 HTML 邮件执行智能护眼柔化适配。
+
+<img src="docs/assets/live-workspace-dark.png" alt="MailDesk 邮箱工作区与暗色护眼阅读器实机截图" width="100%" />
+
+### 2. 100% 保留原邮件卡片样式的 DOM 原位无损翻译（暖砂纸张主题）
+内置四级多源防 `429` 批量翻译引擎与 `4096` 条 `LRU` 段落缓存。直接对沙箱 DOM 文本节点执行原位替换，**不破坏原邮件的品牌卡片、圆角边框、按钮配色与纯数字验证码**，支持 `原文 ⇄ 译文` `0ms` 瞬时切换对比。
+
+<img src="docs/assets/live-translation-sand.png" alt="MailDesk 无损原样式 HTML 邮件中文翻译实机截图" width="100%" />
+
+### 3. 8 款日夜配对高定主题 & 结构化在线更新说明弹窗
+
+| 8 款明暗配对主题与偏好设置中心（极光翡翠） | Ed25519 签名校验热更新与每次更新详情弹窗 |
+| :---: | :---: |
+| <img src="docs/assets/live-themes-aurora.png" alt="MailDesk 8款主题与偏好设置实机截图" width="100%" /> | <img src="docs/assets/live-update-changelog.png" alt="MailDesk 应用内更新说明与无感升级弹窗实机截图" width="100%" /> |
+| 顶栏双层棱镜徽标、锁屏与系统托盘图标随 8 套主题实时联动变色；支持 `9pt–18pt` 全局字号等比缩放与 120fps 纯 GPU 开场动画开关预览。 | 每次版本更新在 GitHub Release 与应用内弹窗中均同步展示结构化更新清单，后台静默校验后一键免卸载无感替换重启。 |
 
 ---
 
 ## 核心特性
 
-### 1. 多协议并发收发与双栈 OAuth2 自愈
-- **全协议覆盖**：原生异步 Rust 实现 `IMAP`、`POP3`、`SMTP` 与 `Microsoft Graph API`，内置 Gmail、Outlook / Hotmail / Microsoft 365、QQ / Foxmail、163 / 126 / Yeah / 88、新浪及企业自建域名预设。
-- **Outlook / Gmail OAuth2 开箱即用**：支持浏览器 `PKCE` 一键授权、设备码登录以及批量导入 `Client ID + Refresh Token`。针对微软账号自动识别 `JWT Audience / Scopes`，在 `Microsoft Graph` 与 `Exchange IMAP XOAUTH2` 之间**无感双向回退自愈**。
-- **全信箱覆盖（含垃圾箱与已发送）**：自动解码 RFC 3501 `Modified UTF-7` 中文目录（如 `[Gmail]/垃圾邮件`），独立配额同步**收件箱、垃圾箱 (`Junk/Spam`) 与已发送 (`Sent`)**，并在工作台总览实时统计。
+### ⚡ 收发信、双栈 OAuth2 与 Token 自动续期
+- **全协议原生 Rust 并发引擎**：异步支持 `IMAP`、`POP3`、`SMTP` 与 `Microsoft Graph API`，多线程批量取件采用 **100ms 节流实时流式出信**（边收边出信，无需等待整批跑完）。
+- **微软一键登录与双栈自动自愈**：支持浏览器 `PKCE` 一键登录微软账号自动解析邮箱入库，或批量导入 `Client ID + Refresh Token`。自动探测 JWT 权限范围，在 `Microsoft Graph` 与 `Exchange IMAP/SMTP XOAUTH2` 之间双向无感自愈。
+- **Outlook Token 全自动保活与轮换回写**：支持单账号/批量一键刷新 `Refresh Token` 与复制最新 `Access Token`，后台定时自动续期；当微软下发新轮换的 `Refresh Token` 时自动加密回写本地数据库，导出的凭据始终最新有效。
+- **全目录同步统计**：自动解码 RFC 3501 `Modified UTF-7` 多语言目录，完整提取并统计 **收件箱 (`INBOX`)、垃圾箱 (`Junk/Spam`) 与已发送 (`Sent`)**，支持一键清空垃圾箱或重置单账号本地邮件缓存。
 
-### 2. 秒级接码与批量提取导出
-- **IMAP IDLE 长连接秒级接码**：对重点账号开启实时守护后，验证码到达瞬间推送系统通知并支持**自动写入系统剪贴板**。
-- **智能验证码与激活链接提取**：内置 4–8 位验证码识别、关键词匹配、通配符与自定义正则筛选（支持按全部信箱/收件箱/垃圾箱/已发送精准过滤并导出 `CSV`）。
-- **凭据安全查看与一键导出**：密码、`Refresh Token`、`Client ID` 与 `2FA` 密钥**默认小眼睛掩码隐藏**，支持单行/全局一键显隐、单击复制以及按 `邮箱----密码----Client_ID----Refresh_Token` 标准格式或 `CSV` 批量导出。
+### 🎯 秒级接码、智能链接提取与 2FA TOTP
+- **`IMAP IDLE` 实时长连接守护**：重点账号开启后新邮件到达秒级弹窗通知，并支持自动将最新验证码写入剪贴板（或随时按全局热键 `Ctrl+Alt+C` 免切窗口秒拷最新验证码）。
+- **验证码去噪 + 激活链接智能提取**：自动剔除邮箱前缀数字、页脚年份与色值干扰，同时智能提取邮件内的验证确认、Magic Link 免密登录与密码重置 CTA 链接。
+- **内置 2FA 动态口令器**：导入或绑定 `TOTP` 密钥后直接在列表显示实时 6 位动态码与 30 秒环形倒计时，单击即拷并在剪贴板驻留超时后自动清理。
+- **富交互写信工作台**：支持纯文本 / HTML 富文本发信、文件直接拖入添加附件、`Ctrl+V` 剪贴板截图秒粘为图片附件，以及常用发信模板保存复用。
 
-### 3. 100% 保留原邮件排版的无损原位翻译
-- **多源防 `429` 批量引擎**：内置 4 条翻译通道自动容灾切换与 `4096` 条内存 `LRU` 段落缓存，整封邮件单次请求极速完成。
-- **DOM 文本节点级原位替换**：不破坏原邮件的 Logo、表格卡片、按钮颜色、图片与深色护眼模式，智能跳过纯数字验证码、邮箱地址与 URL，支持 **`切换原文 ⇄ 查看译文` `0ms` 瞬间对比**。
-
-### 4. 精心打磨的双端原生 UI 与键盘流
-- **8 款高定主题 + View Transition 光圈波纹**：提供 *极简晨光、暖砂纸张、薄荷清风、雾樱微光、曜石深空、极光翡翠、星云紫晶、纯粹黑曜* 8 套主题，深色模式下支持 HTML 邮件智能护眼柔化反色。
-- **全字号 (`9pt`–`18pt`) 等比布局 + 虚拟滚动表格**：支持成百上千邮箱账号 `60fps` 丝滑滚动，所有开关、选择器与下拉菜单均采用定制毛玻璃弹簧组件。
-- **极客快捷键**：`Ctrl+K` / `⌘ K` 唤醒全局命令面板，阅读区支持 `J / K` 上下翻信、`C` 秒拷验证码、`S` 星标、`U` 未读、`R` 回复、`F` 转发。
+### 🎨 原生级丝滑交互与全场景键盘流
+- **零闪屏冷启动与 120fps 纯 GPU 开场动效**：Windows 端采用 `Alpha=0` 全透明预热、`D3D11` 着色器预编译与 DWM 硬件渐显，搭配可自由开关/实时预览的双层棱镜视差叠化开场动画，彻底告别白屏/黑框闪烁与首次开弹窗卡顿。
+- **全窗口空白丝滑拖拽与 Win11 分屏**：顶栏、侧栏、工具栏与空白区均可零延迟拖动窗口，最大化按钮支持悬停/右键呼出 Windows 11 原生 Snap Layouts 贴边分屏。
+- **高效快捷键体系**：
+  - 系统全局：`Alt+X` 随手呼出/隐藏主窗口 · `Ctrl+Alt+C` 免切窗口复制最新验证码
+  - 应用全局：`Ctrl+K` / `⌘ K` 全局命令与搜索面板 · `Ctrl+L` 一键锁定隐私 PIN 屏幕
+  - 阅读列表：`J / K` 上下翻信 · `C` 复制验证码 · `S` 星标 · `U` 已读/未读 · `R` 回复 · `F` 转发 · `Delete` 删除本地邮件
 
 ---
 
-## 账号导入格式
+## 支持邮箱与智能识别矩阵
 
-支持文件拖放（`.txt` / `.csv` / `.json`）或智能粘贴预览去重，自动识别 `----`、`:`、`|`、`;`、`,` 与 Tab 分隔符：
+内置 **50+ 全球主流及地区后缀预设**，并对任意自定义企业域名内置 **DoH `MX` 记录智能识别**（输入邮箱地址即自动填好 IMAP/SMTP 主机、SSL 端口与官方应用密码获取入口）：
+
+| 类别 | 已适配邮箱服务商与后缀 |
+| :--- | :--- |
+| **国际主流与全地区后缀** | **Gmail** (`@gmail.com` / `@googlemail.com`)、**Microsoft** (`@outlook.*` / `@hotmail.*` / `@live.*` / `@msn.com`，含 `.jp` `.co.uk` `.de` `.fr` `.it` `.es` `.kr` `.com.au` 等全地区后缀)、**Apple iCloud** (`@icloud.com` / `@me.com` / `@mac.com`)、**Yahoo 全球及日本** (`@yahoo.com` / `@yahoo.co.jp` / `@ymail.com`) |
+| **欧洲 / 俄语区 / 隐私邮箱** | **Yandex** (`@yandex.com` / `.ru`)、**Mail.ru** (`@mail.ru` / `@bk.ru` / `@inbox.ru` / `@list.ru`)、**GMX** (`@gmx.com` / `.de`)、**WEB.DE**、**Zoho Mail**、**Fastmail**、**AOL**、**Proton Mail** (Bridge) |
+| **国内主流个人邮箱** | **QQ 邮箱 / Foxmail** (`@qq.com` / `@foxmail.com` / `@vip.qq.com`)、**网易系** (`@163.com` / `@126.com` / `@yeah.net` / `@88.com` / `@188.com`)、**阿里云邮箱** (`@aliyun.com`)、**新浪邮箱**、**搜狐邮箱**、**139 移动邮箱**、**189 天翼邮箱** |
+| **企业自定义域名 (`MX` 自动探测)** | 输入任意 `@your-company.com` 企业邮箱，自动通过 DNS-over-HTTPS 解析 `MX` 记录并智能匹配 **腾讯企业邮、阿里企业邮、飞书邮箱、网易企业邮、Google Workspace、Microsoft 365、Zoho 企业邮** 等服务器配置 |
+
+---
+
+## 架构换代对比（v1.x Tauri Rust vs v0.x Python）
+
+> 早期 Python + PySide6 版本（`v0.4.1`）已完整归档在 [`legacy/python-v0.4.1`](https://github.com/17sho/MailDesk/tree/legacy/python-v0.4.1) 分支。
+
+| 对比维度 | 旧版 `v0.4.x` (PySide6 + QtWebEngine) | 新版 `v1.5.x` (Tauri v2 + Rust + React 19) | 提升效果 |
+| :--- | :--- | :--- | :--- |
+| **安装包体积** | ~280 MB – 320 MB | **~2.8 MB – 5.0 MB**（复用系统原生 WebView2 / WKWebView） | **体积缩减 ~98%** |
+| **冷启动与点信响应** | ~2.8s – 4.5s，大图邮件易阻塞 UI | **零闪屏唤醒 + 毫秒级点信**（读写分离 `SQLite WAL` + 内存图片缓存） | **提速 ~10 倍** |
+| **后台驻留内存** | ~320 MB+ | **活跃 ~45 MB / 托盘休眠自动修剪工作集直降 70%+** | **极致轻量省内存** |
+| **邮件翻译能力** | 单接口易 `429`，翻译后丢失原排版 | **四源自动容灾 + DOM 节点级无损原样式翻译** | **100% 保留原卡片排版** |
+| **OAuth2 续期与兼容** | 单协议易失败，无自动续期回写 | **`Graph ⇄ IMAP` 双栈自愈 + Refresh Token 自动续期加密回写** | **长期稳定免重登** |
+| **在线升级体验** | 需手动下载覆盖或卸载重装 | **`Ed25519` 验签后台静默预下载 + 完整更新说明弹窗 + 免卸载原位热替换** | **零打扰无感升级** |
+
+---
+
+## 账号批量导入与跨设备加密迁移
+
+支持直接将 `.txt` / `.csv` / `.json` 拖入窗口或粘贴预览自动去重，兼容 `----`、`:`、`|`、`;`、`,` 与 Tab 分隔符：
 
 ```text
-# 1. 邮箱 + 密码/应用专用密码
-user@example.com----app_password_here
+# 1. 邮箱 + 应用专用密码
+alex.chen@gmail.com----abcd efgh ijkl mnop
 
-# 2. 邮箱 + 密码 + OAuth Client ID + Refresh Token（完整保留密码与 OAuth 凭据）
-user@outlook.com----login_pwd----9e5f94bc-e8a4-4e73-b8be-63364c29d753----M.C523_BL2.0.U.-Ci...
+# 2. 邮箱 + 登录密码 + OAuth Client ID + Refresh Token (+ 可选第 5 段 2FA TOTP 密钥)
+studio.ops@outlook.com----LoginPass----9e5f94bc-e8a4-4e73-b8be-63364c29d753----M.C523_BL2.0.U.-Ci...----JBSWY3DPEHPK3PXP
 
 # 3. 邮箱 + Client ID + Refresh Token（3 段式 OAuth）
-user@gmail.com----client_id.apps.googleusercontent.com----1//0g_refresh_token...
+user@outlook.com----9e5f94bc-e8a4-4e73-b8be-63364c29d753----M.C523_BL2.0.U.-Ci...
 ```
 
-> 换电脑或从 Windows 迁移到 macOS 时，直接按 `Ctrl+K` / `⌘ K` 选择 **「导出跨设备全量加密迁移包 (`.mdbak`)」**，拖入另一台电脑即可一键无损还原全部账号、Token、2FA、分组与代理配置。
+- **明文凭据一键导出**：随时可将选中或全部账号（含后台已自动刷新轮换的最新 `Refresh Token`）导出为标准 `----` 分隔 `.txt` 或全字段 `.csv`。
+- **跨设备全量加密迁移 (`.mdbak`)**：在左侧导航栏「导出」中生成 `PBKDF2-HMAC-SHA256 + AES-256-GCM` 加密迁移包，拖入新电脑（支持 Windows ⇄ macOS 跨平台互迁）即可一键恢复全部账号、Token、2FA、分组、标签与代理池。
 
 ---
 
-## 安全与加密架构
+## 安全与本地加密架构
 
-- **本机凭据硬件级保护**：数据库敏感字段全部采用 `AES-256-GCM` 独立随机 Nonce 加密；32 字节主密钥在 Windows 上由 **`Windows DPAPI`** 保护（`master.key.dpapi`），在 macOS 上存入当前用户 **`macOS 钥匙串 (Keychain)`**（`master.key.keychain` 仅存非敏感标记）。
-- **便携同级数据隔离**：默认将数据库、日志与 `.eml` 保存在程序同级的 `MailDesk Data` 目录；升级或替换主程序绝不触碰用户数据目录。
-- **沙箱隔离阅读器**：禁用外部脚本、表单与原生浏览器右键泄露，默认拦截远程追踪图片，提供按需单次加载与代理缓存池。
-- **内置 Ed25519 更新信任根**：客户端内置离线发布公钥（当前活跃公钥 Base64：`xZ00QQ7CYhZo/w9O1qn4cjW1kHTPKMKwssndumoNpQo=`），强制校验 `MailDesk-update-manifest-v1.json` 签名与安装包 `SHA-256` 后才允许执行更新。
+- **系统级密钥硬件保护**：所有密码、`Refresh Token`、代理口令与 `2FA` 密钥均经 `AES-256-GCM` 独立随机 Nonce 加密落盘；32 字节主密钥在 Windows 由 **`Windows DPAPI` (`CurrentUser`)** 保护，在 macOS 存入 **`macOS Keychain`**。
+- **应用级 PIN 锁屏与防截屏护盾**：内置本地 `SHA-256` 盐值校验的毛玻璃隐私锁屏，以及基于 Windows 原生 `SetWindowDisplayAffinity` 的**防截屏 / 防录屏隐私护盾**（开启后截图或共享屏幕时窗口自动隐身，防止明文凭据意外入镜）。
+- **沙箱隔离阅读器**：严格禁用邮件内脚本、表单提交与高危协议，默认拦截外部追踪像素图片，支持通过代理池隔离拉取远程图片。
+- **离线 `Ed25519` 更新签名验证**：客户端内置离线发布公钥（`xZ00QQ7CYhZo/w9O1qn4cjW1kHTPKMKwssndumoNpQo=`），每次在线更新强制验证 `MailDesk-update-manifest-v1.sig` 数字签名与安装包 `SHA-256` 摘要，升级过程绝不触碰同级 `MailDesk Data` 用户数据目录。
 
 ---
 
-## 在线自更新与一键发版指南
+## 版本更新与维护者发版规范
 
-### 用户端如何在线更新
-应用启动后会自动静默检查最新正式版 Release（也可在 **「设置 ➔ 系统更新」** 手动检查）：
-1. 发现新版本后点击顶栏更新胶囊即可后台下载，实时校验 `Ed25519` 签名与 `SHA-256` 摘要。
-2. 点击 **「立即安装并重启」**：
-   - **Windows 便携版 / 安装版**：后台无黑框原子替换 `MailDesk.exe`（或启动安装向导）并自动重启，完好保留 `MailDesk Data`。
-   - **macOS 版**：后台自动通过 `ditto` 解压并原子替换 `MailDesk.app` 后自动重开，完好保留同级数据。
+所有历史与最新版本的详细变更记录请查阅 **[CHANGELOG.md](CHANGELOG.md)**（应用内点击左上角版本号徽标或「设置 ➔ 更新与存储 ➔ 查看版本更新说明」亦可随时查阅）。
 
-### 维护者如何一键发布新版本（全自动编译双端 + 签名发版）
-仓库已配置全自动跨平台发版流水线 [`.github/workflows/release.yml`](.github/workflows/release.yml)，支持 **两种零手工打包的发版方式**：
-
-1. **本地一行命令发版**（自动同步修改 `package.json` / `Cargo.toml` / `tauri.conf.json` 版本号并推送标签）：
+维护者发布新版本时：
+1. 在 [CHANGELOG.md](CHANGELOG.md) 编写对应版本的分类更新条目（或通过 `-Notes` / `-Message` 参数传入，脚本将自动写入 `CHANGELOG.md` 并同步生成前端内置日志 `src/releaseNotes.ts`）：
    ```powershell
-   .\publish-release.ps1 -Version 1.2.1 -Message "优化某某体验"
+   # 发布双端（Windows + macOS）正式版
+   .\publish-release.ps1 -Version 1.5.3 -Message "新增某某特性；优化某某交互"
+
+   # 仅发布 Windows 端小版本更新
+   .\publish-release.ps1 -Version 1.5.3 -WindowsOnly -Message "优化某某细节体验"
    ```
-2. **GitHub 网页端免开发环境一键发版**：
-   打开仓库 **`Actions`** ➔ 选择 **`Release All Platforms`** ➔ 点击 **`Run workflow`** 并输入新版本号（如 `1.2.1`），云端会自动完成 **Windows (`setup.exe` / `portable.zip` / `7z`) + macOS (`arm64` / `x64` / `universal` `.dmg` & `.zip`) 编译、冷启动探针测试、`Ed25519` 清单签名与正式 Release 上架**！
+2. GitHub Actions ([`.github/workflows/release.yml`](.github/workflows/release.yml)) 将自动提取 `CHANGELOG.md` 中的更新内容，同时写入 **GitHub Release 页面顶部**与 **`Ed25519` 签名更新清单 (`MailDesk-update-manifest-v1.json`)**，确保所有存量客户端在应用内更新弹窗中都能清晰看到本次更新了哪些功能。
 
 ---
 
-## 从源码本地构建
+## 从源码构建
 
 环境要求：**Node.js 20+** 与 **Rust 1.80+ (`stable`)**。
 
 ```bash
-# 安装前端依赖
+# 1. 安装前端依赖
 npm install
 
-# 运行后端全量安全与协议单元测试
+# 2. 运行后端全量协议与安全单元测试
 cd src-tauri && cargo test --lib && cd ..
 
-# Windows 一键构建（PowerShell）
+# 3. Windows 本地构建发布包（PowerShell）
 powershell -ExecutionPolicy Bypass -File .\build-windows.ps1 -Mode release
 
-# macOS 一键构建 .app + .dmg + .zip（需在 macOS 终端运行）
-chmod +x ./build-macos.sh
-./build-macos.sh --arch universal
+# 4. macOS 本地构建通用镜像（macOS 终端）
+chmod +x ./build-macos.sh && ./build-macos.sh --arch universal
 ```
 
 ---

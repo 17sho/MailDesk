@@ -281,7 +281,7 @@ export const CustomTitlebar: React.FC<CustomTitlebarProps> = ({
               type="button"
               data-no-drag
               onClick={onCheckUpdate}
-              title={`当前版本 v${APP_VERSION}（点击检查更新）`}
+              title={`当前版本 v${APP_VERSION}（点击查看版本更新说明与检查新版本）`}
               className="md-active-pill md-text-accent md-fs-xs hidden sm:inline-flex items-center rounded-md border px-1.5 py-0.5 font-bold leading-none tabular-nums hover:opacity-85 transition cursor-pointer"
             >
               v{APP_VERSION}

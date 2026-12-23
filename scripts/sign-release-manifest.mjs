@@ -13,6 +13,7 @@
  *   2. 对构建产物目录生成签名清单与校验文件：
  *      MAILDESK_SIGNING_KEY_HEX=<64位私钥种子hex> node scripts/sign-release-manifest.mjs <version> <owner/repo> <dist_dir>
  */
+import { execFileSync } from "node:child_process";
 import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
@@ -32,9 +33,9 @@ if (args.includes("--keygen")) {
   process.exit(0);
 }
 
-const [rawVersion, repo, distDir] = args;
+const [rawVersion, repo, distDir, optionalNotesFile] = args;
 if (!rawVersion || !repo || !distDir) {
-  console.error("用法: node scripts/sign-release-manifest.mjs <version> <owner/repo> <dist_dir>");
+  console.error("用法: node scripts/sign-release-manifest.mjs <version> <owner/repo> <dist_dir> [notes_file]");
   process.exit(1);
 }
 
@@ -87,11 +88,27 @@ for (const name of files) {
   shaLines.push(`${sha256}  ${name}`);
 }
 
+let releaseNotes = "";
+try {
+  if (optionalNotesFile && fs.existsSync(optionalNotesFile)) {
+    releaseNotes = fs.readFileSync(optionalNotesFile, "utf8").trim();
+  } else {
+    releaseNotes = execFileSync(
+      process.execPath,
+      [path.resolve("scripts/extract-release-notes.mjs"), version],
+      { encoding: "utf8" },
+    ).trim();
+  }
+} catch {
+  releaseNotes = "";
+}
+
 const manifest = {
   schemaVersion: 1,
   version,
   repository: repo,
   publishedAt: new Date().toISOString(),
+  releaseNotes,
   assets,
 };
 

@@ -2,6 +2,7 @@ import React, { useEffect, useRef, useState } from "react";
 import { AnimatePresence, motion } from "framer-motion";
 import {
   Clock,
+  FileText,
   Gauge,
   Globe,
   Inbox,
@@ -75,6 +76,7 @@ interface SettingsModalProps {
   onPinSettingsUpdated?: (ent: EnterpriseSettings) => void;
   onProxiesChanged: () => void;
   onCheckUpdate: () => void;
+  onOpenChangelog?: () => void;
   onToast: (msg: string) => void;
 }
 
@@ -174,6 +176,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   onPinSettingsUpdated,
   onProxiesChanged,
   onCheckUpdate,
+  onOpenChangelog,
   onToast,
 }) => {
   const [activeNav, setActiveNav] = useState("appearance");
@@ -2060,7 +2063,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                           </p>
                         </div>
                       </div>
-                      <div className="pt-0.5">
+                      <div className="pt-0.5 flex flex-wrap items-center gap-2">
                         <motion.button
                           whileTap={{ scale: 0.96 }}
                           onClick={onCheckUpdate}
@@ -2069,6 +2072,17 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                           <RefreshCw className="h-3.5 w-3.5" />
                           立即检查更新
                         </motion.button>
+                        {onOpenChangelog && (
+                          <motion.button
+                            whileTap={{ scale: 0.96 }}
+                            type="button"
+                            onClick={onOpenChangelog}
+                            className="md-active-pill md-text-accent inline-flex items-center gap-1.5 rounded-xl border px-3.5 py-1.5 font-bold hover:opacity-85 transition cursor-pointer"
+                          >
+                            <FileText className="h-3.5 w-3.5" />
+                            查看版本更新说明
+                          </motion.button>
+                        )}
                       </div>
                     </div>
                   </SettingGroup>

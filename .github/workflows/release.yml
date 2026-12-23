@@ -97,8 +97,10 @@ jobs:
           workspaces: "src-tauri -> target"
           key: win-x64
 
-      - name: Sync version (${{ needs.prepare.outputs.version }})
-        run: node scripts/sync-version.mjs "${{ needs.prepare.outputs.version }}"
+      - name: Sync version & bundled changelog (${{ needs.prepare.outputs.version }})
+        run: |
+          node scripts/sync-version.mjs "${{ needs.prepare.outputs.version }}"
+          node scripts/sync-changelog-ts.mjs
 
       - name: Install frontend dependencies
         run: npm ci
@@ -176,8 +178,10 @@ jobs:
           workspaces: "src-tauri -> target"
           key: mac-${{ matrix.asset_arch }}
 
-      - name: Sync version (${{ needs.prepare.outputs.version }})
-        run: node scripts/sync-version.mjs "${{ needs.prepare.outputs.version }}"
+      - name: Sync version & bundled changelog (${{ needs.prepare.outputs.version }})
+        run: |
+          node scripts/sync-version.mjs "${{ needs.prepare.outputs.version }}"
+          node scripts/sync-changelog-ts.mjs
 
       - name: Install frontend dependencies
         run: npm ci
@@ -264,6 +268,11 @@ jobs:
           path: collected-artifacts
           merge-multiple: true
 
+      - name: Extract structured release notes from CHANGELOG.md
+        run: |
+          node scripts/extract-release-notes.mjs "${{ needs.prepare.outputs.version }}" extracted-notes.md
+          cat extracted-notes.md
+
       - name: Sign Ed25519 update manifest & generate SHA256SUMS.txt
         env:
           MAILDESK_SIGNING_KEY_HEX: ${{ secrets.MAILDESK_SIGNING_KEY_HEX }}
@@ -273,7 +282,8 @@ jobs:
           node scripts/sign-release-manifest.mjs \
             "${{ needs.prepare.outputs.version }}" \
             "${{ github.repository }}" \
-            collected-artifacts
+            collected-artifacts \
+            extracted-notes.md
           ls -lh collected-artifacts
           cat collected-artifacts/SHA256SUMS.txt
 
@@ -287,28 +297,32 @@ jobs:
           else
             title_suffix="Windows 正式版"
           fi
-          cat > release-notes.md <<EOF
-          ## ⚡ MailDesk ${tag}（${title_suffix}）
-
-          > 本次发布包含完整的 **Ed25519 签名在线更新清单**（\`MailDesk-update-manifest-v1.json\` / \`.sig\`）。已安装 **v1.2.0+** 的用户可在应用内自动完成后台静默下载、签名校验、原位热替换与无感重启升级（完整保留同级 \`MailDesk Data\` 本地数据）。
-
-          ### 📦 下载选择指南
-
-          | 平台与架构 | 推荐安装包 | 说明 |
-          | :--- | :--- | :--- |
-          | **Windows 10 / 11 (x64)** | \`MailDesk-${tag}-windows-x64-portable.zip\` | **绿色便携版（推荐）**：解压即用，数据保存在同级 \`MailDesk Data\`，支持应用内无感自更新 |
-          | **Windows 10 / 11 (x64)** | \`MailDesk-${tag}-windows-x64-setup.exe\` | 标准向导安装版（支持桌面快捷方式与卸载管理） |
-          | **Windows 10 / 11 (x64)** | \`MailDesk-${tag}-windows-x64-portable.7z\` | 极限高压缩便携包 |
-          EOF
-          if [[ "$build_mac" == "true" ]]; then
-            cat >> release-notes.md <<EOF
-          | **macOS Apple Silicon** | \`MailDesk-${tag}-macos-arm64.dmg\` | 适用于 **M1 / M2 / M3 / M4** 全系 Apple 芯片 Mac（体积仅 ~5 MB） |
-          | **macOS Intel** | \`MailDesk-${tag}-macos-x64.dmg\` | 适用于 Intel 处理器 Mac |
-          | **macOS 双芯通用版** | \`MailDesk-${tag}-macos-universal.dmg\` | Apple Silicon + Intel 二合一通用镜像 |
-
-          > **macOS 首次打开提示**：未附带商业 Apple 公证证书，拖入「应用程序」后请在访达按住 \`Control\`（或右键）点击 \`MailDesk\` 选择「打开」（若提示拦截，在「系统设置 ➔ 隐私与安全性」点击一次「仍要打开」即可）。
-          EOF
-          fi
+          {
+            echo "## ⚡ MailDesk ${tag}（${title_suffix}）"
+            echo ""
+            echo "### 📝 本次更新内容"
+            echo ""
+            cat extracted-notes.md
+            echo ""
+            echo "---"
+            echo ""
+            echo "> 🔒 **在线热更新说明**：本次发布包含完整的 **Ed25519 签名在线更新清单**（\`MailDesk-update-manifest-v1.json\` / \`.sig\`）。已安装 **v1.2.0+** 的用户可在应用内查看本次更新详情并一键完成后台静默下载、签名校验与免卸载无感重启升级（100% 保留同级 \`MailDesk Data\` 本地数据）。"
+            echo ""
+            echo "### 📦 下载选择指南"
+            echo ""
+            echo "| 平台与架构 | 推荐安装包 | 说明 |"
+            echo "| :--- | :--- | :--- |"
+            echo "| **Windows 10 / 11 (x64)** | \`MailDesk-${tag}-windows-x64-portable.zip\` | **绿色便携版（推荐）**：解压即用，数据保存在同级 \`MailDesk Data\`，支持应用内无感自更新 |"
+            echo "| **Windows 10 / 11 (x64)** | \`MailDesk-${tag}-windows-x64-setup.exe\` | 标准向导安装版（支持桌面快捷方式与卸载管理） |"
+            echo "| **Windows 10 / 11 (x64)** | \`MailDesk-${tag}-windows-x64-portable.7z\` | 极限高压缩便携包 |"
+            if [[ "$build_mac" == "true" ]]; then
+              echo "| **macOS Apple Silicon** | \`MailDesk-${tag}-macos-arm64.dmg\` | 适用于 **M1 / M2 / M3 / M4** 全系 Apple 芯片 Mac（体积仅 ~5 MB） |"
+              echo "| **macOS Intel** | \`MailDesk-${tag}-macos-x64.dmg\` | 适用于 Intel 处理器 Mac |"
+              echo "| **macOS 双芯通用版** | \`MailDesk-${tag}-macos-universal.dmg\` | Apple Silicon + Intel 二合一通用镜像 |"
+              echo ""
+              echo "> **macOS 首次打开提示**：未附带商业 Apple 公证证书，拖入「应用程序」后请在访达按住 \`Control\`（或右键）点击 \`MailDesk\` 选择「打开」（若提示拦截，在「系统设置 ➔ 隐私与安全性」点击一次「仍要打开」即可）。"
+            fi
+          } > release-notes.md
 
       - name: Publish GitHub Release (${{ needs.prepare.outputs.tag }})
         uses: softprops/action-gh-release@v2

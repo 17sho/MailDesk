@@ -77,6 +77,7 @@ import {
 import { CommandPaletteModal } from "./components/CommandPaletteModal";
 import {
   AddAccountModal,
+  ChangelogModal,
   CloseWindowModal,
   ComposeModal,
   ContentFilterModal,
@@ -251,9 +252,10 @@ export const App: React.FC = () => {
     "all" | "unread" | "junk" | "sent" | "starred" | ""
   >("");
 
-  // 在线更新状态
+  // 在线更新状态与版本更新日志面板
   const [updateInfo, setUpdateInfo] = useState<UpdateCheckOutcome | null>(null);
   const [updateModalOpen, setUpdateModalOpen] = useState(false);
+  const [changelogModalOpen, setChangelogModalOpen] = useState(false);
   const [updateState, setUpdateState] = useState<
     "available" | "downloading" | "ready" | "error"
   >("available");
@@ -523,6 +525,23 @@ export const App: React.FC = () => {
         });
       }
 
+      // 检测是否刚刚完成新版本升级：首次进入新版本时在右下角提示可查看本次更新详情
+      try {
+        const lastSeenVer = localStorage.getItem("md.lastSeenChangelogVer");
+        if (lastSeenVer && lastSeenVer !== APP_VERSION) {
+          window.setTimeout(() => {
+            showToast(`🎉 已成功升级至 MailDesk v${APP_VERSION}`, {
+              actionLabel: "查看更新内容",
+              onAction: () => setChangelogModalOpen(true),
+              durationMs: 10000,
+            });
+          }, 1900);
+        }
+        localStorage.setItem("md.lastSeenChangelogVer", APP_VERSION);
+      } catch {
+        // ignore
+      }
+
       window.setTimeout(async () => {
         try {
           const up = await api.checkAppUpdate(false);
@@ -540,16 +559,10 @@ export const App: React.FC = () => {
               );
               setUpdateState("ready");
               showToast(
-                `✨ 新版本 v${up.latestVersion} 已在后台自动准备就绪（免卸载无感升级）`,
+                `✨ 新版本 v${up.latestVersion} 已在后台准备就绪（附完整更新说明）`,
                 {
-                  actionLabel: "立即重启生效",
-                  onAction: () => {
-                    api
-                      .applyStagedUpdateAndRestart()
-                      .catch((err) =>
-                        showToast(`启动更新失败：${String(err)}`),
-                      );
-                  },
+                  actionLabel: "查看更新并升级",
+                  onAction: () => setUpdateModalOpen(true),
                   durationMs: 12000,
                 },
               );
@@ -557,6 +570,8 @@ export const App: React.FC = () => {
               setUpdateState("available");
               setUpdateError(String(err));
             }
+          } else {
+            setUpdateModalOpen(true);
           }
         } catch {
           // 静默忽略网络离线
@@ -1715,16 +1730,8 @@ export const App: React.FC = () => {
           updateInfo={updateInfo}
           updateState={updateState}
           updatePercent={updateProgress?.percent}
-          onOpenUpdate={() => {
-            if (updateState === "ready") {
-              api
-                .applyStagedUpdateAndRestart()
-                .catch((e) => showToast(`启动更新失败：${String(e)}`));
-            } else {
-              setUpdateModalOpen(true);
-            }
-          }}
-          onCheckUpdate={handleManualCheckUpdate}
+          onOpenUpdate={() => setUpdateModalOpen(true)}
+          onCheckUpdate={() => setChangelogModalOpen(true)}
           hasLockPin={hasLockPin}
           onLockApp={handleLockApp}
           onMaximizedChange={setWindowMaximized}
@@ -2478,6 +2485,7 @@ export const App: React.FC = () => {
               onPinSettingsUpdated={(updatedEnt) => setEnterprise(updatedEnt)}
               onProxiesChanged={reloadCoreData}
               onCheckUpdate={handleManualCheckUpdate}
+              onOpenChangelog={() => setChangelogModalOpen(true)}
               onToast={showToast}
             />
           )}
@@ -2488,6 +2496,7 @@ export const App: React.FC = () => {
             <UpdateModal
               key="modal-update"
               info={updateInfo}
+              themeId={ui.themeId}
               progress={updateProgress}
               state={updateState}
               errorMsg={updateError}
@@ -2500,6 +2509,18 @@ export const App: React.FC = () => {
                 showToast(`已跳过版本 v${updateInfo.latestVersion}`);
               }}
               onClose={() => setUpdateModalOpen(false)}
+            />
+          )}
+        </AnimatePresence>
+
+        <AnimatePresence>
+          {changelogModalOpen && (
+            <ChangelogModal
+              key="modal-changelog"
+              currentVersion={APP_VERSION}
+              themeId={ui.themeId}
+              onCheckUpdate={handleManualCheckUpdate}
+              onClose={() => setChangelogModalOpen(false)}
             />
           )}
         </AnimatePresence>
