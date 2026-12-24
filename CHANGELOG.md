@@ -1,5 +1,7 @@
 # MailDesk 版本更新日志 (Changelog)
 
+**🇨🇳 简体中文 · [🇺🇸 English](CHANGELOG.en.md)**
+
 本文件记录 MailDesk 每个正式版本的详细功能新增、交互打磨与安全修复，并在发布新版本时自动同步至 **GitHub Releases 页面**与**应用内在线更新弹窗**。
 
 ---

@@ -1,19 +1,19 @@
-name: 功能建议 (Feature Request)
-description: 建议新增协议支持、自动化规则、界面交互或效率工具
+name: 功能建议 / Feature Request
+description: 建议新增协议支持、自动化能力或界面交互 / Suggest new protocols, automation features, or UX improvements
 title: "[Feature]: "
 labels: ["enhancement"]
 body:
   - type: textarea
     id: problem
     attributes:
-      label: 你希望解决什么使用场景或痛点？
-      placeholder: "描述日常多邮箱管理中遇到的不便..."
+      label: 使用场景或痛点 / Use Case or Problem Statement
+      placeholder: "描述你在多邮箱管理中遇到的场景或不便 / Describe the workflow or pain point you want to solve..."
     validations:
       required: true
   - type: textarea
     id: proposal
     attributes:
-      label: 期望的交互或实现方案
-      placeholder: "描述你期望的操作方式或功能效果..."
+      label: 期望的交互或实现方案 / Proposed Solution
+      placeholder: "描述你期望的操作方式或功能效果 / Describe how you envision the feature working..."
     validations:
       required: true

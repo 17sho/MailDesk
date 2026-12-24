@@ -1,6 +1,8 @@
-# MailDesk v1.2.0 macOS 版打包与使用指南（Tauri v2 + Rust + WKWebView）
+# MailDesk macOS 版打包与使用指南（Tauri v2 + Rust + WKWebView）
 
-MailDesk v1.2.0 macOS 版与 Windows 版共用同一套 **Rust 核心引擎 + React 19 桌面界面**：
+**🇨🇳 简体中文 · [🇺🇸 English](MACOS.en.md)**
+
+MailDesk macOS 版与 Windows 版共用同一套 **Rust 核心引擎 + React 19 桌面界面**：
 - **超小体积**：相比旧版 PySide6 + QtWebEngine（约 280~320 MB），Tauri v2 直接调用 macOS 系统内置 `WKWebView` 与 `Security.framework`，整个 `.dmg` 安装镜像仅约 **6~9 MB**。
 - **100% 功能一致**：8 款主题光圈扩散波纹动画、无损样式 HTML 邮件原位翻译、Gmail / Outlook 双栈 OAuth2、垃圾箱与已发送同步统计、小眼睛默认掩码查看导出凭据、自适应字号排版、自定义毛玻璃弹窗以及 `.mdbak` 跨平台加密迁移包均与 Windows 版完全一致。
 - **原生 macOS 体验**：

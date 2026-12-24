@@ -1,16 +1,17 @@
-name: 缺陷反馈 (Bug Report)
-description: 反馈程序异常、协议连接问题、翻译或界面排版缺陷
+name: 缺陷反馈 / Bug Report
+description: 反馈程序异常、协议连接问题或界面缺陷 / Report crashes, protocol errors, or UI bugs
 title: "[Bug]: "
 labels: ["bug"]
 body:
   - type: markdown
     attributes:
       value: |
-        感谢反馈！**请勿在截图中或日志中粘贴真实的邮箱密码、Refresh Token 或私人邮件内容**（可直接使用 MailDesk 左下角导出的自动脱敏日志）。
+        感谢反馈！**请勿粘贴真实的邮箱密码、Refresh Token 或私人邮件内容**（可使用左下角导出的自动脱敏日志）。
+        Thanks for reporting! **Never paste real passwords, Refresh Tokens, or private emails** (use the redacted runtime log from the bottom-left log drawer).
   - type: dropdown
     id: os
     attributes:
-      label: 操作系统与架构
+      label: 操作系统与架构 / OS & Architecture
       options:
         - Windows 11 (x64)
         - Windows 10 (x64)
@@ -21,19 +22,19 @@ body:
   - type: input
     id: version
     attributes:
-      label: MailDesk 版本号
-      placeholder: "例如 v1.2.0"
+      label: MailDesk 版本号 / Version
+      placeholder: "e.g. v1.6.0"
     validations:
       required: true
   - type: textarea
     id: steps
     attributes:
-      label: 复现步骤与现象描述
-      placeholder: "1. 打开...\n2. 点击...\n3. 出现提示..."
+      label: 复现步骤与现象描述 / Steps to Reproduce & Expected Behavior
+      placeholder: "1. Open...\n2. Click...\n3. Observed error..."
     validations:
       required: true
   - type: textarea
     id: logs
     attributes:
-      label: 脱敏日志或截图（可选）
-      placeholder: "粘贴左下角运行日志抽屉中的相关脱敏报错行，或拖入截图"
+      label: 脱敏日志或截图（可选）/ Redacted Logs or Screenshots (Optional)
+      placeholder: "粘贴左下角运行日志抽屉中的脱敏报错行或拖入截图 / Paste redacted log lines or attach screenshots"

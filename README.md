@@ -6,7 +6,10 @@
 
 **超轻量多邮箱极速工作台 · 双栈 OAuth2 自愈 · 秒级接码与 2FA 读秒 · 无损原样式邮件翻译**
 
+**🇨🇳 简体中文 · [🇺🇸 English](README.en.md)**
+
 [![Latest Release](https://img.shields.io/github/v/release/17sho/MailDesk?style=flat-square&logo=github&label=Latest%20Release&color=2563eb)](https://github.com/17sho/MailDesk/releases/latest)
+[![English README](https://img.shields.io/badge/README-English-6366f1?style=flat-square&logo=readthedocs&logoColor=white)](README.en.md)
 [![Changelog](https://img.shields.io/badge/Changelog-更新日志-0ea5e9?style=flat-square&logo=readthedocs&logoColor=white)](CHANGELOG.md)
 [![CI Status](https://img.shields.io/github/actions/workflow/status/17sho/MailDesk/ci.yml?branch=main&style=flat-square&logo=githubactions&label=CI)](https://github.com/17sho/MailDesk/actions/workflows/ci.yml)
 [![Windows](https://img.shields.io/badge/Windows-10%20%7C%2011%20(x64)-0078d4?style=flat-square&logo=windows11&logoColor=white)](https://github.com/17sho/MailDesk/releases/latest)
