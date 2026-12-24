@@ -2409,7 +2409,7 @@ dependencies = [
 
 [[package]]
 name = "maildesk"
-version = "1.5.3"
+version = "1.5.4"
 dependencies = [
  "aes-gcm",
  "arboard",

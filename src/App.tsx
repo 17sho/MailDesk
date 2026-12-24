@@ -52,11 +52,13 @@ import {
   APP_VERSION,
   applyFontPreferencesToDom,
   computeFontMetrics,
+  type AttachmentPreviewPayload,
   type ComposeInitialSeed,
   type DashboardOverview,
   type EmailAccount,
   type EnterpriseSettings,
   type FetchProgressBatchEvent,
+  type FulltextSearchHit,
   type Group,
   type IdleNewMailEvent,
   type ImportPreviewRow,
@@ -73,21 +75,113 @@ import {
   type UpdateCheckOutcome,
 } from "./types";
 
-// 静态预装全部二级弹窗与命令面板：本地桌面二进制零网络开销，在 Alpha=0 冷启动隐形预热阶段一次性完成 V8 解析，彻底消除首次点击弹窗时的懒加载卡顿
-import { CommandPaletteModal } from "./components/CommandPaletteModal";
-import {
-  AddAccountModal,
-  ChangelogModal,
-  CloseWindowModal,
-  ComposeModal,
-  ContentFilterModal,
-  ImportModal,
-  MailViewerModal,
-  SecurityAuditModal,
-  StandaloneEmlViewerModal,
-  UpdateModal,
-} from "./components/Dialogs";
-import { SettingsModal } from "./components/SettingsModal";
+/**
+ * 首屏瘦身 + 共享模块内存预热分包加载器：
+ * 同一个动态 import 模块下的全部命名导出共享同一份 resolved 模块字典，
+ * 首帧空闲预热一次即可让全部 15 个二级业务弹窗 100% 同步直出，彻底消除首次打开 Suspense 吞首帧导致的丢入场动画。
+ */
+const sharedLazyModules = new WeakMap<
+  () => Promise<any>,
+  {
+    resolved: Record<string, any> | null;
+    promise: Promise<Record<string, any>> | null;
+  }
+>();
+
+function ensureLazyModule<M extends Record<string, any>>(
+  loader: () => Promise<M>,
+): Promise<M> {
+  let slot = sharedLazyModules.get(loader);
+  if (!slot) {
+    slot = { resolved: null, promise: null };
+    sharedLazyModules.set(loader, slot);
+  }
+  if (!slot.promise) {
+    const targetSlot = slot;
+    targetSlot.promise = loader().then((mod) => {
+      targetSlot.resolved = mod;
+      return mod;
+    });
+  }
+  return slot.promise as Promise<M>;
+}
+
+function lazyNamed<M extends Record<string, any>, K extends keyof M>(
+  loader: () => Promise<M>,
+  exportKey: K,
+): readonly [M[K], () => Promise<void>] {
+  const LazyComp = React.lazy(() =>
+    ensureLazyModule(loader).then((mod) => ({
+      default: mod[exportKey] as React.ComponentType<any>,
+    })),
+  );
+  const SyncOrSuspenseWrapper = ((props: any) => {
+    const mod = sharedLazyModules.get(loader)?.resolved;
+    const SyncComp = mod?.[exportKey as string] as
+      | React.ComponentType<any>
+      | undefined;
+    return SyncComp ? (
+      <SyncComp {...props} />
+    ) : (
+      <React.Suspense fallback={null}>
+        <LazyComp {...props} />
+      </React.Suspense>
+    );
+  }) as unknown as M[K];
+  return [
+    SyncOrSuspenseWrapper,
+    () => ensureLazyModule(loader).then(() => undefined),
+  ] as const;
+}
+
+const loadDialogsModule = () => import("./components/Dialogs");
+const loadUtilityModalsModule = () => import("./components/UtilityModals");
+const [CommandPaletteModal, preloadCommandPalette] = lazyNamed(
+  () => import("./components/CommandPaletteModal"),
+  "CommandPaletteModal",
+);
+const [SettingsModal, preloadSettingsModal] = lazyNamed(
+  () => import("./components/SettingsModal"),
+  "SettingsModal",
+);
+const [AliveCheckModal, preloadAliveCheckModal] = lazyNamed(
+  () => import("./components/AliveCheckModal"),
+  "AliveCheckModal",
+);
+const [AttachmentPreviewModal, preloadUtilityModals] = lazyNamed(
+  loadUtilityModalsModule,
+  "AttachmentPreviewModal",
+);
+const [CredentialExportModal] = lazyNamed(
+  loadUtilityModalsModule,
+  "CredentialExportModal",
+);
+const [AddAccountModal, preloadDialogs] = lazyNamed(
+  loadDialogsModule,
+  "AddAccountModal",
+);
+const [ChangelogModal] = lazyNamed(loadDialogsModule, "ChangelogModal");
+const [CloseWindowModal] = lazyNamed(loadDialogsModule, "CloseWindowModal");
+const [ComposeModal] = lazyNamed(loadDialogsModule, "ComposeModal");
+const [ContentFilterModal] = lazyNamed(loadDialogsModule, "ContentFilterModal");
+const [ImportModal] = lazyNamed(loadDialogsModule, "ImportModal");
+const [MailViewerModal] = lazyNamed(loadDialogsModule, "MailViewerModal");
+const [SecurityAuditModal] = lazyNamed(loadDialogsModule, "SecurityAuditModal");
+const [StandaloneEmlViewerModal] = lazyNamed(
+  loadDialogsModule,
+  "StandaloneEmlViewerModal",
+);
+const [UpdateModal] = lazyNamed(loadDialogsModule, "UpdateModal");
+
+function preloadAllSecondaryModals(): void {
+  void Promise.allSettled([
+    preloadCommandPalette(),
+    preloadSettingsModal(),
+    preloadAliveCheckModal(),
+    preloadUtilityModals(),
+    preloadDialogs(),
+  ]);
+}
 
 const DEFAULT_ENTERPRISE: EnterpriseSettings = {
   folders: ["INBOX"],
@@ -141,9 +235,29 @@ const DEFAULT_UI: UiPreferences = {
 
 export const App: React.FC = () => {
   const dialog = useDialog();
-  const [activeTab, setActiveTab] = useState<"dashboard" | "workspace">(
+  const [activeTab, setActiveTabRaw] = useState<"dashboard" | "workspace">(
     "dashboard",
   );
+  const [workspaceMounted, setWorkspaceMounted] = useState(false);
+  const [tabAnimating, setTabAnimating] = useState(false);
+  const tabAnimTimerRef = useRef<number | null>(null);
+
+  const setActiveTab = useCallback((next: "dashboard" | "workspace") => {
+    setWorkspaceMounted(true);
+    setActiveTabRaw((prev) => {
+      if (prev !== next) {
+        setTabAnimating(true);
+        if (tabAnimTimerRef.current !== null) {
+          window.clearTimeout(tabAnimTimerRef.current);
+        }
+        tabAnimTimerRef.current = window.setTimeout(() => {
+          tabAnimTimerRef.current = null;
+          setTabAnimating(false);
+        }, 380);
+      }
+      return next;
+    });
+  }, []);
   const [presets, setPresets] = useState<ProviderPreset[]>([]);
   const [overview, setOverview] = useState<DashboardOverview | null>(null);
   const [accounts, setAccounts] = useState<EmailAccount[]>([]);
@@ -249,6 +363,26 @@ export const App: React.FC = () => {
   const [standaloneEmlDetail, setStandaloneEmlDetail] =
     useState<MailMessageDetail | null>(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [aliveCheckOpen, setAliveCheckOpen] = useState(false);
+  const [aliveCheckSeedIds, setAliveCheckSeedIds] = useState<Set<number>>(
+    () => new Set(),
+  );
+  const [quickFetchingIds, setQuickFetchingIds] = useState<Set<number>>(
+    () => new Set(),
+  );
+  const [externalCheckedAccountIds, setExternalCheckedAccountIds] = useState<
+    number[] | null
+  >(null);
+  const [attachmentPreviewState, setAttachmentPreviewState] = useState<{
+    att: MailAttachment;
+    payload: AttachmentPreviewPayload;
+  } | null>(null);
+  const [credExportModal, setCredExportModal] = useState<{
+    accountIds: number[] | null;
+    scopeLabel: string;
+    totalCount: number;
+  } | null>(null);
+  const [readerHighlightQuery, setReaderHighlightQuery] = useState("");
   const [closeModalOpen, setCloseModalOpen] = useState(false);
   const [externalStatusFilter, setExternalStatusFilter] = useState("");
   const [externalMailFilter, setExternalMailFilter] = useState<
@@ -523,6 +657,24 @@ export const App: React.FC = () => {
               window.setTimeout(() => {
                 setShaderWarmupActive(false);
               }, 800);
+              // 首帧完整亮起后利用浏览器空闲时间静默预热全部二级业务弹窗分包与邮箱工作区后台图层
+              const runIdlePrewarm = () => {
+                preloadAllSecondaryModals();
+                setWorkspaceMounted(true);
+              };
+              const ric = (
+                window as Window & {
+                  requestIdleCallback?: (
+                    cb: () => void,
+                    opts?: { timeout: number },
+                  ) => number;
+                }
+              ).requestIdleCallback;
+              if (typeof ric === "function") {
+                ric(runIdlePrewarm, { timeout: 350 });
+              } else {
+                window.setTimeout(runIdlePrewarm, 90);
+              }
             }, 36);
           });
         });
@@ -951,9 +1103,17 @@ export const App: React.FC = () => {
     kind: "accounts_csv" | "accounts_txt" | "messages_csv" | "audit_zip",
     specificAccountIds: number[] | null = null,
   ) => {
+    if (kind === "accounts_txt") {
+      openCredentialExportModal(
+        specificAccountIds,
+        specificAccountIds && specificAccountIds.length > 0
+          ? `已选 ${specificAccountIds.length} 个账号`
+          : `全部 ${accounts.length} 个账号`,
+      );
+      return;
+    }
     const defaults: Record<typeof kind, { name: string; ext: string }> = {
       accounts_csv: { name: "maildesk-accounts-credentials.csv", ext: "csv" },
-      accounts_txt: { name: "maildesk-accounts-credentials.txt", ext: "txt" },
       messages_csv: { name: "maildesk-messages.csv", ext: "csv" },
       audit_zip: { name: "maildesk-audit-report.zip", ext: "zip" },
     };
@@ -1483,6 +1643,36 @@ export const App: React.FC = () => {
     }
   };
 
+  const handlePreviewOrSaveAttachment = async (att: MailAttachment) => {
+    if (!att.attachmentId) {
+      await handleSaveAttachment(att);
+      return;
+    }
+    try {
+      const payload = await api.previewAttachment(att.attachmentId);
+      if (payload.kind === "image" || payload.kind === "text") {
+        setAttachmentPreviewState({ att, payload });
+      } else {
+        await handleSaveAttachment(att);
+      }
+    } catch {
+      await handleSaveAttachment(att);
+    }
+  };
+
+  const openCredentialExportModal = (
+    accountIds: number[] | null,
+    scopeLabel: string,
+  ) => {
+    const totalCount =
+      accountIds && accountIds.length > 0 ? accountIds.length : accounts.length;
+    if (totalCount === 0) {
+      showToast("当前没有可导出的邮箱账号");
+      return;
+    }
+    setCredExportModal({ accountIds, scopeLabel, totalCount });
+  };
+
   const handleExportEml = async (messageId: number) => {
     const target = await saveDialog({
       defaultPath: `message-${messageId}.eml`,
@@ -1667,6 +1857,36 @@ export const App: React.FC = () => {
     [],
   );
 
+  const hasActivePrimaryModal = Boolean(
+    commandPaletteOpen ||
+      addAccountModal.open ||
+      importModal.open ||
+      composeState ||
+      filterAccountId !== undefined ||
+      viewerState ||
+      auditAccount ||
+      attachmentPreviewState ||
+      credExportModal ||
+      aliveCheckOpen ||
+      settingsOpen ||
+      (updateModalOpen && updateInfo) ||
+      changelogModalOpen ||
+      standaloneEmlDetail ||
+      closeModalOpen,
+  );
+
+  const TAB_STAGE_ENTER = {
+    type: "spring" as const,
+    stiffness: 330,
+    damping: 30,
+    mass: 0.86,
+    opacity: { duration: 0.23, delay: 0.025, ease: [0.22, 1, 0.36, 1] as const },
+  };
+  const TAB_STAGE_EXIT = {
+    duration: 0.195,
+    ease: [0.32, 0, 0.67, 0] as const,
+  };
+
   return (
     <div
       onMouseDown={handleGlobalBlankDragMouseDown}
@@ -1741,14 +1961,16 @@ export const App: React.FC = () => {
         />
       </div>
 
-      {/* 左侧精简导航栏 + 右侧主画布 */}
+      {/* 左侧精简导航栏 + 右侧主画布（二级弹窗开启时自动触发纯 GPU 舞台景深微退） */}
       <div
-        className={`flex flex-1 min-h-0 overflow-hidden ${
+        className={`md-stage-shell flex flex-1 min-h-0 overflow-hidden ${
           bootSplashPhase === "prewarm" || bootSplashPhase === "playing"
             ? "md-boot-shell-waiting"
             : bootSplashPhase === "exiting"
               ? "md-boot-body-enter"
-              : ""
+              : hasActivePrimaryModal
+                ? "md-stage-receded"
+                : ""
         }`}
       >
         <SlimNavRail
@@ -1767,86 +1989,129 @@ export const App: React.FC = () => {
 
         <div className="flex flex-1 flex-col min-w-0 min-h-0 overflow-hidden">
           <main className="relative grid flex-1 min-h-0 overflow-hidden">
-            <AnimatePresence initial={false}>
-              {activeTab === "dashboard" ? (
-                <motion.div
-                  key="dashboard-view"
-                  initial={{ opacity: 0, y: -18, scale: 0.992 }}
-                  animate={{ opacity: 1, y: 0, scale: 1 }}
-                  exit={{
-                    opacity: 0,
-                    y: -14,
-                    scale: 0.994,
-                    transition: { duration: 0.18, ease: [0.32, 0, 0.67, 0] },
-                  }}
-                  transition={{ duration: 0.28, ease: [0.22, 1, 0.36, 1] }}
-                  className="col-start-1 row-start-1 h-full w-full overflow-hidden"
-                >
-                  <DashboardTab
-                    overview={overview}
-                    accounts={accounts}
-                    settings={enterprise}
-                    onRefresh={reloadCoreData}
-                    onToggleGlobalProxy={handleToggleGlobalProxy}
-                    onQuickAction={(actionId) => {
-                      if (actionId === "accounts") setActiveTab("workspace");
-                      else if (actionId === "sent_messages") {
-                        setSelectedAccountId(null);
-                        setExternalMailFilter("sent");
-                        setActiveTab("workspace");
-                      } else if (actionId === "abnormal_accounts") {
-                        setExternalStatusFilter("abnormal");
-                        setActiveTab("workspace");
-                      } else if (actionId === "fetch") handleStartFetch([]);
-                      else if (actionId === "add_account")
-                        setAddAccountModal({ open: true, editing: null });
-                      else if (actionId === "content_filter")
-                        setFilterAccountId(null);
-                    }}
-                    onRetryAbnormal={() => {
-                      const abIds = accounts
-                        .filter(
-                          (a) =>
-                            a.accountId != null &&
-                            a.status !== "success" &&
-                            a.status !== "disconnected" &&
-                            a.status !== "connecting",
-                        )
-                        .map((a) => a.accountId!);
-                      if (abIds.length > 0) {
-                        handleStartFetch(abIds);
-                      }
-                    }}
-                    onOpenRecentMessage={(msg) => {
-                      const acc = accounts.find(
-                        (a) => a.accountId === msg.accountId,
-                      );
-                      if (acc) {
-                        setViewerState({
-                          account: acc,
-                          messageId: msg.messageId,
-                        });
-                      }
-                    }}
-                    onExternalLink={handleExternalLink}
-                    onToast={showToast}
-                  />
-                </motion.div>
-              ) : (
-                <motion.div
-                  key="workspace-view"
-                  initial={{ opacity: 0, y: 18, scale: 0.992 }}
-                  animate={{ opacity: 1, y: 0, scale: 1 }}
-                  exit={{
-                    opacity: 0,
-                    y: 14,
-                    scale: 0.994,
-                    transition: { duration: 0.18, ease: [0.32, 0, 0.67, 0] },
-                  }}
-                  transition={{ duration: 0.28, ease: [0.22, 1, 0.36, 1] }}
-                  className="col-start-1 row-start-1 h-full w-full overflow-hidden"
-                >
-                  <WorkspaceTab
+            {/* 顶层全景总览舱（常驻双活 GPU 空间层，切换至邮箱时向上微退，切回时从上方丝滑舒展） */}
+            <motion.div
+              initial={false}
+              animate={
+                activeTab === "dashboard"
+                  ? { opacity: 1, y: 0, scale: 1 }
+                  : { opacity: 0, y: -32, scale: 0.962 }
+              }
+              transition={
+                activeTab === "dashboard" ? TAB_STAGE_ENTER : TAB_STAGE_EXIT
+              }
+              aria-hidden={activeTab !== "dashboard"}
+              style={{
+                visibility:
+                  activeTab === "dashboard" || tabAnimating
+                    ? "visible"
+                    : "hidden",
+                zIndex: activeTab === "dashboard" ? 10 : 0,
+                transformOrigin: "center top",
+                willChange: tabAnimating ? "transform, opacity" : "auto",
+              }}
+              className={`col-start-1 row-start-1 h-full w-full overflow-hidden ${
+                activeTab === "dashboard"
+                  ? "pointer-events-auto"
+                  : "pointer-events-none"
+              }`}
+            >
+              <DashboardTab
+                isActive={activeTab === "dashboard"}
+                overview={overview}
+                accounts={accounts}
+                settings={enterprise}
+                onRefresh={reloadCoreData}
+                onToggleGlobalProxy={handleToggleGlobalProxy}
+                onQuickAction={(actionId) => {
+                  if (actionId === "accounts") setActiveTab("workspace");
+                  else if (actionId === "unread_messages") {
+                    setSelectedAccountId(null);
+                    setExternalMailFilter("unread");
+                    setActiveTab("workspace");
+                  } else if (actionId === "junk_messages") {
+                    setSelectedAccountId(null);
+                    setExternalMailFilter("junk");
+                    setActiveTab("workspace");
+                  } else if (actionId === "starred_messages") {
+                    setSelectedAccountId(null);
+                    setExternalMailFilter("starred");
+                    setActiveTab("workspace");
+                  } else if (actionId === "sent_messages") {
+                    setSelectedAccountId(null);
+                    setExternalMailFilter("sent");
+                    setActiveTab("workspace");
+                  } else if (actionId === "abnormal_accounts") {
+                    setExternalStatusFilter("abnormal");
+                    setActiveTab("workspace");
+                  } else if (actionId === "alive_check") {
+                    setAliveCheckSeedIds(new Set());
+                    setAliveCheckOpen(true);
+                  } else if (actionId === "fetch") handleStartFetch([]);
+                  else if (actionId === "add_account")
+                    setAddAccountModal({ open: true, editing: null });
+                  else if (actionId === "content_filter")
+                    setFilterAccountId(null);
+                }}
+                onRetryAbnormal={() => {
+                  const abIds = accounts
+                    .filter(
+                      (a) =>
+                        a.accountId != null &&
+                        a.status !== "success" &&
+                        a.status !== "disconnected" &&
+                        a.status !== "connecting",
+                    )
+                    .map((a) => a.accountId!);
+                  if (abIds.length > 0) {
+                    handleStartFetch(abIds);
+                  }
+                }}
+                onOpenRecentMessage={(msg) => {
+                  const acc = accounts.find(
+                    (a) => a.accountId === msg.accountId,
+                  );
+                  if (acc) {
+                    setViewerState({
+                      account: acc,
+                      messageId: msg.messageId,
+                    });
+                  }
+                }}
+                onExternalLink={handleExternalLink}
+                onToast={showToast}
+              />
+            </motion.div>
+
+            {/* 底层沉浸邮箱工作区（首帧后静默预挂载，点击零延迟 120fps 弹簧升起并无损保留滚动/筛选/邮件正文状态） */}
+            {(workspaceMounted || activeTab === "workspace") && (
+              <motion.div
+                initial={false}
+                animate={
+                  activeTab === "workspace"
+                    ? { opacity: 1, y: 0, scale: 1 }
+                    : { opacity: 0, y: 34, scale: 0.97 }
+                }
+                transition={
+                  activeTab === "workspace" ? TAB_STAGE_ENTER : TAB_STAGE_EXIT
+                }
+                aria-hidden={activeTab !== "workspace"}
+                style={{
+                  visibility:
+                    activeTab === "workspace" || tabAnimating
+                      ? "visible"
+                      : "hidden",
+                  zIndex: activeTab === "workspace" ? 10 : 0,
+                  transformOrigin: "center bottom",
+                  willChange: tabAnimating ? "transform, opacity" : "auto",
+                }}
+                className={`col-start-1 row-start-1 h-full w-full overflow-hidden ${
+                  activeTab === "workspace"
+                    ? "pointer-events-auto"
+                    : "pointer-events-none"
+                }`}
+              >
+                <WorkspaceTab
                     themeId={ui.themeId}
                     accounts={accounts}
                     groups={groups}
@@ -1863,6 +2128,7 @@ export const App: React.FC = () => {
                     onExportAccounts={(kind, ids) =>
                       handleExportBundle(kind, ids)
                     }
+                    onOpenCredentialExport={openCredentialExportModal}
                     onToggleHiddenColumn={async (col) => {
                       const next = hiddenColumns.includes(col)
                         ? hiddenColumns.filter((c) => c !== col)
@@ -1941,6 +2207,64 @@ export const App: React.FC = () => {
                       }
                     }}
                     onFetchAccounts={(aids) => handleStartFetch(aids)}
+                    quickFetchingIds={quickFetchingIds}
+                    onQuickFetchAccount={async (aid) => {
+                      if (quickFetchingIds.has(aid)) return;
+                      setQuickFetchingIds((prev) => {
+                        const next = new Set(prev);
+                        next.add(aid);
+                        return next;
+                      });
+                      try {
+                        const out = await api.fetchSingleAccountQuick(aid);
+                        await reloadCoreData();
+                        await reloadMessages(
+                          selectedAccountIdRef.current,
+                          messageQueryRef.current,
+                        );
+                        if (out.summary.status === "success") {
+                          if (out.summary.insertedCount > 0) {
+                            const firstNew = out.newMessages[0];
+                            const codeHint = firstNew?.matchedValues?.[0]
+                              ? ` · 验证码 ${firstNew.matchedValues[0]}`
+                              : "";
+                            showToast(
+                              `⚡ ${out.summary.email} 新收 ${out.summary.insertedCount} 封邮件${codeHint}`,
+                            );
+                            if (firstNew) {
+                              handleSelectMessage(firstNew.messageId);
+                            }
+                          } else {
+                            showToast(`✅ ${out.summary.email} 已是最新（暂无新邮件）`);
+                          }
+                        } else {
+                          showToast(
+                            `刷新失败 (${out.summary.email})：${out.summary.detail}`,
+                          );
+                        }
+                      } catch (e) {
+                        showToast(String(e));
+                      } finally {
+                        setQuickFetchingIds((prev) => {
+                          const next = new Set(prev);
+                          next.delete(aid);
+                          return next;
+                        });
+                      }
+                    }}
+                    onOpenAliveCheck={(cids) => {
+                      setAliveCheckSeedIds(new Set(cids ?? []));
+                      setAliveCheckOpen(true);
+                    }}
+                    customColWidths={ui.accountColumnWidths}
+                    onColumnWidthsChange={(widths) => {
+                      setUi((prev) => ({ ...prev, accountColumnWidths: widths }));
+                      api.saveAccountColumnWidths(widths).catch(() => {});
+                    }}
+                    externalCheckedIds={externalCheckedAccountIds}
+                    onConsumeExternalCheckedIds={() =>
+                      setExternalCheckedAccountIds(null)
+                    }
                     onEditAccount={(acc) =>
                       setAddAccountModal({ open: true, editing: acc })
                     }
@@ -2065,10 +2389,17 @@ export const App: React.FC = () => {
                     selectedMessageId={selectedMessageId}
                     selectedMessageDetail={selectedMessageDetail}
                     hydratingRemoteImages={hydratingRemoteImages}
-                    onSelectMessage={handleSelectMessage}
+                    onSelectMessage={(mid, forceImg) => {
+                      if (mid !== selectedMessageId) {
+                        setReaderHighlightQuery("");
+                      }
+                      handleSelectMessage(mid, forceImg);
+                    }}
                     messageQuery={messageQuery}
                     onMessageQueryChange={setMessageQuery}
+                    readerHighlightQuery={readerHighlightQuery}
                     onSaveAttachment={handleSaveAttachment}
+                    onPreviewAttachment={handlePreviewOrSaveAttachment}
                     onExportEml={handleExportEml}
                     onTranslateDetail={handleTranslateDetail}
                     onExternalLink={handleExternalLink}
@@ -2128,9 +2459,8 @@ export const App: React.FC = () => {
                     fontSize={ui.fontSize}
                     onToast={showToast}
                   />
-                </motion.div>
-              )}
-            </AnimatePresence>
+              </motion.div>
+            )}
           </main>
 
           {/* 可折叠脱敏运行日志抽屉 */}
@@ -2334,6 +2664,23 @@ export const App: React.FC = () => {
               onExportEncryptedBackup={handleExportEncryptedBackup}
               onImportEncryptedBackup={handleImportEncryptedBackup}
               onOpenLocalEml={handleOpenLocalEmlDialog}
+              onOpenAliveCheck={() => {
+                setAliveCheckSeedIds(new Set());
+                setAliveCheckOpen(true);
+              }}
+              onOpenFulltextHit={(
+                hit: FulltextSearchHit,
+                searchQuery: string,
+              ) => {
+                setActiveTab("workspace");
+                msgReqSeqRef.current += 1;
+                setSelectedAccountId(hit.accountId);
+                setMessageQuery("");
+                setReaderHighlightQuery(searchQuery);
+                reloadMessages(hit.accountId, "").then(() => {
+                  handleSelectMessage(hit.messageId);
+                });
+              }}
               onRefreshAllOutlookTokens={async () => {
                 if (refreshingTokens) return;
                 setRefreshingTokens(true);
@@ -2433,6 +2780,7 @@ export const App: React.FC = () => {
               }}
               onOpenFilter={(aid) => setFilterAccountId(aid)}
               onSaveAttachment={handleSaveAttachment}
+              onPreviewAttachment={handlePreviewOrSaveAttachment}
               onTranslateDetail={handleTranslateDetail}
               onExternalLink={handleExternalLink}
               onMessagesChanged={() => {
@@ -2451,6 +2799,50 @@ export const App: React.FC = () => {
               key="modal-audit"
               account={auditAccount}
               onClose={() => setAuditAccount(null)}
+              onToast={showToast}
+            />
+          )}
+        </AnimatePresence>
+
+        <AnimatePresence>
+          {attachmentPreviewState && (
+            <AttachmentPreviewModal
+              key="modal-attachment-preview"
+              attachment={attachmentPreviewState.att}
+              payload={attachmentPreviewState.payload}
+              onSaveToDisk={handleSaveAttachment}
+              onClose={() => setAttachmentPreviewState(null)}
+              onToast={showToast}
+            />
+          )}
+        </AnimatePresence>
+
+        <AnimatePresence>
+          {credExportModal && (
+            <CredentialExportModal
+              key="modal-cred-export"
+              accountIds={credExportModal.accountIds}
+              scopeLabel={credExportModal.scopeLabel}
+              totalCount={credExportModal.totalCount}
+              onClose={() => setCredExportModal(null)}
+              onToast={showToast}
+            />
+          )}
+        </AnimatePresence>
+
+        <AnimatePresence>
+          {aliveCheckOpen && (
+            <AliveCheckModal
+              key="modal-alive-check"
+              accounts={accounts}
+              selectedIds={aliveCheckSeedIds}
+              defaultConcurrency={concurrency}
+              onClose={() => setAliveCheckOpen(false)}
+              onSelectAccountIds={(ids) => {
+                setActiveTab("workspace");
+                setExternalCheckedAccountIds(ids);
+              }}
+              onAccountsMutated={reloadCoreData}
               onToast={showToast}
             />
           )}

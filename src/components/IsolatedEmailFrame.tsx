@@ -12,6 +12,7 @@ interface IsolatedEmailFrameProps {
   themeId?: ThemeId;
   fontSize?: number;
   matchedCodes?: string[];
+  highlightKeyword?: string;
   placeholder?: string;
   onExternalLink: (url: string) => void;
   onNotify?: (msg: string) => void;
@@ -41,7 +42,7 @@ function buildSmartDarkStyle(themeId: string): {
         css: `<style id="maildesk-smart-dark">
           html { background-color: #e9faf5 !important; filter: invert(0.958) hue-rotate(180deg) !important; color-scheme: light !important; }
           body { background-color: transparent !important; }
-          img, video, picture, svg, canvas, [style*="background-image"] { filter: invert(1) hue-rotate(180deg) !important; }
+          img, video, picture, svg, canvas, mark[data-md-hl], [style*="background-image"] { filter: invert(1) hue-rotate(180deg) !important; }
         </style>`,
         nativeDarkBg: "#061612",
         hostBgClass: "bg-[#061612]",
@@ -51,7 +52,7 @@ function buildSmartDarkStyle(themeId: string): {
         css: `<style id="maildesk-smart-dark">
           html { background-color: #f4edff !important; filter: invert(0.96) hue-rotate(180deg) !important; color-scheme: light !important; }
           body { background-color: transparent !important; }
-          img, video, picture, svg, canvas, [style*="background-image"] { filter: invert(1) hue-rotate(180deg) !important; }
+          img, video, picture, svg, canvas, mark[data-md-hl], [style*="background-image"] { filter: invert(1) hue-rotate(180deg) !important; }
         </style>`,
         nativeDarkBg: "#100a1e",
         hostBgClass: "bg-[#100a1e]",
@@ -61,7 +62,7 @@ function buildSmartDarkStyle(themeId: string): {
         css: `<style id="maildesk-smart-dark">
           html { background-color: #ffffff !important; filter: invert(0.985) hue-rotate(180deg) !important; color-scheme: light !important; }
           body { background-color: transparent !important; }
-          img, video, picture, svg, canvas, [style*="background-image"] { filter: invert(1) hue-rotate(180deg) !important; }
+          img, video, picture, svg, canvas, mark[data-md-hl], [style*="background-image"] { filter: invert(1) hue-rotate(180deg) !important; }
         </style>`,
         nativeDarkBg: "#000000",
         hostBgClass: "bg-black",
@@ -71,7 +72,7 @@ function buildSmartDarkStyle(themeId: string): {
         css: `<style id="maildesk-smart-dark">
           html { background-color: #edf5ff !important; filter: invert(0.956) hue-rotate(180deg) !important; color-scheme: light !important; }
           body { background-color: transparent !important; }
-          img, video, picture, svg, canvas, [style*="background-image"] { filter: invert(1) hue-rotate(180deg) !important; }
+          img, video, picture, svg, canvas, mark[data-md-hl], [style*="background-image"] { filter: invert(1) hue-rotate(180deg) !important; }
         </style>`,
         nativeDarkBg: "#0b101b",
         hostBgClass: "bg-[#0b101b]",
@@ -79,12 +80,77 @@ function buildSmartDarkStyle(themeId: string): {
   }
 }
 
-/** 将纯文本邮件中的网址与提取到的验证码拆分为可交互片段 */
+/** 在沙箱 iframe 文档中无损高亮匹配关键词并平滑滚动至首处命中（切换词时自动还原原始文本节点） */
+function applyIframeKeywordHighlights(doc: Document, rawKeyword?: string): void {
+  const body = doc.body;
+  if (!body) return;
+  const oldMarks = Array.from(body.querySelectorAll("mark[data-md-hl]"));
+  for (const m of oldMarks) {
+    const parent = m.parentNode;
+    if (parent) {
+      parent.replaceChild(doc.createTextNode(m.textContent || ""), m);
+      parent.normalize();
+    }
+  }
+  const kw = (rawKeyword || "").trim();
+  if (!kw) return;
+  const escaped = kw.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const rx = new RegExp(`(${escaped})`, "gi");
+
+  const walker = doc.createTreeWalker(body, NodeFilter.SHOW_TEXT);
+  const textNodes: Text[] = [];
+  let cur = walker.nextNode();
+  while (cur) {
+    const pTag = cur.parentElement?.tagName;
+    if (
+      pTag !== "SCRIPT" &&
+      pTag !== "STYLE" &&
+      pTag !== "NOSCRIPT" &&
+      pTag !== "MARK" &&
+      cur.nodeValue &&
+      rx.test(cur.nodeValue)
+    ) {
+      textNodes.push(cur as Text);
+    }
+    rx.lastIndex = 0;
+    cur = walker.nextNode();
+  }
+
+  let firstMark: HTMLElement | null = null;
+  for (const tn of textNodes.slice(0, 180)) {
+    const val = tn.nodeValue || "";
+    const parts = val.split(rx);
+    if (parts.length <= 1) continue;
+    const frag = doc.createDocumentFragment();
+    for (let i = 0; i < parts.length; i++) {
+      const s = parts[i];
+      if (!s) continue;
+      if (i % 2 === 1) {
+        const mark = doc.createElement("mark");
+        mark.setAttribute("data-md-hl", "1");
+        mark.style.cssText =
+          "background:#fde047;color:#0f172a;padding:0 2px;border-radius:3px;font-weight:700;";
+        mark.textContent = s;
+        if (!firstMark) firstMark = mark;
+        frag.appendChild(mark);
+      } else {
+        frag.appendChild(doc.createTextNode(s));
+      }
+    }
+    tn.parentNode?.replaceChild(frag, tn);
+  }
+  if (firstMark) {
+    firstMark.scrollIntoView({ behavior: "smooth", block: "center" });
+  }
+}
+
+/** 将纯文本邮件中的网址、提取到的验证码与查找高亮词拆分为可交互片段 */
 function renderEnhancedPlainText(
   text: string,
   codes: string[],
   onExternalLink: (url: string) => void,
   onNotify?: (msg: string) => void,
+  highlightKeyword?: string,
 ): React.ReactNode {
   const cleanCodes = Array.from(
     new Set(codes.map((c) => c.trim()).filter((c) => c.length >= 4)),
@@ -92,13 +158,15 @@ function renderEnhancedPlainText(
   const escapedCodes = cleanCodes.map((c) =>
     c.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"),
   );
+  const kw = (highlightKeyword || "").trim();
+  const escapedKw = kw ? kw.replace(/[.*+?^${}()|[\]\\]/g, "\\$&") : "";
   const urlSource = "https?:\\/\\/[^\\s<>\"'）)】]+";
-  const combined =
-    escapedCodes.length > 0
-      ? new RegExp(`(${urlSource}|${escapedCodes.join("|")})`, "g")
-      : new RegExp(`(${urlSource})`, "g");
+  const branches = [urlSource, ...escapedCodes];
+  if (escapedKw) branches.push(escapedKw);
+  const combined = new RegExp(`(${branches.join("|")})`, "gi");
 
   const codeSet = new Set(cleanCodes);
+  const kwLower = kw.toLowerCase();
   const parts = text.split(combined);
   return parts.map((seg, i) => {
     if (!seg) return null;
@@ -129,6 +197,17 @@ function renderEnhancedPlainText(
         </span>
       );
     }
+    if (kwLower && seg.toLowerCase() === kwLower) {
+      return (
+        <mark
+          key={i}
+          data-md-hl="1"
+          className="rounded bg-yellow-300 px-0.5 font-bold text-slate-900"
+        >
+          {seg}
+        </mark>
+      );
+    }
     return <React.Fragment key={i}>{seg}</React.Fragment>;
   });
 }
@@ -148,11 +227,13 @@ export const IsolatedEmailFrame: React.FC<IsolatedEmailFrameProps> = ({
   themeId,
   fontSize = 10,
   matchedCodes = [],
+  highlightKeyword,
   placeholder = "选择一封邮件查看完整内容",
   onExternalLink,
   onNotify,
 }) => {
   const iframeRef = useRef<HTMLIFrameElement | null>(null);
+  const plainRef = useRef<HTMLDivElement | null>(null);
   const scale = useMemo(() => computeFontMetrics(fontSize).scale, [fontSize]);
 
   const resolvedThemeId =
@@ -320,6 +401,7 @@ export const IsolatedEmailFrame: React.FC<IsolatedEmailFrameProps> = ({
       };
       doc.addEventListener("keydown", keyHandler);
       doc.addEventListener("wheel", wheelHandler, { passive: false });
+      applyIframeKeywordHighlights(doc, highlightKeyword);
       return () => {
         doc.removeEventListener("click", handler);
         doc.removeEventListener("contextmenu", ctxHandler);
@@ -340,6 +422,18 @@ export const IsolatedEmailFrame: React.FC<IsolatedEmailFrameProps> = ({
     };
   }, [srcDocState.docHtml, usesHtml, onExternalLink]);
 
+  useEffect(() => {
+    if (usesHtml) {
+      const doc = iframeRef.current?.contentDocument;
+      if (doc) applyIframeKeywordHighlights(doc, highlightKeyword);
+    } else if (highlightKeyword?.trim()) {
+      const first = plainRef.current?.querySelector(
+        "mark[data-md-hl]",
+      ) as HTMLElement | null;
+      first?.scrollIntoView({ behavior: "smooth", block: "center" });
+    }
+  }, [highlightKeyword, plainText, usesHtml]);
+
   if (!usesHtml && !plainText.trim()) {
     return (
       <div className="flex h-full w-full items-center justify-center p-6 text-center text-slate-400 dark:text-slate-500 select-text">
@@ -351,6 +445,7 @@ export const IsolatedEmailFrame: React.FC<IsolatedEmailFrameProps> = ({
   if (!usesHtml) {
     return (
       <div
+        ref={plainRef}
         className={`h-full w-full overflow-auto p-6 select-text whitespace-pre-wrap break-words leading-relaxed transition-colors ${
           darkAdapt
             ? "bg-transparent text-slate-100"
@@ -362,6 +457,7 @@ export const IsolatedEmailFrame: React.FC<IsolatedEmailFrameProps> = ({
           matchedCodes,
           onExternalLink,
           onNotify,
+          highlightKeyword,
         )}
       </div>
     );

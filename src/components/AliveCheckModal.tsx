@@ -1,0 +1,569 @@
+import React, { useEffect, useMemo, useState } from "react";
+import { listen } from "@tauri-apps/api/event";
+import { save as saveDialog } from "@tauri-apps/plugin-dialog";
+import { motion } from "framer-motion";
+import {
+  Activity,
+  AlertTriangle,
+  CheckCircle2,
+  Download,
+  FolderInput,
+  KeyRound,
+  Minus,
+  Play,
+  Plus,
+  Square,
+  Trash2,
+  WifiOff,
+  X,
+} from "lucide-react";
+import { api } from "../api";
+import {
+  STATUS_COLORS,
+  type AccountAliveCheckItem,
+  type AliveCheckProgressEvent,
+  type EmailAccount,
+} from "../types";
+import { ModalShell, useDialog } from "./UiPrimitives";
+
+interface AliveCheckModalProps {
+  accounts: EmailAccount[];
+  selectedIds: Set<number>;
+  defaultConcurrency: number;
+  onClose: () => void;
+  onSelectAccountIds: (ids: number[]) => void;
+  onAccountsMutated: () => void;
+  onToast: (msg: string) => void;
+}
+
+type TriageFilter = "all" | "alive" | "auth_failed" | "abnormal";
+
+export const AliveCheckModal: React.FC<AliveCheckModalProps> = ({
+  accounts,
+  selectedIds,
+  defaultConcurrency,
+  onClose,
+  onSelectAccountIds,
+  onAccountsMutated,
+  onToast,
+}) => {
+  const dialog = useDialog();
+  const [scope, setScope] = useState<"all" | "selected">(
+    selectedIds.size > 0 ? "selected" : "all",
+  );
+  const [concurrency, setConcurrency] = useState(
+    Math.min(30, Math.max(3, defaultConcurrency || 10)),
+  );
+  const [running, setRunning] = useState(false);
+  const [stopping, setStopping] = useState(false);
+  const [progress, setProgress] = useState<{
+    completed: number;
+    total: number;
+  }>({ completed: 0, total: 0 });
+  const [results, setResults] = useState<AccountAliveCheckItem[]>([]);
+  const [filter, setFilter] = useState<TriageFilter>("all");
+  const [archiving, setArchiving] = useState(false);
+
+  useEffect(() => {
+    const unlistenPromise = listen<AliveCheckProgressEvent>(
+      "alive-check-progress",
+      (ev) => {
+        const p = ev.payload;
+        setProgress({ completed: p.completed, total: p.total });
+        if (p.items && p.items.length > 0) {
+          setResults((prev) => {
+            const map = new Map<number, AccountAliveCheckItem>();
+            for (const old of prev) map.set(old.accountId, old);
+            for (const it of p.items) map.set(it.accountId, it);
+            return Array.from(map.values());
+          });
+        }
+        if (p.finished) {
+          setRunning(false);
+          setStopping(false);
+          onAccountsMutated();
+        }
+      },
+    );
+    return () => {
+      unlistenPromise.then((u) => u());
+    };
+  }, [onAccountsMutated]);
+
+  const targetIds = useMemo(() => {
+    if (scope === "selected" && selectedIds.size > 0) {
+      return Array.from(selectedIds);
+    }
+    return accounts
+      .map((a) => a.accountId)
+      .filter((id): id is number => id != null);
+  }, [accounts, scope, selectedIds]);
+
+  const stats = useMemo(() => {
+    let alive = 0;
+    let authFailed = 0;
+    let blockedOrNet = 0;
+    let latencySum = 0;
+    for (const r of results) {
+      latencySum += r.latencyMs;
+      if (r.category === "alive") alive += 1;
+      else if (r.category === "auth_failed") authFailed += 1;
+      else blockedOrNet += 1;
+    }
+    const avgMs =
+      results.length > 0 ? Math.round(latencySum / results.length) : 0;
+    return {
+      totalChecked: results.length,
+      alive,
+      authFailed,
+      blockedOrNet,
+      abnormal: authFailed + blockedOrNet,
+      avgMs,
+    };
+  }, [results]);
+
+  const filteredItems = useMemo(() => {
+    if (filter === "alive") {
+      return results.filter((r) => r.category === "alive");
+    }
+    if (filter === "auth_failed") {
+      return results.filter((r) => r.category === "auth_failed");
+    }
+    if (filter === "abnormal") {
+      return results.filter((r) => r.category !== "alive");
+    }
+    return results;
+  }, [results, filter]);
+
+  const aliveIds = useMemo(
+    () =>
+      results
+        .filter((r) => r.category === "alive")
+        .map((r) => r.accountId),
+    [results],
+  );
+  const abnormalIds = useMemo(
+    () =>
+      results
+        .filter((r) => r.category !== "alive")
+        .map((r) => r.accountId),
+    [results],
+  );
+  const authFailedIds = useMemo(
+    () =>
+      results
+        .filter((r) => r.category === "auth_failed")
+        .map((r) => r.accountId),
+    [results],
+  );
+
+  const handleStart = async () => {
+    if (targetIds.length === 0) {
+      onToast("当前范围内没有可测活的邮箱账号");
+      return;
+    }
+    setResults([]);
+    setFilter("all");
+    setProgress({ completed: 0, total: targetIds.length });
+    setRunning(true);
+    setStopping(false);
+    try {
+      await api.startBatchAliveCheck(targetIds, concurrency);
+    } catch (e) {
+      setRunning(false);
+      onToast(String(e));
+    }
+  };
+
+  const handleStop = async () => {
+    setStopping(true);
+    try {
+      await api.stopBatchAliveCheck();
+    } catch {
+      // ignore
+    }
+  };
+
+  const handleArchiveAbnormal = async () => {
+    if (abnormalIds.length === 0) return;
+    setArchiving(true);
+    try {
+      const [, gName, moved] = await api.archiveAccountsToNamedGroup(
+        "异常待处理",
+        abnormalIds,
+      );
+      onAccountsMutated();
+      onToast(`已将 ${moved} 个异常账号一键归入「${gName}」分组`);
+    } catch (e) {
+      onToast(String(e));
+    } finally {
+      setArchiving(false);
+    }
+  };
+
+  const handleExportHealthy = async () => {
+    if (aliveIds.length === 0) return;
+    const target = await saveDialog({
+      defaultPath: `maildesk-healthy-${aliveIds.length}.txt`,
+      filters: [
+        { name: "账号凭据文本 (.txt)", extensions: ["txt"] },
+        { name: "账号表格 (.csv)", extensions: ["csv"] },
+      ],
+    });
+    if (!target) return;
+    try {
+      const isCsv = target.toLowerCase().endsWith(".csv");
+      await api.exportDataBundle(
+        isCsv ? "accounts_csv" : "accounts_txt",
+        target,
+        null,
+        aliveIds,
+      );
+      onToast(`已导出 ${aliveIds.length} 个健康存活账号至 ${target}`);
+    } catch (e) {
+      onToast(String(e));
+    }
+  };
+
+  const handleDeleteInvalid = async () => {
+    const targets = authFailedIds.length > 0 ? authFailedIds : abnormalIds;
+    if (targets.length === 0) return;
+    const ok = await dialog.confirm({
+      title: "清理失效账号",
+      message: `确定永久移除 ${targets.length} 个${
+        authFailedIds.length > 0 ? "鉴权失效（密码错误/Token 过期）" : "异常"
+      }账号吗？该操作不可撤销。`,
+      confirmLabel: `确认删除 (${targets.length})`,
+      danger: true,
+    });
+    if (!ok) return;
+    try {
+      const removed = await api.deleteAccounts(targets);
+      const removedSet = new Set(targets);
+      setResults((prev) => prev.filter((r) => !removedSet.has(r.accountId)));
+      onAccountsMutated();
+      onToast(`已清理移除 ${removed} 个失效账号`);
+    } catch (e) {
+      onToast(String(e));
+    }
+  };
+
+  const pct =
+    progress.total > 0
+      ? Math.round((progress.completed / progress.total) * 100)
+      : 0;
+
+  return (
+    <ModalShell
+      onClose={() => {
+        if (running) {
+          api.stopBatchAliveCheck().catch(() => {});
+        }
+        onClose();
+      }}
+      maxWidthPx={760}
+      heightClass="h-[min(calc(580px*var(--md-scale,1)),86vh)]"
+    >
+      {/* 顶栏 */}
+      <div className="flex items-center justify-between border-b border-slate-200/75 dark:border-white/[0.08] px-4 py-3 shrink-0">
+        <div className="flex items-center gap-2">
+          <div className="flex h-7 w-7 items-center justify-center rounded-xl bg-emerald-500/12 text-emerald-600 dark:text-emerald-300">
+            <Activity className="h-4 w-4" />
+          </div>
+          <div>
+            <div className="md-fs-base font-extrabold text-slate-900 dark:text-white leading-tight">
+              批量极速测活筛号工作台
+            </div>
+            <div className="md-fs-2xs text-slate-400">
+              仅执行轻量级 TLS + IMAP / OAuth2 / POP3 握手鉴权，不下载邮件正文，秒级筛出失效与风控账号
+            </div>
+          </div>
+        </div>
+        <button
+          type="button"
+          onClick={() => {
+            if (running) {
+              api.stopBatchAliveCheck().catch(() => {});
+            }
+            onClose();
+          }}
+          className="rounded-lg p-1 text-slate-400 hover:bg-slate-100 dark:hover:bg-white/8 hover:text-slate-600 transition cursor-pointer"
+        >
+          <X className="h-4 w-4" />
+        </button>
+      </div>
+
+      {/* 控制条 */}
+      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200/60 dark:border-white/[0.06] bg-slate-50/60 dark:bg-white/[0.02] px-4 py-2.5 shrink-0">
+        <div className="flex flex-wrap items-center gap-1.5">
+          <button
+            type="button"
+            disabled={running}
+            onClick={() => setScope("all")}
+            className={`md-fs-xs rounded-xl border px-2.5 py-1 font-semibold transition cursor-pointer ${
+              scope === "all"
+                ? "md-active-pill md-text-accent"
+                : "border-slate-200/80 dark:border-white/10 bg-white/80 dark:bg-white/[0.04] text-slate-600 dark:text-slate-300"
+            }`}
+          >
+            全部账号 ({accounts.length})
+          </button>
+          {selectedIds.size > 0 && (
+            <button
+              type="button"
+              disabled={running}
+              onClick={() => setScope("selected")}
+              className={`md-fs-xs rounded-xl border px-2.5 py-1 font-semibold transition cursor-pointer ${
+                scope === "selected"
+                  ? "md-active-pill md-text-accent"
+                  : "border-slate-200/80 dark:border-white/10 bg-white/80 dark:bg-white/[0.04] text-slate-600 dark:text-slate-300"
+              }`}
+            >
+              仅已勾选 ({selectedIds.size})
+            </button>
+          )}
+
+          <div className="ml-1 inline-flex items-center gap-1 rounded-xl border border-slate-200/80 dark:border-white/10 bg-white/85 dark:bg-white/[0.04] px-2 py-0.5 text-xs">
+            <span className="md-fs-2xs text-slate-400">并发</span>
+            <button
+              type="button"
+              disabled={running || concurrency <= 1}
+              onClick={() => setConcurrency((c) => Math.max(1, c - 2))}
+              className="p-0.5 text-slate-500 hover:text-slate-800 dark:hover:text-white disabled:opacity-30 cursor-pointer"
+            >
+              <Minus className="h-3 w-3" />
+            </button>
+            <span className="w-5 text-center font-bold tabular-nums text-slate-800 dark:text-slate-100">
+              {concurrency}
+            </span>
+            <button
+              type="button"
+              disabled={running || concurrency >= 50}
+              onClick={() => setConcurrency((c) => Math.min(50, c + 2))}
+              className="p-0.5 text-slate-500 hover:text-slate-800 dark:hover:text-white disabled:opacity-30 cursor-pointer"
+            >
+              <Plus className="h-3 w-3" />
+            </button>
+          </div>
+        </div>
+
+        <div className="flex items-center gap-2">
+          {(running || progress.total > 0) && (
+            <div className="flex items-center gap-2">
+              <span className="md-fs-xs font-semibold tabular-nums text-slate-500 dark:text-slate-400">
+                {progress.completed}/{progress.total}
+                {stats.avgMs > 0 ? ` · 均耗时 ${stats.avgMs}ms` : ""}
+              </span>
+              <div className="h-1.5 w-20 overflow-hidden rounded-full bg-slate-200/80 dark:bg-white/10">
+                <div
+                  className="md-shimmer-bar h-full rounded-full transition-all duration-150"
+                  style={{ width: `${pct}%` }}
+                />
+              </div>
+            </div>
+          )}
+
+          {running ? (
+            <motion.button
+              type="button"
+              whileTap={{ scale: 0.96 }}
+              disabled={stopping}
+              onClick={handleStop}
+              className="inline-flex items-center gap-1.5 rounded-xl bg-red-600 hover:bg-red-500 px-3 py-1.5 text-xs font-bold text-white shadow-2xs cursor-pointer"
+            >
+              <Square className="h-3 w-3 fill-current" />
+              {stopping ? "正在停止…" : "停止检测"}
+            </motion.button>
+          ) : (
+            <motion.button
+              type="button"
+              whileTap={{ scale: 0.96 }}
+              disabled={targetIds.length === 0}
+              onClick={handleStart}
+              className="md-accent-gradient inline-flex items-center gap-1.5 rounded-xl px-3.5 py-1.5 text-xs font-bold text-white shadow-2xs disabled:opacity-40 cursor-pointer"
+            >
+              <Play className="h-3.5 w-3.5 fill-current" />
+              开始极速测活
+            </motion.button>
+          )}
+        </div>
+      </div>
+
+      {/* 四维统计筛选卡片 */}
+      <div className="grid grid-cols-4 gap-2 px-4 pt-3 pb-2 shrink-0">
+        {(
+          [
+            {
+              key: "all" as const,
+              label: "已测总数",
+              count: stats.totalChecked,
+              icon: Activity,
+              tone: "text-slate-800 dark:text-white",
+            },
+            {
+              key: "alive" as const,
+              label: "健康存活",
+              count: stats.alive,
+              icon: CheckCircle2,
+              tone: "text-emerald-600 dark:text-emerald-400",
+            },
+            {
+              key: "auth_failed" as const,
+              label: "密码/Token失效",
+              count: stats.authFailed,
+              icon: KeyRound,
+              tone: "text-red-600 dark:text-red-400",
+            },
+            {
+              key: "abnormal" as const,
+              label: "全部异常号",
+              count: stats.abnormal,
+              icon: AlertTriangle,
+              tone: "text-amber-600 dark:text-amber-400",
+            },
+          ]
+        ).map((card) => {
+          const Icon = card.icon;
+          const active = filter === card.key;
+          return (
+            <button
+              key={card.key}
+              type="button"
+              onClick={() => setFilter(card.key)}
+              className={`flex items-center justify-between rounded-2xl border px-3 py-2 text-left transition cursor-pointer ${
+                active
+                  ? "md-active-pill shadow-2xs"
+                  : "border-slate-200/80 dark:border-white/[0.08] bg-white/80 dark:bg-white/[0.025] hover:bg-slate-50 dark:hover:bg-white/[0.05]"
+              }`}
+            >
+              <div>
+                <div className="md-fs-2xs text-slate-500 dark:text-slate-400 font-semibold">
+                  {card.label}
+                </div>
+                <div className={`md-fs-lg font-extrabold tabular-nums ${card.tone}`}>
+                  {card.count}
+                </div>
+              </div>
+              <Icon className={`h-4 w-4 opacity-80 ${card.tone}`} />
+            </button>
+          );
+        })}
+      </div>
+
+      {/* 结果列表 */}
+      <div className="flex-1 min-h-0 overflow-y-auto px-4 pb-2">
+        {filteredItems.length === 0 ? (
+          <div className="flex h-full flex-col items-center justify-center rounded-2xl border border-dashed border-slate-200 dark:border-white/10 text-slate-400 py-10">
+            <WifiOff className="h-7 w-7 mb-2 opacity-40" />
+            <div className="md-fs-sm font-semibold">
+              {results.length === 0
+                ? "点击右上角「开始极速测活」批量检验账号存活状态"
+                : "当前筛选分类下暂无账号"}
+            </div>
+          </div>
+        ) : (
+          <div className="rounded-2xl border border-slate-200/80 dark:border-white/[0.08] divide-y divide-slate-100 dark:divide-white/[0.05] overflow-hidden">
+            {filteredItems.map((it) => {
+              const sc = STATUS_COLORS[it.status] || STATUS_COLORS.disconnected;
+              return (
+                <div
+                  key={it.accountId}
+                  className="flex items-center justify-between gap-3 bg-white/75 dark:bg-white/[0.02] px-3.5 py-2 text-xs"
+                >
+                  <div className="min-w-0 flex-1">
+                    <div className="flex items-center gap-2">
+                      <span className="font-bold text-slate-900 dark:text-slate-100 truncate">
+                        {it.email}
+                      </span>
+                      <span className="md-fs-2xs rounded bg-slate-100 dark:bg-white/8 px-1.5 py-0.5 font-semibold text-slate-500 dark:text-slate-300 uppercase shrink-0">
+                        {it.provider}
+                      </span>
+                      <span className="md-fs-2xs tabular-nums text-slate-400 shrink-0">
+                        {it.latencyMs} ms
+                      </span>
+                    </div>
+                    <div className="md-fs-2xs text-slate-500 dark:text-slate-400 truncate mt-0.5">
+                      {it.detail}
+                    </div>
+                  </div>
+                  <span
+                    className={`md-fs-2xs inline-flex items-center gap-1.5 rounded-full px-2.5 py-0.5 font-bold shrink-0 ${sc.bg} ${sc.text}`}
+                  >
+                    <span
+                      className="h-1.5 w-1.5 rounded-full"
+                      style={{ backgroundColor: sc.dot }}
+                    />
+                    {it.statusLabel}
+                  </span>
+                </div>
+              );
+            })}
+          </div>
+        )}
+      </div>
+
+      {/* 底部一键筛号处置台 */}
+      <div className="flex flex-wrap items-center justify-between gap-2 border-t border-slate-200/75 dark:border-white/[0.08] px-4 py-2.5 shrink-0 bg-slate-50/50 dark:bg-white/[0.02]">
+        <div className="flex flex-wrap items-center gap-1.5">
+          <button
+            type="button"
+            disabled={abnormalIds.length === 0 || archiving}
+            onClick={handleArchiveAbnormal}
+            className="md-fs-xs inline-flex items-center gap-1 rounded-xl border border-amber-500/35 bg-amber-500/10 px-2.5 py-1.5 font-bold text-amber-700 dark:text-amber-300 hover:bg-amber-500/18 disabled:opacity-35 transition cursor-pointer"
+          >
+            <FolderInput className="h-3.5 w-3.5" />
+            归入「异常待处理」({abnormalIds.length})
+          </button>
+
+          <button
+            type="button"
+            disabled={abnormalIds.length === 0}
+            onClick={() => {
+              onSelectAccountIds(abnormalIds);
+              onToast(`已在主列表勾选 ${abnormalIds.length} 个异常账号`);
+              onClose();
+            }}
+            className="md-fs-xs rounded-xl border border-slate-200/85 dark:border-white/10 bg-white/90 dark:bg-white/[0.05] px-2.5 py-1.5 font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-white/10 disabled:opacity-35 transition cursor-pointer"
+          >
+            勾选异常号
+          </button>
+
+          <button
+            type="button"
+            disabled={aliveIds.length === 0}
+            onClick={() => {
+              onSelectAccountIds(aliveIds);
+              onToast(`已在主列表勾选 ${aliveIds.length} 个存活账号`);
+              onClose();
+            }}
+            className="md-fs-xs rounded-xl border border-slate-200/85 dark:border-white/10 bg-white/90 dark:bg-white/[0.05] px-2.5 py-1.5 font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-white/10 disabled:opacity-35 transition cursor-pointer"
+          >
+            勾选存活号
+          </button>
+        </div>
+
+        <div className="flex items-center gap-1.5">
+          <button
+            type="button"
+            disabled={aliveIds.length === 0}
+            onClick={handleExportHealthy}
+            className="md-fs-xs inline-flex items-center gap-1 rounded-xl border border-emerald-500/35 bg-emerald-500/10 px-2.5 py-1.5 font-bold text-emerald-700 dark:text-emerald-300 hover:bg-emerald-500/18 disabled:opacity-35 transition cursor-pointer"
+          >
+            <Download className="h-3.5 w-3.5" />
+            导出健康号 ({aliveIds.length})
+          </button>
+
+          <button
+            type="button"
+            disabled={abnormalIds.length === 0}
+            onClick={handleDeleteInvalid}
+            className="md-fs-xs inline-flex items-center gap-1 rounded-xl border border-red-400/35 bg-red-500/10 px-2.5 py-1.5 font-bold text-red-600 dark:text-red-400 hover:bg-red-500/18 disabled:opacity-35 transition cursor-pointer"
+          >
+            <Trash2 className="h-3.5 w-3.5" />
+            清理失效号 ({authFailedIds.length > 0 ? authFailedIds.length : abnormalIds.length})
+          </button>
+        </div>
+      </div>
+    </ModalShell>
+  );
+};

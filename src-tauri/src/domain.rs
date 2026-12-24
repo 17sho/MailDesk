@@ -667,15 +667,25 @@ pub struct ScheduleConfig {
     pub next_run_at: Option<String>,
 }
 
+fn default_webhook_platform() -> String {
+    "custom".to_string()
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct WebhookConfig {
     pub webhook_id: Option<i64>,
     pub name: String,
+    #[serde(default = "default_webhook_platform")]
+    pub platform: String,
     pub url: String,
+    #[serde(default)]
+    pub chat_id: String,
     #[serde(default)]
     pub secret: String,
     pub has_secret: bool,
+    #[serde(default = "default_true")]
+    pub push_all_codes: bool,
     pub enabled: bool,
 }
 
@@ -884,6 +894,8 @@ pub struct EnterpriseSettings {
     pub app_lock_pin_hash: String,
     #[serde(default)]
     pub app_lock_auto_minutes: u32,
+    #[serde(default)]
+    pub clipboard_burn_seconds: u32,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -973,8 +985,66 @@ impl Default for EnterpriseSettings {
             privacy_screen_shield: false,
             app_lock_pin_hash: String::new(),
             app_lock_auto_minutes: 0,
+            clipboard_burn_seconds: 0,
         }
     }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FulltextSearchHit {
+    pub message_id: i64,
+    pub account_id: i64,
+    pub account_email: String,
+    pub folder: String,
+    pub subject: String,
+    pub sender_display: String,
+    pub received_at: Option<String>,
+    pub matched_values: Vec<String>,
+    pub action_links: Vec<String>,
+    pub snippet: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AccountAliveCheckItem {
+    pub account_id: i64,
+    pub email: String,
+    pub provider: String,
+    pub status: AccountStatus,
+    pub status_label: String,
+    pub category: String, // "alive" | "auth_failed" | "blocked" | "network_error"
+    pub latency_ms: u64,
+    pub detail: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AliveCheckProgressEvent {
+    pub completed: usize,
+    pub total: usize,
+    pub items: Vec<AccountAliveCheckItem>,
+    pub finished: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SingleQuickFetchOutcome {
+    pub summary: AccountFetchSummary,
+    pub new_messages: Vec<MailMessageSummary>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AttachmentPreviewPayload {
+    /// "image" | "text" | "unsupported"
+    pub kind: String,
+    pub filename: String,
+    pub content_type: String,
+    pub size_bytes: usize,
+    pub data_url: String,
+    pub text_content: String,
+    pub truncated: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -1012,6 +1082,8 @@ pub struct UiPreferences {
     pub email_dark_mode: String,
     #[serde(default = "default_launch_animation")]
     pub launch_animation: bool,
+    #[serde(default)]
+    pub account_column_widths: HashMap<String, u16>,
     pub font_family: String,
     pub font_size: u8,
     pub font_weight: u16,
@@ -1113,6 +1185,7 @@ impl Default for UiPreferences {
             preferred_dark_theme: "obsidian".to_string(),
             email_dark_mode: "auto".to_string(),
             launch_animation: true,
+            account_column_widths: HashMap::new(),
             font_family: String::new(),
             font_size: 10,
             font_weight: 500,

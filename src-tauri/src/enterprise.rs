@@ -133,23 +133,43 @@ pub fn verify_app_lock_pin(pin: &str, expected_hash: &str) -> bool {
     diff == 0
 }
 
-pub fn copy_totp_with_auto_clear(totp_secret: &str) -> Result<String, String> {
-    let code = generate_totp_code(totp_secret)?;
+static CLIPBOARD_BURN_SEQ: std::sync::atomic::AtomicU64 =
+    std::sync::atomic::AtomicU64::new(0);
+
+/// 写入纯文本至系统剪贴板，并在 `burn_seconds > 0` 时基于 SHA-256 指纹启动不留明文的阅后即焚定时器
+pub fn copy_text_with_optional_burn(text: &str, burn_seconds: u32) -> Result<(), String> {
+    if text.is_empty() {
+        return Ok(());
+    }
     let mut cb = arboard::Clipboard::new().map_err(|e| format!("无法访问系统剪贴板: {e}"))?;
-    cb.set_text(code.clone())
+    cb.set_text(text.to_string())
         .map_err(|e| format!("写入剪贴板失败: {e}"))?;
 
-    let expected = code.clone();
-    tokio::spawn(async move {
-        tokio::time::sleep(Duration::from_secs(30)).await;
-        if let Ok(mut clipboard) = arboard::Clipboard::new() {
-            if let Ok(current) = clipboard.get_text() {
-                if current == expected {
-                    let _ = clipboard.clear();
+    if burn_seconds > 0 {
+        let seq = CLIPBOARD_BURN_SEQ.fetch_add(1, std::sync::atomic::Ordering::SeqCst) + 1;
+        let expected_hash: [u8; 32] = Sha256::digest(text.as_bytes()).into();
+        let secs = u64::from(burn_seconds.clamp(5, 600));
+        tauri::async_runtime::spawn(async move {
+            tokio::time::sleep(Duration::from_secs(secs)).await;
+            if CLIPBOARD_BURN_SEQ.load(std::sync::atomic::Ordering::SeqCst) != seq {
+                return;
+            }
+            if let Ok(mut clipboard) = arboard::Clipboard::new() {
+                if let Ok(current) = clipboard.get_text() {
+                    let cur_hash: [u8; 32] = Sha256::digest(current.as_bytes()).into();
+                    if cur_hash == expected_hash {
+                        let _ = clipboard.clear();
+                    }
                 }
             }
-        }
-    });
+        });
+    }
+    Ok(())
+}
+
+pub fn copy_totp_with_auto_clear(totp_secret: &str) -> Result<String, String> {
+    let code = generate_totp_code(totp_secret)?;
+    copy_text_with_optional_burn(&code, 30)?;
     Ok(code)
 }
 
@@ -478,37 +498,92 @@ pub async fn download_remote_images_for_html(
     result
 }
 
-// ======================== Webhook 安全校验与自动化规则 ========================
+// ======================== 多平台强提醒推送模板与自动化规则 ========================
+
+/// 内置免手动配置白名单的官方即时通讯与手机强提醒网关主机（仍强制执行 HTTPS + 公网 DNS 防 SSRF 校验）
+pub const BUILTIN_TRUSTED_WEBHOOK_HOSTS: &[&str] = &[
+    "api.telegram.org",
+    "api.day.app",
+    "open.feishu.cn",
+    "open.larksuite.com",
+    "oapi.dingtalk.com",
+    "qyapi.weixin.qq.com",
+    "discord.com",
+    "discordapp.com",
+];
+
+#[derive(Debug, Clone)]
+pub struct WebhookPushMessage {
+    pub account_email: String,
+    pub sender: String,
+    pub subject: String,
+    pub primary_code: String,
+    pub all_matches: Vec<String>,
+    pub primary_link: Option<String>,
+    pub is_test: bool,
+}
+
+/// 根据平台类型将用户填写的简写 Token / Bark Key 自动展开为完整官方 HTTPS 接口地址
+pub fn normalize_webhook_target_url(webhook: &WebhookConfig) -> String {
+    let raw = webhook.url.trim();
+    if raw.is_empty() {
+        return String::new();
+    }
+    let plat = webhook.platform.trim().to_ascii_lowercase();
+    if !raw.starts_with("http://") && !raw.starts_with("https://") {
+        if plat == "telegram" {
+            let tok = raw.trim_start_matches("bot");
+            return format!("https://api.telegram.org/bot{tok}/sendMessage");
+        }
+        if plat == "bark" {
+            let key = raw.trim_matches('/');
+            return format!("https://api.day.app/{key}");
+        }
+    }
+    if plat == "telegram" && raw.starts_with("https://api.telegram.org/bot") && !raw.ends_with("/sendMessage") {
+        return format!("{}/sendMessage", raw.trim_end_matches('/'));
+    }
+    raw.to_string()
+}
 
 pub fn validate_webhook_url(raw_url: &str, allowed_hosts: &[String]) -> Result<Url, String> {
     let trimmed = raw_url.trim();
     if trimmed.is_empty() || trimmed.len() > 2048 {
-        return Err("Webhook URL 不能为空且长度不超过 2048 字符".to_string());
+        return Err("推送接口 URL 不能为空且长度不超过 2048 字符".to_string());
     }
-    let parsed = Url::parse(trimmed).map_err(|_| "Webhook URL 格式无效".to_string())?;
+    let parsed = Url::parse(trimmed).map_err(|_| "推送接口 URL 格式无效（必须为完整 https:// 地址或对应平台的 Token/Key）".to_string())?;
     if parsed.scheme() != "https" {
-        return Err("安全策略仅允许 HTTPS 协议的 Webhook 地址".to_string());
+        return Err("安全策略仅允许 HTTPS 协议的推送地址".to_string());
     }
     if !parsed.username().is_empty() || parsed.password().is_some() || parsed.fragment().is_some() {
-        return Err("Webhook URL 严禁包含用户名、密码或 # 片段".to_string());
+        return Err("推送 URL 严禁包含用户名、密码或 # 片段".to_string());
     }
     let host = parsed
         .host_str()
-        .ok_or_else(|| "Webhook URL 缺少主机名".to_string())?
+        .ok_or_else(|| "推送 URL 缺少主机名".to_string())?
         .trim_end_matches('.')
         .to_ascii_lowercase();
-    let allow_set: HashSet<String> = allowed_hosts
+    let mut allow_set: HashSet<String> = allowed_hosts
         .iter()
         .map(|h| h.trim().trim_end_matches('.').to_ascii_lowercase())
         .filter(|h| !h.is_empty())
         .collect();
+    for &trusted in BUILTIN_TRUSTED_WEBHOOK_HOSTS {
+        allow_set.insert(trusted.to_string());
+    }
     if !allow_set.contains(&host) {
         return Err(format!(
-            "Webhook 主机 {host} 不在允许白名单中，请先在“Webhook 允许主机”中添加"
+            "主机 {host} 不在允许白名单中，请先在“Webhook 允许主机”中添加"
         ));
     }
     verify_host_resolves_public(&host, parsed.port().unwrap_or(443))?;
     Ok(parsed)
+}
+
+fn escape_html_min(s: &str) -> String {
+    s.replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;")
 }
 
 pub async fn push_webhook(
@@ -516,16 +591,17 @@ pub async fn push_webhook(
     allowed_hosts: &[String],
     payload: &Value,
 ) -> Result<(), String> {
-    let valid_url = validate_webhook_url(&webhook.url, allowed_hosts)?;
+    let normalized = normalize_webhook_target_url(webhook);
+    let valid_url = validate_webhook_url(&normalized, allowed_hosts)?;
     let body_bytes = serde_json::to_vec(payload).map_err(|e| e.to_string())?;
     if body_bytes.len() > 64 * 1024 {
         return Err("Webhook 载荷超过 64 KiB 上限".to_string());
     }
-    let client = build_http_client(None, 10)?;
+    let client = build_http_client(None, 12)?;
     let mut req = client
         .post(valid_url.as_str())
         .header("Content-Type", "application/json")
-        .header("User-Agent", "MailDesk/1.0");
+        .header("User-Agent", "MailDesk/1.5");
 
     if !webhook.secret.is_empty() {
         let mut mac = HmacSha256::new_from_slice(webhook.secret.as_bytes())
@@ -546,23 +622,312 @@ pub async fn push_webhook(
     Ok(())
 }
 
+/// 按所选平台（Telegram / iOS Bark / 飞书 / 钉钉 / 企业微信 / 通用 JSON）构造原生消息卡片并推送
+pub async fn push_formatted_webhook(
+    webhook: &WebhookConfig,
+    allowed_hosts: &[String],
+    msg: &WebhookPushMessage,
+) -> Result<String, String> {
+    let plat = webhook.platform.trim().to_ascii_lowercase();
+    let normalized = normalize_webhook_target_url(webhook);
+    let mut target_url = validate_webhook_url(&normalized, allowed_hosts)?;
+    let has_code = !msg.primary_code.trim().is_empty();
+    let headline = if msg.is_test {
+        "MailDesk 通道连通性测试"
+    } else if has_code {
+        "MailDesk 新验证码到达"
+    } else {
+        "MailDesk 新验证链接到达"
+    };
+    let display_code = if has_code {
+        msg.primary_code.as_str()
+    } else {
+        "点击下方链接完成验证"
+    };
+
+    let (payload, add_custom_hmac) = match plat.as_str() {
+        "telegram" => {
+            let cid = webhook.chat_id.trim();
+            if cid.is_empty() {
+                return Err("Telegram 推送必须填写目标 Chat ID（个人或群组数字 ID / @频道名）".to_string());
+            }
+            let mut lines = vec![
+                format!("📬 <b>{}</b>", escape_html_min(headline)),
+                "━━━━━━━━━━━━━━".to_string(),
+            ];
+            if has_code {
+                lines.push(format!("🔑 验证码：<code>{}</code>", escape_html_min(&msg.primary_code)));
+            }
+            lines.push(format!("📧 收件箱：<code>{}</code>", escape_html_min(&msg.account_email)));
+            if !msg.subject.trim().is_empty() {
+                lines.push(format!("📝 主　题：{}", escape_html_min(&msg.subject)));
+            }
+            if !msg.sender.trim().is_empty() {
+                lines.push(format!("👤 发件人：{}", escape_html_min(&msg.sender)));
+            }
+            if let Some(link) = msg.primary_link.as_deref().filter(|s| !s.is_empty()) {
+                lines.push(format!(
+                    "🔗 直达链接：<a href=\"{}\">点击打开验证链接</a>",
+                    link.replace('"', "%22")
+                ));
+            }
+            (
+                json!({
+                    "chat_id": cid,
+                    "text": lines.join("\n"),
+                    "parse_mode": "HTML",
+                    "disable_web_page_preview": true
+                }),
+                false,
+            )
+        }
+        "bark" => {
+            let title = if has_code {
+                format!("验证码 {} · MailDesk", msg.primary_code)
+            } else {
+                headline.to_string()
+            };
+            let mut body_parts = Vec::new();
+            if !msg.subject.trim().is_empty() {
+                body_parts.push(format!("主题：{}", msg.subject.trim()));
+            }
+            if !msg.sender.trim().is_empty() {
+                body_parts.push(format!("发件人：{}", msg.sender.trim()));
+            }
+            if has_code {
+                body_parts.push("下拉或长按通知可直接复制验证码".to_string());
+            }
+            let mut obj = json!({
+                "title": title,
+                "subtitle": msg.account_email,
+                "body": body_parts.join("\n"),
+                "group": if webhook.chat_id.trim().is_empty() { "MailDesk" } else { webhook.chat_id.trim() },
+                "level": "timeSensitive",
+                "isArchive": 1
+            });
+            if has_code {
+                obj["copy"] = json!(msg.primary_code);
+                obj["autoCopy"] = json!("1");
+            }
+            if let Some(link) = msg.primary_link.as_deref().filter(|s| !s.is_empty()) {
+                obj["url"] = json!(link);
+            }
+            (obj, false)
+        }
+        "feishu" => {
+            let mut elements = Vec::new();
+            let mut md = format!(
+                "**🔑 提取结果**：`{}`\n**📧 收件邮箱**：`{}`",
+                display_code, msg.account_email
+            );
+            if !msg.subject.trim().is_empty() {
+                md.push_str(&format!("\n**📝 邮件主题**：{}", msg.subject.trim()));
+            }
+            if !msg.sender.trim().is_empty() {
+                md.push_str(&format!("\n**👤 发件来源**：{}", msg.sender.trim()));
+            }
+            elements.push(json!({
+                "tag": "div",
+                "text": { "tag": "lark_md", "content": md }
+            }));
+            if let Some(link) = msg.primary_link.as_deref().filter(|s| !s.is_empty()) {
+                elements.push(json!({
+                    "tag": "action",
+                    "actions": [{
+                        "tag": "button",
+                        "text": { "tag": "plain_text", "content": "打开验证 / 激活链接" },
+                        "type": "primary",
+                        "url": link
+                    }]
+                }));
+            }
+            let mut root = json!({
+                "msg_type": "interactive",
+                "card": {
+                    "header": {
+                        "template": "blue",
+                        "title": { "tag": "plain_text", "content": format!("📬 {headline}") }
+                    },
+                    "elements": elements
+                }
+            });
+            // 飞书官方机器人签名校验规范：key = "${timestamp}\n${secret}", msg = ""
+            if !webhook.secret.trim().is_empty() {
+                let ts = SystemTime::now()
+                    .duration_since(UNIX_EPOCH)
+                    .unwrap_or_default()
+                    .as_secs()
+                    .to_string();
+                let sign_key = format!("{ts}\n{}", webhook.secret.trim());
+                let mut mac = HmacSha256::new_from_slice(sign_key.as_bytes())
+                    .map_err(|_| "飞书签名密钥初始化失败".to_string())?;
+                mac.update(&[]);
+                let sign_b64 = BASE64_STD.encode(mac.finalize().into_bytes());
+                root["timestamp"] = json!(ts);
+                root["sign"] = json!(sign_b64);
+            }
+            (root, false)
+        }
+        "dingtalk" => {
+            // 钉钉官方机器人加签规范：URL 追加 &timestamp=...&sign=...
+            if !webhook.secret.trim().is_empty() {
+                let ts = SystemTime::now()
+                    .duration_since(UNIX_EPOCH)
+                    .unwrap_or_default()
+                    .as_millis()
+                    .to_string();
+                let string_to_sign = format!("{ts}\n{}", webhook.secret.trim());
+                let mut mac = HmacSha256::new_from_slice(webhook.secret.trim().as_bytes())
+                    .map_err(|_| "钉钉加签密钥初始化失败".to_string())?;
+                mac.update(string_to_sign.as_bytes());
+                let sign_b64 = BASE64_STD.encode(mac.finalize().into_bytes());
+                target_url
+                    .query_pairs_mut()
+                    .append_pair("timestamp", &ts)
+                    .append_pair("sign", &sign_b64);
+            }
+            let mut md = format!(
+                "### 📬 {headline}\n- **验证码**：`{display_code}`\n- **收件箱**：`{}`",
+                msg.account_email
+            );
+            if !msg.subject.trim().is_empty() {
+                md.push_str(&format!("\n- **主　题**：{}", msg.subject.trim()));
+            }
+            if !msg.sender.trim().is_empty() {
+                md.push_str(&format!("\n- **发件人**：{}", msg.sender.trim()));
+            }
+            if let Some(link) = msg.primary_link.as_deref().filter(|s| !s.is_empty()) {
+                md.push_str(&format!("\n- **验证链接**：[点击直达]({link})"));
+            }
+            (
+                json!({
+                    "msgtype": "markdown",
+                    "markdown": {
+                        "title": format!("MailDesk 验证码 {}", msg.primary_code),
+                        "text": md
+                    }
+                }),
+                false,
+            )
+        }
+        "wecom" => {
+            let mut md = format!(
+                "### 📬 {headline}\n> 验证码：<font color=\"info\">**{display_code}**</font>\n> 收件箱：`{}`",
+                msg.account_email
+            );
+            if !msg.subject.trim().is_empty() {
+                md.push_str(&format!("\n> 主　题：<font color=\"comment\">{}</font>", msg.subject.trim()));
+            }
+            if !msg.sender.trim().is_empty() {
+                md.push_str(&format!("\n> 发件人：<font color=\"comment\">{}</font>", msg.sender.trim()));
+            }
+            if let Some(link) = msg.primary_link.as_deref().filter(|s| !s.is_empty()) {
+                md.push_str(&format!("\n> 直达链接：[点击打开验证页面]({link})"));
+            }
+            (
+                json!({
+                    "msgtype": "markdown",
+                    "markdown": { "content": md }
+                }),
+                false,
+            )
+        }
+        _ => (
+            json!({
+                "event": if msg.is_test { "webhook.test" } else { "mail.code_extracted" },
+                "account": msg.account_email,
+                "sender": msg.sender,
+                "subject": msg.subject,
+                "code": msg.primary_code,
+                "matches": msg.all_matches,
+                "actionLink": msg.primary_link,
+                "extractedAt": Utc::now().to_rfc3339(),
+            }),
+            true,
+        ),
+    };
+
+    let body_bytes = serde_json::to_vec(&payload).map_err(|e| e.to_string())?;
+    if body_bytes.len() > 64 * 1024 {
+        return Err("推送载荷超过 64 KiB 上限".to_string());
+    }
+    let client = build_http_client(None, 12)?;
+    let mut req = client
+        .post(target_url.as_str())
+        .header("Content-Type", "application/json")
+        .header("User-Agent", "MailDesk/1.5");
+
+    if add_custom_hmac && !webhook.secret.is_empty() {
+        let mut mac = HmacSha256::new_from_slice(webhook.secret.as_bytes())
+            .map_err(|_| "Webhook HMAC 初始化失败".to_string())?;
+        mac.update(&body_bytes);
+        let sig = hex::encode(mac.finalize().into_bytes());
+        req = req.header("X-MailDesk-Signature", format!("sha256={sig}"));
+    }
+
+    let resp = req
+        .body(body_bytes)
+        .send()
+        .await
+        .map_err(|e| format!("推送请求失败: {e}"))?;
+    let status = resp.status();
+    let resp_text = resp.text().await.unwrap_or_default();
+    if !status.is_success() {
+        let brief: String = resp_text.chars().take(160).collect();
+        return Err(format!("服务端返回 HTTP {status}: {brief}"));
+    }
+    // 校验各家 IM 网关在 HTTP 200 下返回的业务错误码（如钉钉/企微 errcode != 0、飞书 code != 0、TG ok == false）
+    if let Ok(v) = serde_json::from_str::<Value>(&resp_text) {
+        if v.get("ok").and_then(|b| b.as_bool()) == Some(false) {
+            let desc = v
+                .get("description")
+                .or_else(|| v.get("message"))
+                .and_then(|s| s.as_str())
+                .unwrap_or("接口返回 ok=false");
+            return Err(format!("推送被拒绝: {desc}"));
+        }
+        if let Some(ec) = v.get("errcode").and_then(|n| n.as_i64()) {
+            if ec != 0 {
+                let em = v.get("errmsg").and_then(|s| s.as_str()).unwrap_or("未知错误");
+                return Err(format!("平台返回错误 ({ec}): {em}"));
+            }
+        }
+        if matches!(plat.as_str(), "feishu" | "bark") {
+            if let Some(code_num) = v.get("code").and_then(|n| n.as_i64()) {
+                if code_num != 0 && code_num != 200 {
+                    let msg_str = v
+                        .get("msg")
+                        .or_else(|| v.get("message"))
+                        .and_then(|s| s.as_str())
+                        .unwrap_or("未知错误");
+                    return Err(format!("平台返回错误 ({code_num}): {msg_str}"));
+                }
+            }
+        }
+    }
+    Ok("推送成功".to_string())
+}
+
 pub async fn run_automation_for_messages(
     db: &Database,
     account: &EmailAccount,
     messages: &[ParsedMailMessage],
     proxy: Option<&ProxyConfig>,
 ) {
-    let Ok(rules) = db.list_automation_rules() else {
-        return;
-    };
+    let rules = db.list_automation_rules().unwrap_or_default();
     let active_rules: Vec<_> = rules.into_iter().filter(|r| r.enabled).collect();
-    if active_rules.is_empty() {
+    let webhooks = db.list_webhooks().unwrap_or_default();
+    let auto_push_webhooks: Vec<_> = webhooks
+        .iter()
+        .filter(|w| w.enabled && w.push_all_codes)
+        .collect();
+    if active_rules.is_empty() && auto_push_webhooks.is_empty() {
         return;
     }
     let settings = db.load_enterprise_settings();
-    let webhooks = db.list_webhooks().unwrap_or_default();
 
     for msg in messages {
+        let mut pushed_webhook_ids: HashSet<i64> = HashSet::new();
         let text = format!("{}\n{}", msg.subject, msg.text_body);
         for rule in &active_rules {
             let Ok(matches) = extract_matches(&text, &[], &rule.pattern) else {
@@ -584,17 +949,20 @@ pub async fn run_automation_for_messages(
                         .or_else(|| matches.first())
                         .cloned()
                         .unwrap_or_default();
-                    let payload = json!({
-                        "account": account.email,
-                        "sender": msg.sender,
-                        "code": code,
-                        "matches": matches,
-                        "extractedAt": Utc::now().to_rfc3339(),
-                    });
-                    if let Err(e) = push_webhook(wh, &settings.webhook_hosts, &payload).await {
+                    let push_msg = WebhookPushMessage {
+                        account_email: account.email.clone(),
+                        sender: msg.sender.clone(),
+                        subject: msg.subject.clone(),
+                        primary_code: code,
+                        all_matches: matches.clone(),
+                        primary_link: msg.action_links.first().cloned(),
+                        is_test: false,
+                    };
+                    if let Err(e) = push_formatted_webhook(wh, &settings.webhook_hosts, &push_msg).await {
                         rule_ok = false;
                         detail_notes.push(format!("webhook={e}"));
                     } else {
+                        pushed_webhook_ids.insert(wh_id);
                         detail_notes.push("webhook=ok".to_string());
                     }
                 }
@@ -627,6 +995,45 @@ pub async fn run_automation_for_messages(
                 &format!("rule={} {}", rule.name, detail_notes.join(" ")),
                 account.account_id,
             );
+        }
+
+        // 对于开启了“自动推送全部验证码/验证链接”的通道，无需手写正则规则即可自动推送提取结果
+        if !msg.matched_values.is_empty() || !msg.action_links.is_empty() {
+            let code = msg
+                .matched_values
+                .iter()
+                .find(|m| m.chars().all(|c| c.is_ascii_digit()))
+                .or_else(|| msg.matched_values.first())
+                .cloned()
+                .unwrap_or_default();
+            let push_msg = WebhookPushMessage {
+                account_email: account.email.clone(),
+                sender: msg.sender.clone(),
+                subject: msg.subject.clone(),
+                primary_code: code,
+                all_matches: msg.matched_values.clone(),
+                primary_link: msg.action_links.first().cloned(),
+                is_test: false,
+            };
+            for wh in &auto_push_webhooks {
+                if let Some(id) = wh.webhook_id {
+                    if pushed_webhook_ids.contains(&id) {
+                        continue;
+                    }
+                }
+                let res = push_formatted_webhook(wh, &settings.webhook_hosts, &push_msg).await;
+                db.record_audit(
+                    "webhook_auto_push",
+                    if res.is_ok() { "success" } else { "failed" },
+                    &format!(
+                        "webhook={} platform={} {}",
+                        wh.name,
+                        wh.platform,
+                        res.err().unwrap_or_else(|| "ok".to_string())
+                    ),
+                    account.account_id,
+                );
+            }
         }
     }
 }

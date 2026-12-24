@@ -2,10 +2,10 @@ use crate::config::redact_text;
 use crate::crypto::CredentialCipher;
 use crate::domain::{
     format_sender_display, AccountStatus, AddAccountsResult, AuditEvent, AutomationRule,
-    DashboardOverview, EmailAccount, EnterpriseSettings, Group, HourlyMessagePoint, MailAttachment,
-    MailMessageDetail, MailMessageSummary, ParsedMailMessage, PostAction, ProtocolType,
-    ProxyConfig, ProxyType, ScheduleConfig, SecurityMode, Tag, UiPreferences, WebhookConfig,
-    WindowBoundsState,
+    DashboardOverview, EmailAccount, EnterpriseSettings, FulltextSearchHit, Group,
+    HourlyMessagePoint, MailAttachment, MailMessageDetail, MailMessageSummary, ParsedMailMessage,
+    PostAction, ProtocolType, ProxyConfig, ProxyType, ScheduleConfig, SecurityMode, Tag,
+    UiPreferences, WebhookConfig, WindowBoundsState,
 };
 use crate::mail_parser::{prepare_email_web_document, web_remote_image_urls};
 use chrono::Utc;
@@ -174,8 +174,11 @@ CREATE UNIQUE INDEX IF NOT EXISTS idx_schedules_group ON schedules(COALESCE(grou
 CREATE TABLE IF NOT EXISTS webhooks (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     name TEXT NOT NULL UNIQUE,
+    platform TEXT NOT NULL DEFAULT 'custom',
     url TEXT NOT NULL,
+    chat_id TEXT NOT NULL DEFAULT '',
     secret_ciphertext TEXT NOT NULL DEFAULT '',
+    push_all_codes INTEGER NOT NULL DEFAULT 1,
     enabled INTEGER NOT NULL DEFAULT 1,
     created_at TEXT NOT NULL
 );
@@ -381,10 +384,22 @@ impl Database {
                 "ALTER TABLE messages ADD COLUMN action_links_json TEXT NOT NULL DEFAULT '[]'",
                 [],
             );
+            let _ = conn.execute(
+                "ALTER TABLE webhooks ADD COLUMN platform TEXT NOT NULL DEFAULT 'custom'",
+                [],
+            );
+            let _ = conn.execute(
+                "ALTER TABLE webhooks ADD COLUMN chat_id TEXT NOT NULL DEFAULT ''",
+                [],
+            );
+            let _ = conn.execute(
+                "ALTER TABLE webhooks ADD COLUMN push_all_codes INTEGER NOT NULL DEFAULT 1",
+                [],
+            );
             let v: i32 = conn
                 .query_row("PRAGMA user_version", [], |r| r.get(0))
                 .unwrap_or(0);
-            conn.execute_batch("PRAGMA user_version = 17;")
+            conn.execute_batch("PRAGMA user_version = 18;")
                 .map_err(|e| format!("写入数据库版本失败: {e}"))?;
             v
         };
@@ -402,7 +417,47 @@ impl Database {
         if prev_ver > 0 && prev_ver < 17 {
             let _ = self.recompute_all_matched_values();
         }
+
+        // 确保 SQLite FTS5 全文倒排索引与 messages 主表 100% 对齐
+        let _ = self.ensure_fts5_synced();
         Ok(())
+    }
+
+    /// 校验并自愈 FTS5 全文倒排索引（当历史消息尚未建索引或行数不一致时毫秒级批量补全）
+    pub fn ensure_fts5_synced(&self) -> Result<usize, String> {
+        let needs_rebuild = {
+            let conn = self.read_conn()?;
+            let msg_cnt: i64 = conn
+                .query_row("SELECT COUNT(*) FROM messages", [], |r| r.get(0))
+                .unwrap_or(0);
+            let fts_cnt: i64 = conn
+                .query_row("SELECT COUNT(*) FROM messages_fts", [], |r| r.get(0))
+                .unwrap_or(-1);
+            msg_cnt != fts_cnt
+        };
+        if !needs_rebuild {
+            return Ok(0);
+        }
+        let mut conn = self.write_conn()?;
+        let tx = conn.transaction().map_err(|e| e.to_string())?;
+        tx.execute("DELETE FROM messages_fts", [])
+            .map_err(|e| e.to_string())?;
+        let inserted = tx
+            .execute(
+                "INSERT INTO messages_fts(rowid, subject, sender, sender_name, recipients_text, text_body)
+                 SELECT m.id,
+                        m.subject,
+                        m.sender,
+                        m.sender_name,
+                        m.recipients_json || ' ' || m.matched_values_json,
+                        COALESCE(b.text_body, '')
+                 FROM messages m
+                 LEFT JOIN message_bodies b ON b.message_id = m.id",
+                [],
+            )
+            .map_err(|e| e.to_string())?;
+        tx.commit().map_err(|e| e.to_string())?;
+        Ok(inserted)
     }
 
     /// 非破坏性重算本地邮件的验证码提取缓存与验证/激活链接缓存（清洗历史误提取并补齐链接胶囊）
@@ -1236,6 +1291,55 @@ impl Database {
         tx.commit().map_err(|e| e.to_string())
     }
 
+    /// 查找或自动创建指定名称的一级分组，并将传入账号批量移入该分组
+    pub fn archive_accounts_to_named_group(
+        &self,
+        group_name: &str,
+        account_ids: &[i64],
+    ) -> Result<(i64, String, usize), String> {
+        let clean_name = {
+            let t = group_name.trim();
+            if t.is_empty() {
+                "异常待处理"
+            } else {
+                t
+            }
+        };
+        let mut conn = self.write_conn()?;
+        let tx = conn.transaction().map_err(|e| e.to_string())?;
+        let now = now_iso();
+        let existing_gid: Option<i64> = tx
+            .query_row(
+                "SELECT id FROM groups WHERE parent_id IS NULL AND name = ?1 LIMIT 1",
+                params![clean_name],
+                |r| r.get(0),
+            )
+            .optional()
+            .map_err(|e| e.to_string())?;
+        let gid = match existing_gid {
+            Some(id) => id,
+            None => {
+                tx.execute(
+                    "INSERT INTO groups(parent_id, name, created_at) VALUES (NULL, ?1, ?2)",
+                    params![clean_name, &now],
+                )
+                .map_err(|e| format!("自动创建分组失败: {e}"))?;
+                tx.last_insert_rowid()
+            }
+        };
+        let mut moved = 0usize;
+        for &aid in account_ids {
+            moved += tx
+                .execute(
+                    "UPDATE accounts SET group_id = ?1, updated_at = ?2 WHERE id = ?3",
+                    params![gid, &now, aid],
+                )
+                .map_err(|e| e.to_string())?;
+        }
+        tx.commit().map_err(|e| e.to_string())?;
+        Ok((gid, clean_name.to_string(), moved))
+    }
+
     pub fn bind_accounts_proxy(
         &self,
         account_ids: &[i64],
@@ -1515,8 +1619,12 @@ impl Database {
             )
             .map_err(|e| format!("写入邮件正文失败: {e}"))?;
 
-            // 更新 FTS5 全文检索索引（仅索引纯文本与元数据，绝不索引 Base64 图片）
-            let recipients_text = msg.recipients.join(" ");
+            // 更新 FTS5 全文检索索引（仅索引纯文本、收件人与提取码元数据，绝不索引 Base64 图片）
+            let recipients_text = if msg.matched_values.is_empty() {
+                msg.recipients.join(" ")
+            } else {
+                format!("{} {}", msg.recipients.join(" "), msg.matched_values.join(" "))
+            };
             tx.execute("DELETE FROM messages_fts WHERE rowid = ?1", params![message_id])
                 .map_err(|e| e.to_string())?;
             tx.execute(
@@ -1812,8 +1920,81 @@ impl Database {
         }
         let bounded = limit.clamp(1, 5000) as i64;
         let conn = self.read_conn()?;
+        let has_non_ascii = !q.is_ascii();
 
-        // 优先尝试 FTS5 短语匹配，失败或无分词时回退参数化 LIKE（仅搜纯文本与头信息，不扫 HTML Base64）
+        // 1. 优先命中 SQLite FTS5 全文倒排索引（针对英文品牌、域名、订单号、数字验证码毫秒级直出）
+        if let Some(fts_expr) = build_fts5_match_expr(q) {
+            let fts_res: Result<Vec<MailMessageSummary>, rusqlite::Error> = (|| {
+                let mut sql = String::from(
+                    "SELECT m.id, m.account_id, a.email, m.provider_message_id, m.transport_id,
+                            m.folder, m.sender, m.sender_name, m.recipients_json, m.catch_all_recipient,
+                            m.received_at, m.matched_values_json, m.has_html, m.attachment_count,
+                            m.eml_path, m.created_at, m.subject,
+                            COALESCE(m.is_read, 0), COALESCE(m.is_starred, 0),
+                            COALESCE(m.action_links_json, '[]') AS action_links_json
+                     FROM messages_fts fts
+                     JOIN messages m ON m.id = fts.rowid
+                     JOIN accounts a ON a.id = m.account_id
+                     WHERE messages_fts MATCH ?1",
+                );
+                if let Some(aid) = account_id {
+                    sql.push_str(
+                        " AND m.account_id = ?2 ORDER BY COALESCE(m.received_at, m.created_at) DESC, m.id DESC LIMIT ?3",
+                    );
+                    let mut stmt = conn.prepare(&sql)?;
+                    let rows = stmt.query_map(params![fts_expr, aid, bounded], Self::row_to_message_summary)?;
+                    rows.collect()
+                } else {
+                    sql.push_str(
+                        " ORDER BY COALESCE(m.received_at, m.created_at) DESC, m.id DESC LIMIT ?2",
+                    );
+                    let mut stmt = conn.prepare(&sql)?;
+                    let rows = stmt.query_map(params![fts_expr, bounded], Self::row_to_message_summary)?;
+                    rows.collect()
+                }
+            })();
+
+            if let Ok(hits) = fts_res {
+                // 纯英文/数字查询由 unicode61 FTS5 精确覆盖；含中文连续词句且 FTS 未命中时自动合并 LIKE 子串补全
+                if !hits.is_empty() && !has_non_ascii {
+                    return Ok(hits);
+                }
+                if !hits.is_empty() && (hits.len() as i64) >= bounded {
+                    return Ok(hits);
+                }
+                if !hits.is_empty() && has_non_ascii {
+                    let mut merged = hits;
+                    let seen: HashSet<i64> = merged.iter().map(|m| m.message_id).collect();
+                    let rem = (bounded as usize).saturating_sub(merged.len());
+                    if rem > 0 {
+                        if let Ok(extra) =
+                            Self::search_messages_like_conn(&conn, q, account_id, rem as i64 + 20)
+                        {
+                            for item in extra {
+                                if !seen.contains(&item.message_id) {
+                                    merged.push(item);
+                                    if merged.len() >= bounded as usize {
+                                        break;
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    return Ok(merged);
+                }
+            }
+        }
+
+        // 2. 中文长句中间子串或特殊符号回退参数化 LIKE（仅扫纯文本与头信息，绝不扫 HTML Base64）
+        Self::search_messages_like_conn(&conn, q, account_id, bounded)
+    }
+
+    fn search_messages_like_conn(
+        conn: &Connection,
+        q: &str,
+        account_id: Option<i64>,
+        bounded: i64,
+    ) -> Result<Vec<MailMessageSummary>, String> {
         let escaped_like = format!(
             "%{}%",
             q.replace('\\', "\\\\").replace('%', "\\%").replace('_', "\\_")
@@ -1833,6 +2014,7 @@ impl Database {
                  OR m.sender LIKE ?1 ESCAPE '\\' COLLATE NOCASE
                  OR m.sender_name LIKE ?1 ESCAPE '\\' COLLATE NOCASE
                  OR m.recipients_json LIKE ?1 ESCAPE '\\' COLLATE NOCASE
+                 OR m.matched_values_json LIKE ?1 ESCAPE '\\' COLLATE NOCASE
                  OR mb.text_body LIKE ?1 ESCAPE '\\' COLLATE NOCASE
              )",
         );
@@ -1853,6 +2035,47 @@ impl Database {
                 .map_err(|e| e.to_string())?;
             rows.collect::<Result<Vec<_>, _>>().map_err(|e| e.to_string())
         }
+    }
+
+    /// 跨全库 SQLite FTS5 毫秒级全文检索（返回带命中上下文摘要片段的命中结果，供 Ctrl+K 全局秒搜直达）
+    pub fn search_messages_fulltext(
+        &self,
+        query: &str,
+        account_id: Option<i64>,
+        limit: usize,
+    ) -> Result<Vec<FulltextSearchHit>, String> {
+        let q = query.trim();
+        if q.is_empty() {
+            return Ok(Vec::new());
+        }
+        let summaries = self.search_messages(q, account_id, limit.clamp(1, 100))?;
+        if summaries.is_empty() {
+            return Ok(Vec::new());
+        }
+        let conn = self.read_conn()?;
+        let mut body_stmt = conn
+            .prepare("SELECT COALESCE(text_body, '') FROM message_bodies WHERE message_id = ?1")
+            .map_err(|e| e.to_string())?;
+        let mut out = Vec::with_capacity(summaries.len());
+        for s in summaries {
+            let body: String = body_stmt
+                .query_row(params![s.message_id], |r| r.get(0))
+                .unwrap_or_default();
+            let snippet = build_centered_search_snippet(&body, &s.subject, q, 92);
+            out.push(FulltextSearchHit {
+                message_id: s.message_id,
+                account_id: s.account_id,
+                account_email: s.account_email,
+                folder: s.folder,
+                subject: s.subject,
+                sender_display: s.sender_display,
+                received_at: s.received_at,
+                matched_values: s.matched_values,
+                action_links: s.action_links,
+                snippet,
+            });
+        }
+        Ok(out)
     }
 
     pub fn get_message_detail(
@@ -1975,6 +2198,27 @@ impl Database {
                 let name: String = r.get(0)?;
                 let blob: Option<Vec<u8>> = r.get(1)?;
                 Ok(blob.map(|b| (name, b)))
+            },
+        )
+        .optional()
+        .map_err(|e| e.to_string())
+        .map(|opt| opt.flatten())
+    }
+
+    pub fn get_attachment_full(
+        &self,
+        attachment_id: i64,
+    ) -> Result<Option<(String, String, usize, Vec<u8>)>, String> {
+        let conn = self.read_conn()?;
+        conn.query_row(
+            "SELECT filename, content_type, size_bytes, content_blob FROM attachments WHERE id = ?1",
+            params![attachment_id],
+            |r| {
+                let name: String = r.get(0)?;
+                let ct: String = r.get(1)?;
+                let sz: i64 = r.get(2)?;
+                let blob: Option<Vec<u8>> = r.get(3)?;
+                Ok(blob.map(|b| (name, ct, sz.max(0) as usize, b)))
             },
         )
         .optional()
@@ -2203,7 +2447,11 @@ impl Database {
     pub fn list_webhooks(&self) -> Result<Vec<WebhookConfig>, String> {
         let conn = self.read_conn()?;
         let mut stmt = conn
-            .prepare("SELECT id, name, url, secret_ciphertext, enabled FROM webhooks ORDER BY id ASC")
+            .prepare(
+                "SELECT id, name, COALESCE(platform, 'custom'), url, COALESCE(chat_id, ''),
+                        secret_ciphertext, COALESCE(push_all_codes, 1), enabled
+                 FROM webhooks ORDER BY id ASC",
+            )
             .map_err(|e| e.to_string())?;
         let rows = stmt
             .query_map([], |r| {
@@ -2212,20 +2460,31 @@ impl Database {
                     r.get::<_, String>(1)?,
                     r.get::<_, String>(2)?,
                     r.get::<_, String>(3)?,
-                    r.get::<_, i32>(4)? != 0,
+                    r.get::<_, String>(4)?,
+                    r.get::<_, String>(5)?,
+                    r.get::<_, i32>(6)? != 0,
+                    r.get::<_, i32>(7)? != 0,
                 ))
             })
             .map_err(|e| e.to_string())?;
         let mut out = Vec::new();
         for item in rows {
-            let (id, name, url, sec_ct, enabled) = item.map_err(|e| e.to_string())?;
+            let (id, name, platform, url, chat_id, sec_ct, push_all_codes, enabled) =
+                item.map_err(|e| e.to_string())?;
             let secret = self.cipher.decrypt_text(&sec_ct)?;
             out.push(WebhookConfig {
                 webhook_id: Some(id),
                 name,
+                platform: if platform.trim().is_empty() {
+                    "custom".to_string()
+                } else {
+                    platform
+                },
                 url,
+                chat_id,
                 has_secret: !secret.is_empty(),
                 secret,
+                push_all_codes,
                 enabled,
             });
         }
@@ -2235,20 +2494,69 @@ impl Database {
     pub fn upsert_webhook(&self, wh: &WebhookConfig) -> Result<i64, String> {
         let name = wh.name.trim();
         if name.is_empty() {
-            return Err("Webhook 名称不能为空".to_string());
+            return Err("推送通道名称不能为空".to_string());
         }
-        let sec_ct = self.cipher.encrypt_text(&wh.secret)?;
+        let platform = {
+            let p = wh.platform.trim().to_ascii_lowercase();
+            if p.is_empty() {
+                "custom".to_string()
+            } else {
+                p
+            }
+        };
+        let sec_ct = if wh.secret.trim().is_empty() {
+            String::new()
+        } else {
+            self.cipher.encrypt_text(wh.secret.trim())?
+        };
         let conn = self.write_conn()?;
+        if let Some(id) = wh.webhook_id.filter(|&v| v > 0) {
+            conn.execute(
+                "UPDATE webhooks SET
+                     name = ?1,
+                     platform = ?2,
+                     url = ?3,
+                     chat_id = ?4,
+                     secret_ciphertext = CASE WHEN ?5 <> '' THEN ?5 ELSE secret_ciphertext END,
+                     push_all_codes = ?6,
+                     enabled = ?7
+                 WHERE id = ?8",
+                params![
+                    name,
+                    platform,
+                    wh.url.trim(),
+                    wh.chat_id.trim(),
+                    sec_ct,
+                    wh.push_all_codes as i32,
+                    wh.enabled as i32,
+                    id,
+                ],
+            )
+            .map_err(|e| format!("更新推送通道失败: {e}"))?;
+            return Ok(id);
+        }
         conn.execute(
-            "INSERT INTO webhooks(name, url, secret_ciphertext, enabled, created_at)
-             VALUES (?1, ?2, ?3, ?4, ?5)
+            "INSERT INTO webhooks(name, platform, url, chat_id, secret_ciphertext, push_all_codes, enabled, created_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)
              ON CONFLICT(name) DO UPDATE SET
+                 platform = excluded.platform,
                  url = excluded.url,
+                 chat_id = excluded.chat_id,
                  secret_ciphertext = CASE WHEN excluded.secret_ciphertext <> '' THEN excluded.secret_ciphertext ELSE webhooks.secret_ciphertext END,
+                 push_all_codes = excluded.push_all_codes,
                  enabled = excluded.enabled",
-            params![name, wh.url.trim(), sec_ct, wh.enabled as i32, now_iso()],
+            params![
+                name,
+                platform,
+                wh.url.trim(),
+                wh.chat_id.trim(),
+                sec_ct,
+                wh.push_all_codes as i32,
+                wh.enabled as i32,
+                now_iso(),
+            ],
         )
-        .map_err(|e| format!("保存 Webhook 失败: {e}"))?;
+        .map_err(|e| format!("保存推送通道失败: {e}"))?;
         let id: i64 = conn
             .query_row("SELECT id FROM webhooks WHERE name = ?1", params![name], |r| r.get(0))
             .map_err(|e| e.to_string())?;
@@ -2637,4 +2945,71 @@ impl Database {
         conn.execute_batch("PRAGMA wal_checkpoint(TRUNCATE); VACUUM; PRAGMA optimize;")
             .map_err(|e| format!("数据库压缩整理失败: {e}"))
     }
+}
+
+/// 将任意用户输入安全转换为 SQLite FTS5 前缀查询表达式（彻底过滤语法特殊符防止 MATCH 报错）
+fn build_fts5_match_expr(raw: &str) -> Option<String> {
+    let mut tokens: Vec<String> = Vec::new();
+    let mut cur = String::new();
+    for ch in raw.chars() {
+        if ch.is_alphanumeric() || ch == '_' {
+            cur.push(ch);
+        } else if !cur.is_empty() {
+            tokens.push(std::mem::take(&mut cur));
+        }
+    }
+    if !cur.is_empty() {
+        tokens.push(cur);
+    }
+    if tokens.is_empty() {
+        return None;
+    }
+    let parts: Vec<String> = tokens
+        .into_iter()
+        .take(12)
+        .map(|t| format!("\"{}\"*", t.replace('"', "")))
+        .collect();
+    Some(parts.join(" AND "))
+}
+
+/// 提取以命中关键词为中心的高可读纯文本摘要片段（自动折叠多余空白换行）
+fn build_centered_search_snippet(body: &str, subject: &str, query: &str, window_chars: usize) -> String {
+    let collapsed: String = body.split_whitespace().collect::<Vec<_>>().join(" ");
+    let source = if collapsed.is_empty() {
+        subject.trim()
+    } else {
+        collapsed.as_str()
+    };
+    if source.is_empty() {
+        return String::new();
+    }
+    let q_first = query
+        .split_whitespace()
+        .next()
+        .unwrap_or(query)
+        .trim()
+        .to_lowercase();
+    let chars: Vec<char> = source.chars().collect();
+    if chars.len() <= window_chars {
+        return source.to_string();
+    }
+    if !q_first.is_empty() {
+        let lower_source = source.to_lowercase();
+        if let Some(byte_idx) = lower_source.find(&q_first) {
+            let char_idx = lower_source[..byte_idx].chars().count();
+            let half = window_chars / 2;
+            let start = char_idx.saturating_sub(half);
+            let end = (start + window_chars).min(chars.len());
+            let mut out: String = chars[start..end].iter().collect();
+            if start > 0 {
+                out = format!("…{out}");
+            }
+            if end < chars.len() {
+                out.push('…');
+            }
+            return out;
+        }
+    }
+    let head: String = chars[..window_chars].iter().collect();
+    format!("{head}…")
 }

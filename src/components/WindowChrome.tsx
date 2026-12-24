@@ -37,7 +37,11 @@ import {
   type UpdateCheckOutcome,
 } from "../types";
 import { BrandLogoMark } from "./BrandLogo";
-import { SPRING_FAST, TRANSITION_POPOVER } from "./UiPrimitives";
+import {
+  SPRING_FAST,
+  TRANSITION_POPOVER,
+  TRANSITION_POPOVER_EXIT,
+} from "./UiPrimitives";
 
 type ResizeDir =
   | "East"
@@ -395,9 +399,14 @@ export const CustomTitlebar: React.FC<CustomTitlebarProps> = ({
           <AnimatePresence>
             {importOpen && (
               <motion.div
-                initial={{ opacity: 0, y: -4, scale: 0.968 }}
+                initial={{ opacity: 0, y: -8, scale: 0.915 }}
                 animate={{ opacity: 1, y: 0, scale: 1 }}
-                exit={{ opacity: 0, y: -3, scale: 0.975, transition: { duration: 0.09 } }}
+                exit={{
+                  opacity: 0,
+                  y: -5,
+                  scale: 0.95,
+                  transition: TRANSITION_POPOVER_EXIT,
+                }}
                 transition={TRANSITION_POPOVER}
                 style={{ transformOrigin: "top left" }}
                 className="md-popover-surface absolute left-0 top-[calc(100%+0.4rem)] z-50 w-[16rem] max-w-[calc(100vw-2rem)] rounded-xl border border-slate-200/90 dark:border-white/12 p-1.5 text-xs"
@@ -560,9 +569,14 @@ export const CustomTitlebar: React.FC<CustomTitlebarProps> = ({
           <AnimatePresence>
             {themeOpen && (
               <motion.div
-                initial={{ opacity: 0, y: -4, scale: 0.968 }}
+                initial={{ opacity: 0, y: -8, scale: 0.915 }}
                 animate={{ opacity: 1, y: 0, scale: 1 }}
-                exit={{ opacity: 0, y: -3, scale: 0.975, transition: { duration: 0.09 } }}
+                exit={{
+                  opacity: 0,
+                  y: -5,
+                  scale: 0.95,
+                  transition: TRANSITION_POPOVER_EXIT,
+                }}
                 transition={TRANSITION_POPOVER}
                 style={{ transformOrigin: "top right" }}
                 className="md-popover-surface absolute right-0 top-[calc(100%+0.4rem)] z-50 w-[21.5rem] max-w-[calc(100vw-1.5rem)] max-h-[calc(100vh-4rem)] overflow-y-auto rounded-2xl border border-slate-200/90 dark:border-white/12 p-3 text-xs"
@@ -946,8 +960,9 @@ export const SlimNavRail: React.FC<SlimNavRailProps> = ({
           const Icon = item.icon;
           const active = activeTab === item.id;
           return (
-            <button
+            <motion.button
               key={item.id}
+              whileTap={{ scale: 0.93 }}
               onClick={() => onSelectTab(item.id)}
               title={item.label}
               className={`group relative flex min-h-[2.85rem] w-full flex-col items-center justify-center rounded-xl py-1 px-1 transition cursor-pointer ${
@@ -957,13 +972,41 @@ export const SlimNavRail: React.FC<SlimNavRailProps> = ({
               }`}
             >
               {active && (
-                <motion.div
-                  layoutId="navRailActivePill"
-                  transition={SPRING_FAST}
-                  className="md-active-pill absolute inset-0 rounded-xl border"
-                />
+                <>
+                  <motion.div
+                    layoutId="navRailActivePill"
+                    transition={{
+                      type: "spring",
+                      stiffness: 420,
+                      damping: 31,
+                      mass: 0.78,
+                    }}
+                    className="md-active-pill absolute inset-0 rounded-xl border"
+                  />
+                  <motion.span
+                    layoutId="navRailActiveBar"
+                    transition={{
+                      type: "spring",
+                      stiffness: 440,
+                      damping: 32,
+                      mass: 0.75,
+                    }}
+                    style={{ backgroundColor: "var(--md-accent)" }}
+                    className="absolute -left-1.5 top-2.5 bottom-2.5 w-[3px] rounded-r-full shadow-[0_0_8px_var(--md-accent)]"
+                  />
+                </>
               )}
-              <Icon className="relative z-10 h-4.5 w-4.5 shrink-0" />
+              <motion.span
+                animate={
+                  active
+                    ? { scale: 1.07, y: -0.5 }
+                    : { scale: 1, y: 0 }
+                }
+                transition={SPRING_FAST}
+                className="relative z-10 flex items-center justify-center"
+              >
+                <Icon className="h-4.5 w-4.5 shrink-0" />
+              </motion.span>
               <span className="md-fs-2xs relative z-10 mt-0.5 font-semibold whitespace-nowrap">
                 {item.id === "dashboard" ? "概览" : "邮箱"}
               </span>
@@ -974,7 +1017,7 @@ export const SlimNavRail: React.FC<SlimNavRailProps> = ({
                   {item.badge > 99 ? "99+" : item.badge}
                 </span>
               )}
-            </button>
+            </motion.button>
           );
         })}
 
@@ -1009,9 +1052,14 @@ export const SlimNavRail: React.FC<SlimNavRailProps> = ({
           <AnimatePresence>
             {exportOpen && (
               <motion.div
-                initial={{ opacity: 0, x: -5, scale: 0.968 }}
-                animate={{ opacity: 1, x: 0, scale: 1 }}
-                exit={{ opacity: 0, x: -4, scale: 0.975, transition: { duration: 0.09 } }}
+                initial={{ opacity: 0, x: -10, y: 2, scale: 0.915 }}
+                animate={{ opacity: 1, x: 0, y: 0, scale: 1 }}
+                exit={{
+                  opacity: 0,
+                  x: -6,
+                  scale: 0.95,
+                  transition: TRANSITION_POPOVER_EXIT,
+                }}
                 transition={TRANSITION_POPOVER}
                 style={{ transformOrigin: "top left" }}
                 className="md-popover-surface absolute left-[calc(100%+0.45rem)] top-0 z-50 w-[16.5rem] max-h-[calc(100vh-4rem)] overflow-y-auto rounded-xl border border-slate-200/90 dark:border-white/12 p-1.5 text-xs"

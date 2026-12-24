@@ -18,24 +18,27 @@ use crate::config::{AppLogger, AppPaths};
 use crate::crypto::CredentialCipher;
 use crate::db::Database;
 use crate::domain::{
-    format_sender_display, AccountFetchSummary, AccountSendOutcome, AccountStatus,
-    AddAccountsResult, AutomationRule, BackupRestoreOutcome, BatchTokenRefreshSummary,
-    ContentFilterHit, DashboardOverview, DeviceCodeChallenge, EmailAccount, EnterpriseSettings,
-    FetchRequest, Group, ImportPreviewRow, MailAttachment, MailMessageDetail, MailMessageSummary,
-    OAuthAuthorizationOutcome, OAuthTokenRefreshItem, OutgoingAttachment, OutgoingDraft,
-    ParsedMailMessage, PostAction, ProtocolType, ProxyConfig, ProxySpeedOutcome, ProxyType,
-    SecurityAuditOutcome, SendStatus, StorageOptimizeOutcome, StorageStats, Tag, TotpLivePreview,
-    UiPreferences, UpdateCheckOutcome, WebhookConfig, WindowBoundsState,
+    format_sender_display, AccountAliveCheckItem, AccountFetchSummary, AccountSendOutcome,
+    AccountStatus, AddAccountsResult, AliveCheckProgressEvent, AttachmentPreviewPayload,
+    AutomationRule, BackupRestoreOutcome, BatchTokenRefreshSummary, ContentFilterHit,
+    DashboardOverview, DeviceCodeChallenge, EmailAccount, EnterpriseSettings, FetchRequest,
+    FulltextSearchHit, Group, ImportPreviewRow, MailAttachment, MailMessageDetail,
+    MailMessageSummary, OAuthAuthorizationOutcome, OAuthTokenRefreshItem, OutgoingAttachment,
+    OutgoingDraft, ParsedMailMessage, PostAction, ProtocolType, ProxyConfig, ProxySpeedOutcome,
+    ProxyType, SecurityAuditOutcome, SendStatus, SingleQuickFetchOutcome, StorageOptimizeOutcome,
+    StorageStats, Tag, TotpLivePreview, UiPreferences, UpdateCheckOutcome, WebhookConfig,
+    WindowBoundsState,
 };
 use crate::enterprise::{
-    audit_outlook_security_rules, check_github_update, copy_plain_text_to_clipboard,
+    audit_outlook_security_rules, check_github_update, copy_text_with_optional_burn,
     copy_totp_with_auto_clear, download_remote_images_for_html, download_verified_update,
     export_accounts_csv_file, export_accounts_txt_file, export_audit_report_zip,
     export_encrypted_backup_file, export_messages_csv_file, filter_messages_content,
-    format_filter_hits_tsv, import_encrypted_backup_file, poll_microsoft_device_code_once,
-    run_automation_for_messages, save_eml_atomic, start_microsoft_device_code,
-    sync_windows_autostart, translate_email_text, validate_webhook_url, write_filter_hits_csv,
-    RemoteImageCache,
+    format_filter_hits_tsv, import_encrypted_backup_file, normalize_webhook_target_url,
+    poll_microsoft_device_code_once, push_formatted_webhook, run_automation_for_messages,
+    save_eml_atomic, sniff_image_magic, start_microsoft_device_code, sync_windows_autostart,
+    translate_email_text, validate_webhook_url, verify_host_resolves_public, write_filter_hits_csv,
+    RemoteImageCache, WebhookPushMessage, BUILTIN_TRUSTED_WEBHOOK_HOSTS,
 };
 use crate::graph_client::{
     fetch_graph_account, send_via_graph, test_graph_connection,
@@ -55,7 +58,8 @@ use crate::oauth::{
 };
 use crate::protocols_mail::{
     classify_protocol_error, discover_custom_imap, fetch_imap_account, fetch_pop3_account,
-    send_smtp_probe, send_via_smtp, test_imap_connection, wait_imap_idle_signal, ImapIdleSignal,
+    send_smtp_probe, send_via_smtp, test_imap_connection, test_pop3_connection,
+    wait_imap_idle_signal, ImapIdleSignal,
 };
 use crate::providers::{
     official_webmail_url, resolve_email_provider_smart, ProviderPreset, ResolvedProviderSuggestion,
@@ -91,6 +95,8 @@ pub struct AppState {
     pub remote_image_cache: Arc<RemoteImageCache>,
     pub fetch_running: Arc<AtomicBool>,
     pub fetch_cancel: Arc<AtomicBool>,
+    pub alive_check_running: Arc<AtomicBool>,
+    pub alive_check_cancel: Arc<AtomicBool>,
     pub token_refresh_running: Arc<AtomicBool>,
     pub active_fetching_ids: Arc<Mutex<HashSet<i64>>>,
     pub idle_watchers: Arc<Mutex<HashMap<i64, tokio::sync::watch::Sender<bool>>>>,
@@ -262,7 +268,8 @@ fn copy_latest_code_and_notify(app: &AppHandle, system_notify: bool) {
     let st = app.state::<AppState>();
     match st.db.latest_verification_code() {
         Some((code, email, subject)) => {
-            if copy_plain_text_to_clipboard(&code).is_ok() {
+            let burn_secs = st.db.load_enterprise_settings().clipboard_burn_seconds;
+            if copy_text_with_optional_burn(&code, burn_secs).is_ok() {
                 refresh_tray_dynamic_labels(app);
                 let _ = app.emit(
                     "hotkey-code-copied",
@@ -917,7 +924,7 @@ fn sync_idle_watchers(app: &AppHandle) {
 
                             let mut auto_copied = false;
                             if ent.auto_copy_code_on_idle && !code.is_empty() {
-                                if copy_plain_text_to_clipboard(&code).is_ok() {
+                                if copy_text_with_optional_burn(&code, ent.clipboard_burn_seconds).is_ok() {
                                     auto_copied = true;
                                 }
                             }
@@ -1244,12 +1251,7 @@ async fn test_account_connection_cmd(
             }
         }
         ProtocolType::Pop3 => {
-            let req = FetchRequest {
-                max_messages: 1,
-                ..Default::default()
-            };
-            let _ = fetch_pop3_account(&account, &req, &HashSet::new(), route.proxy.as_ref()).await?;
-            Ok("POP3 连接成功".to_string())
+            test_pop3_connection(&account, route.proxy.as_ref()).await
         }
     }
 }
@@ -1453,6 +1455,322 @@ fn stop_batch_fetch(app: AppHandle, state: State<'_, AppState>) {
 #[tauri::command]
 fn is_fetch_running(state: State<'_, AppState>) -> bool {
     state.fetch_running.load(Ordering::SeqCst)
+}
+
+/// 单账号原地极速单刷（独立于批量勾选队列，按 F5 或点击单行闪电刷新即可零等待单连取信）
+#[tauri::command]
+async fn fetch_single_account_quick_cmd(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    account_id: i64,
+) -> Result<SingleQuickFetchOutcome, String> {
+    let acc = state
+        .db
+        .get_account(account_id)?
+        .ok_or_else(|| "未找到指定的邮箱账号".to_string())?;
+    {
+        let mut active = state
+            .active_fetching_ids
+            .lock()
+            .map_err(|_| "任务状态锁异常".to_string())?;
+        if active.contains(&account_id) {
+            return Err("该账号正在同步收件中，请稍候".to_string());
+        }
+        active.insert(account_id);
+    }
+
+    let settings = state.db.load_enterprise_settings();
+    let request = build_fetch_request_from_settings(&settings);
+    let throttle = ComplianceThrottle::new(settings.ip_concurrency, 0, 0);
+    let summary = execute_single_account_fetch(
+        &state.db,
+        &state.paths,
+        &state.logger,
+        &state.route_resolver,
+        &throttle,
+        acc,
+        &request,
+    )
+    .await;
+
+    if let Ok(mut active) = state.active_fetching_ids.lock() {
+        active.remove(&account_id);
+    }
+
+    let new_messages = if summary.inserted_count > 0 {
+        state
+            .db
+            .list_messages(Some(account_id), summary.inserted_count.min(30))
+            .unwrap_or_default()
+    } else {
+        Vec::new()
+    };
+    refresh_tray_dynamic_labels(&app);
+    Ok(SingleQuickFetchOutcome {
+        summary,
+        new_messages,
+    })
+}
+
+/// 对单个账号执行轻量握手鉴权测活（零文件夹扫描、零邮件下载，自动分类存活/失效/风控/网络异常）
+async fn probe_single_account_alive(
+    db: &Database,
+    route_resolver: &RouteResolver,
+    account: EmailAccount,
+) -> AccountAliveCheckItem {
+    let aid = account.account_id.unwrap_or(0);
+    let started = std::time::Instant::now();
+    let res: Result<String, String> = async {
+        account.validate()?;
+        let route = route_resolver.resolve(db, &account)?;
+        match account.protocol {
+            ProtocolType::Graph => {
+                match test_graph_connection(&account, route.proxy.as_ref()).await {
+                    Ok(msg) => Ok(msg),
+                    Err(e)
+                        if account.is_microsoft_oauth()
+                            && is_outlook_oauth_protocol_mismatch(&e) =>
+                    {
+                        let imap_acc = account.with_outlook_imap_defaults(None);
+                        let ok = test_imap_connection(&imap_acc, route.proxy.as_ref()).await?;
+                        if aid > 0 {
+                            let _ = db.heal_account_transport(aid, &imap_acc);
+                        }
+                        Ok(format!("{ok}（已自动自愈 IMAP 通道）"))
+                    }
+                    Err(e) => Err(e),
+                }
+            }
+            ProtocolType::Imap => {
+                match test_imap_connection(&account, route.proxy.as_ref()).await {
+                    Ok(msg) => Ok(msg),
+                    Err(e)
+                        if account.is_microsoft_oauth()
+                            && is_outlook_oauth_protocol_mismatch(&e) =>
+                    {
+                        let graph_acc = account.with_outlook_graph_defaults();
+                        let ok = test_graph_connection(&graph_acc, route.proxy.as_ref()).await?;
+                        if aid > 0 {
+                            let _ = db.heal_account_transport(aid, &graph_acc);
+                        }
+                        Ok(format!("{ok}（已自动自愈 Graph 通道）"))
+                    }
+                    Err(e) => Err(e),
+                }
+            }
+            ProtocolType::Pop3 => test_pop3_connection(&account, route.proxy.as_ref()).await,
+        }
+    }
+    .await;
+
+    let latency_ms = started.elapsed().as_millis() as u64;
+    match res {
+        Ok(ok_msg) => {
+            let detail = format!("测活正常 ({latency_ms}ms) · {ok_msg}");
+            if aid > 0 {
+                let _ = db.update_account_status(aid, AccountStatus::Success, &detail);
+            }
+            AccountAliveCheckItem {
+                account_id: aid,
+                email: account.email,
+                provider: account.provider,
+                status: AccountStatus::Success,
+                status_label: AccountStatus::Success.label().to_string(),
+                category: "alive".to_string(),
+                latency_ms,
+                detail,
+            }
+        }
+        Err(err) => {
+            let (st, det) = classify_protocol_error(&err);
+            if aid > 0 {
+                let _ = db.update_account_status(aid, st, &det);
+            }
+            let category = match st {
+                AccountStatus::AuthFailed => "auth_failed",
+                AccountStatus::Blocked | AccountStatus::RateLimited => "blocked",
+                _ => "network_error",
+            };
+            AccountAliveCheckItem {
+                account_id: aid,
+                email: account.email,
+                provider: account.provider,
+                status: st,
+                status_label: st.label().to_string(),
+                category: category.to_string(),
+                latency_ms,
+                detail: det,
+            }
+        }
+    }
+}
+
+#[tauri::command]
+fn start_batch_alive_check_cmd(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    account_ids: Vec<i64>,
+    concurrency: usize,
+) -> Result<usize, String> {
+    if state
+        .alive_check_running
+        .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
+        .is_err()
+    {
+        return Err("批量测活任务正在运行中".to_string());
+    }
+    state.alive_check_cancel.store(false, Ordering::SeqCst);
+
+    let all_accounts = match state.db.list_accounts() {
+        Ok(a) => a,
+        Err(e) => {
+            state.alive_check_running.store(false, Ordering::SeqCst);
+            return Err(e);
+        }
+    };
+    let targets: Vec<EmailAccount> = if account_ids.is_empty() {
+        all_accounts
+    } else {
+        let id_set: HashSet<i64> = account_ids.into_iter().collect();
+        all_accounts
+            .into_iter()
+            .filter(|a| a.account_id.map(|id| id_set.contains(&id)).unwrap_or(false))
+            .collect()
+    };
+    let total = targets.len();
+    if total == 0 {
+        state.alive_check_running.store(false, Ordering::SeqCst);
+        return Err("没有可供测活的邮箱账号".to_string());
+    }
+
+    let worker_conc = concurrency.clamp(1, 50);
+    state.emit_log(
+        &app,
+        "INFO",
+        &format!("启动极速批量测活筛号：共 {total} 个账号，并发度 {worker_conc}"),
+    );
+
+    let db = state.db.clone();
+    let rr = state.route_resolver.clone();
+    let running = state.alive_check_running.clone();
+    let cancel = state.alive_check_cancel.clone();
+    let logger = state.logger.clone();
+
+    tauri::async_runtime::spawn(async move {
+        let sem = Arc::new(Semaphore::new(worker_conc));
+        let done_cnt = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel::<(usize, AccountAliveCheckItem)>();
+        let app_agg = app.clone();
+        let agg = tokio::spawn(async move {
+            let mut ticker = tokio::time::interval(Duration::from_millis(80));
+            ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+            let mut buf: Vec<AccountAliveCheckItem> = Vec::with_capacity(32);
+            let mut latest_done = 0usize;
+            loop {
+                tokio::select! {
+                    maybe = rx.recv() => {
+                        match maybe {
+                            Some((done, item)) => {
+                                if done > latest_done {
+                                    latest_done = done;
+                                }
+                                buf.push(item);
+                            }
+                            None => {
+                                let _ = app_agg.emit(
+                                    "alive-check-progress",
+                                    AliveCheckProgressEvent {
+                                        completed: latest_done,
+                                        total,
+                                        items: std::mem::take(&mut buf),
+                                        finished: true,
+                                    },
+                                );
+                                break;
+                            }
+                        }
+                    }
+                    _ = ticker.tick() => {
+                        if !buf.is_empty() {
+                            let _ = app_agg.emit(
+                                "alive-check-progress",
+                                AliveCheckProgressEvent {
+                                    completed: latest_done,
+                                    total,
+                                    items: std::mem::take(&mut buf),
+                                    finished: false,
+                                },
+                            );
+                        }
+                    }
+                }
+            }
+        });
+
+        let mut handles = Vec::with_capacity(total);
+        for acc in targets {
+            if cancel.load(Ordering::SeqCst) {
+                break;
+            }
+            let Ok(permit) = sem.clone().acquire_owned().await else {
+                break;
+            };
+            if cancel.load(Ordering::SeqCst) {
+                drop(permit);
+                break;
+            }
+            let db_c = db.clone();
+            let rr_c = rr.clone();
+            let tx_c = tx.clone();
+            let cnt_c = done_cnt.clone();
+            handles.push(tokio::spawn(async move {
+                let item = probe_single_account_alive(&db_c, &rr_c, acc).await;
+                drop(permit);
+                let done = cnt_c.fetch_add(1, Ordering::SeqCst) + 1;
+                let _ = tx_c.send((done, item));
+            }));
+        }
+        drop(tx);
+        for h in handles {
+            let _ = h.await;
+        }
+        let _ = agg.await;
+        running.store(false, Ordering::SeqCst);
+        refresh_tray_dynamic_labels(&app);
+        let done_total = done_cnt.load(Ordering::SeqCst);
+        let line = logger.info(format!("批量极速测活筛号结束：已检测 {done_total}/{total} 个账号"));
+        let _ = app.emit("log-line", line);
+    });
+
+    Ok(total)
+}
+
+#[tauri::command]
+fn stop_batch_alive_check_cmd(state: State<'_, AppState>) {
+    state.alive_check_cancel.store(true, Ordering::SeqCst);
+}
+
+#[tauri::command]
+fn archive_accounts_to_named_group_cmd(
+    state: State<'_, AppState>,
+    group_name: String,
+    account_ids: Vec<i64>,
+) -> Result<(i64, String, usize), String> {
+    state
+        .db
+        .archive_accounts_to_named_group(&group_name, &account_ids)
+}
+
+#[tauri::command]
+fn search_messages_fulltext_cmd(
+    state: State<'_, AppState>,
+    query: String,
+    account_id: Option<i64>,
+    limit: Option<usize>,
+) -> Result<Vec<FulltextSearchHit>, String> {
+    state
+        .db
+        .search_messages_fulltext(&query, account_id, limit.unwrap_or(24))
 }
 
 #[tauri::command]
@@ -1698,6 +2016,110 @@ fn save_attachment_to_disk(
         .get_attachment_blob(attachment_id)?
         .ok_or_else(|| "找不到该附件内容或附件过大已被截断".to_string())?;
     fs::write(&target_path, bytes).map_err(|e| format!("保存附件文件失败: {e}"))
+}
+
+/// 根据文件字节与元信息构造免落盘附件预览载荷
+pub(crate) fn build_attachment_preview_payload(
+    filename: String,
+    content_type: String,
+    size_bytes: usize,
+    bytes: &[u8],
+) -> AttachmentPreviewPayload {
+    use base64::{engine::general_purpose::STANDARD, Engine as _};
+    let lower_name = filename.to_ascii_lowercase();
+    let lower_ct = content_type.to_ascii_lowercase();
+
+    // 1. 魔数嗅探安全位图（支持 PNG / JPEG / GIF / WebP / BMP / ICO）
+    let sniffed_img = sniff_image_magic(bytes).or_else(|| {
+        if bytes.len() >= 4 && &bytes[..2] == b"BM" {
+            Some("image/bmp")
+        } else if lower_ct.starts_with("image/")
+            && !lower_ct.contains("svg")
+            && bytes.len() <= 12 * 1024 * 1024
+        {
+            Some(content_type.as_str())
+        } else {
+            None
+        }
+    });
+    if let Some(mime) = sniffed_img {
+        if bytes.len() <= 12 * 1024 * 1024 {
+            let data_url = format!("data:{mime};base64,{}", STANDARD.encode(bytes));
+            return AttachmentPreviewPayload {
+                kind: "image".to_string(),
+                filename,
+                content_type: mime.to_string(),
+                size_bytes: size_bytes.max(bytes.len()),
+                data_url,
+                text_content: String::new(),
+                truncated: false,
+            };
+        }
+    }
+
+    // 2. 纯文本 / 代码 / 配置 / CSV / JSON / 日志自动编码嗅探预览（最高取前 256 KB）
+    let text_exts = [
+        ".txt", ".csv", ".tsv", ".json", ".xml", ".md", ".log", ".yaml", ".yml", ".ini", ".conf",
+        ".toml", ".html", ".htm", ".eml", ".sql", ".py", ".js", ".ts", ".sh", ".bat", ".ps1",
+    ];
+    let has_text_ext = text_exts.iter().any(|ext| lower_name.ends_with(ext));
+    let sample_len = bytes.len().min(4096);
+    let has_nul = bytes[..sample_len].contains(&0);
+    if !has_nul
+        && (lower_ct.starts_with("text/")
+            || lower_ct.contains("json")
+            || lower_ct.contains("xml")
+            || lower_ct.contains("csv")
+            || has_text_ext)
+    {
+        const MAX_TEXT_PREVIEW: usize = 256 * 1024;
+        let truncated = bytes.len() > MAX_TEXT_PREVIEW;
+        let slice = &bytes[..bytes.len().min(MAX_TEXT_PREVIEW)];
+        let decoded = match std::str::from_utf8(slice) {
+            Ok(s) => s.to_string(),
+            Err(_) => {
+                let (cow, _, _) = encoding_rs::GB18030.decode(slice);
+                cow.into_owned()
+            }
+        };
+        return AttachmentPreviewPayload {
+            kind: "text".to_string(),
+            filename,
+            content_type,
+            size_bytes: size_bytes.max(bytes.len()),
+            data_url: String::new(),
+            text_content: decoded,
+            truncated,
+        };
+    }
+
+    AttachmentPreviewPayload {
+        kind: "unsupported".to_string(),
+        filename,
+        content_type,
+        size_bytes: size_bytes.max(bytes.len()),
+        data_url: String::new(),
+        text_content: String::new(),
+        truncated: false,
+    }
+}
+
+/// 附件免落盘内存直读预览（自动识别 PNG/JPG/WebP/GIF 图片与 UTF-8/GB18030 文本/JSON/CSV/日志）
+#[tauri::command]
+fn preview_attachment_cmd(
+    state: State<'_, AppState>,
+    attachment_id: i64,
+) -> Result<AttachmentPreviewPayload, String> {
+    let (filename, content_type, size_bytes, bytes) = state
+        .db
+        .get_attachment_full(attachment_id)?
+        .ok_or_else(|| "找不到该附件内容或附件超过本地内联存储上限".to_string())?;
+    Ok(build_attachment_preview_payload(
+        filename,
+        content_type,
+        size_bytes,
+        &bytes,
+    ))
 }
 
 #[tauri::command]
@@ -2190,6 +2612,127 @@ fn export_data_bundle(
     }
 }
 
+/// 按模板与自定义分隔符格式化一组账号的明文凭据清单
+pub(crate) fn format_accounts_export_lines(
+    list: &[EmailAccount],
+    template: &str,
+    custom_separator: Option<&str>,
+) -> String {
+    let sep = custom_separator
+        .filter(|s| !s.is_empty())
+        .unwrap_or("----");
+    let mut lines: Vec<String> = Vec::with_capacity(list.len() + 1);
+    if template == "tsv_excel" {
+        lines.push("邮箱账号\t密码/授权码\t2FA密钥\tClientID\tRefreshToken\t服务商\t备注".to_string());
+    }
+
+    for a in list {
+        let email = a.email.trim();
+        let sec = a.secret.trim();
+        let cid = a.client_id.trim();
+        let rt = a.refresh_token.trim();
+        let totp = a.totp_secret.trim();
+        let note = a.note.trim().replace(['\r', '\n', '\t'], " ");
+        let line = match template {
+            "email_secret_colon" => {
+                let cred = if !sec.is_empty() { sec } else { rt };
+                format!("{email}:{cred}")
+            }
+            "email_secret_dash" => {
+                let cred = if !sec.is_empty() { sec } else { rt };
+                format!("{email}{sep}{cred}")
+            }
+            "oauth_only" => {
+                if !cid.is_empty() && !rt.is_empty() {
+                    format!("{email}{sep}{cid}{sep}{rt}")
+                } else {
+                    format!("{email}{sep}{sec}")
+                }
+            }
+            "with_2fa_note" => {
+                let mut cols = vec![email.to_string(), sec.to_string()];
+                if !totp.is_empty() || !cid.is_empty() || !rt.is_empty() || !note.is_empty() {
+                    cols.push(totp.to_string());
+                }
+                if !cid.is_empty() || !rt.is_empty() || !note.is_empty() {
+                    cols.push(cid.to_string());
+                    cols.push(rt.to_string());
+                }
+                if !note.is_empty() {
+                    cols.push(note);
+                }
+                cols.join(sep)
+            }
+            "tsv_excel" => {
+                format!(
+                    "{email}\t{sec}\t{totp}\t{cid}\t{rt}\t{}\t{note}",
+                    a.provider.trim()
+                )
+            }
+            _ => {
+                let mut cols = vec![email.to_string()];
+                if !cid.is_empty() && !rt.is_empty() {
+                    if !sec.is_empty() {
+                        cols.push(sec.to_string());
+                    }
+                    cols.push(cid.to_string());
+                    cols.push(rt.to_string());
+                    if !totp.is_empty() {
+                        cols.push(totp.to_string());
+                    }
+                } else {
+                    cols.push(sec.to_string());
+                    if a.provider == "custom" && !a.host.trim().is_empty() && a.port > 0 {
+                        cols.push(a.host.trim().to_string());
+                        cols.push(a.port.to_string());
+                    }
+                    if !totp.is_empty() {
+                        if cols.len() == 2 && !a.host.trim().is_empty() && a.port > 0 {
+                            cols.push(a.host.trim().to_string());
+                            cols.push(a.port.to_string());
+                        }
+                        cols.push(totp.to_string());
+                    }
+                }
+                cols.join(sep)
+            }
+        };
+        lines.push(line);
+    }
+    lines.join("\n")
+}
+
+/// 按自定义模板与分隔符在内存中渲染选中账号的明文凭据清单（供免存盘一键复制或实时预览另存为）
+#[tauri::command]
+fn render_accounts_export_cmd(
+    state: State<'_, AppState>,
+    account_ids: Option<Vec<i64>>,
+    template: String,
+    custom_separator: Option<String>,
+) -> Result<String, String> {
+    let all = state.db.list_accounts()?;
+    let list: Vec<EmailAccount> = match account_ids {
+        Some(ref ids) if !ids.is_empty() => {
+            let id_set: HashSet<i64> = ids.iter().copied().collect();
+            all.into_iter()
+                .filter(|a| a.account_id.map(|id| id_set.contains(&id)).unwrap_or(false))
+                .collect()
+        }
+        _ => all,
+    };
+
+    Ok(format_accounts_export_lines(
+        &list,
+        &template,
+        custom_separator.as_deref(),
+    ))
+}
+
+#[tauri::command]
+fn save_rendered_export_file_cmd(path: String, content: String) -> Result<(), String> {
+    fs::write(&path, content.as_bytes()).map_err(|e| format!("写入导出文件失败: {e}"))
+}
+
 // ======================== 代理、Webhook、自动化规则与系统设置 ========================
 
 #[tauri::command]
@@ -2646,7 +3189,8 @@ async fn copy_fresh_oauth_access_token(
         let _ = app.emit("accounts-tokens-refreshed", ());
         return Err(item.error);
     }
-    copy_plain_text_to_clipboard(&item.access_token)?;
+    let burn_secs = state.db.load_enterprise_settings().clipboard_burn_seconds;
+    copy_text_with_optional_burn(&item.access_token, burn_secs)?;
     state.emit_log(
         &app,
         "INFO",
@@ -2670,15 +3214,22 @@ fn read_clipboard_text_cmd() -> Result<String, String> {
     }
 }
 
-/// 原生系统级剪贴板文本写入（保留完整换行与缩进，无浏览器焦点与权限限制）
+/// 原生系统级剪贴板文本写入（支持可选的敏感凭据/验证码自动阅后即焚）
 #[tauri::command]
-fn write_clipboard_text_cmd(text: String) -> Result<(), String> {
+fn write_clipboard_text_cmd(
+    state: State<'_, AppState>,
+    text: String,
+    sensitive: Option<bool>,
+) -> Result<(), String> {
     if text.is_empty() {
         return Ok(());
     }
-    let mut cb = arboard::Clipboard::new().map_err(|e| format!("无法访问系统剪贴板: {e}"))?;
-    cb.set_text(text)
-        .map_err(|e| format!("写入剪贴板失败: {e}"))
+    let burn_secs = if sensitive.unwrap_or(false) {
+        state.db.load_enterprise_settings().clipboard_burn_seconds
+    } else {
+        0
+    };
+    copy_text_with_optional_burn(&text, burn_secs)
 }
 
 #[tauri::command]
@@ -2691,11 +3242,66 @@ fn list_webhooks(state: State<'_, AppState>) -> Result<Vec<WebhookConfig>, Strin
         .collect())
 }
 
+/// 标准化推送 URL，并在用户主动配置自建 HTTPS 域名时验证公网解析后自动登记进白名单
+fn prepare_and_authorize_webhook(
+    db: &Database,
+    mut webhook: WebhookConfig,
+) -> Result<(WebhookConfig, Vec<String>), String> {
+    webhook.url = normalize_webhook_target_url(&webhook);
+    let mut settings = db.load_enterprise_settings();
+    if let Ok(parsed) = url::Url::parse(webhook.url.trim()) {
+        if parsed.scheme() == "https" {
+            if let Some(host) = parsed.host_str() {
+                let low = host.trim().trim_end_matches('.').to_ascii_lowercase();
+                let in_builtin = BUILTIN_TRUSTED_WEBHOOK_HOSTS.iter().any(|&h| h == low);
+                let in_user = settings
+                    .webhook_hosts
+                    .iter()
+                    .any(|h| h.trim().trim_end_matches('.').eq_ignore_ascii_case(&low));
+                if !in_builtin && !in_user {
+                    verify_host_resolves_public(&low, parsed.port().unwrap_or(443))?;
+                    settings.webhook_hosts.push(low);
+                    let _ = db.save_enterprise_settings(&settings);
+                }
+            }
+        }
+    }
+    validate_webhook_url(&webhook.url, &settings.webhook_hosts)?;
+    Ok((webhook, settings.webhook_hosts))
+}
+
 #[tauri::command]
 fn save_webhook(state: State<'_, AppState>, webhook: WebhookConfig) -> Result<i64, String> {
-    let settings = state.db.load_enterprise_settings();
-    validate_webhook_url(&webhook.url, &settings.webhook_hosts)?;
-    state.db.upsert_webhook(&webhook)
+    let (prepared, _) = prepare_and_authorize_webhook(&state.db, webhook)?;
+    state.db.upsert_webhook(&prepared)
+}
+
+#[tauri::command]
+async fn test_webhook_push_cmd(
+    state: State<'_, AppState>,
+    mut webhook: WebhookConfig,
+) -> Result<String, String> {
+    // 若测试已保存通道且前端未重填密钥，自动从加密库回填已有加签密钥
+    if webhook.secret.trim().is_empty() {
+        if let Some(id) = webhook.webhook_id {
+            if let Ok(list) = state.db.list_webhooks() {
+                if let Some(stored) = list.into_iter().find(|w| w.webhook_id == Some(id)) {
+                    webhook.secret = stored.secret;
+                }
+            }
+        }
+    }
+    let (prepared, allowed_hosts) = prepare_and_authorize_webhook(&state.db, webhook)?;
+    let sample = WebhookPushMessage {
+        account_email: "demo@maildesk.local".to_string(),
+        sender: "MailDesk Security <notify@maildesk.app>".to_string(),
+        subject: "您的 MailDesk 强提醒推送通道已就绪".to_string(),
+        primary_code: "849206".to_string(),
+        all_matches: vec!["849206".to_string()],
+        primary_link: Some("https://github.com/17sho/MailDesk".to_string()),
+        is_test: true,
+    };
+    push_formatted_webhook(&prepared, &allowed_hosts, &sample).await
 }
 
 #[tauri::command]
@@ -2785,6 +3391,16 @@ fn save_all_settings(
 #[tauri::command]
 fn save_hidden_columns(state: State<'_, AppState>, columns: Vec<String>) -> Result<(), String> {
     state.db.set_setting("hidden_account_columns", &columns)
+}
+
+#[tauri::command]
+fn save_account_column_widths_cmd(
+    state: State<'_, AppState>,
+    widths: HashMap<String, u16>,
+) -> Result<(), String> {
+    let mut ui = state.db.load_ui_preferences();
+    ui.account_column_widths = widths;
+    state.db.save_ui_preferences(&ui)
 }
 
 #[tauri::command]
@@ -3685,6 +4301,8 @@ pub fn run() {
         remote_image_cache: Arc::new(RemoteImageCache::new()),
         fetch_running: Arc::new(AtomicBool::new(false)),
         fetch_cancel: Arc::new(AtomicBool::new(false)),
+        alive_check_running: Arc::new(AtomicBool::new(false)),
+        alive_check_cancel: Arc::new(AtomicBool::new(false)),
         token_refresh_running: Arc::new(AtomicBool::new(false)),
         active_fetching_ids: Arc::new(Mutex::new(HashSet::new())),
         idle_watchers: Arc::new(Mutex::new(HashMap::new())),
@@ -4226,7 +4844,12 @@ pub fn run() {
             start_batch_fetch,
             stop_batch_fetch,
             is_fetch_running,
+            fetch_single_account_quick_cmd,
+            start_batch_alive_check_cmd,
+            stop_batch_alive_check_cmd,
+            archive_accounts_to_named_group_cmd,
             list_messages,
+            search_messages_fulltext_cmd,
             get_message_detail,
             hydrate_message_remote_images,
             set_message_read_cmd,
@@ -4238,6 +4861,7 @@ pub fn run() {
             export_encrypted_backup_cmd,
             import_encrypted_backup_cmd,
             save_attachment_to_disk,
+            preview_attachment_cmd,
             export_message_eml,
             send_mail_batch,
             probe_account_smtp,
@@ -4260,6 +4884,8 @@ pub fn run() {
             run_content_filter,
             export_content_filter_hits,
             export_data_bundle,
+            render_accounts_export_cmd,
+            save_rendered_export_file_cmd,
             list_proxies,
             add_single_proxy,
             import_proxies_batch,
@@ -4270,6 +4896,7 @@ pub fn run() {
             disable_dead_proxies_cmd,
             list_webhooks,
             save_webhook,
+            test_webhook_push_cmd,
             delete_webhook,
             list_automation_rules,
             save_automation_rule,
@@ -4277,6 +4904,7 @@ pub fn run() {
             get_all_settings,
             save_all_settings,
             save_hidden_columns,
+            save_account_column_widths_cmd,
             set_global_proxy_fetch,
             set_app_lock_pin_cmd,
             verify_app_lock_pin_cmd,

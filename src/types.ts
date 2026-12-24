@@ -5,7 +5,7 @@ declare global {
 export const APP_VERSION: string =
   typeof __APP_VERSION__ !== "undefined" && __APP_VERSION__
     ? __APP_VERSION__
-    : "1.5.3";
+    : "1.5.4";
 
 export type ProtocolType = "imap" | "pop3" | "graph";
 export type SecurityMode = "ssl" | "starttls" | "plain";
@@ -264,13 +264,76 @@ export interface BackupRestoreOutcome {
   rulesRestored: number;
 }
 
+export type WebhookPlatform =
+  | "custom"
+  | "telegram"
+  | "bark"
+  | "feishu"
+  | "dingtalk"
+  | "wecom";
+
 export interface WebhookConfig {
   webhookId: number | null;
   name: string;
+  platform?: WebhookPlatform;
   url: string;
+  chatId?: string;
   secret?: string;
   hasSecret: boolean;
+  pushAllCodes?: boolean;
   enabled: boolean;
+}
+
+export interface FulltextSearchHit {
+  messageId: number;
+  accountId: number;
+  accountEmail: string;
+  folder: string;
+  subject: string;
+  senderDisplay: string;
+  receivedAt: string | null;
+  matchedValues: string[];
+  actionLinks: string[];
+  snippet: string;
+}
+
+export type AliveCategory =
+  | "alive"
+  | "auth_failed"
+  | "blocked"
+  | "network_error";
+
+export interface AccountAliveCheckItem {
+  accountId: number;
+  email: string;
+  provider: string;
+  status: AccountStatus;
+  statusLabel: string;
+  category: AliveCategory;
+  latencyMs: number;
+  detail: string;
+}
+
+export interface AliveCheckProgressEvent {
+  completed: number;
+  total: number;
+  items: AccountAliveCheckItem[];
+  finished: boolean;
+}
+
+export interface SingleQuickFetchOutcome {
+  summary: AccountFetchSummary;
+  newMessages: MailMessageSummary[];
+}
+
+export interface AttachmentPreviewPayload {
+  kind: "image" | "text" | "unsupported";
+  filename: string;
+  contentType: string;
+  sizeBytes: number;
+  dataUrl: string;
+  textContent: string;
+  truncated: boolean;
 }
 
 export interface AutomationRule {
@@ -377,6 +440,7 @@ export interface EnterpriseSettings {
   privacyScreenShield?: boolean;
   appLockPinHash?: string;
   appLockAutoMinutes?: number;
+  clipboardBurnSeconds?: number;
 }
 
 export interface OAuthTokenRefreshItem {
@@ -437,6 +501,7 @@ export interface UiPreferences {
   preferredDarkTheme?: ThemeId;
   emailDarkMode: EmailDarkMode;
   launchAnimation?: boolean;
+  accountColumnWidths?: Record<string, number>;
   fontFamily: string;
   fontSize: number;
   fontWeight: number;
@@ -523,6 +588,7 @@ export const QUICK_ACTION_OPTIONS = [
   { id: "fetch", label: "开始批量取件", description: "立即为选中的账号批量收取邮件" },
   { id: "add_account", label: "添加邮箱", description: "添加邮箱或打开批量导入" },
   { id: "content_filter", label: "筛选与导出", description: "按自定义内容筛选并导出结果" },
+  { id: "alive_check", label: "批量极速测活", description: "秒级握手筛出失效或封禁账号" },
   { id: "abnormal_accounts", label: "异常账号", description: "只查看需要处理的异常账号" },
 ];
 

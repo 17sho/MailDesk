@@ -35,16 +35,32 @@ export const SPRING_SMOOTH = {
   mass: 0.9,
 };
 
-/** 零超调高刷 GPU 弹窗曲线（消除弹簧尾部亚像素抖动与首帧物理积分掉帧） */
+/** 丝滑高阻尼物理弹簧弹窗入场曲线（ζ ≈ 0.84 温润悬浮阻尼，层次饱满且无抖动） */
 export const TRANSITION_MODAL = {
-  duration: 0.165,
-  ease: [0.16, 1, 0.3, 1] as const,
+  type: "spring" as const,
+  stiffness: 365,
+  damping: 29,
+  mass: 0.82,
 };
 
-/** 极速跟手下拉菜单 / 右键菜单 GPU 曲线 */
+/** 弹窗沉降收拢退场曲线 */
+export const TRANSITION_MODAL_EXIT = {
+  duration: 0.18,
+  ease: [0.32, 0, 0.67, 0] as const,
+};
+
+/** 锚点展开式微弹簧下拉框 / 右键菜单 GPU 曲线（ζ ≈ 0.88 清脆跟手） */
 export const TRANSITION_POPOVER = {
-  duration: 0.13,
-  ease: [0.16, 1, 0.3, 1] as const,
+  type: "spring" as const,
+  stiffness: 500,
+  damping: 32,
+  mass: 0.66,
+};
+
+/** 下拉框 / 右键菜单快速收拢退场曲线 */
+export const TRANSITION_POPOVER_EXIT = {
+  duration: 0.135,
+  ease: [0.32, 0, 0.67, 0] as const,
 };
 
 // ======================== 统一毛玻璃动画弹窗容器 ========================
@@ -66,12 +82,14 @@ export const ModalShell: React.FC<{
   maxWidthClass?: string;
   maxWidthPx?: number;
   heightClass?: string;
+  zIndexClass?: string;
   children: React.ReactNode;
 }> = ({
   onClose,
   maxWidthClass = "max-w-xl",
   maxWidthPx,
   heightClass = "",
+  zIndexClass = "z-50",
   children,
 }) => {
   useEffect(() => {
@@ -96,26 +114,30 @@ export const ModalShell: React.FC<{
       data-no-drag
       initial={{ opacity: 0 }}
       animate={{ opacity: 1 }}
-      exit={{ opacity: 0 }}
-      transition={{ duration: 0.13, ease: "easeOut" }}
+      exit={{
+        opacity: 0,
+        transition: { duration: 0.19, ease: [0.32, 0, 0.67, 0] },
+      }}
+      transition={{ duration: 0.24, ease: [0.22, 1, 0.36, 1] }}
       onMouseDown={(e) => {
         if (e.target === e.currentTarget && onClose) onClose();
       }}
-      className="md-modal-backdrop fixed inset-0 z-50 flex items-center justify-center bg-slate-950/45 dark:bg-black/62 p-4"
+      className={`md-modal-backdrop fixed inset-0 ${zIndexClass} flex items-center justify-center bg-slate-950/48 dark:bg-black/64 p-4`}
     >
       <motion.div
-        initial={{ opacity: 0, scale: 0.968, y: 8 }}
+        initial={{ opacity: 0, scale: 0.92, y: 20 }}
         animate={{ opacity: 1, scale: 1, y: 0 }}
         exit={{
           opacity: 0,
-          scale: 0.975,
-          y: 5,
-          transition: { duration: 0.11, ease: "easeIn" },
+          scale: 0.945,
+          y: 12,
+          transition: TRANSITION_MODAL_EXIT,
         }}
         transition={TRANSITION_MODAL}
         style={{
           maxWidth: `min(calc(100vw - 24px), calc(${resolvedMaxW}px * var(--md-scale, 1)))`,
           maxHeight: "calc(100vh - 28px)",
+          transformOrigin: "center 42%",
         }}
         className={`md-modal-surface w-full ${heightClass} rounded-2xl border border-slate-200/85 dark:border-white/10 overflow-hidden flex flex-col`}
       >
@@ -365,14 +387,20 @@ export const DialogProvider: React.FC<{ children: React.ReactNode }> = ({
       <AnimatePresence>
         {editMenu && (
           <motion.div
-            initial={{ opacity: 0, scale: 0.96, y: 3 }}
+            initial={{ opacity: 0, scale: 0.91, y: 6 }}
             animate={{ opacity: 1, scale: 1, y: 0 }}
-            exit={{ opacity: 0, scale: 0.97, transition: { duration: 0.09 } }}
+            exit={{
+              opacity: 0,
+              scale: 0.95,
+              y: 3,
+              transition: TRANSITION_POPOVER_EXIT,
+            }}
             transition={TRANSITION_POPOVER}
             style={{
               position: "fixed",
               top: Math.max(8, Math.min(editMenu.y, window.innerHeight - 165)),
               left: Math.max(8, Math.min(editMenu.x, window.innerWidth - 156)),
+              transformOrigin: "top left",
               zIndex: 140,
             }}
             onMouseDown={(e) => {
@@ -513,6 +541,7 @@ export const DialogProvider: React.FC<{ children: React.ReactNode }> = ({
         {confirmState && (
           <ModalShell
             maxWidthClass="max-w-md"
+            zIndexClass="z-[75]"
             onClose={() => {
               confirmState.resolve(false);
               setConfirmState(null);
@@ -577,6 +606,7 @@ export const DialogProvider: React.FC<{ children: React.ReactNode }> = ({
         {promptState && (
           <ModalShell
             maxWidthClass="max-w-md"
+            zIndexClass="z-[75]"
             onClose={() => {
               promptState.resolve(null);
               setPromptState(null);
@@ -804,7 +834,7 @@ export const CopyChip: React.FC<{
   const handleClick = async (e: React.MouseEvent) => {
     e.stopPropagation();
     try {
-      await api.writeClipboardText(value);
+      await api.writeClipboardText(value, true);
       setCopied(true);
       onCopied?.(value);
       setTimeout(() => setCopied(false), 1500);
@@ -1328,15 +1358,15 @@ export const UiSelect: React.FC<UiSelectProps> = ({
                 ref={menuRef}
                 initial={{
                   opacity: 0,
-                  scale: 0.968,
-                  y: pos.placement === "bottom" ? -4 : 4,
+                  scale: 0.915,
+                  y: pos.placement === "bottom" ? -8 : 8,
                 }}
                 animate={{ opacity: 1, scale: 1, y: 0 }}
                 exit={{
                   opacity: 0,
-                  scale: 0.975,
-                  y: pos.placement === "bottom" ? -3 : 3,
-                  transition: { duration: 0.09, ease: "easeIn" },
+                  scale: 0.95,
+                  y: pos.placement === "bottom" ? -5 : 5,
+                  transition: TRANSITION_POPOVER_EXIT,
                 }}
                 transition={TRANSITION_POPOVER}
                 style={{
@@ -1348,7 +1378,13 @@ export const UiSelect: React.FC<UiSelectProps> = ({
                   maxWidth: "min(24rem, calc(100vw - 20px))",
                   maxHeight: pos.maxHeight,
                   transformOrigin:
-                    pos.placement === "bottom" ? "top center" : "bottom center",
+                    pos.placement === "bottom"
+                      ? align === "right"
+                        ? "top right"
+                        : "top left"
+                      : align === "right"
+                        ? "bottom right"
+                        : "bottom left",
                   zIndex: 120,
                 }}
                 onMouseDown={(e) => e.stopPropagation()}

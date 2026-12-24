@@ -2,6 +2,7 @@ import { invoke } from "@tauri-apps/api/core";
 import type {
   AccountSendOutcome,
   AddAccountsResult,
+  AttachmentPreviewPayload,
   AutomationRule,
   BackupRestoreOutcome,
   ContentFilterHit,
@@ -9,6 +10,7 @@ import type {
   DeviceCodeChallenge,
   EmailAccount,
   EnterpriseSettings,
+  FulltextSearchHit,
   Group,
   ImportPreviewRow,
   MailMessageDetail,
@@ -22,6 +24,7 @@ import type {
   ProxyType,
   ResolvedProviderSuggestion,
   SecurityAuditOutcome,
+  SingleQuickFetchOutcome,
   StorageOptimizeOutcome,
   StorageStats,
   Tag,
@@ -89,9 +92,31 @@ export const api = {
     invoke<number>("start_batch_fetch", { accountIds, concurrency }),
   stopBatchFetch: () => invoke<void>("stop_batch_fetch"),
   isFetchRunning: () => invoke<boolean>("is_fetch_running"),
+  fetchSingleAccountQuick: (accountId: number) =>
+    invoke<SingleQuickFetchOutcome>("fetch_single_account_quick_cmd", {
+      accountId,
+    }),
+  startBatchAliveCheck: (accountIds: number[], concurrency: number) =>
+    invoke<number>("start_batch_alive_check_cmd", { accountIds, concurrency }),
+  stopBatchAliveCheck: () => invoke<void>("stop_batch_alive_check_cmd"),
+  archiveAccountsToNamedGroup: (groupName: string, accountIds: number[]) =>
+    invoke<[number, string, number]>("archive_accounts_to_named_group_cmd", {
+      groupName,
+      accountIds,
+    }),
 
   listMessages: (accountId: number | null, query?: string, limit?: number) =>
     invoke<MailMessageSummary[]>("list_messages", { accountId, query, limit }),
+  searchMessagesFulltext: (
+    query: string,
+    accountId: number | null = null,
+    limit: number = 24,
+  ) =>
+    invoke<FulltextSearchHit[]>("search_messages_fulltext_cmd", {
+      query,
+      accountId,
+      limit,
+    }),
   getMessageDetail: (messageId: number, loadRemoteImages: boolean) =>
     invoke<MailMessageDetail | null>("get_message_detail", {
       messageId,
@@ -123,6 +148,10 @@ export const api = {
     }),
   saveAttachmentToDisk: (attachmentId: number, targetPath: string) =>
     invoke<void>("save_attachment_to_disk", { attachmentId, targetPath }),
+  previewAttachment: (attachmentId: number) =>
+    invoke<AttachmentPreviewPayload>("preview_attachment_cmd", {
+      attachmentId,
+    }),
   exportMessageEml: (messageId: number, targetPath: string) =>
     invoke<void>("export_message_eml", { messageId, targetPath }),
 
@@ -240,6 +269,18 @@ export const api = {
     accountId: number | null,
     accountIds: number[] | null = null,
   ) => invoke<void>("export_data_bundle", { kind, path, accountId, accountIds }),
+  renderAccountsExport: (
+    accountIds: number[] | null,
+    template: string,
+    customSeparator?: string,
+  ) =>
+    invoke<string>("render_accounts_export_cmd", {
+      accountIds,
+      template,
+      customSeparator: customSeparator ?? null,
+    }),
+  saveRenderedExportFile: (path: string, content: string) =>
+    invoke<void>("save_rendered_export_file_cmd", { path, content }),
 
   listProxies: () => invoke<ProxyConfig[]>("list_proxies"),
   addSingleProxy: (proxy: ProxyConfig) =>
@@ -258,6 +299,8 @@ export const api = {
   listWebhooks: () => invoke<WebhookConfig[]>("list_webhooks"),
   saveWebhook: (webhook: WebhookConfig) =>
     invoke<number>("save_webhook", { webhook }),
+  testWebhookPush: (webhook: WebhookConfig) =>
+    invoke<string>("test_webhook_push_cmd", { webhook }),
   deleteWebhook: (webhookId: number) =>
     invoke<void>("delete_webhook", { webhookId }),
 
@@ -276,6 +319,8 @@ export const api = {
   ) => invoke<void>("save_all_settings", { enterprise, ui, scheduleGroupId }),
   saveHiddenColumns: (columns: string[]) =>
     invoke<void>("save_hidden_columns", { columns }),
+  saveAccountColumnWidths: (widths: Record<string, number>) =>
+    invoke<void>("save_account_column_widths_cmd", { widths }),
   setGlobalProxyFetch: (enabled: boolean) =>
     invoke<EnterpriseSettings>("set_global_proxy_fetch", { enabled }),
   setAppLockPin: (pin: string, currentPin?: string) =>
@@ -328,6 +373,6 @@ export const api = {
   startWindowResize: (direction: string) =>
     invoke<void>("start_window_resize_cmd", { direction }),
   readClipboardText: () => invoke<string>("read_clipboard_text_cmd"),
-  writeClipboardText: (text: string) =>
-    invoke<void>("write_clipboard_text_cmd", { text }),
+  writeClipboardText: (text: string, sensitive: boolean = false) =>
+    invoke<void>("write_clipboard_text_cmd", { text, sensitive }),
 };

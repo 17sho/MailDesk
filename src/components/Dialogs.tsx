@@ -1472,6 +1472,38 @@ export const ImportModal: React.FC<{
 };
 
 const COMPOSE_TEMPLATES_STORAGE_KEY = "md.composeTemplates.v1";
+const COMPOSE_DRAFT_STORAGE_KEY = "md.composeDraft.v1";
+
+interface SavedComposeDraft {
+  toInput: string;
+  ccInput: string;
+  bccInput: string;
+  subject: string;
+  body: string;
+  editorMode: "plain" | "html";
+  savedAt: string;
+}
+
+function loadSavedComposeDraft(): SavedComposeDraft | null {
+  try {
+    const raw = localStorage.getItem(COMPOSE_DRAFT_STORAGE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as SavedComposeDraft;
+    if (
+      parsed &&
+      (parsed.toInput?.trim() ||
+        parsed.ccInput?.trim() ||
+        parsed.bccInput?.trim() ||
+        parsed.subject?.trim() ||
+        parsed.body?.trim())
+    ) {
+      return parsed;
+    }
+  } catch {
+    // ignore
+  }
+  return null;
+}
 
 const DEFAULT_COMPOSE_TEMPLATES: ComposeTemplate[] = [
   {
@@ -1533,17 +1565,83 @@ export const ComposeModal: React.FC<{
   onToast: (msg: string) => void;
 }> = ({ senderAccounts, initialSeed, onSent, onClose, onToast }) => {
   const dialog = useDialog();
-  const [toInput, setToInput] = useState(initialSeed?.to ?? "");
-  const [ccInput, setCcInput] = useState("");
-  const [bccInput, setBccInput] = useState("");
-  const [subject, setSubject] = useState(initialSeed?.subject ?? "");
+  const initialDraft = useMemo(
+    () => (!initialSeed ? loadSavedComposeDraft() : null),
+    [initialSeed],
+  );
+  const [draftRestored, setDraftRestored] = useState<boolean>(
+    Boolean(initialDraft),
+  );
+  const [toInput, setToInput] = useState(
+    initialSeed?.to ?? initialDraft?.toInput ?? "",
+  );
+  const [ccInput, setCcInput] = useState(initialDraft?.ccInput ?? "");
+  const [bccInput, setBccInput] = useState(initialDraft?.bccInput ?? "");
+  const [subject, setSubject] = useState(
+    initialSeed?.subject ?? initialDraft?.subject ?? "",
+  );
   const [body, setBody] = useState(
-    initialSeed?.htmlBody || initialSeed?.textBody || "",
+    initialSeed?.htmlBody ||
+      initialSeed?.textBody ||
+      initialDraft?.body ||
+      "",
   );
   const [editorMode, setEditorMode] = useState<"plain" | "html">(
-    initialSeed?.htmlBody ? "html" : "plain",
+    initialSeed?.htmlBody
+      ? "html"
+      : initialDraft?.editorMode ?? "plain",
   );
   const [previewHtml, setPreviewHtml] = useState(false);
+
+  // 非特定回复/转发种子场景下，自动后台防抖暂存发件草稿，防止误按 ESC 或关闭丢字
+  useEffect(() => {
+    if (initialSeed) return;
+    const timer = window.setTimeout(() => {
+      try {
+        const hasAny =
+          toInput.trim() ||
+          ccInput.trim() ||
+          bccInput.trim() ||
+          subject.trim() ||
+          body.trim();
+        if (!hasAny) {
+          localStorage.removeItem(COMPOSE_DRAFT_STORAGE_KEY);
+        } else {
+          const payload: SavedComposeDraft = {
+            toInput,
+            ccInput,
+            bccInput,
+            subject,
+            body,
+            editorMode,
+            savedAt: new Date().toISOString(),
+          };
+          localStorage.setItem(
+            COMPOSE_DRAFT_STORAGE_KEY,
+            JSON.stringify(payload),
+          );
+        }
+      } catch {
+        // ignore
+      }
+    }, 200);
+    return () => window.clearTimeout(timer);
+  }, [initialSeed, toInput, ccInput, bccInput, subject, body, editorMode]);
+
+  const handleClearSavedDraft = () => {
+    setToInput("");
+    setCcInput("");
+    setBccInput("");
+    setSubject("");
+    setBody("");
+    setDraftRestored(false);
+    try {
+      localStorage.removeItem(COMPOSE_DRAFT_STORAGE_KEY);
+    } catch {
+      // ignore
+    }
+    onToast("已清空暂存草稿");
+  };
   const [attachments, setAttachments] = useState<OutgoingAttachment[]>([]);
   const [dragHovering, setDragHovering] = useState(false);
   const [templates, setTemplates] = useState<ComposeTemplate[]>(() =>
@@ -1792,7 +1890,16 @@ export const ComposeModal: React.FC<{
         }`,
       );
       onSent?.();
-      if (okCount > 0) onClose();
+      if (okCount > 0) {
+        if (!initialSeed) {
+          try {
+            localStorage.removeItem(COMPOSE_DRAFT_STORAGE_KEY);
+          } catch {
+            // ignore
+          }
+        }
+        onClose();
+      }
     } catch (e) {
       onToast(`发件异常：${String(e)}`);
     } finally {
@@ -1836,6 +1943,21 @@ export const ComposeModal: React.FC<{
             <span className="text-sm font-extrabold text-slate-900 dark:text-white">
               松开鼠标即可添加为邮件附件
             </span>
+          </div>
+        )}
+
+        {draftRestored && !initialSeed && (
+          <div className="flex items-center justify-between gap-2 rounded-xl border border-amber-500/30 bg-amber-500/10 px-3 py-1.5 text-amber-800 dark:text-amber-300">
+            <span className="md-fs-xs font-semibold">
+              已自动恢复上次未发送的草稿（输入内容将实时自动暂存，发送成功后自动清除）
+            </span>
+            <button
+              type="button"
+              onClick={handleClearSavedDraft}
+              className="md-fs-xs font-bold underline hover:opacity-80 cursor-pointer shrink-0"
+            >
+              清空草稿
+            </button>
           </div>
         )}
 
@@ -2370,6 +2492,7 @@ export const MailViewerModal: React.FC<{
   onComposeAccount: (accountId: number) => void;
   onOpenFilter: (accountId: number) => void;
   onSaveAttachment: (att: MailAttachment) => void;
+  onPreviewAttachment?: (att: MailAttachment) => void;
   onTranslateDetail: (
     detail: MailMessageDetail,
   ) => Promise<TranslatedMailResult | null>;
@@ -2391,6 +2514,7 @@ export const MailViewerModal: React.FC<{
   onComposeAccount,
   onOpenFilter,
   onSaveAttachment,
+  onPreviewAttachment,
   onTranslateDetail,
   onExternalLink,
   onMessagesChanged,
@@ -2856,15 +2980,34 @@ export const MailViewerModal: React.FC<{
                 {detail.attachments.length > 0 && (
                   <div className="flex flex-wrap gap-1.5 pt-0.5">
                     {detail.attachments.map((att) => (
-                      <motion.button
-                        whileTap={{ scale: 0.96 }}
+                      <div
                         key={att.attachmentId ?? att.filename}
-                        onClick={() => onSaveAttachment(att)}
-                        className="md-fs-xs md-hover-accent-border inline-flex items-center gap-1 rounded-lg border border-slate-200/80 dark:border-white/10 bg-slate-100/80 dark:bg-white/[0.05] px-2.5 py-1 hover:bg-slate-200/60 dark:hover:bg-white/10 transition cursor-pointer"
+                        className="md-fs-xs md-hover-accent-border inline-flex items-center rounded-lg border border-slate-200/80 dark:border-white/10 bg-slate-100/80 dark:bg-white/[0.05] overflow-hidden"
                       >
-                        <Paperclip className="md-text-accent h-3 w-3" />{" "}
-                        {att.filename}
-                      </motion.button>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            onPreviewAttachment
+                              ? onPreviewAttachment(att)
+                              : onSaveAttachment(att)
+                          }
+                          title="点击内联预览图片或文本附件（无法预览的二进制附件将提示另存为）"
+                          className="inline-flex items-center gap-1 px-2.5 py-1 hover:bg-slate-200/60 dark:hover:bg-white/10 transition cursor-pointer"
+                        >
+                          <Paperclip className="md-text-accent h-3 w-3 shrink-0" />
+                          <span className="truncate max-w-[14rem]">
+                            {att.filename}
+                          </span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => onSaveAttachment(att)}
+                          title="直接另存为到硬盘"
+                          className="border-l border-slate-200/75 dark:border-white/10 px-1.5 py-1 text-slate-400 hover:text-[var(--md-accent)] hover:bg-slate-200/60 dark:hover:bg-white/10 transition cursor-pointer"
+                        >
+                          <Download className="h-3 w-3" />
+                        </button>
+                      </div>
                     ))}
                   </div>
                 )}
@@ -2879,6 +3022,7 @@ export const MailViewerModal: React.FC<{
                   plainText={activeTr ? activeTr.plainText : detail.textBody}
                   usesHtml={activeTr ? activeTr.usesHtml : detail.usesHtml}
                   matchedCodes={detail.summary.matchedValues}
+                  highlightKeyword={search}
                   fontSize={fontSize}
                   darkAdapt={isDarkTheme && emailDarkAdapt}
                   onExternalLink={onExternalLink}
@@ -3348,7 +3492,7 @@ export const ChangelogModal: React.FC<{
   onClose: () => void;
 }> = ({ currentVersion, themeId = "snow", onCheckUpdate, onClose }) => {
   return (
-    <ModalShell onClose={onClose} maxWidthPx={580}>
+    <ModalShell onClose={onClose} maxWidthPx={580} zIndexClass="z-[60]">
       <div className="p-5 space-y-3.5 text-xs">
         <div className="flex items-start justify-between gap-3">
           <div className="flex items-center gap-3 min-w-0">

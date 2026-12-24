@@ -48,6 +48,7 @@ import {
   type ThemeMode,
   type UiPreferences,
   type WebhookConfig,
+  type WebhookPlatform,
 } from "../types";
 import {
   ModalShell,
@@ -85,7 +86,7 @@ const NAV_TABS = [
   { id: "fetch", label: "收件与接码", icon: Inbox },
   { id: "proxy", label: "代理与测速", icon: Globe },
   { id: "schedule", label: "调度与节流", icon: Clock },
-  { id: "webhook", label: "Webhook 对接", icon: Webhook },
+  { id: "webhook", label: "手机推送", icon: Webhook },
   { id: "automation", label: "自动化规则", icon: Workflow },
   { id: "translation", label: "邮件翻译", icon: Languages },
   { id: "dashboard", label: "自启与热键", icon: LayoutDashboard },
@@ -162,6 +163,33 @@ const SettingRow: React.FC<{
   );
 };
 
+const SETTINGS_PANE_VARIANTS = {
+  enter: (dir: number) => ({
+    opacity: 0,
+    y: dir * 18,
+    scale: 0.992,
+  }),
+  center: {
+    opacity: 1,
+    y: 0,
+    scale: 1,
+    transition: {
+      type: "spring" as const,
+      stiffness: 380,
+      damping: 31,
+      mass: 0.8,
+      opacity: { duration: 0.19, ease: [0.22, 1, 0.36, 1] as const },
+    },
+  },
+  exit: (dir: number) => ({
+    opacity: 0,
+    y: dir * -14,
+    scale: 0.992,
+    pointerEvents: "none" as const,
+    transition: { duration: 0.15, ease: [0.32, 0, 0.67, 0] as const },
+  }),
+};
+
 export const SettingsModal: React.FC<SettingsModalProps> = ({
   initialEnterprise,
   initialUi,
@@ -180,7 +208,18 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   onToast,
 }) => {
   const [activeNav, setActiveNav] = useState("appearance");
+  const [navDir, setNavDir] = useState<1 | -1>(1);
+  const rightPaneRef = useRef<HTMLDivElement | null>(null);
   const [ent, setEnt] = useState<EnterpriseSettings>(initialEnterprise);
+
+  const handleSelectNav = (nextId: string) => {
+    if (nextId === activeNav) return;
+    const curIdx = NAV_TABS.findIndex((x) => x.id === activeNav);
+    const nextIdx = NAV_TABS.findIndex((x) => x.id === nextId);
+    setNavDir(nextIdx >= curIdx ? 1 : -1);
+    setActiveNav(nextId);
+    rightPaneRef.current?.scrollTo({ top: 0 });
+  };
   const [ui, setUi] = useState<UiPreferences>(initialUi);
   const didMountSyncRef = useRef(false);
   const extrasLoadedRef = useRef(false);
@@ -225,12 +264,17 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   const [newProxyDefault, setNewProxyDefault] = useState(false);
   const [testingProxies, setTestingProxies] = useState(false);
 
-  // Webhook 与自动化规则列表
+  // 手机强提醒推送模板与自动化规则列表
   const [webhooks, setWebhooks] = useState<WebhookConfig[]>([]);
   const [rules, setRules] = useState<AutomationRule[]>([]);
+  const [editingWhId, setEditingWhId] = useState<number | null>(null);
+  const [whPlatform, setWhPlatform] = useState<WebhookPlatform>("telegram");
   const [whName, setWhName] = useState("");
   const [whUrl, setWhUrl] = useState("");
+  const [whChatId, setWhChatId] = useState("");
   const [whSecret, setWhSecret] = useState("");
+  const [whPushAllCodes, setWhPushAllCodes] = useState(true);
+  const [testingWhKey, setTestingWhKey] = useState<string | null>(null);
 
   const [ruleName, setRuleName] = useState("");
   const [rulePattern, setRulePattern] = useState("");
@@ -396,6 +440,28 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     }
   };
 
+  const resetWebhookForm = (nextPlatform?: WebhookPlatform) => {
+    setEditingWhId(null);
+    if (nextPlatform) setWhPlatform(nextPlatform);
+    setWhName("");
+    setWhUrl("");
+    setWhChatId("");
+    setWhSecret("");
+    setWhPushAllCodes(true);
+  };
+
+  const buildDraftWebhook = (): WebhookConfig => ({
+    webhookId: editingWhId,
+    name: whName.trim() || `${whPlatform.toUpperCase()} 推送`,
+    platform: whPlatform,
+    url: whUrl.trim(),
+    chatId: whChatId.trim(),
+    secret: whSecret.trim(),
+    hasSecret: Boolean(whSecret.trim()),
+    pushAllCodes: whPushAllCodes,
+    enabled: true,
+  });
+
   const handleCreateWebhook = async () => {
     const hosts = whHostsInput
       .split(/[,，\n]+/)
@@ -403,21 +469,24 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
       .filter(Boolean);
     try {
       await api.saveAllSettings({ ...ent, webhookHosts: hosts }, ui, null);
-      await api.saveWebhook({
-        webhookId: null,
-        name: whName.trim(),
-        url: whUrl.trim(),
-        secret: whSecret,
-        hasSecret: Boolean(whSecret),
-        enabled: true,
-      });
-      setWhName("");
-      setWhUrl("");
-      setWhSecret("");
+      await api.saveWebhook(buildDraftWebhook());
+      resetWebhookForm();
       reloadExtras();
-      onToast("Webhook 已通过安全校验并保存");
+      onToast("推送通道已通过安全校验并保存");
     } catch (e) {
       onToast(String(e));
+    }
+  };
+
+  const handleTestWebhook = async (target: WebhookConfig, key: string) => {
+    setTestingWhKey(key);
+    try {
+      await api.testWebhookPush(target);
+      onToast(`⚡ 测试验证码 (849206) 已推送至「${target.name}」，请查看手机或群消息`);
+    } catch (e) {
+      onToast(`测试推送失败：${String(e)}`);
+    } finally {
+      setTestingWhKey(null);
     }
   };
 
@@ -474,7 +543,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
             return (
               <button
                 key={t.id}
-                onClick={() => setActiveNav(t.id)}
+                onClick={() => handleSelectNav(t.id)}
                 className={`relative flex w-full items-center gap-2 rounded-xl px-2.5 py-2 text-left text-xs whitespace-nowrap transition cursor-pointer ${
                   active
                     ? "md-text-accent font-bold"
@@ -495,17 +564,22 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
           })}
         </nav>
 
-        {/* 右侧模块化分组设置区 */}
-        <div className="flex-1 min-w-0 overflow-y-auto p-4 text-xs">
-          <AnimatePresence mode="wait" initial={false}>
-            <motion.div
-              key={activeNav}
-              initial={{ opacity: 0, y: 4 }}
-              animate={{ opacity: 1, y: 0 }}
-              exit={{ opacity: 0, y: -3 }}
-              transition={{ duration: 0.11, ease: "easeOut" }}
-              className="space-y-3.5"
-            >
+        {/* 右侧模块化分组设置区（零等待方向感知丝滑叠移） */}
+        <div
+          ref={rightPaneRef}
+          className="flex-1 min-w-0 overflow-y-auto p-4 text-xs"
+        >
+          <div className="grid">
+            <AnimatePresence custom={navDir} initial={false}>
+              <motion.div
+                key={activeNav}
+                custom={navDir}
+                variants={SETTINGS_PANE_VARIANTS}
+                initial="enter"
+                animate="center"
+                exit="exit"
+                className="col-start-1 row-start-1 space-y-3.5"
+              >
               {activeNav === "appearance" && (() => {
                 const curTheme = getThemeById(ui.themeId);
                 const lightThemeDef = getThemeById(
@@ -953,6 +1027,53 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                           setEnt({ ...ent, autoCopyCodeOnIdle: on })
                         }
                       />
+                    </SettingRow>
+
+                    <SettingRow
+                      title="敏感凭据与验证码剪贴板阅后即焚"
+                      desc="复制密码、Refresh Token、2FA 码或验证码后，超时未改动自动清空系统剪贴板，防止敏感令牌残留"
+                      accentTone="emerald"
+                      onClickRow={() =>
+                        setEnt({
+                          ...ent,
+                          clipboardBurnSeconds:
+                            (ent.clipboardBurnSeconds ?? 0) > 0 ? 0 : 45,
+                        })
+                      }
+                    >
+                      <div
+                        className="flex items-center gap-2"
+                        onClick={(e) => e.stopPropagation()}
+                      >
+                        {(ent.clipboardBurnSeconds ?? 0) > 0 && (
+                          <UiSelect
+                            size="sm"
+                            className="w-24"
+                            value={String(ent.clipboardBurnSeconds ?? 45)}
+                            onChange={(val) =>
+                              setEnt({
+                                ...ent,
+                                clipboardBurnSeconds: Number(val) || 45,
+                              })
+                            }
+                            options={[
+                              { value: "15", label: "15 秒" },
+                              { value: "30", label: "30 秒" },
+                              { value: "45", label: "45 秒" },
+                              { value: "60", label: "60 秒" },
+                            ]}
+                          />
+                        )}
+                        <UiSwitch
+                          checked={(ent.clipboardBurnSeconds ?? 0) > 0}
+                          onChange={(on) =>
+                            setEnt({
+                              ...ent,
+                              clipboardBurnSeconds: on ? 45 : 0,
+                            })
+                          }
+                        />
+                      </div>
                     </SettingRow>
                   </SettingGroup>
 
@@ -1480,84 +1601,286 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 
               {activeNav === "webhook" && (
                 <>
-                  <SettingGroup title="HTTPS Webhook 安全白名单">
-                    <div className="p-3.5 space-y-1.5">
-                      <label className="md-fs-xs block font-semibold text-slate-600 dark:text-slate-300">
-                        允许推送的公网域名（逗号分隔，强制 HTTPS + 公网 IP 校验防 SSRF）
-                      </label>
-                      <input
-                        value={whHostsInput}
-                        onChange={(e) => setWhHostsInput(e.target.value)}
-                        placeholder="hooks.example.com, open.feishu.cn"
-                        className={INPUT_CLS}
-                      />
-                    </div>
-                  </SettingGroup>
+                  <SettingGroup
+                    title={
+                      editingWhId
+                        ? "编辑手机强提醒 / Webhook 推送通道"
+                        : "手机端强提醒与群机器人推送模板"
+                    }
+                    extra={
+                      editingWhId ? (
+                        <button
+                          type="button"
+                          onClick={() => resetWebhookForm()}
+                          className="md-text-accent md-fs-xs font-semibold hover:underline cursor-pointer"
+                        >
+                          取消编辑
+                        </button>
+                      ) : (
+                        <span className="md-fs-2xs text-slate-400">
+                          电脑后台挂机收码 · 手机秒收验证码卡片
+                        </span>
+                      )
+                    }
+                  >
+                    <div className="p-3.5 space-y-3">
+                      {/* 6 款原生推送模板选择胶囊 */}
+                      <div className="grid grid-cols-3 sm:grid-cols-6 gap-1.5">
+                        {(
+                          [
+                            { id: "telegram", label: "Telegram", sub: "Bot 秒推" },
+                            { id: "bark", label: "iOS Bark", sub: "锁屏强提醒" },
+                            { id: "feishu", label: "飞书", sub: "交互卡片" },
+                            { id: "dingtalk", label: "钉钉", sub: "加签机器人" },
+                            { id: "wecom", label: "企业微信", sub: "群机器人" },
+                            { id: "custom", label: "通用 JSON", sub: "自定义接口" },
+                          ] as const
+                        ).map((tpl) => {
+                          const active = whPlatform === tpl.id;
+                          return (
+                            <button
+                              key={tpl.id}
+                              type="button"
+                              onClick={() => setWhPlatform(tpl.id)}
+                              className={`flex flex-col items-center justify-center rounded-xl border px-2 py-1.5 text-center transition cursor-pointer ${
+                                active
+                                  ? "md-active-pill md-text-accent font-bold shadow-2xs"
+                                  : "border-slate-200/80 dark:border-white/10 bg-white/80 dark:bg-white/[0.03] text-slate-600 dark:text-slate-300 hover:bg-slate-100/80 dark:hover:bg-white/[0.06]"
+                              }`}
+                            >
+                              <span className="md-fs-xs leading-tight">
+                                {tpl.label}
+                              </span>
+                              <span className="md-fs-2xs opacity-65 leading-tight mt-0.5">
+                                {tpl.sub}
+                              </span>
+                            </button>
+                          );
+                        })}
+                      </div>
 
-                  <SettingGroup title="新增或更新推送端点">
-                    <div className="p-3.5 space-y-2.5">
                       <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
                         <input
                           value={whName}
                           onChange={(e) => setWhName(e.target.value)}
-                          placeholder="端点名称"
+                          placeholder={
+                            whPlatform === "telegram"
+                              ? "通道名称（如：我的 TG 接码号）"
+                              : whPlatform === "bark"
+                                ? "通道名称（如：iPhone 锁屏提醒）"
+                                : "通道名称（如：飞书接码通知群）"
+                          }
                           className={INPUT_CLS}
                         />
                         <input
                           value={whUrl}
                           onChange={(e) => setWhUrl(e.target.value)}
-                          placeholder="https://hooks.example.com/mail"
-                          className={`${INPUT_CLS} sm:col-span-2`}
+                          placeholder={
+                            whPlatform === "telegram"
+                              ? "直接粘贴 Bot Token (如 123456:AAH...) 或完整 sendMessage URL"
+                              : whPlatform === "bark"
+                                ? "直接粘贴 Bark Device Key 或自建 https://bark.xxx.com/Key"
+                                : whPlatform === "feishu"
+                                  ? "https://open.feishu.cn/open-apis/bot/v2/hook/..."
+                                  : whPlatform === "dingtalk"
+                                    ? "https://oapi.dingtalk.com/robot/send?access_token=..."
+                                    : whPlatform === "wecom"
+                                      ? "https://qyapi.weixin.qq.com/cgi-bin/webhook/send?key=..."
+                                      : "https://hooks.example.com/maildesk"
+                          }
+                          className={`${INPUT_CLS} sm:col-span-2 font-mono`}
                         />
                       </div>
-                      <div className="flex gap-2">
+
+                      {(whPlatform === "telegram" || whPlatform === "bark") && (
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                          <input
+                            value={whChatId}
+                            onChange={(e) => setWhChatId(e.target.value)}
+                            placeholder={
+                              whPlatform === "telegram"
+                                ? "必填：目标 Chat ID（个人数字 ID 或 -100 开头的群组 ID）"
+                                : "可选：Bark 通知分组名（默认 MailDesk，自动开启下拉一键复制验证码）"
+                            }
+                            className={`${INPUT_CLS} sm:col-span-2 font-mono`}
+                          />
+                        </div>
+                      )}
+
+                      {(whPlatform === "feishu" ||
+                        whPlatform === "dingtalk" ||
+                        whPlatform === "custom") && (
                         <input
                           type="password"
                           value={whSecret}
                           onChange={(e) => setWhSecret(e.target.value)}
-                          placeholder="HMAC-SHA256 签名密钥（可选，生成 X-MailDesk-Signature）"
-                          className={`${INPUT_CLS} flex-1`}
+                          placeholder={
+                            whPlatform === "feishu"
+                              ? "可选：飞书机器人「签名校验」密钥（留空表示未开启签名校验）"
+                              : whPlatform === "dingtalk"
+                                ? "可选：钉钉机器人 SEC... 加签密钥（自动计算 timestamp & sign）"
+                                : "可选：HMAC-SHA256 签名密钥（生成 X-MailDesk-Signature 头）"
+                          }
+                          className={INPUT_CLS}
                         />
-                        <motion.button
-                          whileTap={{ scale: 0.96 }}
-                          disabled={!whName.trim() || !whUrl.trim()}
-                          onClick={handleCreateWebhook}
-                          className="md-accent-gradient rounded-xl px-3.5 py-1.5 font-semibold text-white shrink-0 disabled:opacity-40 cursor-pointer"
+                      )}
+
+                      <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5">
+                        <div
+                          onClick={() => setWhPushAllCodes((v) => !v)}
+                          className="inline-flex items-center gap-2 cursor-pointer select-none"
                         >
-                          保存端点
-                        </motion.button>
+                          <UiSwitch
+                            size="sm"
+                            checked={whPushAllCodes}
+                            onChange={setWhPushAllCodes}
+                          />
+                          <span className="md-fs-xs font-semibold text-slate-700 dark:text-slate-200">
+                            提取到新验证码或验证链接时自动推送（免配正则规则）
+                          </span>
+                        </div>
+
+                        <div className="flex items-center gap-1.5">
+                          <motion.button
+                            type="button"
+                            whileTap={{ scale: 0.96 }}
+                            disabled={
+                              !whUrl.trim() ||
+                              (whPlatform === "telegram" && !whChatId.trim()) ||
+                              testingWhKey === "draft"
+                            }
+                            onClick={() =>
+                              handleTestWebhook(buildDraftWebhook(), "draft")
+                            }
+                            className="rounded-xl border border-emerald-500/35 bg-emerald-500/10 px-3 py-1.5 text-xs font-bold text-emerald-700 dark:text-emerald-300 hover:bg-emerald-500/18 disabled:opacity-40 transition cursor-pointer"
+                          >
+                            {testingWhKey === "draft"
+                              ? "推送中…"
+                              : "⚡ 测试推送"}
+                          </motion.button>
+                          <motion.button
+                            type="button"
+                            whileTap={{ scale: 0.96 }}
+                            disabled={
+                              !whUrl.trim() ||
+                              (whPlatform === "telegram" && !whChatId.trim())
+                            }
+                            onClick={handleCreateWebhook}
+                            className="md-accent-gradient rounded-xl px-3.5 py-1.5 font-semibold text-white shrink-0 disabled:opacity-40 cursor-pointer"
+                          >
+                            {editingWhId ? "更新通道" : "保存通道"}
+                          </motion.button>
+                        </div>
                       </div>
                     </div>
                   </SettingGroup>
 
                   {webhooks.length > 0 && (
-                    <SettingGroup title={`已配置端点 (${webhooks.length})`}>
-                      {webhooks.map((w) => (
-                        <div
-                          key={w.webhookId}
-                          className="flex items-center justify-between gap-2 px-3.5 py-2.5"
-                        >
-                          <div className="min-w-0">
-                            <span className="font-bold text-slate-800 dark:text-slate-100">
-                              {w.name}
-                            </span>
-                            <span className="md-fs-xs ml-2 text-slate-400 break-all">
-                              {w.url}
-                            </span>
-                          </div>
-                          <button
-                            onClick={async () => {
-                              await api.deleteWebhook(w.webhookId!);
-                              reloadExtras();
-                            }}
-                            className="text-slate-400 hover:text-red-500 transition cursor-pointer shrink-0"
+                    <SettingGroup title={`已配置推送通道 (${webhooks.length})`}>
+                      {webhooks.map((w) => {
+                        const plat = (w.platform || "custom") as WebhookPlatform;
+                        const platLabel: Record<WebhookPlatform, string> = {
+                          telegram: "Telegram",
+                          bark: "iOS Bark",
+                          feishu: "飞书",
+                          dingtalk: "钉钉",
+                          wecom: "企业微信",
+                          custom: "通用 JSON",
+                        };
+                        const testKey = `saved-${w.webhookId}`;
+                        return (
+                          <div
+                            key={w.webhookId}
+                            className="flex items-center justify-between gap-2 px-3.5 py-2.5"
                           >
-                            <Trash2 className="h-3.5 w-3.5" />
-                          </button>
-                        </div>
-                      ))}
+                            <div className="min-w-0 space-y-0.5">
+                              <div className="flex items-center gap-1.5 flex-wrap">
+                                <span className="md-active-pill md-text-accent md-fs-2xs rounded-md border px-1.5 py-0.5 font-bold">
+                                  {platLabel[plat] || "Webhook"}
+                                </span>
+                                <span className="font-bold text-slate-800 dark:text-slate-100">
+                                  {w.name}
+                                </span>
+                                {(w.pushAllCodes ?? true) && (
+                                  <span className="md-fs-2xs rounded-md bg-emerald-500/12 px-1.5 py-0.5 font-semibold text-emerald-700 dark:text-emerald-300">
+                                    自动推码
+                                  </span>
+                                )}
+                                {w.chatId && (
+                                  <span className="md-fs-2xs font-mono text-slate-400">
+                                    ID: {w.chatId}
+                                  </span>
+                                )}
+                              </div>
+                              <div className="md-fs-xs text-slate-400 truncate font-mono max-w-[26rem]">
+                                {w.url}
+                              </div>
+                            </div>
+                            <div className="flex items-center gap-2 shrink-0">
+                              <button
+                                type="button"
+                                disabled={testingWhKey === testKey}
+                                onClick={() => handleTestWebhook(w, testKey)}
+                                className="md-fs-xs rounded-lg border border-emerald-500/30 bg-emerald-500/10 px-2 py-1 font-bold text-emerald-700 dark:text-emerald-300 hover:bg-emerald-500/18 disabled:opacity-40 transition cursor-pointer"
+                              >
+                                {testingWhKey === testKey ? "发送中…" : "测试"}
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setEditingWhId(w.webhookId);
+                                  setWhPlatform(plat);
+                                  setWhName(w.name);
+                                  setWhUrl(w.url);
+                                  setWhChatId(w.chatId || "");
+                                  setWhSecret("");
+                                  setWhPushAllCodes(w.pushAllCodes ?? true);
+                                }}
+                                className="md-text-accent md-fs-xs font-semibold hover:underline cursor-pointer"
+                              >
+                                编辑
+                              </button>
+                              <UiSwitch
+                                size="sm"
+                                checked={w.enabled}
+                                onChange={async (on) => {
+                                  await api.saveWebhook({ ...w, enabled: on });
+                                  reloadExtras();
+                                }}
+                              />
+                              <button
+                                type="button"
+                                onClick={async () => {
+                                  await api.deleteWebhook(w.webhookId!);
+                                  if (editingWhId === w.webhookId) {
+                                    resetWebhookForm();
+                                  }
+                                  reloadExtras();
+                                }}
+                                className="text-slate-400 hover:text-red-500 transition cursor-pointer"
+                              >
+                                <Trash2 className="h-3.5 w-3.5" />
+                              </button>
+                            </div>
+                          </div>
+                        );
+                      })}
                     </SettingGroup>
                   )}
+
+                  <SettingGroup title="自定义域名安全白名单（官方 TG / Bark / 飞书 / 钉钉 / 企微已内置免填）">
+                    <div className="p-3.5 space-y-1.5">
+                      <label className="md-fs-xs block font-semibold text-slate-600 dark:text-slate-300">
+                        额外允许推送的自建公网 HTTPS 域名（保存自建 Bark / Webhook 时也会自动校验加入）
+                      </label>
+                      <input
+                        value={whHostsInput}
+                        onChange={(e) => setWhHostsInput(e.target.value)}
+                        placeholder="bark.yourdomain.com, hooks.example.com"
+                        className={INPUT_CLS}
+                      />
+                    </div>
+                  </SettingGroup>
                 </>
               )}
 
@@ -2205,8 +2528,9 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   </SettingGroup>
                 </>
               )}
-            </motion.div>
-          </AnimatePresence>
+              </motion.div>
+            </AnimatePresence>
+          </div>
         </div>
       </div>
 

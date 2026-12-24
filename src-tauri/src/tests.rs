@@ -911,6 +911,7 @@ fn test_instant_image_cache_and_paired_theme_preferences() {
         preferred_dark_theme: "amethyst".to_string(),
         email_dark_mode: "auto".to_string(),
         launch_animation: false,
+        account_column_widths: HashMap::new(),
         font_family: String::new(),
         font_size: 11,
         font_weight: 500,
@@ -1279,4 +1280,262 @@ fn test_totp_live_preview_and_app_lock_pin_verification() {
     assert!(verify_app_lock_pin("258088", &pin_hash));
     assert!(!verify_app_lock_pin("123456", &pin_hash));
     assert!(verify_app_lock_pin("anything", ""));
+}
+
+#[test]
+fn test_fts5_fulltext_search_webhook_templates_and_triage_archive() {
+    use crate::domain::{ParsedMailMessage, WebhookConfig};
+    use crate::enterprise::normalize_webhook_target_url;
+
+    let tmp = tempdir().unwrap();
+    let db = Database::new(
+        tmp.path().join("fts_wh.db"),
+        CredentialCipher::from_raw_key([11u8; 32]),
+    );
+    db.initialize().unwrap();
+
+    let parsed_rows = parse_import_text("triage@outlook.com----pw123456").unwrap();
+    let acc = parsed_rows[0].account.clone().unwrap();
+    db.add_accounts(&[acc]).unwrap();
+
+    let msgs = vec![
+        ParsedMailMessage {
+            provider_message_id: "fts-1".into(),
+            transport_id: "1".into(),
+            folder: "INBOX".into(),
+            subject: "Stripe Invoice #INV-2026-9918".into(),
+            sender: "billing@stripe.com".into(),
+            sender_name: "Stripe".into(),
+            recipients: vec!["triage@outlook.com".into()],
+            catch_all_recipient: String::new(),
+            received_at: Some("2026-12-24T01:00:00Z".into()),
+            text_body: "Thank you for your payment. Order reference ORD-778899 is confirmed.".into(),
+            html_body: String::new(),
+            web_html_body: String::new(),
+            matched_values: vec!["778899".into()],
+            action_links: vec!["https://dashboard.stripe.com/invoices/inv_1".into()],
+            attachments: Vec::new(),
+            raw_eml: Vec::new(),
+            eml_path: String::new(),
+        },
+        ParsedMailMessage {
+            provider_message_id: "fts-2".into(),
+            transport_id: "2".into(),
+            folder: "INBOX".into(),
+            subject: "阿里云登录安全提醒".into(),
+            sender: "system@notice.aliyun.com".into(),
+            sender_name: "阿里云".into(),
+            recipients: vec!["triage@outlook.com".into()],
+            catch_all_recipient: String::new(),
+            received_at: Some("2026-12-24T02:00:00Z".into()),
+            text_body: "尊敬的用户，您的登录动态校验码为 639104，请在5分钟内完成校验。".into(),
+            html_body: String::new(),
+            web_html_body: String::new(),
+            matched_values: vec!["639104".into()],
+            action_links: Vec::new(),
+            attachments: Vec::new(),
+            raw_eml: Vec::new(),
+            eml_path: String::new(),
+        },
+    ];
+    assert_eq!(db.save_messages(1, &msgs).unwrap(), 2);
+
+    // 1. FTS5 英文订单号与中文正文子串双模秒搜均能命中并返回上下文摘要
+    let en_hits = db.search_messages_fulltext("ORD-778899", None, 10).unwrap();
+    assert_eq!(en_hits.len(), 1);
+    assert!(en_hits[0].snippet.contains("ORD-778899"));
+
+    let zh_hits = db.search_messages_fulltext("动态校验码", None, 10).unwrap();
+    assert_eq!(zh_hits.len(), 1);
+    assert!(zh_hits[0].snippet.contains("639104"));
+
+    // 2. 多平台 Webhook 通道模板持久化与 Token/Key 简写展开
+    let tg_wh = WebhookConfig {
+        webhook_id: None,
+        name: "我的手机 TG".into(),
+        platform: "telegram".into(),
+        url: "12345678:AAH_test_bot_token".into(),
+        chat_id: "-100998877".into(),
+        secret: String::new(),
+        has_secret: false,
+        push_all_codes: true,
+        enabled: true,
+    };
+    assert_eq!(
+        normalize_webhook_target_url(&tg_wh),
+        "https://api.telegram.org/bot12345678:AAH_test_bot_token/sendMessage"
+    );
+    let bark_wh = WebhookConfig {
+        webhook_id: None,
+        name: "iPhone Bark".into(),
+        platform: "bark".into(),
+        url: "MyBarkDeviceKey123".into(),
+        chat_id: "MailDesk".into(),
+        secret: String::new(),
+        has_secret: false,
+        push_all_codes: true,
+        enabled: true,
+    };
+    assert_eq!(
+        normalize_webhook_target_url(&bark_wh),
+        "https://api.day.app/MyBarkDeviceKey123"
+    );
+    let saved_id = db.upsert_webhook(&tg_wh).unwrap();
+    let loaded_wh = db.list_webhooks().unwrap();
+    assert_eq!(loaded_wh.len(), 1);
+    assert_eq!(loaded_wh[0].webhook_id, Some(saved_id));
+    assert_eq!(loaded_wh[0].platform, "telegram");
+    assert_eq!(loaded_wh[0].chat_id, "-100998877");
+    assert!(loaded_wh[0].push_all_codes);
+
+    // 3. 测活异常号一键归入命名分组（自动创建 + 幂等复用）
+    let (gid1, gname, moved) = db
+        .archive_accounts_to_named_group("异常待处理", &[1])
+        .unwrap();
+    assert_eq!(gname, "异常待处理");
+    assert_eq!(moved, 1);
+    assert_eq!(db.get_account(1).unwrap().unwrap().group_id, Some(gid1));
+    let (gid2, _, _) = db
+        .archive_accounts_to_named_group("异常待处理", &[1])
+        .unwrap();
+    assert_eq!(gid1, gid2);
+}
+
+#[test]
+fn attachment_inline_preview_and_multi_template_export() {
+    use crate::domain::ParsedMailMessage;
+    use crate::{build_attachment_preview_payload, format_accounts_export_lines};
+    use std::collections::HashMap;
+
+    let tmp = tempdir().unwrap();
+    let db = Database::new(
+        tmp.path().join("preview_export.db"),
+        CredentialCipher::from_raw_key([23u8; 32]),
+    );
+    db.initialize().unwrap();
+
+    let parsed_rows = parse_import_text(
+        "user1@outlook.com----Pass111----9e5f94bc-e8a4-4e73-b8be-63364c29d753----M.C539_RT_TOKEN\nuser2@gmail.com----AppPass222",
+    )
+    .unwrap();
+    let incoming: Vec<EmailAccount> = parsed_rows
+        .into_iter()
+        .filter_map(|r| r.account)
+        .collect();
+    assert_eq!(db.add_accounts(&incoming).unwrap().inserted, 2);
+    let mut all_accs = db.list_accounts().unwrap();
+    all_accs[0].totp_secret = "JBSWY3DPEHPK3PXP".into();
+    all_accs[0].note = "主力收码号".into();
+
+    // 校验 6 套导出模板与自定义分隔符渲染
+    assert_eq!(
+        format_accounts_export_lines(&all_accs, "email_secret_colon", None),
+        "user1@outlook.com:Pass111\nuser2@gmail.com:AppPass222"
+    );
+    assert_eq!(
+        format_accounts_export_lines(&all_accs, "email_secret_dash", Some(" | ")),
+        "user1@outlook.com | Pass111\nuser2@gmail.com | AppPass222"
+    );
+    assert_eq!(
+        format_accounts_export_lines(&all_accs[..1], "oauth_only", Some(":")),
+        "user1@outlook.com:9e5f94bc-e8a4-4e73-b8be-63364c29d753:M.C539_RT_TOKEN"
+    );
+    let with_note = format_accounts_export_lines(&all_accs[..1], "with_2fa_note", Some("----"));
+    assert!(with_note.contains("JBSWY3DPEHPK3PXP"));
+    assert!(with_note.contains("主力收码号"));
+    let tsv = format_accounts_export_lines(&all_accs, "tsv_excel", None);
+    assert!(tsv.starts_with("邮箱账号\t密码/授权码\t2FA密钥"));
+    assert_eq!(tsv.lines().count(), 3);
+
+    // 校验附件免落盘读取与图片/文本/二进制类型嗅探
+    let fake_png = vec![0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A, 1, 2, 3, 4];
+    let text_bytes = "order_id,code\n1001,884920".as_bytes().to_vec();
+    let zip_bytes = vec![b'P', b'K', 0x03, 0x04, 0x00, 0x01, 0x02];
+    let msg = ParsedMailMessage {
+        provider_message_id: "uid-att-1".into(),
+        transport_id: "1".into(),
+        folder: "INBOX".into(),
+        subject: "带多类型附件测试".into(),
+        sender: "bot@example.com".into(),
+        sender_name: "Bot".into(),
+        recipients: vec!["user1@outlook.com".into()],
+        catch_all_recipient: String::new(),
+        received_at: Some("2026-12-24T03:00:00Z".into()),
+        text_body: "请查收附件".into(),
+        html_body: String::new(),
+        web_html_body: String::new(),
+        matched_values: Vec::new(),
+        action_links: Vec::new(),
+        attachments: vec![
+            MailAttachment {
+                attachment_id: None,
+                message_id: None,
+                filename: "qrcode.png".into(),
+                content_type: "application/octet-stream".into(),
+                size: fake_png.len(),
+                content_id: String::new(),
+                disposition: "attachment".into(),
+                provider_attachment_id: String::new(),
+                content: Some(fake_png.clone()),
+                is_truncated: false,
+            },
+            MailAttachment {
+                attachment_id: None,
+                message_id: None,
+                filename: "codes.csv".into(),
+                content_type: "text/csv".into(),
+                size: text_bytes.len(),
+                content_id: String::new(),
+                disposition: "attachment".into(),
+                provider_attachment_id: String::new(),
+                content: Some(text_bytes),
+                is_truncated: false,
+            },
+            MailAttachment {
+                attachment_id: None,
+                message_id: None,
+                filename: "archive.zip".into(),
+                content_type: "application/zip".into(),
+                size: zip_bytes.len(),
+                content_id: String::new(),
+                disposition: "attachment".into(),
+                provider_attachment_id: String::new(),
+                content: Some(zip_bytes),
+                is_truncated: false,
+            },
+        ],
+        raw_eml: Vec::new(),
+        eml_path: String::new(),
+    };
+    assert_eq!(db.save_messages(1, &[msg]).unwrap(), 1);
+    let summary = &db.list_messages(Some(1), 10).unwrap()[0];
+    let detail = db
+        .get_message_detail(summary.message_id, &HashMap::new())
+        .unwrap()
+        .unwrap();
+    assert_eq!(detail.attachments.len(), 3);
+
+    let (f0, ct0, sz0, b0) = db
+        .get_attachment_full(detail.attachments[0].attachment_id.unwrap())
+        .unwrap()
+        .unwrap();
+    let p_img = build_attachment_preview_payload(f0, ct0, sz0, &b0);
+    assert_eq!(p_img.kind, "image");
+    assert_eq!(p_img.content_type, "image/png");
+    assert!(p_img.data_url.starts_with("data:image/png;base64,"));
+
+    let (f1, ct1, sz1, b1) = db
+        .get_attachment_full(detail.attachments[1].attachment_id.unwrap())
+        .unwrap()
+        .unwrap();
+    let p_txt = build_attachment_preview_payload(f1, ct1, sz1, &b1);
+    assert_eq!(p_txt.kind, "text");
+    assert!(p_txt.text_content.contains("884920"));
+
+    let (f2, ct2, sz2, b2) = db
+        .get_attachment_full(detail.attachments[2].attachment_id.unwrap())
+        .unwrap()
+        .unwrap();
+    let p_bin = build_attachment_preview_payload(f2, ct2, sz2, &b2);
+    assert_eq!(p_bin.kind, "unsupported");
 }

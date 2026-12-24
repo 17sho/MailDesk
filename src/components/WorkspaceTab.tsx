@@ -8,12 +8,14 @@ import React, {
 import { useVirtualizer } from "@tanstack/react-virtual";
 import { AnimatePresence, LayoutGroup, motion } from "framer-motion";
 import {
+  Activity,
   AlertTriangle,
   ArrowDown,
   ArrowUp,
   ArrowUpDown,
   Check,
   CheckCheck,
+  ChevronRight,
   Columns3,
   Copy,
   CornerUpLeft,
@@ -23,6 +25,7 @@ import {
   Eye,
   EyeOff,
   Filter,
+  FolderInput,
   FolderPlus,
   Globe,
   Image as ImageIcon,
@@ -41,6 +44,7 @@ import {
   Play,
   Radar,
   RefreshCw,
+  RotateCcw,
   Search,
   Send,
   ShieldAlert,
@@ -80,6 +84,7 @@ import {
   SPRING_FAST,
   TotpCountdownChip,
   TRANSITION_POPOVER,
+  TRANSITION_POPOVER_EXIT,
   UiRowSelector,
   UiSelect,
   UiSwitch,
@@ -101,6 +106,10 @@ interface WorkspaceTabProps {
     kind: "accounts_txt" | "accounts_csv",
     accountIds: number[] | null,
   ) => void;
+  onOpenCredentialExport?: (
+    accountIds: number[] | null,
+    scopeLabel: string,
+  ) => void;
   onToggleHiddenColumn: (col: string) => void;
   onCreateGroup: (name: string, parentId: number | null) => void;
   onRenameGroup: (groupId: number, name: string) => void;
@@ -112,6 +121,13 @@ interface WorkspaceTabProps {
   onBindProxy: (accountIds: number[], proxyId: number | null) => void;
   onDeleteAccounts: (accountIds: number[]) => void;
   onFetchAccounts: (accountIds: number[]) => void;
+  quickFetchingIds?: Set<number>;
+  onQuickFetchAccount?: (accountId: number) => void;
+  onOpenAliveCheck?: (checkedIds?: number[]) => void;
+  customColWidths?: Record<string, number>;
+  onColumnWidthsChange?: (widths: Record<string, number>) => void;
+  externalCheckedIds?: number[] | null;
+  onConsumeExternalCheckedIds?: () => void;
   onEditAccount: (account: EmailAccount) => void;
   onComposeForAccounts: (accountIds: number[]) => void;
   onCopyTotp: (accountId: number) => void;
@@ -135,7 +151,9 @@ interface WorkspaceTabProps {
   onSelectMessage: (messageId: number, forceRemoteImages?: boolean) => void;
   messageQuery: string;
   onMessageQueryChange: (q: string) => void;
+  readerHighlightQuery?: string;
   onSaveAttachment: (att: MailAttachment) => void;
+  onPreviewAttachment?: (att: MailAttachment) => void;
   onExportEml: (messageId: number) => void;
   onTranslateDetail: (
     detail: MailMessageDetail,
@@ -256,11 +274,31 @@ export const WorkspaceTab: React.FC<WorkspaceTabProps> = (props) => {
     y: number;
     account: EmailAccount;
   } | null>(null);
+  const [ctxDiagOpen, setCtxDiagOpen] = useState(false);
   const ctxMenuRef = useRef<HTMLDivElement | null>(null);
   const [ctxMenuPos, setCtxMenuPos] = useState<{
     top: number;
     left: number;
   }>({ top: 10, left: 10 });
+
+  const [groupCtxMenu, setGroupCtxMenu] = useState<{
+    x: number;
+    y: number;
+    groupId: number | "all" | "ungrouped";
+    label: string;
+    accountIds: number[];
+  } | null>(null);
+
+  const [readerFindOpen, setReaderFindOpen] = useState(false);
+  const [readerFindQuery, setReaderFindQuery] = useState("");
+
+  const [draggingAccounts, setDraggingAccounts] = useState<{
+    ids: number[];
+    label: string;
+    x: number;
+    y: number;
+    hoverGroup: string | null;
+  } | null>(null);
 
   const [mailCtxMenu, setMailCtxMenu] = useState<{
     x: number;
@@ -277,8 +315,8 @@ export const WorkspaceTab: React.FC<WorkspaceTabProps> = (props) => {
   useLayoutEffect(() => {
     if (!ctxMenu) return;
     const el = ctxMenuRef.current;
-    const w = el?.offsetWidth || Math.round(264 * fontMetrics.scale);
-    const h = el?.offsetHeight || Math.round(470 * fontMetrics.scale);
+    const w = el?.offsetWidth || Math.round(260 * fontMetrics.scale);
+    const h = el?.offsetHeight || Math.round(270 * fontMetrics.scale);
     const pad = 10;
     const vw = window.innerWidth;
     const vh = window.innerHeight;
@@ -292,7 +330,7 @@ export const WorkspaceTab: React.FC<WorkspaceTabProps> = (props) => {
       top = Math.max(pad, ctxMenu.y - h >= pad ? ctxMenu.y - h : vh - h - pad);
     }
     setCtxMenuPos({ top, left });
-  }, [ctxMenu, fontMetrics.scale]);
+  }, [ctxMenu, ctxDiagOpen, fontMetrics.scale]);
 
   useLayoutEffect(() => {
     if (!mailCtxMenu) return;
@@ -421,9 +459,21 @@ export const WorkspaceTab: React.FC<WorkspaceTabProps> = (props) => {
     mailVirtualizer.measure();
   }, [fontMetrics.mailCardEstimateHeight, effectiveMailListWidth, mailVirtualizer]);
 
-  // Superhuman 风格全键盘极速刷信流 (J/K/↑/↓ 翻信、C 复制验证码、S 星标、U 未读、R 回复、F 转发)
+  // Superhuman 风格全键盘极速刷信流 (F5 单号极速刷新、J/K/↑/↓ 翻信、C 复制验证码、S 星标、U 未读、R 回复、F 转发)
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
+      if (e.key === "F5" && !e.ctrlKey && !e.metaKey && !e.altKey) {
+        if (document.querySelector(".md-modal-backdrop")) return;
+        e.preventDefault();
+        if (selectedAccountId != null && props.onQuickFetchAccount) {
+          props.onQuickFetchAccount(selectedAccountId);
+        } else {
+          props.onFetchAccounts(
+            selectedAccountId != null ? [selectedAccountId] : [],
+          );
+        }
+        return;
+      }
       if (e.ctrlKey || e.metaKey || e.altKey) return;
       const target = e.target as HTMLElement | null;
       if (target) {
@@ -438,7 +488,7 @@ export const WorkspaceTab: React.FC<WorkspaceTabProps> = (props) => {
         }
       }
       // 若页面上有打开的遮罩弹窗则不抢占键盘
-      if (document.querySelector(".fixed.inset-0")) return;
+      if (document.querySelector(".md-modal-backdrop")) return;
 
       const k = e.key.toLowerCase();
       if (k === "j" || e.key === "ArrowDown") {
@@ -470,13 +520,13 @@ export const WorkspaceTab: React.FC<WorkspaceTabProps> = (props) => {
         if (firstCode) {
           e.preventDefault();
           api
-            .writeClipboardText(firstCode)
+            .writeClipboardText(firstCode, true)
             .then(() => onToast(`⚡ 已复制验证码 ${firstCode}`))
             .catch(() => {});
         } else if (firstLink) {
           e.preventDefault();
           api
-            .writeClipboardText(firstLink)
+            .writeClipboardText(firstLink, false)
             .then(() => onToast("🔗 已复制验证 / 激活链接"))
             .catch(() => {});
         }
@@ -576,6 +626,7 @@ export const WorkspaceTab: React.FC<WorkspaceTabProps> = (props) => {
     const close = () => {
       setCtxMenu(null);
       setMailCtxMenu(null);
+      setGroupCtxMenu(null);
       setShowColumnMenu(false);
     };
     window.addEventListener("click", close);
@@ -819,10 +870,26 @@ export const WorkspaceTab: React.FC<WorkspaceTabProps> = (props) => {
     rowVirtualizer.measure();
   }, [fontMetrics.accountRowHeight, rowVirtualizer]);
 
-  const copyText = async (val: string, label: string) => {
+  useEffect(() => {
+    if (props.externalCheckedIds && props.externalCheckedIds.length > 0) {
+      setCheckedIds(new Set(props.externalCheckedIds));
+      props.onConsumeExternalCheckedIds?.();
+    }
+  }, [props.externalCheckedIds]);
+
+  const copyText = async (
+    val: string,
+    label: string,
+    sensitive: boolean = false,
+  ) => {
     try {
-      await api.writeClipboardText(val);
-      onToast(`${label}已复制`);
+      await api.writeClipboardText(val, sensitive);
+      const burnSec = props.settings.clipboardBurnSeconds ?? 0;
+      if (sensitive && burnSec > 0) {
+        onToast(`${label}已复制（${burnSec}s 后自动清空剪贴板）`);
+      } else {
+        onToast(`${label}已复制`);
+      }
     } catch {
       onToast("复制失败");
     }
@@ -903,7 +970,90 @@ export const WorkspaceTab: React.FC<WorkspaceTabProps> = (props) => {
 
   const isColVisible = (key: string) => !hiddenColumns.includes(key);
 
-  // 共享 CSS Grid 列宽规范（以 rem 为基准随字号等比伸缩，当存在 2FA / 实时徽章时智能拓宽邮箱列可读空间，彻底消除邮箱被挤成 a...）
+  // 可自由拖拽调节并持久化记忆的自定义列宽（像素值覆盖，双击分隔线恢复自适应默认宽度）
+  const [colWidths, setColWidths] = useState<Record<string, number>>(
+    () => props.customColWidths ?? {},
+  );
+  const [resizingColKey, setResizingColKey] = useState<string | null>(null);
+  useEffect(() => {
+    if (props.customColWidths && !resizingColKey) {
+      setColWidths(props.customColWidths);
+    }
+  }, [props.customColWidths, resizingColKey]);
+
+  const startColResize = (
+    colKey: string,
+    minPx: number,
+    maxPx: number,
+    e: React.PointerEvent<HTMLDivElement>,
+  ) => {
+    e.preventDefault();
+    e.stopPropagation();
+    const cellEl = e.currentTarget.parentElement as HTMLElement | null;
+    const startW =
+      colWidths[colKey] ?? Math.round(cellEl?.getBoundingClientRect().width || minPx);
+    const startX = e.clientX;
+    setResizingColKey(colKey);
+    let latestMap = { ...colWidths, [colKey]: startW };
+
+    const onMove = (ev: PointerEvent) => {
+      const nextW = Math.round(
+        Math.max(minPx, Math.min(maxPx, startW + (ev.clientX - startX))),
+      );
+      latestMap = { ...latestMap, [colKey]: nextW };
+      setColWidths(latestMap);
+    };
+    const onUp = () => {
+      window.removeEventListener("pointermove", onMove);
+      window.removeEventListener("pointerup", onUp);
+      setResizingColKey(null);
+      props.onColumnWidthsChange?.(latestMap);
+    };
+    window.addEventListener("pointermove", onMove);
+    window.addEventListener("pointerup", onUp);
+  };
+
+  const resetSingleColWidth = (colKey: string, e: React.MouseEvent) => {
+    e.preventDefault();
+    e.stopPropagation();
+    if (!(colKey in colWidths)) return;
+    const next = { ...colWidths };
+    delete next[colKey];
+    setColWidths(next);
+    props.onColumnWidthsChange?.(next);
+    onToast("已恢复该列默认自适应宽度");
+  };
+
+  const resetAllColWidths = () => {
+    setColWidths({});
+    props.onColumnWidthsChange?.({});
+    onToast("已恢复全部默认自适应列宽");
+  };
+
+  const renderColResizeGrip = (
+    colKey: string,
+    minPx: number = 72,
+    maxPx: number = 640,
+  ) => (
+    <div
+      data-no-drag
+      title="按住左右拖拽调节列宽 · 双击恢复默认列宽"
+      onClick={(e) => e.stopPropagation()}
+      onPointerDown={(e) => startColResize(colKey, minPx, maxPx, e)}
+      onDoubleClick={(e) => resetSingleColWidth(colKey, e)}
+      className="group/grip absolute -right-1 top-0 bottom-0 z-30 flex w-2.5 cursor-col-resize items-center justify-center select-none"
+    >
+      <span
+        className={`h-3.5 w-[2px] rounded-full transition-colors ${
+          resizingColKey === colKey
+            ? "bg-[var(--md-accent)] h-full"
+            : "bg-slate-300/55 dark:bg-white/12 group-hover/grip:bg-[var(--md-accent)]"
+        }`}
+      />
+    </div>
+  );
+
+  // 共享 CSS Grid 列宽规范（支持用户自由像素拖拽覆盖 + 默认按字号 rem 等比自适应伸缩）
   const hasAnyRevealedSecret = showPlainSecrets || revealedRowIds.size > 0;
   const hasRichAccountBadges = useMemo(
     () => accounts.some((a) => a.hasTotp || a.realtimeIdle),
@@ -911,59 +1061,199 @@ export const WorkspaceTab: React.FC<WorkspaceTabProps> = (props) => {
   );
   const accountGridSpec = useMemo(() => {
     const emailMinRem = hasRichAccountBadges ? 18.2 : 14.0;
-    const emailTrack = hasRichAccountBadges
+    const emailDefaultTrack = hasRichAccountBadges
       ? "minmax(18.2rem, 2.75fr)"
       : "minmax(14rem, 2.25fr)";
-    const cols: string[] = ["2.1rem", emailTrack];
-    let minRem = 2.1 + emailMinRem;
-    let count = 2;
-    const addCol = (track: string, rem: number) => {
-      cols.push(track);
-      minRem += rem;
-      count += 1;
-    };
+    const defs: Array<{ key: string; defaultTrack: string; defaultRem: number }> = [
+      { key: "email", defaultTrack: emailDefaultTrack, defaultRem: emailMinRem },
+    ];
     if (!hiddenColumns.includes("credentials")) {
-      addCol(
-        hasAnyRevealedSecret
+      defs.push({
+        key: "credentials",
+        defaultTrack: hasAnyRevealedSecret
           ? "minmax(13.2rem, 1.85fr)"
           : "minmax(10.5rem, 1.4fr)",
-        hasAnyRevealedSecret ? 13.2 : 10.5,
-      );
+        defaultRem: hasAnyRevealedSecret ? 13.2 : 10.5,
+      });
     }
     if (!hiddenColumns.includes("note")) {
-      addCol("minmax(6.8rem, 1.05fr)", 6.8);
+      defs.push({
+        key: "note",
+        defaultTrack: "minmax(6.8rem, 1.05fr)",
+        defaultRem: 6.8,
+      });
     }
-    if (!hiddenColumns.includes("provider")) addCol("5.6rem", 5.6);
-    if (!hiddenColumns.includes("protocol")) addCol("4.1rem", 4.1);
-    if (!hiddenColumns.includes("server"))
-      addCol("minmax(8.8rem, 1.25fr)", 8.8);
-    if (!hiddenColumns.includes("tags")) addCol("6.2rem", 6.2);
-    if (!hiddenColumns.includes("lastFetch")) addCol("5.8rem", 5.8);
-    if (!hiddenColumns.includes("status")) addCol("6.2rem", 6.2);
+    if (!hiddenColumns.includes("provider")) {
+      defs.push({ key: "provider", defaultTrack: "5.6rem", defaultRem: 5.6 });
+    }
+    if (!hiddenColumns.includes("protocol")) {
+      defs.push({ key: "protocol", defaultTrack: "4.1rem", defaultRem: 4.1 });
+    }
+    if (!hiddenColumns.includes("server")) {
+      defs.push({
+        key: "server",
+        defaultTrack: "minmax(8.8rem, 1.25fr)",
+        defaultRem: 8.8,
+      });
+    }
+    if (!hiddenColumns.includes("tags")) {
+      defs.push({ key: "tags", defaultTrack: "6.2rem", defaultRem: 6.2 });
+    }
+    if (!hiddenColumns.includes("lastFetch")) {
+      defs.push({ key: "lastFetch", defaultTrack: "5.8rem", defaultRem: 5.8 });
+    }
+    if (!hiddenColumns.includes("status")) {
+      defs.push({ key: "status", defaultTrack: "6.5rem", defaultRem: 6.5 });
+    }
+
+    const cols: string[] = ["2.1rem"];
+    let minRem = 2.1;
+    defs.forEach((d, idx) => {
+      const customPx = colWidths[d.key];
+      const isLast = idx === defs.length - 1;
+      if (customPx && customPx > 40) {
+        cols.push(isLast ? `minmax(${customPx}px, 1fr)` : `${customPx}px`);
+        minRem += customPx / 16;
+      } else {
+        cols.push(d.defaultTrack);
+        minRem += d.defaultRem;
+      }
+    });
+    const count = cols.length;
     const totalGapRem = Math.max(0, count - 1) * 0.5 + 1.75;
     return {
       gridTemplateColumns: cols.join(" "),
       minWidthRem: Number((minRem + totalGapRem).toFixed(2)),
     };
-  }, [hiddenColumns, hasAnyRevealedSecret, hasRichAccountBadges]);
+  }, [hiddenColumns, hasAnyRevealedSecret, hasRichAccountBadges, colWidths]);
+
+  const openGroupContextMenu = (
+    e: React.MouseEvent,
+    groupId: number | "all" | "ungrouped",
+    label: string,
+    accountIds: number[],
+  ) => {
+    e.preventDefault();
+    e.stopPropagation();
+    setCtxMenu(null);
+    setMailCtxMenu(null);
+    const estW = Math.round(216 * fontMetrics.scale);
+    const estH = Math.round(230 * fontMetrics.scale);
+    const pad = 10;
+    setGroupCtxMenu({
+      x:
+        e.clientX + estW > window.innerWidth - pad
+          ? Math.max(pad, window.innerWidth - estW - pad)
+          : e.clientX,
+      y:
+        e.clientY + estH > window.innerHeight - pad
+          ? Math.max(pad, window.innerHeight - estH - pad)
+          : e.clientY,
+      groupId,
+      label,
+      accountIds,
+    });
+  };
+
+  // 指针拖拽账号行至左侧分组（7px 阈值防误触，与行单击/双击/复选框零冲突）
+  const beginAccountRowDrag = (
+    e: React.PointerEvent<HTMLDivElement>,
+    acc: EmailAccount,
+  ) => {
+    if (e.button !== 0 || e.shiftKey) return;
+    const targetEl = e.target as HTMLElement | null;
+    if (
+      targetEl?.closest("button, input, select, a, [data-no-drag]") ||
+      !acc.accountId
+    ) {
+      return;
+    }
+    const aid = acc.accountId;
+    const startX = e.clientX;
+    const startY = e.clientY;
+    const dragIds =
+      checkedIds.has(aid) && checkedList.length > 0 ? checkedList : [aid];
+    const dragLabel =
+      dragIds.length > 1
+        ? `移动 ${dragIds.length} 个已勾选账号`
+        : `移动 ${acc.email}`;
+    let started = false;
+    let latestHover: string | null = null;
+
+    const findHoverGroup = (cx: number, cy: number): string | null => {
+      const el = document.elementFromPoint(cx, cy) as HTMLElement | null;
+      const dropEl = el?.closest("[data-drop-group]") as HTMLElement | null;
+      return dropEl?.getAttribute("data-drop-group") || null;
+    };
+
+    const onMove = (ev: PointerEvent) => {
+      const dx = ev.clientX - startX;
+      const dy = ev.clientY - startY;
+      if (!started && Math.hypot(dx, dy) < 7) return;
+      started = true;
+      latestHover = findHoverGroup(ev.clientX, ev.clientY);
+      setDraggingAccounts({
+        ids: dragIds,
+        label: dragLabel,
+        x: ev.clientX,
+        y: ev.clientY,
+        hoverGroup: latestHover,
+      });
+    };
+
+    const onUp = (ev: PointerEvent) => {
+      window.removeEventListener("pointermove", onMove);
+      window.removeEventListener("pointerup", onUp);
+      if (started) {
+        const dropTarget =
+          findHoverGroup(ev.clientX, ev.clientY) ?? latestHover;
+        setDraggingAccounts(null);
+        if (dropTarget) {
+          const nextGid =
+            dropTarget === "ungrouped" ? null : Number(dropTarget);
+          props.onMoveGroup(dragIds, nextGid);
+        }
+      }
+    };
+
+    window.addEventListener("pointermove", onMove);
+    window.addEventListener("pointerup", onUp);
+  };
 
   const renderGroupNodes = (parentId: number | null, depth: number) => {
     const nodes = groups.filter((g) => g.parentId === parentId);
     return nodes.map((g) => {
       const gid = g.groupId!;
       const allowed = descendantMap.get(gid);
-      const cnt = accounts.filter((a) => a.groupId && allowed?.has(a.groupId)).length;
+      const groupAccounts = accounts.filter(
+        (a) => a.groupId && allowed?.has(a.groupId),
+      );
+      const cnt = groupAccounts.length;
       const active = selectedGroupFilter === gid;
+      const isDropHover = draggingAccounts?.hoverGroup === String(gid);
       return (
         <div key={gid}>
           <div
+            data-drop-group={String(gid)}
             style={{ paddingLeft: `${10 + depth * 12}px` }}
             className={`group flex items-center justify-between rounded-xl pr-2 py-1.5 text-xs transition cursor-pointer ${
-              active
-                ? "md-accent-gradient text-white font-semibold shadow-xs"
-                : "text-slate-700 dark:text-slate-300 hover:bg-slate-100/80 dark:hover:bg-white/[0.05]"
+              isDropHover
+                ? "ring-2 ring-[var(--md-accent)] bg-[var(--md-accent-soft)] md-text-accent font-bold scale-[1.01]"
+                : active
+                  ? "md-accent-gradient text-white font-semibold shadow-xs"
+                  : "text-slate-700 dark:text-slate-300 hover:bg-slate-100/80 dark:hover:bg-white/[0.05]"
             }`}
             onClick={() => setSelectedGroupFilter(gid)}
+            onContextMenu={(e) =>
+              openGroupContextMenu(
+                e,
+                gid,
+                g.name,
+                groupAccounts
+                  .map((a) => a.accountId)
+                  .filter((id): id is number => id != null),
+              )
+            }
           >
             <span className="truncate">{g.name}</span>
             <div className="flex items-center gap-1">
@@ -1101,6 +1391,16 @@ export const WorkspaceTab: React.FC<WorkspaceTabProps> = (props) => {
             <div className="flex-1 overflow-y-auto p-2 space-y-0.5">
               <div
                 onClick={() => setSelectedGroupFilter("all")}
+                onContextMenu={(e) =>
+                  openGroupContextMenu(
+                    e,
+                    "all",
+                    "全部账号",
+                    accounts
+                      .map((a) => a.accountId)
+                      .filter((id): id is number => id != null),
+                  )
+                }
                 className={`flex items-center justify-between gap-2 rounded-xl px-2.5 py-1.5 text-xs transition cursor-pointer ${
                   selectedGroupFilter === "all"
                     ? "md-accent-gradient text-white font-semibold shadow-xs"
@@ -1114,11 +1414,25 @@ export const WorkspaceTab: React.FC<WorkspaceTabProps> = (props) => {
               </div>
 
               <div
+                data-drop-group="ungrouped"
                 onClick={() => setSelectedGroupFilter("ungrouped")}
+                onContextMenu={(e) =>
+                  openGroupContextMenu(
+                    e,
+                    "ungrouped",
+                    "未分组",
+                    accounts
+                      .filter((a) => a.groupId == null)
+                      .map((a) => a.accountId)
+                      .filter((id): id is number => id != null),
+                  )
+                }
                 className={`flex items-center justify-between gap-2 rounded-xl px-2.5 py-1.5 text-xs transition cursor-pointer ${
-                  selectedGroupFilter === "ungrouped"
-                    ? "md-accent-gradient text-white font-semibold shadow-xs"
-                    : "text-slate-700 dark:text-slate-300 hover:bg-slate-100/80 dark:hover:bg-white/[0.05]"
+                  draggingAccounts?.hoverGroup === "ungrouped"
+                    ? "ring-2 ring-[var(--md-accent)] bg-[var(--md-accent-soft)] md-text-accent font-bold scale-[1.01]"
+                    : selectedGroupFilter === "ungrouped"
+                      ? "md-accent-gradient text-white font-semibold shadow-xs"
+                      : "text-slate-700 dark:text-slate-300 hover:bg-slate-100/80 dark:hover:bg-white/[0.05]"
                 }`}
               >
                 <span className="truncate">未分组</span>
@@ -1278,29 +1592,66 @@ export const WorkspaceTab: React.FC<WorkspaceTabProps> = (props) => {
                   </motion.button>
                 )}
 
-              {selectedAccountId != null && checkedList.length === 0 && (
+              {props.onOpenAliveCheck && accounts.length > 0 && (
                 <motion.button
                   whileTap={{ scale: 0.95 }}
-                  onClick={() => props.onFetchAccounts([selectedAccountId])}
-                  className="md-accent-gradient inline-flex items-center gap-1 rounded-xl px-3 py-1 text-xs font-semibold text-white transition cursor-pointer shadow-2xs whitespace-nowrap"
+                  onClick={() => props.onOpenAliveCheck?.(checkedList)}
+                  title="仅握手鉴权不下拉邮件，秒级批量筛出密码失效、Token 过期或风控封禁账号"
+                  className="inline-flex items-center gap-1 rounded-xl border border-emerald-500/30 bg-emerald-500/8 px-2.5 py-1 text-xs font-semibold text-emerald-700 dark:text-emerald-300 hover:bg-emerald-500/15 transition cursor-pointer whitespace-nowrap"
                 >
-                  <Play className="h-3 w-3 shrink-0 fill-current" />
-                  收取当前
+                  <Activity className="h-3.5 w-3.5 shrink-0" />
+                  批量测活
                 </motion.button>
               )}
 
-              {props.onExportAccounts &&
+              {selectedAccountId != null && checkedList.length === 0 && (
+                <motion.button
+                  whileTap={{ scale: 0.95 }}
+                  disabled={props.quickFetchingIds?.has(selectedAccountId)}
+                  onClick={() =>
+                    props.onQuickFetchAccount
+                      ? props.onQuickFetchAccount(selectedAccountId)
+                      : props.onFetchAccounts([selectedAccountId])
+                  }
+                  title="原地单线程极速收取当前选中账号新邮件 (快捷键 F5)"
+                  className="md-accent-gradient inline-flex items-center gap-1 rounded-xl px-3 py-1 text-xs font-semibold text-white transition cursor-pointer shadow-2xs disabled:opacity-60 whitespace-nowrap"
+                >
+                  <RefreshCw
+                    className={`h-3 w-3 shrink-0 ${
+                      props.quickFetchingIds?.has(selectedAccountId)
+                        ? "animate-spin"
+                        : ""
+                    }`}
+                  />
+                  {props.quickFetchingIds?.has(selectedAccountId)
+                    ? "刷新中…"
+                    : "仅刷此号"}
+                </motion.button>
+              )}
+
+              {(props.onOpenCredentialExport || props.onExportAccounts) &&
                 accounts.length > 0 &&
                 checkedList.length === 0 && (
                   <motion.button
                     whileTap={{ scale: 0.95 }}
                     onClick={() =>
-                      props.onExportAccounts?.("accounts_txt", null)
+                      props.onOpenCredentialExport
+                        ? props.onOpenCredentialExport(
+                            filteredAccounts.length < accounts.length
+                              ? filteredAccounts
+                                  .map((a) => a.accountId)
+                                  .filter((id): id is number => id != null)
+                              : null,
+                            filteredAccounts.length < accounts.length
+                              ? `当前筛选列表 (${filteredAccounts.length})`
+                              : "全部账号",
+                          )
+                        : props.onExportAccounts?.("accounts_txt", null)
                     }
-                    title="导出完整明文凭据 TXT (邮箱----密码----ClientID----RefreshToken)"
+                    title="按自定义格式一键复制或导出凭据（支持 ----、冒号、2FA、Excel 分列等）"
                     className="inline-flex items-center gap-1 rounded-xl border border-slate-200/80 dark:border-white/10 px-2.5 py-1 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-white/5 transition cursor-pointer whitespace-nowrap"
                   >
-                    <Download className="h-3 w-3 shrink-0" />
+                    <Download className="h-3.5 w-3.5 shrink-0" />
                     导出凭据
                   </motion.button>
                 )}
@@ -1316,9 +1667,14 @@ export const WorkspaceTab: React.FC<WorkspaceTabProps> = (props) => {
                 <AnimatePresence>
                   {showColumnMenu && (
                     <motion.div
-                      initial={{ opacity: 0, y: -4, scale: 0.968 }}
+                      initial={{ opacity: 0, y: -8, scale: 0.915 }}
                       animate={{ opacity: 1, y: 0, scale: 1 }}
-                      exit={{ opacity: 0, y: -3, scale: 0.975, transition: { duration: 0.09 } }}
+                      exit={{
+                        opacity: 0,
+                        y: -5,
+                        scale: 0.95,
+                        transition: TRANSITION_POPOVER_EXIT,
+                      }}
                       transition={TRANSITION_POPOVER}
                       style={{ transformOrigin: "top right" }}
                       className="md-popover-surface absolute right-0 top-[calc(100%+0.35rem)] z-30 w-[12rem] rounded-2xl border border-slate-200 dark:border-white/12 p-1.5 space-y-0.5"
@@ -1337,6 +1693,22 @@ export const WorkspaceTab: React.FC<WorkspaceTabProps> = (props) => {
                           />
                         </div>
                       ))}
+                      {Object.keys(colWidths).length > 0 && (
+                        <>
+                          <div className="my-1 border-t border-slate-100 dark:border-white/8" />
+                          <button
+                            type="button"
+                            onClick={() => {
+                              resetAllColWidths();
+                              setShowColumnMenu(false);
+                            }}
+                            className="md-text-accent flex w-full items-center justify-between gap-2 rounded-xl px-2.5 py-1.5 text-xs font-semibold hover:bg-slate-100 dark:hover:bg-white/8 cursor-pointer"
+                          >
+                            <span>恢复默认列宽</span>
+                            <RotateCcw className="h-3 w-3 shrink-0" />
+                          </button>
+                        </>
+                      )}
                     </motion.div>
                   )}
                 </AnimatePresence>
@@ -1588,11 +1960,19 @@ export const WorkspaceTab: React.FC<WorkspaceTabProps> = (props) => {
                       批量发件
                     </motion.button>
 
-                    {props.onExportAccounts && (
+                    {(props.onOpenCredentialExport || props.onExportAccounts) && (
                       <motion.button
                         whileTap={{ scale: 0.95 }}
                         onClick={() =>
-                          props.onExportAccounts?.("accounts_txt", checkedList)
+                          props.onOpenCredentialExport
+                            ? props.onOpenCredentialExport(
+                                checkedList,
+                                `当前已勾选账号`,
+                              )
+                            : props.onExportAccounts?.(
+                                "accounts_txt",
+                                checkedList,
+                              )
                         }
                         className="inline-flex items-center gap-1 rounded-xl border border-slate-200/80 dark:border-white/10 bg-white dark:bg-white/[0.04] px-2.5 py-1 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-white/8 transition cursor-pointer whitespace-nowrap"
                       >
@@ -1646,17 +2026,20 @@ export const WorkspaceTab: React.FC<WorkspaceTabProps> = (props) => {
                     title="全选 / 取消全选当前列表"
                   />
                 </div>
-                <button
-                  type="button"
-                  onClick={() => toggleAccountSort("email")}
-                  title="点击按邮箱字母排序（再次点击切换升降序或恢复默认顺序）"
-                  className="group/th inline-flex items-center gap-1 min-w-0 text-left hover:text-slate-800 dark:hover:text-slate-200 transition cursor-pointer"
-                >
-                  <span className="truncate">邮箱账号</span>
-                  {renderSortIcon("email")}
-                </button>
+                <div className="relative flex items-center min-w-0 pr-2">
+                  <button
+                    type="button"
+                    onClick={() => toggleAccountSort("email")}
+                    title="点击按邮箱字母排序 · 右侧竖线可按住拖拽调节列宽"
+                    className="group/th inline-flex items-center gap-1 min-w-0 text-left hover:text-slate-800 dark:hover:text-slate-200 transition cursor-pointer"
+                  >
+                    <span className="truncate">邮箱账号</span>
+                    {renderSortIcon("email")}
+                  </button>
+                  {renderColResizeGrip("email", 170, 680)}
+                </div>
                 {isColVisible("credentials") && (
-                  <div className="flex items-center gap-1.5 min-w-0">
+                  <div className="relative flex items-center gap-1.5 min-w-0 pr-2">
                     <span className="truncate">密码 / Token</span>
                     <button
                       type="button"
@@ -1678,44 +2061,74 @@ export const WorkspaceTab: React.FC<WorkspaceTabProps> = (props) => {
                         <EyeOff className="h-3.5 w-3.5" />
                       )}
                     </button>
+                    {renderColResizeGrip("credentials", 120, 620)}
                   </div>
                 )}
-                {isColVisible("note") && <div className="truncate">备注</div>}
-                {isColVisible("provider") && (
-                  <button
-                    type="button"
-                    onClick={() => toggleAccountSort("provider")}
-                    title="点击按邮箱服务商排序"
-                    className="group/th inline-flex items-center gap-1 min-w-0 text-left hover:text-slate-800 dark:hover:text-slate-200 transition cursor-pointer"
-                  >
-                    <span className="truncate">服务商</span>
-                    {renderSortIcon("provider")}
-                  </button>
+                {isColVisible("note") && (
+                  <div className="relative flex items-center min-w-0 pr-2">
+                    <span className="truncate">备注</span>
+                    {renderColResizeGrip("note", 80, 480)}
+                  </div>
                 )}
-                {isColVisible("protocol") && <div className="truncate">协议</div>}
-                {isColVisible("server") && <div className="truncate">主机端点</div>}
-                {isColVisible("tags") && <div className="truncate">标签</div>}
+                {isColVisible("provider") && (
+                  <div className="relative flex items-center min-w-0 pr-2">
+                    <button
+                      type="button"
+                      onClick={() => toggleAccountSort("provider")}
+                      title="点击按邮箱服务商排序"
+                      className="group/th inline-flex items-center gap-1 min-w-0 text-left hover:text-slate-800 dark:hover:text-slate-200 transition cursor-pointer"
+                    >
+                      <span className="truncate">服务商</span>
+                      {renderSortIcon("provider")}
+                    </button>
+                    {renderColResizeGrip("provider", 70, 260)}
+                  </div>
+                )}
+                {isColVisible("protocol") && (
+                  <div className="relative flex items-center min-w-0 pr-2">
+                    <span className="truncate">协议</span>
+                    {renderColResizeGrip("protocol", 56, 200)}
+                  </div>
+                )}
+                {isColVisible("server") && (
+                  <div className="relative flex items-center min-w-0 pr-2">
+                    <span className="truncate">主机端点</span>
+                    {renderColResizeGrip("server", 100, 420)}
+                  </div>
+                )}
+                {isColVisible("tags") && (
+                  <div className="relative flex items-center min-w-0 pr-2">
+                    <span className="truncate">标签</span>
+                    {renderColResizeGrip("tags", 76, 320)}
+                  </div>
+                )}
                 {isColVisible("lastFetch") && (
-                  <button
-                    type="button"
-                    onClick={() => toggleAccountSort("lastFetch")}
-                    title="点击按最近同步时间排序"
-                    className="group/th inline-flex items-center gap-1 min-w-0 text-left hover:text-slate-800 dark:hover:text-slate-200 transition cursor-pointer"
-                  >
-                    <span className="truncate">最近同步</span>
-                    {renderSortIcon("lastFetch")}
-                  </button>
+                  <div className="relative flex items-center min-w-0 pr-2">
+                    <button
+                      type="button"
+                      onClick={() => toggleAccountSort("lastFetch")}
+                      title="点击按最近同步时间排序"
+                      className="group/th inline-flex items-center gap-1 min-w-0 text-left hover:text-slate-800 dark:hover:text-slate-200 transition cursor-pointer"
+                    >
+                      <span className="truncate">最近同步</span>
+                      {renderSortIcon("lastFetch")}
+                    </button>
+                    {renderColResizeGrip("lastFetch", 78, 260)}
+                  </div>
                 )}
                 {isColVisible("status") && (
-                  <button
-                    type="button"
-                    onClick={() => toggleAccountSort("status")}
-                    title="点击按连接状态排序（异常待处理账号优先置顶）"
-                    className="group/th inline-flex items-center gap-1 min-w-0 text-left hover:text-slate-800 dark:hover:text-slate-200 transition cursor-pointer"
-                  >
-                    <span className="truncate">连接状态</span>
-                    {renderSortIcon("status")}
-                  </button>
+                  <div className="relative flex items-center min-w-0 pr-2">
+                    <button
+                      type="button"
+                      onClick={() => toggleAccountSort("status")}
+                      title="点击按连接状态排序（异常待处理账号优先置顶）"
+                      className="group/th inline-flex items-center gap-1 min-w-0 text-left hover:text-slate-800 dark:hover:text-slate-200 transition cursor-pointer"
+                    >
+                      <span className="truncate">连接状态</span>
+                      {renderSortIcon("status")}
+                    </button>
+                    {renderColResizeGrip("status", 88, 300)}
+                  </div>
                 )}
               </div>
 
@@ -1776,6 +2189,7 @@ export const WorkspaceTab: React.FC<WorkspaceTabProps> = (props) => {
                           gridTemplateColumns:
                             accountGridSpec.gridTemplateColumns,
                         }}
+                        onPointerDown={(e) => beginAccountRowDrag(e, acc)}
                         onClick={(e) => {
                           if (e.shiftKey) {
                             e.preventDefault();
@@ -1789,8 +2203,10 @@ export const WorkspaceTab: React.FC<WorkspaceTabProps> = (props) => {
                           e.preventDefault();
                           onSelectAccount(aid);
                           setMailCtxMenu(null);
-                          const estW = Math.round(264 * fontMetrics.scale);
-                          const estH = Math.round(470 * fontMetrics.scale);
+                          setGroupCtxMenu(null);
+                          setCtxDiagOpen(false);
+                          const estW = Math.round(260 * fontMetrics.scale);
+                          const estH = Math.round(270 * fontMetrics.scale);
                           const pad = 10;
                           setCtxMenuPos({
                             left:
@@ -1871,6 +2287,31 @@ export const WorkspaceTab: React.FC<WorkspaceTabProps> = (props) => {
                               <Copy className="h-3 w-3" />
                             )}
                           </button>
+                          {props.onQuickFetchAccount && (
+                            <button
+                              type="button"
+                              disabled={props.quickFetchingIds?.has(aid)}
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                onSelectAccount(aid);
+                                props.onQuickFetchAccount?.(aid);
+                              }}
+                              title={`⚡ 原地极速刷新该账号新邮件 (${acc.email})`}
+                              className={`shrink-0 inline-flex items-center justify-center rounded-md border p-1 transition cursor-pointer ${
+                                props.quickFetchingIds?.has(aid)
+                                  ? "md-active-pill md-text-accent opacity-100"
+                                  : "border-slate-200/80 dark:border-white/10 bg-slate-100/75 dark:bg-white/[0.04] text-slate-400 opacity-0 group-hover:opacity-100 hover:text-[var(--md-accent)] hover:bg-white dark:hover:bg-white/10 md-hover-accent-border"
+                              }`}
+                            >
+                              <RefreshCw
+                                className={`h-3 w-3 ${
+                                  props.quickFetchingIds?.has(aid)
+                                    ? "animate-spin"
+                                    : ""
+                                }`}
+                              />
+                            </button>
+                          )}
                           {acc.realtimeIdle && (
                             <span className="md-fs-2xs inline-flex shrink-0 items-center gap-0.5 rounded bg-emerald-500/15 px-1.5 py-0.5 leading-none font-bold text-emerald-600 dark:text-emerald-300">
                               <Zap className="h-2.5 w-2.5 fill-current" />
@@ -1946,7 +2387,11 @@ export const WorkspaceTab: React.FC<WorkspaceTabProps> = (props) => {
                                   <button
                                     type="button"
                                     onClick={() => {
-                                      copyText(acc.secret ?? "", "密码 / 授权码");
+                                      copyText(
+                                        acc.secret ?? "",
+                                        "密码 / 授权码",
+                                        true,
+                                      );
                                       const key = `${aid}:sec`;
                                       setCopiedCredKey(key);
                                       if (copiedCredTimerRef.current !== null) {
@@ -1990,6 +2435,7 @@ export const WorkspaceTab: React.FC<WorkspaceTabProps> = (props) => {
                                         copyText(
                                           acc.refreshToken ?? "",
                                           "Refresh Token",
+                                          true,
                                         );
                                         const key = `${aid}:rt`;
                                         setCopiedCredKey(key);
@@ -2213,6 +2659,30 @@ export const WorkspaceTab: React.FC<WorkspaceTabProps> = (props) => {
                 )}
               </div>
               <div className="flex items-center gap-1 shrink-0 whitespace-nowrap">
+                {activeAccount?.accountId && props.onQuickFetchAccount && (
+                  <button
+                    type="button"
+                    disabled={props.quickFetchingIds?.has(
+                      activeAccount.accountId,
+                    )}
+                    onClick={() =>
+                      props.onQuickFetchAccount?.(activeAccount.accountId!)
+                    }
+                    title="原地极速刷新该账号新邮件 (快捷键 F5)"
+                    className="md-active-pill md-text-accent md-fs-xs inline-flex items-center gap-1 rounded-lg border px-2 py-0.5 font-bold hover:opacity-90 disabled:opacity-50 transition cursor-pointer"
+                  >
+                    <RefreshCw
+                      className={`h-3 w-3 shrink-0 ${
+                        props.quickFetchingIds?.has(activeAccount.accountId)
+                          ? "animate-spin"
+                          : ""
+                      }`}
+                    />
+                    {props.quickFetchingIds?.has(activeAccount.accountId)
+                      ? "刷新中"
+                      : "刷此号 F5"}
+                  </button>
+                )}
                 {mailViewFilter === "junk" &&
                   junkCountInScope > 0 &&
                   props.onClearJunkMessages && (
@@ -2780,6 +3250,22 @@ export const WorkspaceTab: React.FC<WorkspaceTabProps> = (props) => {
 
                           <button
                             type="button"
+                            onClick={() => {
+                              setReaderFindOpen((v) => !v);
+                              if (readerFindOpen) setReaderFindQuery("");
+                            }}
+                            title="在当前邮件正文中查找高亮关键词"
+                            className={`rounded-lg p-1.5 transition cursor-pointer ${
+                              readerFindOpen || readerFindQuery
+                                ? "md-active-pill md-text-accent"
+                                : "text-slate-500 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-white/8 hover:text-slate-800 dark:hover:text-white"
+                            }`}
+                          >
+                            <Search className="h-3.5 w-3.5" />
+                          </button>
+
+                          <button
+                            type="button"
                             onClick={() =>
                               props.onExportEml(
                                 selectedMessageDetail.summary.messageId,
@@ -2906,19 +3392,78 @@ export const WorkspaceTab: React.FC<WorkspaceTabProps> = (props) => {
                       )}
                     </div>
 
+                    {readerFindOpen && (
+                      <div className="flex items-center gap-2 rounded-xl border border-slate-200/80 dark:border-white/10 bg-slate-50/80 dark:bg-white/[0.04] px-2.5 py-1">
+                        <Search className="h-3.5 w-3.5 md-text-accent shrink-0" />
+                        <input
+                          autoFocus
+                          value={readerFindQuery}
+                          onChange={(e) => setReaderFindQuery(e.target.value)}
+                          onKeyDown={(e) => {
+                            if (e.key === "Escape") {
+                              setReaderFindOpen(false);
+                              setReaderFindQuery("");
+                            }
+                          }}
+                          placeholder="输入正文查找词，自动在邮件内高亮并平滑定位…"
+                          className="flex-1 min-w-0 bg-transparent text-xs text-slate-800 dark:text-slate-100 placeholder:text-slate-400 outline-none"
+                        />
+                        {readerFindQuery && (
+                          <button
+                            type="button"
+                            onClick={() => setReaderFindQuery("")}
+                            className="md-fs-2xs text-slate-400 hover:text-slate-700 dark:hover:text-white cursor-pointer"
+                          >
+                            清空
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setReaderFindOpen(false);
+                            setReaderFindQuery("");
+                          }}
+                          className="rounded p-0.5 text-slate-400 hover:text-slate-700 dark:hover:text-white cursor-pointer"
+                        >
+                          <X className="h-3 w-3" />
+                        </button>
+                      </div>
+                    )}
+
                     {selectedMessageDetail.attachments.length > 0 && (
                       <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
                         {selectedMessageDetail.attachments.map((att) => (
-                          <motion.button
-                            whileTap={{ scale: 0.96 }}
+                          <div
                             key={att.attachmentId ?? att.filename}
-                            onClick={() => props.onSaveAttachment(att)}
-                            className="md-fs-sm md-hover-accent-border inline-flex items-center gap-1.5 rounded-lg border border-slate-200/80 dark:border-white/10 bg-slate-50 dark:bg-white/[0.04] px-2.5 py-1 font-medium text-slate-700 dark:text-slate-200 transition cursor-pointer"
+                            className="md-fs-sm md-hover-accent-border inline-flex items-center rounded-lg border border-slate-200/80 dark:border-white/10 bg-slate-50 dark:bg-white/[0.04] font-medium text-slate-700 dark:text-slate-200 overflow-hidden"
                           >
-                            <Paperclip className="md-text-accent h-3 w-3 shrink-0" />
-                            {att.filename} (
-                            {Math.max(1, Math.round(att.size / 1024))} KB)
-                          </motion.button>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                props.onPreviewAttachment
+                                  ? props.onPreviewAttachment(att)
+                                  : props.onSaveAttachment(att)
+                              }
+                              title="点击免落盘内联预览图片或文本附件（其他格式自动提示另存为）"
+                              className="inline-flex items-center gap-1.5 px-2.5 py-1 hover:bg-slate-200/50 dark:hover:bg-white/8 transition cursor-pointer"
+                            >
+                              <Paperclip className="md-text-accent h-3 w-3 shrink-0" />
+                              <span className="truncate max-w-[14rem]">
+                                {att.filename}
+                              </span>
+                              <span className="md-fs-2xs text-slate-400 shrink-0">
+                                ({Math.max(1, Math.round(att.size / 1024))} KB)
+                              </span>
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => props.onSaveAttachment(att)}
+                              title="直接另存为文件"
+                              className="border-l border-slate-200/75 dark:border-white/10 px-2 py-1 text-slate-400 hover:text-[var(--md-accent)] hover:bg-slate-200/50 dark:hover:bg-white/8 transition cursor-pointer"
+                            >
+                              <Download className="h-3 w-3" />
+                            </button>
+                          </div>
                         ))}
                       </div>
                     )}
@@ -2945,6 +3490,11 @@ export const WorkspaceTab: React.FC<WorkspaceTabProps> = (props) => {
                           : selectedMessageDetail.usesHtml
                       }
                       matchedCodes={selectedMessageDetail.summary.matchedValues}
+                      highlightKeyword={
+                        readerFindQuery.trim() ||
+                        messageQuery.trim() ||
+                        (props.readerHighlightQuery ?? "").trim()
+                      }
                       fontSize={props.fontSize}
                       darkAdapt={props.isDarkTheme && props.emailDarkAdapt}
                       onExternalLink={props.onExternalLink}
@@ -2998,49 +3548,134 @@ export const WorkspaceTab: React.FC<WorkspaceTabProps> = (props) => {
         </div>
       </div>
 
-      {/* 右键上下文菜单（独立 GPU 合成层 + 首帧即定位） */}
+      {/* 精简分层账号右键上下文菜单（顶部高频快捷胶囊排 + 智能按需显隐 + 低频诊断折叠） */}
       <AnimatePresence>
         {ctxMenu && (
           <motion.div
-            initial={{ opacity: 0, scale: 0.968, y: 3 }}
+            initial={{ opacity: 0, scale: 0.91, y: 7 }}
             animate={{ opacity: 1, scale: 1, y: 0 }}
-            exit={{ opacity: 0, scale: 0.975, transition: { duration: 0.09 } }}
+            exit={{
+              opacity: 0,
+              scale: 0.95,
+              y: 4,
+              transition: TRANSITION_POPOVER_EXIT,
+            }}
             ref={ctxMenuRef}
             transition={TRANSITION_POPOVER}
             style={{
               top: ctxMenuPos.top,
               left: ctxMenuPos.left,
+              transformOrigin: "top left",
             }}
             onClick={(e) => e.stopPropagation()}
-            className="md-popover-surface fixed z-50 w-[16.5rem] max-h-[calc(100vh-1.25rem)] overflow-y-auto rounded-2xl border border-slate-200/90 dark:border-white/12 p-1.5 text-xs text-slate-700 dark:text-slate-200"
+            className="md-popover-surface fixed z-50 w-[16.25rem] max-h-[calc(100vh-1.25rem)] overflow-y-auto rounded-2xl border border-slate-200/90 dark:border-white/12 p-1.5 text-xs text-slate-700 dark:text-slate-200"
           >
-            <div className="md-fs-xs px-2.5 py-1 font-bold text-slate-400 truncate border-b border-slate-100 dark:border-white/8 mb-1">
-              {ctxMenu.account.email}
+            <div className="flex items-center justify-between gap-1.5 px-2 py-1 border-b border-slate-100 dark:border-white/8 mb-1.5">
+              <span className="md-fs-xs font-bold text-slate-600 dark:text-slate-300 truncate">
+                {ctxMenu.account.email}
+              </span>
+              <span className="md-fs-2xs rounded bg-slate-100 dark:bg-white/8 px-1.5 py-0.5 font-bold uppercase text-slate-400 shrink-0">
+                {ctxMenu.account.provider}
+              </span>
             </div>
-            <button
-              onClick={() => {
-                copyText(ctxMenu.account.email, "邮箱地址");
-                setCtxMenu(null);
-              }}
-              className="flex w-full items-center gap-2 rounded-xl px-2.5 py-1.5 hover:bg-slate-100 dark:hover:bg-white/8 transition cursor-pointer"
-            >
-              <Copy className="h-3.5 w-3.5 text-slate-400" /> 复制邮箱地址
-            </button>
-            {ctxMenu.account.secret && (
+
+            {/* 顶部 5 键紧凑快捷胶囊栏 */}
+            <div className="grid grid-cols-5 gap-1 px-1 pb-1.5 mb-1 border-b border-slate-100 dark:border-white/8">
               <button
+                type="button"
+                title="复制邮箱地址"
                 onClick={() => {
-                  copyText(ctxMenu.account.secret ?? "", "密码 / 应用授权码");
+                  copyText(ctxMenu.account.email, "邮箱地址", false);
                   setCtxMenu(null);
                 }}
-                className="flex w-full items-center gap-2 rounded-xl px-2.5 py-1.5 hover:bg-slate-100 dark:hover:bg-white/8 transition cursor-pointer"
+                className="flex flex-col items-center justify-center gap-0.5 rounded-xl bg-slate-100/75 dark:bg-white/[0.045] hover:bg-slate-200/70 dark:hover:bg-white/10 py-1.5 transition cursor-pointer"
               >
-                <KeyRound className="h-3.5 w-3.5 text-emerald-500" /> 复制密码 / 应用授权码
+                <Copy className="h-3.5 w-3.5 text-slate-500 dark:text-slate-300" />
+                <span className="md-fs-2xs font-semibold">邮箱</span>
               </button>
-            )}
-            {ctxMenu.account.refreshToken && (
+
+              <button
+                type="button"
+                disabled={!ctxMenu.account.secret && !ctxMenu.account.refreshToken}
+                title={
+                  ctxMenu.account.secret
+                    ? "复制密码 / 应用授权码"
+                    : "复制最新 Refresh Token"
+                }
+                onClick={() => {
+                  if (ctxMenu.account.secret) {
+                    copyText(ctxMenu.account.secret, "密码 / 授权码", true);
+                  } else if (ctxMenu.account.refreshToken) {
+                    copyText(ctxMenu.account.refreshToken, "Refresh Token", true);
+                  }
+                  setCtxMenu(null);
+                }}
+                className="flex flex-col items-center justify-center gap-0.5 rounded-xl bg-slate-100/75 dark:bg-white/[0.045] hover:bg-slate-200/70 dark:hover:bg-white/10 py-1.5 disabled:opacity-35 transition cursor-pointer"
+              >
+                <KeyRound className="h-3.5 w-3.5 text-emerald-500" />
+                <span className="md-fs-2xs font-semibold">
+                  {ctxMenu.account.secret ? "密码" : "RT"}
+                </span>
+              </button>
+
+              <button
+                type="button"
+                title="复制完整账号凭据串 (----)"
+                onClick={() => {
+                  copyText(
+                    formatAccountCredentialLine(ctxMenu.account),
+                    "完整凭据串",
+                    true,
+                  );
+                  setCtxMenu(null);
+                }}
+                className="flex flex-col items-center justify-center gap-0.5 rounded-xl bg-slate-100/75 dark:bg-white/[0.045] hover:bg-slate-200/70 dark:hover:bg-white/10 py-1.5 transition cursor-pointer"
+              >
+                <Copy className="h-3.5 w-3.5 md-text-accent" />
+                <span className="md-fs-2xs font-semibold">整串</span>
+              </button>
+
+              <button
+                type="button"
+                title="原地极速刷新该账号新邮件"
+                onClick={() => {
+                  const aid = ctxMenu.account.accountId!;
+                  setCtxMenu(null);
+                  if (props.onQuickFetchAccount) {
+                    props.onQuickFetchAccount(aid);
+                  } else {
+                    props.onFetchAccounts([aid]);
+                  }
+                }}
+                className="flex flex-col items-center justify-center gap-0.5 rounded-xl bg-slate-100/75 dark:bg-white/[0.045] hover:bg-slate-200/70 dark:hover:bg-white/10 py-1.5 transition cursor-pointer"
+              >
+                <RefreshCw className="h-3.5 w-3.5 text-blue-500" />
+                <span className="md-fs-2xs font-semibold">单刷</span>
+              </button>
+
+              <button
+                type="button"
+                title="使用此邮箱写信"
+                onClick={() => {
+                  props.onComposeForAccounts([ctxMenu.account.accountId!]);
+                  setCtxMenu(null);
+                }}
+                className="flex flex-col items-center justify-center gap-0.5 rounded-xl bg-slate-100/75 dark:bg-white/[0.045] hover:bg-slate-200/70 dark:hover:bg-white/10 py-1.5 transition cursor-pointer"
+              >
+                <Send className="h-3.5 w-3.5 text-emerald-500" />
+                <span className="md-fs-2xs font-semibold">写信</span>
+              </button>
+            </div>
+
+            {/* 仅当同时含有密码与 OAuth 时展示独立复制 RT；仅按实际能力展示 2FA / OAuth / IDLE */}
+            {ctxMenu.account.secret && ctxMenu.account.refreshToken && (
               <button
                 onClick={() => {
-                  copyText(ctxMenu.account.refreshToken ?? "", "Refresh Token");
+                  copyText(
+                    ctxMenu.account.refreshToken ?? "",
+                    "Refresh Token",
+                    true,
+                  );
                   setCtxMenu(null);
                 }}
                 className="flex w-full items-center gap-2 rounded-xl px-2.5 py-1.5 hover:bg-slate-100 dark:hover:bg-white/8 transition cursor-pointer"
@@ -3048,70 +3683,73 @@ export const WorkspaceTab: React.FC<WorkspaceTabProps> = (props) => {
                 <KeyRound className="h-3.5 w-3.5 text-sky-500" /> 复制 Refresh Token
               </button>
             )}
-            {ctxMenu.account.clientId && (
+
+            {ctxMenu.account.hasTotp && (
               <button
                 onClick={() => {
-                  copyText(ctxMenu.account.clientId, "Client ID");
+                  props.onCopyTotp(ctxMenu.account.accountId!);
                   setCtxMenu(null);
                 }}
                 className="flex w-full items-center gap-2 rounded-xl px-2.5 py-1.5 hover:bg-slate-100 dark:hover:bg-white/8 transition cursor-pointer"
               >
-                <Copy className="h-3.5 w-3.5 text-indigo-400" /> 复制 Client ID
+                <KeyRound className="h-3.5 w-3.5 text-amber-500" /> 复制当前 2FA 动态码
               </button>
             )}
-            <button
-              onClick={() => {
-                copyText(
-                  formatAccountCredentialLine(ctxMenu.account),
-                  "完整账号凭据串",
-                );
-                setCtxMenu(null);
-              }}
-              className="md-text-accent flex w-full items-center gap-2 rounded-xl px-2.5 py-1.5 font-semibold hover:bg-slate-100 dark:hover:bg-white/8 transition cursor-pointer"
-            >
-              <Copy className="h-3.5 w-3.5" /> 复制完整凭据串 (----)
-            </button>
-            <div className="my-1 border-t border-slate-100 dark:border-white/8" />
-            <button
-              onClick={() => {
-                props.onComposeForAccounts([ctxMenu.account.accountId!]);
-                setCtxMenu(null);
-              }}
-              className="flex w-full items-center gap-2 rounded-xl px-2.5 py-1.5 hover:bg-slate-100 dark:hover:bg-white/8 transition cursor-pointer"
-            >
-              <Send className="h-3.5 w-3.5 text-emerald-500" /> 使用此邮箱写信
-            </button>
-            <button
-              onClick={() => {
-                props.onFetchAccounts([ctxMenu.account.accountId!]);
-                setCtxMenu(null);
-              }}
-              className="flex w-full items-center gap-2 rounded-xl px-2.5 py-1.5 hover:bg-slate-100 dark:hover:bg-white/8 transition cursor-pointer"
-            >
-              <Play className="h-3.5 w-3.5 text-blue-500" /> 立即取件此账号
-            </button>
-            <button
-              disabled={ctxMenu.account.protocol !== "imap"}
-              onClick={() => {
-                props.onToggleRealtimeIdle(
-                  ctxMenu.account.accountId!,
-                  !ctxMenu.account.realtimeIdle,
-                );
-                setCtxMenu(null);
-              }}
-              className="flex w-full items-center gap-2 rounded-xl px-2.5 py-1.5 hover:bg-slate-100 dark:hover:bg-white/8 disabled:opacity-35 transition cursor-pointer"
-            >
-              <Zap
-                className={`h-3.5 w-3.5 ${
-                  ctxMenu.account.realtimeIdle
-                    ? "text-emerald-500 fill-current"
-                    : "text-slate-400"
-                }`}
-              />
-              {ctxMenu.account.realtimeIdle
-                ? "关闭秒级接码监听 (IDLE)"
-                : "开启秒级接码监听 (IDLE)"}
-            </button>
+
+            {ctxMenu.account.hasOauth && (
+              <>
+                <button
+                  disabled={props.refreshingTokens}
+                  onClick={() => {
+                    props.onRefreshOauthTokens?.(
+                      [ctxMenu.account.accountId!],
+                      false,
+                    );
+                    setCtxMenu(null);
+                  }}
+                  className="flex w-full items-center gap-2 rounded-xl px-2.5 py-1.5 hover:bg-slate-100 dark:hover:bg-white/8 disabled:opacity-40 transition cursor-pointer"
+                >
+                  <RefreshCw className="h-3.5 w-3.5 text-emerald-500" />
+                  刷新获取最新 Refresh Token
+                </button>
+                <button
+                  disabled={props.refreshingTokens}
+                  onClick={() => {
+                    props.onCopyFreshAccessToken?.(ctxMenu.account.accountId!);
+                    setCtxMenu(null);
+                  }}
+                  className="flex w-full items-center gap-2 rounded-xl px-2.5 py-1.5 hover:bg-slate-100 dark:hover:bg-white/8 disabled:opacity-40 transition cursor-pointer"
+                >
+                  <Copy className="h-3.5 w-3.5 text-sky-500" />
+                  复制最新 Access Token (1h)
+                </button>
+              </>
+            )}
+
+            {ctxMenu.account.protocol === "imap" && (
+              <button
+                onClick={() => {
+                  props.onToggleRealtimeIdle(
+                    ctxMenu.account.accountId!,
+                    !ctxMenu.account.realtimeIdle,
+                  );
+                  setCtxMenu(null);
+                }}
+                className="flex w-full items-center gap-2 rounded-xl px-2.5 py-1.5 hover:bg-slate-100 dark:hover:bg-white/8 transition cursor-pointer"
+              >
+                <Zap
+                  className={`h-3.5 w-3.5 ${
+                    ctxMenu.account.realtimeIdle
+                      ? "text-emerald-500 fill-current"
+                      : "text-slate-400"
+                  }`}
+                />
+                {ctxMenu.account.realtimeIdle
+                  ? "关闭秒级接码监听 (IDLE)"
+                  : "开启秒级接码监听 (IDLE)"}
+              </button>
+            )}
+
             <button
               onClick={() => {
                 props.onOpenStandaloneViewer(ctxMenu.account);
@@ -3119,43 +3757,19 @@ export const WorkspaceTab: React.FC<WorkspaceTabProps> = (props) => {
               }}
               className="flex w-full items-center gap-2 rounded-xl px-2.5 py-1.5 hover:bg-slate-100 dark:hover:bg-white/8 transition cursor-pointer"
             >
-              <Mail className="h-3.5 w-3.5 text-indigo-500" /> 打开独立邮件阅读器
+              <Mail className="h-3.5 w-3.5 text-indigo-500" /> 打开独立大窗阅读器
             </button>
 
-            <div className="my-1 border-t border-slate-100 dark:border-white/8" />
+            <button
+              onClick={() => {
+                props.onOpenWebmail(ctxMenu.account.accountId!);
+                setCtxMenu(null);
+              }}
+              className="flex w-full items-center gap-2 rounded-xl px-2.5 py-1.5 hover:bg-slate-100 dark:hover:bg-white/8 transition cursor-pointer"
+            >
+              <ExternalLink className="h-3.5 w-3.5 text-slate-400" /> 打开官方网页邮箱
+            </button>
 
-            <button
-              disabled={!ctxMenu.account.hasOauth || props.refreshingTokens}
-              onClick={() => {
-                props.onRefreshOauthTokens?.([ctxMenu.account.accountId!], false);
-                setCtxMenu(null);
-              }}
-              className="flex w-full items-center gap-2 rounded-xl px-2.5 py-1.5 hover:bg-slate-100 dark:hover:bg-white/8 disabled:opacity-35 transition cursor-pointer"
-            >
-              <RefreshCw className="h-3.5 w-3.5 text-emerald-500" />
-              立即刷新获取最新 Refresh Token
-            </button>
-            <button
-              disabled={!ctxMenu.account.hasOauth || props.refreshingTokens}
-              onClick={() => {
-                props.onCopyFreshAccessToken?.(ctxMenu.account.accountId!);
-                setCtxMenu(null);
-              }}
-              className="flex w-full items-center gap-2 rounded-xl px-2.5 py-1.5 hover:bg-slate-100 dark:hover:bg-white/8 disabled:opacity-35 transition cursor-pointer"
-            >
-              <Copy className="h-3.5 w-3.5 text-sky-500" />
-              刷新并复制最新 Access Token (1h)
-            </button>
-            <button
-              disabled={!ctxMenu.account.hasTotp}
-              onClick={() => {
-                props.onCopyTotp(ctxMenu.account.accountId!);
-                setCtxMenu(null);
-              }}
-              className="flex w-full items-center gap-2 rounded-xl px-2.5 py-1.5 hover:bg-slate-100 dark:hover:bg-white/8 disabled:opacity-35 transition cursor-pointer"
-            >
-              <KeyRound className="h-3.5 w-3.5 text-amber-500" /> 复制当前 2FA 动态码
-            </button>
             <button
               onClick={() => {
                 const targetAcc = ctxMenu.account;
@@ -3167,6 +3781,7 @@ export const WorkspaceTab: React.FC<WorkspaceTabProps> = (props) => {
               <Pencil className="h-3.5 w-3.5 text-amber-500" />
               {ctxMenu.account.note ? "修改账号备注" : "添加账号备注"}
             </button>
+
             <button
               onClick={() => {
                 props.onEditAccount(ctxMenu.account);
@@ -3177,33 +3792,35 @@ export const WorkspaceTab: React.FC<WorkspaceTabProps> = (props) => {
               <Pencil className="h-3.5 w-3.5 text-slate-400" /> 编辑邮箱配置
             </button>
 
-            <div className="md-fs-sm px-2.5 py-1 text-slate-400 flex items-center justify-between gap-2">
-              <span className="inline-flex items-center gap-1.5 shrink-0">
-                <Globe className="h-3.5 w-3.5 text-purple-500" /> 固定代理
-              </span>
-              <UiSelect
-                size="sm"
-                align="right"
-                className="w-[8.2rem]"
-                value={
-                  ctxMenu.account.proxyId != null
-                    ? String(ctxMenu.account.proxyId)
-                    : ""
-                }
-                onChange={(val) => {
-                  const pid = val ? Number(val) : null;
-                  props.onBindProxy([ctxMenu.account.accountId!], pid);
-                  setCtxMenu(null);
-                }}
-                options={[
-                  { value: "", label: "不绑定" },
-                  ...proxies.map((p) => ({
-                    value: String(p.proxyId!),
-                    label: p.name || `${p.host}:${p.port}`,
-                  })),
-                ]}
-              />
-            </div>
+            {proxies.length > 0 && (
+              <div className="md-fs-sm px-2.5 py-1 text-slate-400 flex items-center justify-between gap-2">
+                <span className="inline-flex items-center gap-1.5 shrink-0">
+                  <Globe className="h-3.5 w-3.5 text-purple-500" /> 固定代理
+                </span>
+                <UiSelect
+                  size="sm"
+                  align="right"
+                  className="w-[8.2rem]"
+                  value={
+                    ctxMenu.account.proxyId != null
+                      ? String(ctxMenu.account.proxyId)
+                      : ""
+                  }
+                  onChange={(val) => {
+                    const pid = val ? Number(val) : null;
+                    props.onBindProxy([ctxMenu.account.accountId!], pid);
+                    setCtxMenu(null);
+                  }}
+                  options={[
+                    { value: "", label: "不绑定" },
+                    ...proxies.map((p) => ({
+                      value: String(p.proxyId!),
+                      label: p.name || `${p.host}:${p.port}`,
+                    })),
+                  ]}
+                />
+              </div>
+            )}
 
             {tags.length > 0 && (
               <div className="md-fs-sm px-2.5 py-1 text-slate-400 flex items-center justify-between gap-2">
@@ -3239,66 +3856,98 @@ export const WorkspaceTab: React.FC<WorkspaceTabProps> = (props) => {
 
             <div className="my-1 border-t border-slate-100 dark:border-white/8" />
 
+            {/* 低频诊断与缓存维护折叠抽屉，避免常态右键菜单过长 */}
             <button
-              onClick={() => {
-                props.onDiscoverServer(ctxMenu.account.accountId!);
-                setCtxMenu(null);
-              }}
-              className="flex w-full items-center gap-2 rounded-xl px-2.5 py-1.5 hover:bg-slate-100 dark:hover:bg-white/8 transition cursor-pointer"
+              type="button"
+              onClick={() => setCtxDiagOpen((v) => !v)}
+              className="flex w-full items-center justify-between rounded-xl px-2.5 py-1.5 text-slate-500 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-white/8 transition cursor-pointer"
             >
-              <Radar className="h-3.5 w-3.5 text-cyan-500" /> 自定义域名 IMAP 探测
-            </button>
-            <button
-              onClick={() => {
-                props.onSmtpProbe(ctxMenu.account.accountId!);
-                setCtxMenu(null);
-              }}
-              className="flex w-full items-center gap-2 rounded-xl px-2.5 py-1.5 hover:bg-slate-100 dark:hover:bg-white/8 transition cursor-pointer"
-            >
-              <Send className="h-3.5 w-3.5 text-slate-400" /> SMTP 发信权限自检
-            </button>
-            <button
-              onClick={() => {
-                props.onSecurityAudit(ctxMenu.account);
-                setCtxMenu(null);
-              }}
-              className="flex w-full items-center gap-2 rounded-xl px-2.5 py-1.5 hover:bg-slate-100 dark:hover:bg-white/8 transition cursor-pointer"
-            >
-              <ShieldAlert className="h-3.5 w-3.5 text-rose-500" /> Outlook 规则安全检查
-            </button>
-            <button
-              onClick={() => {
-                props.onOpenWebmail(ctxMenu.account.accountId!);
-                setCtxMenu(null);
-              }}
-              className="flex w-full items-center gap-2 rounded-xl px-2.5 py-1.5 hover:bg-slate-100 dark:hover:bg-white/8 transition cursor-pointer"
-            >
-              <ExternalLink className="h-3.5 w-3.5 text-slate-400" /> 打开官方网页邮箱
+              <span>更多诊断与维护</span>
+              <ChevronRight
+                className={`h-3.5 w-3.5 transition-transform ${
+                  ctxDiagOpen ? "rotate-90" : ""
+                }`}
+              />
             </button>
 
-            <div className="my-1 border-t border-slate-100 dark:border-white/8" />
+            <AnimatePresence initial={false}>
+              {ctxDiagOpen && (
+                <motion.div
+                  initial={{ height: 0, opacity: 0 }}
+                  animate={{ height: "auto", opacity: 1 }}
+                  exit={{ height: 0, opacity: 0 }}
+                  transition={{ duration: 0.2, ease: [0.22, 1, 0.36, 1] }}
+                  className="overflow-hidden"
+                >
+                  <div className="mt-0.5 space-y-0.5 rounded-xl bg-slate-50/80 dark:bg-white/[0.03] p-1">
+                    {ctxMenu.account.clientId && (
+                      <button
+                        onClick={() => {
+                          copyText(ctxMenu.account.clientId, "Client ID");
+                          setCtxMenu(null);
+                        }}
+                        className="flex w-full items-center gap-2 rounded-lg px-2 py-1.5 hover:bg-slate-100 dark:hover:bg-white/8 transition cursor-pointer"
+                      >
+                        <Copy className="h-3.5 w-3.5 text-indigo-400" /> 复制 Client ID
+                      </button>
+                    )}
+                    {ctxMenu.account.provider === "custom" && (
+                      <button
+                        onClick={() => {
+                          props.onDiscoverServer(ctxMenu.account.accountId!);
+                          setCtxMenu(null);
+                        }}
+                        className="flex w-full items-center gap-2 rounded-lg px-2 py-1.5 hover:bg-slate-100 dark:hover:bg-white/8 transition cursor-pointer"
+                      >
+                        <Radar className="h-3.5 w-3.5 text-cyan-500" /> 自动探测 IMAP 主机
+                      </button>
+                    )}
+                    <button
+                      onClick={() => {
+                        props.onSmtpProbe(ctxMenu.account.accountId!);
+                        setCtxMenu(null);
+                      }}
+                      className="flex w-full items-center gap-2 rounded-lg px-2 py-1.5 hover:bg-slate-100 dark:hover:bg-white/8 transition cursor-pointer"
+                    >
+                      <Send className="h-3.5 w-3.5 text-slate-400" /> SMTP 发信权限自检
+                    </button>
+                    {ctxMenu.account.hasOauth && (
+                      <button
+                        onClick={() => {
+                          props.onSecurityAudit(ctxMenu.account);
+                          setCtxMenu(null);
+                        }}
+                        className="flex w-full items-center gap-2 rounded-lg px-2 py-1.5 hover:bg-slate-100 dark:hover:bg-white/8 transition cursor-pointer"
+                      >
+                        <ShieldAlert className="h-3.5 w-3.5 text-rose-500" /> Outlook 规则安全检查
+                      </button>
+                    )}
+                    {props.onClearAccountMessages && (
+                      <button
+                        onClick={async () => {
+                          const acc = ctxMenu.account;
+                          setCtxMenu(null);
+                          const ok = await dialog.confirm({
+                            title: `清空本地邮件缓存 · ${acc.email}`,
+                            message:
+                              "确认清空该邮箱在本地归档的全部历史邮件缓存并重置同步游标吗？（账号与密码 / Token 凭据将完整保留，远端服务器邮件不受影响）",
+                            confirmLabel: "确认清空缓存",
+                            danger: true,
+                          });
+                          if (ok && acc.accountId != null) {
+                            props.onClearAccountMessages?.(acc.accountId);
+                          }
+                        }}
+                        className="flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-amber-600 dark:text-amber-400 hover:bg-amber-500/10 transition cursor-pointer"
+                      >
+                        <Trash2 className="h-3.5 w-3.5" /> 清空本地邮件缓存
+                      </button>
+                    )}
+                  </div>
+                </motion.div>
+              )}
+            </AnimatePresence>
 
-            {props.onClearAccountMessages && (
-              <button
-                onClick={async () => {
-                  const acc = ctxMenu.account;
-                  setCtxMenu(null);
-                  const ok = await dialog.confirm({
-                    title: `清空本地邮件缓存 · ${acc.email}`,
-                    message:
-                      "确认清空该邮箱在本地归档的全部历史邮件缓存并重置同步游标吗？（账号与密码 / Token 凭据将完整保留，远端服务器邮件不受影响）",
-                    confirmLabel: "确认清空缓存",
-                    danger: true,
-                  });
-                  if (ok && acc.accountId != null) {
-                    props.onClearAccountMessages?.(acc.accountId);
-                  }
-                }}
-                className="flex w-full items-center gap-2 rounded-xl px-2.5 py-1.5 text-amber-600 dark:text-amber-400 hover:bg-amber-500/10 transition cursor-pointer"
-              >
-                <Trash2 className="h-3.5 w-3.5" /> 清空本地邮件缓存（保留账号）
-              </button>
-            )}
             <button
               onClick={async () => {
                 const acc = ctxMenu.account;
@@ -3321,18 +3970,184 @@ export const WorkspaceTab: React.FC<WorkspaceTabProps> = (props) => {
         )}
       </AnimatePresence>
 
+      {/* 左侧分组右键快捷菜单（按分组一键收信 / 测活 / 导出复制凭据） */}
+      <AnimatePresence>
+        {groupCtxMenu && (
+          <motion.div
+            initial={{ opacity: 0, scale: 0.91, y: 7 }}
+            animate={{ opacity: 1, scale: 1, y: 0 }}
+            exit={{
+              opacity: 0,
+              scale: 0.95,
+              y: 4,
+              transition: TRANSITION_POPOVER_EXIT,
+            }}
+            transition={TRANSITION_POPOVER}
+            style={{
+              top: groupCtxMenu.y,
+              left: groupCtxMenu.x,
+              transformOrigin: "top left",
+            }}
+            onClick={(e) => e.stopPropagation()}
+            className="md-popover-surface fixed z-50 w-[13.75rem] rounded-2xl border border-slate-200/90 dark:border-white/12 p-1.5 text-xs text-slate-700 dark:text-slate-200"
+          >
+            <div className="md-fs-xs px-2.5 py-1 font-bold text-slate-500 dark:text-slate-400 truncate border-b border-slate-100 dark:border-white/8 mb-1">
+              {groupCtxMenu.label} ({groupCtxMenu.accountIds.length})
+            </div>
+
+            <button
+              type="button"
+              disabled={groupCtxMenu.accountIds.length === 0}
+              onClick={() => {
+                const ids = groupCtxMenu.accountIds;
+                setGroupCtxMenu(null);
+                props.onFetchAccounts(ids);
+              }}
+              className="flex w-full items-center gap-2 rounded-xl px-2.5 py-1.5 hover:bg-slate-100 dark:hover:bg-white/8 disabled:opacity-35 transition cursor-pointer"
+            >
+              <Play className="h-3.5 w-3.5 text-blue-500" />
+              <span>收取此分组账号</span>
+            </button>
+
+            {props.onOpenAliveCheck && (
+              <button
+                type="button"
+                disabled={groupCtxMenu.accountIds.length === 0}
+                onClick={() => {
+                  const ids = groupCtxMenu.accountIds;
+                  setGroupCtxMenu(null);
+                  props.onOpenAliveCheck?.(ids);
+                }}
+                className="flex w-full items-center gap-2 rounded-xl px-2.5 py-1.5 hover:bg-slate-100 dark:hover:bg-white/8 disabled:opacity-35 transition cursor-pointer"
+              >
+                <Activity className="h-3.5 w-3.5 text-emerald-500" />
+                <span>测活此分组账号</span>
+              </button>
+            )}
+
+            {(props.onOpenCredentialExport || props.onExportAccounts) && (
+              <button
+                type="button"
+                disabled={groupCtxMenu.accountIds.length === 0}
+                onClick={() => {
+                  const ids = groupCtxMenu.accountIds;
+                  const lbl = `分组「${groupCtxMenu.label}」`;
+                  setGroupCtxMenu(null);
+                  if (props.onOpenCredentialExport) {
+                    props.onOpenCredentialExport(ids, lbl);
+                  } else {
+                    props.onExportAccounts?.("accounts_txt", ids);
+                  }
+                }}
+                className="flex w-full items-center gap-2 rounded-xl px-2.5 py-1.5 hover:bg-slate-100 dark:hover:bg-white/8 disabled:opacity-35 transition cursor-pointer"
+              >
+                <Download className="h-3.5 w-3.5 text-indigo-500" />
+                <span>导出 / 复制此组凭据</span>
+              </button>
+            )}
+
+            {typeof groupCtxMenu.groupId === "number" && (
+              <>
+                <div className="my-1 border-t border-slate-100 dark:border-white/8" />
+                <button
+                  type="button"
+                  onClick={() => {
+                    const gid = groupCtxMenu.groupId as number;
+                    setGroupCtxMenu(null);
+                    handleNewGroup(gid);
+                  }}
+                  className="flex w-full items-center gap-2 rounded-xl px-2.5 py-1.5 hover:bg-slate-100 dark:hover:bg-white/8 transition cursor-pointer"
+                >
+                  <FolderPlus className="h-3.5 w-3.5 md-text-accent" />
+                  <span>新建子分组</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={async () => {
+                    const gid = groupCtxMenu.groupId as number;
+                    const oldName = groupCtxMenu.label;
+                    setGroupCtxMenu(null);
+                    const r = await dialog.prompt({
+                      title: "重命名分组",
+                      defaultValue: oldName,
+                      confirmLabel: "保存",
+                    });
+                    if (r?.value) props.onRenameGroup(gid, r.value);
+                  }}
+                  className="flex w-full items-center gap-2 rounded-xl px-2.5 py-1.5 hover:bg-slate-100 dark:hover:bg-white/8 transition cursor-pointer"
+                >
+                  <Pencil className="h-3.5 w-3.5 text-amber-500" />
+                  <span>重命名分组</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={async () => {
+                    const gid = groupCtxMenu.groupId as number;
+                    const gLabel = groupCtxMenu.label;
+                    setGroupCtxMenu(null);
+                    const ok = await dialog.confirm({
+                      title: "删除分组",
+                      message: `确认删除分组“${gLabel}”吗？旗下账号不会丢失，将自动移回“未分组”。`,
+                      confirmLabel: "确认删除",
+                      danger: true,
+                    });
+                    if (ok) {
+                      if (selectedGroupFilter === gid) {
+                        setSelectedGroupFilter("all");
+                      }
+                      props.onDeleteGroup(gid);
+                    }
+                  }}
+                  className="flex w-full items-center gap-2 rounded-xl px-2.5 py-1.5 text-red-600 dark:text-red-400 hover:bg-red-500/10 transition cursor-pointer"
+                >
+                  <Trash2 className="h-3.5 w-3.5" />
+                  <span>删除此分组</span>
+                </button>
+              </>
+            )}
+          </motion.div>
+        )}
+      </AnimatePresence>
+
+      {/* 拖拽账号归组时的光标跟随悬浮徽章 */}
+      {draggingAccounts && (
+        <div
+          style={{
+            position: "fixed",
+            left: draggingAccounts.x + 14,
+            top: draggingAccounts.y + 12,
+            zIndex: 160,
+          }}
+          className="md-popover-surface pointer-events-none inline-flex items-center gap-1.5 rounded-full border border-[var(--md-accent)] px-3 py-1.5 text-xs font-bold text-slate-800 dark:text-white shadow-xl"
+        >
+          <FolderInput className="h-3.5 w-3.5 md-text-accent" />
+          <span>{draggingAccounts.label}</span>
+          <span className="md-fs-2xs text-slate-400">
+            {draggingAccounts.hoverGroup
+              ? "· 松手立即归入该组"
+              : "· 拖至左侧分组松手"}
+          </span>
+        </div>
+      )}
+
       {/* 邮件卡片右键上下文菜单（独立 GPU 合成层） */}
       <AnimatePresence>
         {mailCtxMenu && (
           <motion.div
-            initial={{ opacity: 0, scale: 0.968, y: 3 }}
+            initial={{ opacity: 0, scale: 0.91, y: 7 }}
             animate={{ opacity: 1, scale: 1, y: 0 }}
-            exit={{ opacity: 0, scale: 0.975, transition: { duration: 0.09 } }}
+            exit={{
+              opacity: 0,
+              scale: 0.95,
+              y: 4,
+              transition: TRANSITION_POPOVER_EXIT,
+            }}
             ref={mailCtxMenuRef}
             transition={TRANSITION_POPOVER}
             style={{
               top: mailCtxMenuPos.top,
               left: mailCtxMenuPos.left,
+              transformOrigin: "top left",
             }}
             onClick={(e) => e.stopPropagation()}
             className="md-popover-surface fixed z-50 w-[15.5rem] max-h-[calc(100vh-1.25rem)] overflow-y-auto rounded-2xl border border-slate-200/90 dark:border-white/12 p-1.5 text-xs text-slate-700 dark:text-slate-200"

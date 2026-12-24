@@ -56,6 +56,7 @@ function buildSmoothBezierPath(coords: Array<{ x: number; y: number }>): string 
 }
 
 interface DashboardTabProps {
+  isActive?: boolean;
   overview: DashboardOverview | null;
   accounts?: EmailAccount[];
   settings: EnterpriseSettings;
@@ -69,23 +70,36 @@ interface DashboardTabProps {
 }
 
 const containerVariants = {
-  hidden: { opacity: 0 },
+  idle: {
+    transition: { staggerChildren: 0.02 },
+  },
   show: {
-    opacity: 1,
-    transition: { staggerChildren: 0.035 },
+    transition: { staggerChildren: 0.032, delayChildren: 0.02 },
   },
 };
 
 const itemVariants = {
-  hidden: { opacity: 0, y: 10 },
+  idle: {
+    opacity: 0.88,
+    y: -10,
+    scale: 0.992,
+    transition: { duration: 0.16, ease: [0.32, 0, 0.67, 0] as const },
+  },
   show: {
     opacity: 1,
     y: 0,
-    transition: { duration: 0.26, ease: [0.22, 1, 0.36, 1] as const },
+    scale: 1,
+    transition: {
+      type: "spring" as const,
+      stiffness: 360,
+      damping: 30,
+      mass: 0.82,
+    },
   },
 };
 
 export const DashboardTab: React.FC<DashboardTabProps> = ({
+  isActive = true,
   overview,
   accounts = [],
   settings,
@@ -137,6 +151,11 @@ export const DashboardTab: React.FC<DashboardTabProps> = ({
         return {
           icon: <Filter className="h-4 w-4 text-white" />,
           bg: "from-amber-500 to-orange-500",
+        };
+      case "alive_check":
+        return {
+          icon: <Activity className="h-4 w-4 text-white" />,
+          bg: "from-emerald-500 to-cyan-600",
         };
       default:
         return {
@@ -329,8 +348,8 @@ export const DashboardTab: React.FC<DashboardTabProps> = ({
   return (
     <motion.div
       variants={containerVariants}
-      initial="hidden"
-      animate="show"
+      initial={false}
+      animate={isActive ? "show" : "idle"}
       className="md-ambient-bg h-full overflow-y-auto p-6 space-y-5"
     >
       {/* 顶部欢迎与实时健康胶囊 */}
@@ -425,18 +444,40 @@ export const DashboardTab: React.FC<DashboardTabProps> = ({
               <div className="mt-0.5 text-2xl font-extrabold tracking-tight text-slate-900 dark:text-white">
                 <AnimatedNumber value={totalMessages} />
               </div>
-              <div className="md-fs-sm mt-0.5 text-slate-500 dark:text-slate-400 flex flex-wrap items-center gap-x-1.5 gap-y-0.5">
-                <span>
-                  未读 <span className="md-text-accent font-semibold">{unreadMessages}</span>
-                </span>
-                <span>·</span>
-                <span>
-                  垃圾箱 <span className="text-orange-500 font-semibold">{junkMessages}</span>
-                </span>
-                <span>·</span>
-                <span>
-                  ★ <span className="text-amber-500 font-semibold">{starredMessages}</span>
-                </span>
+              <div className="md-fs-sm mt-1 text-slate-500 dark:text-slate-400 flex flex-wrap items-center gap-1">
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    onQuickAction("unread_messages");
+                  }}
+                  title="点击直达查看全部未读邮件"
+                  className="rounded-md bg-blue-500/8 hover:bg-blue-500/18 px-1.5 py-0.5 transition cursor-pointer"
+                >
+                  未读 <span className="md-text-accent font-bold">{unreadMessages}</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    onQuickAction("junk_messages");
+                  }}
+                  title="点击直达查看垃圾箱归档邮件"
+                  className="rounded-md bg-orange-500/8 hover:bg-orange-500/18 px-1.5 py-0.5 transition cursor-pointer"
+                >
+                  垃圾箱 <span className="text-orange-500 font-bold">{junkMessages}</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    onQuickAction("starred_messages");
+                  }}
+                  title="点击直达查看星标收藏邮件"
+                  className="rounded-md bg-amber-500/8 hover:bg-amber-500/18 px-1.5 py-0.5 transition cursor-pointer"
+                >
+                  ★ <span className="text-amber-500 font-bold">{starredMessages}</span>
+                </button>
               </div>
             </div>
           </SpotlightCard>
@@ -493,7 +534,7 @@ export const DashboardTab: React.FC<DashboardTabProps> = ({
               </div>
             </div>
             <div className="flex flex-col gap-1 shrink-0">
-              {abnormalAccounts > 0 && onRetryAbnormal && (
+              {abnormalAccounts > 0 && onRetryAbnormal ? (
                 <motion.button
                   whileTap={{ scale: 0.94 }}
                   onClick={onRetryAbnormal}
@@ -501,6 +542,15 @@ export const DashboardTab: React.FC<DashboardTabProps> = ({
                   className="rounded-xl bg-amber-500 px-2.5 py-1 text-xs font-bold text-white hover:bg-amber-600 transition cursor-pointer whitespace-nowrap shadow-2xs"
                 >
                   重试
+                </motion.button>
+              ) : (
+                <motion.button
+                  whileTap={{ scale: 0.94 }}
+                  onClick={() => onQuickAction("alive_check")}
+                  title="打开批量极速测活筛号工作台"
+                  className="rounded-xl bg-emerald-500/15 px-2.5 py-1 text-xs font-bold text-emerald-700 dark:text-emerald-300 hover:bg-emerald-500/25 transition cursor-pointer whitespace-nowrap"
+                >
+                  测活
                 </motion.button>
               )}
               <motion.button

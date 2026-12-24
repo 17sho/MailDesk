@@ -866,6 +866,53 @@ pub async fn discover_custom_imap(
 
 // ======================== POP3 协议客户端 ========================
 
+/// 极速 POP3 仅握手鉴权测活（仅执行 TLS/STLS + USER/PASS + QUIT，零邮件列表与零正文下载）
+pub async fn test_pop3_connection(
+    account: &EmailAccount,
+    proxy: Option<&ProxyConfig>,
+) -> Result<String, String> {
+    let stream = connect_mail_stream(
+        &account.host,
+        account.port,
+        account.security,
+        proxy,
+        CONNECT_TIMEOUT,
+    )
+    .await?;
+    let mut conn = ProtoConn::new(stream);
+    let banner = conn.read_line(CONNECT_TIMEOUT).await?;
+    if !banner.starts_with("+OK") {
+        return Err(format!("POP3 服务器拒绝连接: {banner}"));
+    }
+    if account.security == SecurityMode::Starttls {
+        conn.write_line("STLS", CONNECT_TIMEOUT).await?;
+        let stls_resp = conn.read_line(CONNECT_TIMEOUT).await?;
+        if !stls_resp.starts_with("+OK") {
+            return Err(format!("POP3 STLS 升级失败: {stls_resp}"));
+        }
+        conn.upgrade_tls(&account.host, CONNECT_TIMEOUT).await?;
+    }
+    let user = if account.username.trim().is_empty() {
+        account.email.as_str()
+    } else {
+        account.username.as_str()
+    };
+    conn.write_line(&format!("USER {user}"), CONNECT_TIMEOUT)
+        .await?;
+    let u_resp = conn.read_line(CONNECT_TIMEOUT).await?;
+    if !u_resp.starts_with("+OK") {
+        return Err(format!("POP3 用户名被拒绝: {u_resp}"));
+    }
+    conn.write_line(&format!("PASS {}", account.secret), CONNECT_TIMEOUT)
+        .await?;
+    let p_resp = conn.read_line(CONNECT_TIMEOUT).await?;
+    if !p_resp.starts_with("+OK") {
+        return Err(format!("POP3 密码鉴权失败: {p_resp}"));
+    }
+    let _ = conn.write_line("QUIT", Duration::from_secs(3)).await;
+    Ok("POP3 鉴权存活".to_string())
+}
+
 pub async fn fetch_pop3_account(
     account: &EmailAccount,
     request: &FetchRequest,

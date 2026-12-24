@@ -1,8 +1,10 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { motion } from "framer-motion";
 import {
+  Activity,
   ArrowRight,
   Command,
+  FileText,
   FileUp,
   Filter,
   Globe,
@@ -19,10 +21,12 @@ import {
   ShieldCheck,
   Terminal,
 } from "lucide-react";
+import { api } from "../api";
 import { modCombo, PLATFORM_BACKUP_RESTORE_SUBTITLE } from "../platform";
 import { THEMES } from "../themes";
 import type {
   EmailAccount,
+  FulltextSearchHit,
   MailMessageSummary,
   ThemeId,
   ThemeMode,
@@ -62,6 +66,8 @@ interface CommandPaletteModalProps {
   onImportEncryptedBackup: () => void;
   onOpenLocalEml?: () => void;
   onRefreshAllOutlookTokens?: () => void;
+  onOpenAliveCheck?: () => void;
+  onOpenFulltextHit?: (hit: FulltextSearchHit, searchQuery: string) => void;
   onSelectTheme: (themeId: ThemeId, origin: { x: number; y: number }) => void;
   onSelectThemeMode?: (
     mode: ThemeMode,
@@ -91,13 +97,39 @@ export const CommandPaletteModal: React.FC<CommandPaletteModalProps> = ({
   onImportEncryptedBackup,
   onOpenLocalEml,
   onRefreshAllOutlookTokens,
+  onOpenAliveCheck,
+  onOpenFulltextHit,
   onSelectTheme,
   onSelectThemeMode,
   onToast,
 }) => {
   const [query, setQuery] = useState("");
   const [activeIndex, setActiveIndex] = useState(0);
+  const [ftsHits, setFtsHits] = useState<FulltextSearchHit[]>([]);
   const listRef = useRef<HTMLDivElement | null>(null);
+
+  // SQLite FTS5 毫秒级全库正文检索（跨所有历史归档邮件搜订单号、平台关键词或验证码）
+  useEffect(() => {
+    const q = query.trim();
+    const hasCjk = /[^\x00-\x7F]/.test(q);
+    if (!q || (!hasCjk && q.length < 2)) {
+      setFtsHits([]);
+      return;
+    }
+    let cancelled = false;
+    const timer = window.setTimeout(async () => {
+      try {
+        const res = await api.searchMessagesFulltext(q, null, 18);
+        if (!cancelled) setFtsHits(res);
+      } catch {
+        if (!cancelled) setFtsHits([]);
+      }
+    }, 55);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, [query]);
 
   const allItems = useMemo<CommandItem[]>(() => {
     const items: CommandItem[] = [
@@ -111,6 +143,18 @@ export const CommandPaletteModal: React.FC<CommandPaletteModalProps> = ({
         onExecute: () => {
           onClose();
           onStartFetchAll();
+        },
+      },
+      {
+        id: "cmd-alive-check",
+        category: "快捷命令",
+        title: "批量极速测活筛号工作台",
+        subtitle: "秒级并发握手检测存活、筛出密码失效/风控号并一键归档或导出健康号",
+        keywords: "alive check health triage 测活 筛号 存活 失效 检测 体检",
+        icon: <Activity className="h-4 w-4 text-emerald-500" />,
+        onExecute: () => {
+          onClose();
+          onOpenAliveCheck?.();
         },
       },
       {
@@ -352,9 +396,33 @@ export const CommandPaletteModal: React.FC<CommandPaletteModalProps> = ({
     onImportEncryptedBackup,
     onOpenLocalEml,
     onRefreshAllOutlookTokens,
+    onOpenAliveCheck,
     onSelectTheme,
     onSelectThemeMode,
   ]);
+
+  const ftsCommandItems = useMemo<CommandItem[]>(
+    () =>
+      ftsHits.map((hit) => ({
+        id: `fts-${hit.messageId}`,
+        category: "全库正文秒搜 (SQLite FTS5)",
+        title: hit.subject || "（无主题）",
+        subtitle: `${hit.accountEmail} · ${hit.snippet || hit.senderDisplay}`,
+        keywords: `${hit.subject} ${hit.accountEmail} ${hit.snippet}`,
+        icon: <FileText className="h-4 w-4 text-sky-500" />,
+        badgeCode: hit.matchedValues[0],
+        onExecute: () => {
+          onClose();
+          if (onOpenFulltextHit) {
+            onOpenFulltextHit(hit, query.trim());
+          } else {
+            const matched = messages.find((m) => m.messageId === hit.messageId);
+            if (matched) onOpenMessage(matched);
+          }
+        },
+      })),
+    [ftsHits, messages, onClose, onOpenFulltextHit, onOpenMessage, query],
+  );
 
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
@@ -369,13 +437,16 @@ export const CommandPaletteModal: React.FC<CommandPaletteModalProps> = ({
       return [...codeMsgs, ...defaults];
     }
     const terms = q.split(/\s+/).filter(Boolean);
-    return allItems
+    const ftsMsgIds = new Set(ftsHits.map((h) => `msg-${h.messageId}`));
+    const localMatched = allItems
       .filter((item) => {
+        if (ftsMsgIds.has(item.id)) return false;
         const hay = `${item.title} ${item.subtitle ?? ""} ${item.keywords}`.toLowerCase();
         return terms.every((t) => hay.includes(t));
       })
-      .slice(0, 40);
-  }, [allItems, query]);
+      .slice(0, 30);
+    return [...ftsCommandItems, ...localMatched];
+  }, [allItems, ftsCommandItems, ftsHits, query]);
 
   useEffect(() => {
     setActiveIndex(0);
@@ -414,25 +485,28 @@ export const CommandPaletteModal: React.FC<CommandPaletteModalProps> = ({
       data-no-drag
       initial={{ opacity: 0 }}
       animate={{ opacity: 1 }}
-      exit={{ opacity: 0 }}
-      transition={{ duration: 0.12, ease: "easeOut" }}
+      exit={{
+        opacity: 0,
+        transition: { duration: 0.18, ease: [0.32, 0, 0.67, 0] },
+      }}
+      transition={{ duration: 0.22, ease: [0.22, 1, 0.36, 1] }}
       onMouseDown={(e) => {
         if (e.target === e.currentTarget) onClose();
       }}
-      className="md-modal-backdrop fixed inset-0 z-[65] flex items-start justify-center bg-slate-950/45 dark:bg-black/62 pt-[12vh] px-4"
+      className="md-modal-backdrop fixed inset-0 z-[65] flex items-start justify-center bg-slate-950/48 dark:bg-black/64 pt-[12vh] px-4"
     >
       <motion.div
-        initial={{ opacity: 0, scale: 0.968, y: -8 }}
+        initial={{ opacity: 0, scale: 0.93, y: -18 }}
         animate={{ opacity: 1, scale: 1, y: 0 }}
         exit={{
           opacity: 0,
-          scale: 0.975,
-          y: -5,
-          transition: { duration: 0.1, ease: "easeIn" },
+          scale: 0.955,
+          y: -10,
+          transition: { duration: 0.165, ease: [0.32, 0, 0.67, 0] },
         }}
         transition={TRANSITION_MODAL}
         onKeyDown={handleKeyDown}
-        style={{ maxWidth: "540px" }}
+        style={{ maxWidth: "540px", transformOrigin: "top center" }}
         className="md-modal-surface w-full rounded-2xl border border-slate-200/85 dark:border-white/12 overflow-hidden flex flex-col"
       >
         {/* 搜索输入栏 */}
@@ -442,7 +516,7 @@ export const CommandPaletteModal: React.FC<CommandPaletteModalProps> = ({
             autoFocus
             value={query}
             onChange={(e) => setQuery(e.target.value)}
-            placeholder="输入邮箱账号、验证码、邮件主题、或输入“主题”秒切皮肤…"
+            placeholder="输入邮箱、验证码、订单号、任意历史邮件正文词句或“主题”秒切…"
             className="flex-1 min-w-0 bg-transparent text-sm text-slate-900 dark:text-white placeholder:text-slate-400 outline-none"
           />
           <kbd className="md-fs-xs rounded-md border border-slate-200 dark:border-white/10 bg-slate-100 dark:bg-white/8 px-1.5 py-0.5 font-semibold text-slate-500 dark:text-slate-400 shrink-0">
