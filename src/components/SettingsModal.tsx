@@ -33,6 +33,12 @@ import {
 } from "lucide-react";
 import { api } from "../api";
 import { BrandLogoMark } from "./BrandLogo";
+import {
+  detectSystemLocale,
+  LOCALE_NATIVE_LABELS,
+  tr,
+  useLocale,
+} from "../i18n/core";
 import { IS_MAC } from "../platform";
 import {
   computeUiAfterPickingTheme,
@@ -44,6 +50,7 @@ import {
 import {
   QUICK_ACTION_OPTIONS,
   TRANSLATION_LANGUAGES,
+  type AppLanguage,
   type AutomationRule,
   type EnterpriseSettings,
   type LocalApiStatus,
@@ -57,7 +64,7 @@ import {
   type WebhookConfig,
   type WebhookPlatform,
 } from "../types";
-import { ModalShell, UiSelect, UiSwitch } from "./UiPrimitives";
+import { ModalShell, UiSelect, UiSwitch, useDialog } from "./UiPrimitives";
 
 interface SettingsModalProps {
   initialEnterprise: EnterpriseSettings;
@@ -78,6 +85,7 @@ interface SettingsModalProps {
   onPreviewLaunchAnimation?: () => void;
   onPinSettingsUpdated?: (ent: EnterpriseSettings) => void;
   onProxiesChanged: () => void;
+  onClearAllMessagesGlobal?: () => Promise<number>;
   onCheckUpdate: () => void;
   onOpenChangelog?: () => void;
   onToast: (msg: string) => void;
@@ -264,10 +272,13 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   onPreviewLaunchAnimation,
   onPinSettingsUpdated,
   onProxiesChanged,
+  onClearAllMessagesGlobal,
   onCheckUpdate,
   onOpenChangelog,
   onToast,
 }) => {
+  useLocale();
+  const dialog = useDialog();
   const [activeNav, setActiveNav] = useState<string>("appearance");
   const [navDir, setNavDir] = useState<1 | -1>(1);
   const [ent, setEnt] = useState<EnterpriseSettings>(initialEnterprise);
@@ -350,6 +361,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   const [ruleExtractBefore, setRuleExtractBefore] = useState("");
   const [ruleExtractAfter, setRuleExtractAfter] = useState("");
   const [ruleAutoVisitLinks, setRuleAutoVisitLinks] = useState(false);
+  const [ruleMessageNote, setRuleMessageNote] = useState("");
   const [ruleAction] = useState<PostAction>("none");
   const [ruleTarget] = useState("");
   const [ruleWebhookId, setRuleWebhookId] = useState<string>("");
@@ -612,6 +624,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
         extractBefore: ruleExtractBefore.trim(),
         extractAfter: ruleExtractAfter.trim(),
         autoVisitLinks: ruleAutoVisitLinks,
+        setMessageNote: ruleMessageNote.trim(),
         action: ruleAction,
         targetFolder: ruleTarget.trim(),
         webhookId: ruleWebhookId ? Number(ruleWebhookId) : null,
@@ -625,6 +638,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
       setRuleExtractBefore("");
       setRuleExtractAfter("");
       setRuleAutoVisitLinks(false);
+      setRuleMessageNote("");
       setRuleForward("");
       setShowRuleForm(false);
       reloadExtras();
@@ -637,7 +651,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   return (
     <ModalShell
       onClose={onClose}
-      maxWidthPx={740}
+      maxWidthPx={760}
       heightClass="h-[min(calc(560px*var(--md-scale,1)),86vh)]"
     >
       {/* 纯净克制顶栏：使用专属控制滑块徽标，彻底告别 Gemini 四角星图标 */}
@@ -660,7 +674,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 
       <div className="flex-1 flex min-h-0">
         {/* 左侧分区式导航栏 */}
-        <nav className="w-[11rem] shrink-0 border-r border-slate-200/70 dark:border-white/[0.08] px-2.5 py-2.5 space-y-3 bg-slate-50/70 dark:bg-white/[0.018] overflow-y-auto select-none">
+        <nav className="w-[11.8rem] shrink-0 border-r border-slate-200/70 dark:border-white/[0.08] px-2.5 py-2.5 space-y-3 bg-slate-50/70 dark:bg-white/[0.018] overflow-y-auto select-none">
           {NAV_GROUPS.map((grp) => (
             <div key={grp.group} className="space-y-0.5">
               <div className="md-fs-2xs px-2.5 pb-1 font-semibold tracking-wider text-slate-400 dark:text-slate-500">
@@ -737,10 +751,38 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     <>
                       <PaneHeader
                         title="外观与主题"
-                        subtitle="定制应用明暗联动、主题色彩与全局界面排版比例"
+                        subtitle="定制应用界面语言、明暗联动、主题色彩与全局排版比例"
                       />
 
-                      <SettingGroup title="主题与日夜联动">
+                      <SettingGroup title="语言与明暗联动">
+                        <SettingRow
+                          title="界面显示语言"
+                          desc="首次启动自动跟随系统语言，切换后免重启即时生效"
+                        >
+                          <UiSelect
+                            size="sm"
+                            className="w-52"
+                            value={ui.language || "system"}
+                            onChange={(val) =>
+                              updateUiLive({ language: val as AppLanguage })
+                            }
+                            options={[
+                              {
+                                value: "system",
+                                label: `${tr("跟随系统")} (${LOCALE_NATIVE_LABELS[detectSystemLocale()]})`,
+                              },
+                              { value: "zh-CN", label: "简体中文" },
+                              { value: "zh-TW", label: "繁體中文" },
+                              { value: "en", label: "English" },
+                              { value: "ja", label: "日本語" },
+                              { value: "ko", label: "한국어" },
+                              { value: "ru", label: "Русский" },
+                              { value: "es", label: "Español" },
+                              { value: "fr", label: "Français" },
+                            ]}
+                          />
+                        </SettingRow>
+
                         <SettingRow
                           title="明暗切换模式"
                           desc={`当前日夜配对：${lightThemeDef.name} ⇄ ${darkThemeDef.name}`}
@@ -1530,6 +1572,25 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     </SettingRow>
 
                     <SettingRow
+                      title="收信时自动将垃圾箱邮件移回收件箱"
+                      badge="防误判捞信"
+                      desc="发现垃圾箱 (Junk) 内有邮件时自动调用服务端接口移回主收件箱 (Inbox)，解除超链接与验证码屏蔽"
+                      onClickRow={() =>
+                        setEnt({
+                          ...ent,
+                          rescueJunkToInbox: !(ent.rescueJunkToInbox ?? false),
+                        })
+                      }
+                    >
+                      <UiSwitch
+                        checked={ent.rescueJunkToInbox ?? false}
+                        onChange={(on) =>
+                          setEnt({ ...ent, rescueJunkToInbox: on })
+                        }
+                      />
+                    </SettingRow>
+
+                    <SettingRow
                       title="同步“已发送”邮件记录"
                       desc="用于本地发件归档查阅与工作台发件统计"
                       onClickRow={() =>
@@ -1849,6 +1910,45 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                         className={`${INPUT_CLS} !w-24 text-center tabular-nums`}
                       />
                     </SettingRow>
+
+                    <SettingRow
+                      title="启用前置中转代理（二级代理链）"
+                      desc="本机先经前置代理（如 Clash / V2Ray）出境，再握手海外落地代理访问邮局"
+                      onClickRow={() =>
+                        setEnt({
+                          ...ent,
+                          upstreamProxyEnabled: !(
+                            ent.upstreamProxyEnabled ?? false
+                          ),
+                        })
+                      }
+                    >
+                      <UiSwitch
+                        checked={ent.upstreamProxyEnabled ?? false}
+                        onChange={(on) =>
+                          setEnt({ ...ent, upstreamProxyEnabled: on })
+                        }
+                      />
+                    </SettingRow>
+
+                    {(ent.upstreamProxyEnabled ?? false) && (
+                      <SettingRow
+                        title="前置中转代理地址"
+                        desc="支持 socks5://127.0.0.1:7890、http://127.0.0.1:7890 或 IP:端口:账号:密码"
+                      >
+                        <input
+                          value={ent.upstreamProxyUrl ?? ""}
+                          onChange={(e) =>
+                            setEnt({
+                              ...ent,
+                              upstreamProxyUrl: e.target.value,
+                            })
+                          }
+                          placeholder="socks5://127.0.0.1:7890"
+                          className={`${INPUT_CLS} !w-64 font-mono`}
+                        />
+                      </SettingRow>
+                    )}
                   </SettingGroup>
 
                   <SettingGroup
@@ -2729,6 +2829,11 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                                       自动激活链接
                                     </span>
                                   )}
+                                  {r.setMessageNote && (
+                                    <span className="md-fs-2xs rounded bg-amber-500/15 px-1.5 py-0.5 font-semibold text-amber-700 dark:text-amber-300">
+                                      备注: {r.setMessageNote}
+                                    </span>
+                                  )}
                                   {r.forwardTo && (
                                     <span className="md-fs-xs text-slate-400">
                                       → {r.forwardTo}
@@ -2840,7 +2945,15 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                                 />
                               </div>
 
-                              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                                <input
+                                  value={ruleMessageNote}
+                                  onChange={(e) =>
+                                    setRuleMessageNote(e.target.value)
+                                  }
+                                  placeholder="命中后自动打邮件备注（可选，如：高优账单）"
+                                  className={INPUT_CLS}
+                                />
                                 <UiSelect
                                   size="sm"
                                   value={ruleWebhookId}
@@ -2853,13 +2966,16 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                                     })),
                                   ]}
                                 />
+                              </div>
+
+                              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
                                 <input
                                   value={ruleForward}
                                   onChange={(e) =>
                                     setRuleForward(e.target.value)
                                   }
                                   placeholder="SMTP 自动转发邮箱（可选）"
-                                  className={INPUT_CLS}
+                                  className={`${INPUT_CLS} sm:col-span-2`}
                                 />
                                 <motion.button
                                   type="button"
@@ -2871,7 +2987,8 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                                       !ruleSubjectFilter.trim() &&
                                       !ruleExtractBefore.trim() &&
                                       !ruleExtractAfter.trim() &&
-                                      !ruleAutoVisitLinks)
+                                      !ruleAutoVisitLinks &&
+                                      !ruleMessageNote.trim())
                                   }
                                   onClick={handleCreateRule}
                                   className="md-accent-gradient rounded-xl px-3 py-1.5 font-semibold text-white disabled:opacity-40 cursor-pointer"
@@ -3354,8 +3471,66 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                           <Trash2 className="h-3.5 w-3.5 text-slate-400" />
                           清理运行日志
                         </button>
+
+                        <button
+                          type="button"
+                          disabled={optimizingStorage}
+                          onClick={async () => {
+                            const ok = await dialog.confirm({
+                              title: "清空全库邮件（保留账号与配置）",
+                              message:
+                                "确定一键清空本地全部已接收邮件并重置收件游标吗？\n\n您的全部邮箱账号、密码/OAuth 令牌、分组、代理池与系统设置均会 100% 完整保留，下次取件可重新拉取邮件。",
+                              confirmLabel: "清空全库邮件",
+                              danger: true,
+                            });
+                            if (!ok) return;
+                            setOptimizingStorage(true);
+                            try {
+                              const deleted = onClearAllMessagesGlobal
+                                ? await onClearAllMessagesGlobal()
+                                : await api.clearAllMessagesGlobal();
+                              const nextStats = await api.getStorageStats();
+                              setStorageStats(nextStats);
+                              onToast(
+                                `已清空全库 ${deleted} 封归档邮件（全部邮箱账号与配置已保留）`,
+                              );
+                            } catch (e) {
+                              onToast(`清空失败：${String(e)}`);
+                            } finally {
+                              setOptimizingStorage(false);
+                            }
+                          }}
+                          className="inline-flex items-center gap-1 rounded-xl border border-red-400/35 bg-red-500/8 px-3 py-1.5 font-semibold text-red-600 dark:text-red-400 hover:bg-red-500/15 disabled:opacity-50 transition cursor-pointer"
+                        >
+                          <Trash2 className="h-3.5 w-3.5" />
+                          清空全库邮件（保留账号）
+                        </button>
                       </div>
                     </div>
+
+                    <SettingRow
+                      title="运行日志自动保留天数"
+                      desc="启动与保存设置时自动清理超期历史日志，避免长期挂机膨胀"
+                    >
+                      <UiSelect
+                        size="sm"
+                        className="w-40"
+                        value={String(ent.logRetentionDays ?? 7)}
+                        onChange={(val) =>
+                          setEnt({
+                            ...ent,
+                            logRetentionDays: Number(val),
+                          })
+                        }
+                        options={[
+                          { value: "3", label: "保留最近 3 天" },
+                          { value: "7", label: "保留最近 7 天（推荐）" },
+                          { value: "15", label: "保留最近 15 天" },
+                          { value: "30", label: "保留最近 30 天" },
+                          { value: "0", label: "永久保留" },
+                        ]}
+                      />
+                    </SettingRow>
                   </SettingGroup>
                 </>
               )}

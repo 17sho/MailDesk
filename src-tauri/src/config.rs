@@ -313,4 +313,52 @@ impl AppLogger {
         p.push(format!(".{index}"));
         PathBuf::from(p)
     }
+
+    /// 按设定的保留天数（0 为永久保留）自动清理过期轮转日志备份与超期日志行
+    pub fn prune_old_logs(&self, retention_days: u16) {
+        if retention_days == 0 {
+            return;
+        }
+        let Ok(_fguard) = self.file_lock.lock() else {
+            return;
+        };
+        let cutoff = Utc::now() - chrono::Duration::days(i64::from(retention_days));
+        let cutoff_date_prefix = cutoff.format("[%Y-%m-%d %H:%M:%S]").to_string();
+
+        for idx in 1..=MAX_LOG_BACKUPS {
+            let bp = self.backup_path(idx);
+            if let Ok(meta) = fs::metadata(&bp) {
+                if let Ok(modified) = meta.modified() {
+                    let mod_dt: chrono::DateTime<Utc> = modified.into();
+                    if mod_dt < cutoff {
+                        let _ = fs::remove_file(&bp);
+                    }
+                }
+            }
+        }
+
+        if let Ok(content) = fs::read_to_string(&self.log_file) {
+            let total_lines = content.lines().count();
+            if total_lines > 0 {
+                let kept: Vec<&str> = content
+                    .lines()
+                    .filter(|line| {
+                        if line.starts_with("[20") && line.len() >= 21 {
+                            &line[..21] >= cutoff_date_prefix.as_str()
+                        } else {
+                            true
+                        }
+                    })
+                    .collect();
+                if kept.len() < total_lines {
+                    let joined = if kept.is_empty() {
+                        String::new()
+                    } else {
+                        format!("{}\n", kept.join("\n"))
+                    };
+                    let _ = fs::write(&self.log_file, joined);
+                }
+            }
+        }
+    }
 }

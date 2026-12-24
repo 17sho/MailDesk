@@ -11,6 +11,12 @@
     "isolatedModules": true,
     "noEmit": true,
     "jsx": "react-jsx",
+    "jsxImportSource": "i18n-jsx",
+    "baseUrl": ".",
+    "paths": {
+      "i18n-jsx/jsx-runtime": ["./src/i18n/jsx-runtime.ts"],
+      "i18n-jsx/jsx-dev-runtime": ["./src/i18n/jsx-dev-runtime.ts"]
+    },
     "strict": true,
     "noUnusedLocals": false,
     "noUnusedParameters": false,

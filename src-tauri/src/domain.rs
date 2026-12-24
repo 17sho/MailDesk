@@ -438,6 +438,8 @@ pub struct MailMessageSummary {
     pub is_read: bool,
     #[serde(default)]
     pub is_starred: bool,
+    #[serde(default)]
+    pub note: String,
 }
 
 /// 完整邮件详情（点击某封邮件时按需加载并注入隔离 HTML 文档）
@@ -489,6 +491,8 @@ pub struct FetchRequest {
     pub include_special_folders: bool,
     #[serde(default = "default_true")]
     pub include_sent_folders: bool,
+    #[serde(default)]
+    pub rescue_junk_to_inbox: bool,
     pub post_action: PostAction,
     pub action_target_folder: String,
     pub confirmed_actions: bool,
@@ -510,6 +514,7 @@ impl Default for FetchRequest {
             include_raw: false,
             include_special_folders: true,
             include_sent_folders: true,
+            rescue_junk_to_inbox: false,
             post_action: PostAction::None,
             action_target_folder: String::new(),
             confirmed_actions: false,
@@ -719,6 +724,8 @@ pub struct AutomationRule {
     pub extract_after: String,
     #[serde(default)]
     pub auto_visit_links: bool,
+    #[serde(default)]
+    pub set_message_note: String,
     pub action: PostAction,
     pub target_folder: String,
     pub webhook_id: Option<i64>,
@@ -773,6 +780,8 @@ pub struct DashboardOverview {
 pub struct ImportPreviewRow {
     pub line_number: usize,
     pub account: Option<EmailAccount>,
+    #[serde(default)]
+    pub inline_proxy: Option<ProxyConfig>,
     pub confidence: String,
     pub warnings: Vec<String>,
     pub error: Option<String>,
@@ -801,6 +810,10 @@ pub struct OutgoingDraft {
     pub cc: Vec<String>,
     #[serde(default)]
     pub bcc: Vec<String>,
+    #[serde(default)]
+    pub reply_to: String,
+    #[serde(default)]
+    pub importance: String,
     pub subject: String,
     pub text_body: String,
     #[serde(default)]
@@ -831,10 +844,50 @@ pub struct ContentFilterHit {
     pub sender: String,
     pub matched_content: String,
     #[serde(default)]
+    pub capture_groups: Vec<String>,
+    #[serde(default)]
+    pub note: String,
+    #[serde(default)]
     pub action_link: String,
     #[serde(default)]
     pub attachment_count: usize,
     pub received_at: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BatchAccountPatchRequest {
+    pub account_ids: Vec<i64>,
+    #[serde(default)]
+    pub update_imap: bool,
+    #[serde(default)]
+    pub protocol: Option<ProtocolType>,
+    #[serde(default)]
+    pub host: String,
+    #[serde(default)]
+    pub port: u16,
+    #[serde(default)]
+    pub security: Option<SecurityMode>,
+    #[serde(default)]
+    pub update_smtp: bool,
+    #[serde(default)]
+    pub smtp_host: String,
+    #[serde(default)]
+    pub smtp_port: u16,
+    #[serde(default)]
+    pub smtp_security: Option<SecurityMode>,
+    #[serde(default)]
+    pub update_secret: bool,
+    #[serde(default)]
+    pub secret: String,
+    #[serde(default)]
+    pub update_note: bool,
+    #[serde(default)]
+    pub note: String,
+    #[serde(default)]
+    pub clear_oauth_tokens: bool,
+    #[serde(default)]
+    pub clear_totp: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -915,6 +968,10 @@ pub struct MailMergeBatchRequest {
     #[serde(default)]
     pub attachments: Vec<OutgoingAttachment>,
     #[serde(default)]
+    pub reply_to: String,
+    #[serde(default)]
+    pub importance: String,
+    #[serde(default)]
     pub min_delay_sec: u32,
     #[serde(default)]
     pub max_delay_sec: u32,
@@ -967,6 +1024,71 @@ pub struct SecurityAuditOutcome {
     pub kind: String, // "ok" | "permission_required" | "auth_failed" | "error"
     pub findings: Vec<SecurityFinding>,
     pub message: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct OutlookServerRule {
+    pub rule_id: String,
+    pub display_name: String,
+    pub sequence: i64,
+    pub is_enabled: bool,
+    pub conditions_summary: String,
+    pub actions_summary: String,
+    pub forward_targets: Vec<String>,
+    pub redirect_targets: Vec<String>,
+    pub deletes_message: bool,
+    pub marks_as_read: bool,
+    pub moves_to_folder: String,
+    pub is_risky: bool,
+    pub risk_reason: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct OutlookRulesSnapshot {
+    pub kind: String, // "ok" | "permission_required" | "auth_failed" | "error"
+    pub rules: Vec<OutlookServerRule>,
+    pub risky_count: usize,
+    pub message: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CreateOutlookServerRuleRequest {
+    pub display_name: String,
+    #[serde(default)]
+    pub sender_contains: Vec<String>,
+    #[serde(default)]
+    pub subject_contains: Vec<String>,
+    #[serde(default)]
+    pub forward_to: Vec<String>,
+    #[serde(default)]
+    pub redirect_to: Vec<String>,
+    #[serde(default)]
+    pub mark_as_read: bool,
+    #[serde(default)]
+    pub move_to_inbox: bool,
+    #[serde(default = "default_true")]
+    pub stop_processing_rules: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BatchOutlookRuleOutcome {
+    pub total: usize,
+    pub succeeded: usize,
+    pub failed: usize,
+    pub details: Vec<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct OutlookAssistantSyncEvent {
+    pub account_id: i64,
+    pub action: String,
+    pub email: String,
+    pub detail: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -1049,6 +1171,18 @@ pub struct EnterpriseSettings {
     pub local_api_port: u16,
     #[serde(default)]
     pub local_api_token: String,
+    #[serde(default)]
+    pub upstream_proxy_enabled: bool,
+    #[serde(default)]
+    pub upstream_proxy_url: String,
+    #[serde(default = "default_log_retention_days")]
+    pub log_retention_days: u16,
+    #[serde(default)]
+    pub rescue_junk_to_inbox: bool,
+}
+
+fn default_log_retention_days() -> u16 {
+    7
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -1151,6 +1285,10 @@ impl Default for EnterpriseSettings {
             local_api_enabled: false,
             local_api_port: 17880,
             local_api_token: String::new(),
+            upstream_proxy_enabled: false,
+            upstream_proxy_url: String::new(),
+            log_retention_days: 7,
+            rescue_junk_to_inbox: false,
         }
     }
 }
@@ -1247,6 +1385,8 @@ pub struct UiPreferences {
     pub email_dark_mode: String,
     #[serde(default = "default_launch_animation")]
     pub launch_animation: bool,
+    #[serde(default = "default_ui_language")]
+    pub language: String,
     #[serde(default)]
     pub account_column_widths: HashMap<String, u16>,
     pub font_family: String,
@@ -1260,6 +1400,10 @@ fn default_email_dark_mode() -> String {
 
 fn default_launch_animation() -> bool {
     true
+}
+
+fn default_ui_language() -> String {
+    "system".to_string()
 }
 
 fn is_valid_light_theme(id: &str) -> bool {
@@ -1336,6 +1480,12 @@ impl UiPreferences {
         if self.email_dark_mode.trim().is_empty() {
             self.email_dark_mode = "auto".to_string();
         }
+        if !matches!(
+            self.language.as_str(),
+            "system" | "zh-CN" | "zh-TW" | "en" | "ja" | "ko" | "ru" | "es" | "fr"
+        ) {
+            self.language = "system".to_string();
+        }
         self
     }
 }
@@ -1350,6 +1500,7 @@ impl Default for UiPreferences {
             preferred_dark_theme: "obsidian".to_string(),
             email_dark_mode: "auto".to_string(),
             launch_animation: true,
+            language: "system".to_string(),
             account_column_widths: HashMap::new(),
             font_family: String::new(),
             font_size: 10,

@@ -5,7 +5,7 @@ declare global {
 export const APP_VERSION: string =
   typeof __APP_VERSION__ !== "undefined" && __APP_VERSION__
     ? __APP_VERSION__
-    : "1.5.4";
+    : "1.6.1";
 
 export type ProtocolType = "imap" | "pop3" | "graph";
 export type SecurityMode = "ssl" | "starttls" | "plain";
@@ -136,6 +136,7 @@ export interface MailMessageSummary {
   createdAt: string;
   isRead?: boolean;
   isStarred?: boolean;
+  note?: string;
 }
 
 export interface MailMessageDetail {
@@ -182,6 +183,7 @@ export interface DashboardOverview {
 export interface ImportPreviewRow {
   lineNumber: number;
   account: EmailAccount | null;
+  inlineProxy?: ProxyConfig | null;
   confidence: string;
   warnings: string[];
   error: string | null;
@@ -345,6 +347,7 @@ export interface AutomationRule {
   extractBefore?: string;
   extractAfter?: string;
   autoVisitLinks?: boolean;
+  setMessageNote?: string;
   action: PostAction;
   targetFolder: string;
   webhookId: number | null;
@@ -364,6 +367,8 @@ export interface OutgoingDraft {
   to: string[];
   cc: string[];
   bcc: string[];
+  replyTo?: string;
+  importance?: "normal" | "high" | "low" | "";
   subject: string;
   textBody: string;
   htmlBody: string;
@@ -385,13 +390,34 @@ export interface ContentFilterHit {
   subject: string;
   sender: string;
   matchedContent: string;
+  captureGroups?: string[];
+  note?: string;
   actionLink?: string;
   attachmentCount?: number;
   receivedAt: string;
 }
 
+export interface BatchAccountPatchRequest {
+  accountIds: number[];
+  updateImap: boolean;
+  protocol: ProtocolType | null;
+  host: string;
+  port: number;
+  security: SecurityMode | null;
+  updateSmtp: boolean;
+  smtpHost: string;
+  smtpPort: number;
+  smtpSecurity: SecurityMode | null;
+  updateSecret: boolean;
+  secret: string;
+  updateNote: boolean;
+  note: string;
+  clearOauthTokens: boolean;
+  clearTotp: boolean;
+}
+
 export interface FilterConditionItem {
-  field: "any" | "sender" | "recipient" | "subject" | "body";
+  field: "any" | "sender" | "recipient" | "subject" | "body" | "note";
   op: "contains" | "not_contains" | "equals" | "starts_with" | "regex";
   value: string;
 }
@@ -442,6 +468,8 @@ export interface MailMergeBatchRequest {
   textTemplate: string;
   htmlTemplate: string;
   attachments: OutgoingAttachment[];
+  replyTo?: string;
+  importance?: string;
   minDelaySec: number;
   maxDelaySec: number;
 }
@@ -490,6 +518,54 @@ export interface SecurityAuditOutcome {
   kind: "ok" | "permission_required" | "auth_failed" | "error";
   findings: SecurityFinding[];
   message: string;
+}
+
+export interface OutlookServerRule {
+  ruleId: string;
+  displayName: string;
+  sequence: number;
+  isEnabled: boolean;
+  conditionsSummary: string;
+  actionsSummary: string;
+  forwardTargets: string[];
+  redirectTargets: string[];
+  deletesMessage: boolean;
+  marksAsRead: boolean;
+  movesToFolder: string;
+  isRisky: boolean;
+  riskReason: string;
+}
+
+export interface OutlookRulesSnapshot {
+  kind: "ok" | "permission_required" | "auth_failed" | "error";
+  rules: OutlookServerRule[];
+  riskyCount: number;
+  message: string;
+}
+
+export interface CreateOutlookServerRuleRequest {
+  displayName: string;
+  senderContains: string[];
+  subjectContains: string[];
+  forwardTo: string[];
+  redirectTo: string[];
+  markAsRead: boolean;
+  moveToInbox: boolean;
+  stopProcessingRules: boolean;
+}
+
+export interface BatchOutlookRuleOutcome {
+  total: number;
+  succeeded: number;
+  failed: number;
+  details: string[];
+}
+
+export interface OutlookAssistantSyncEvent {
+  accountId: number;
+  action: string;
+  email: string;
+  detail: string;
 }
 
 export interface DeviceCodeChallenge {
@@ -546,6 +622,10 @@ export interface EnterpriseSettings {
   localApiEnabled?: boolean;
   localApiPort?: number;
   localApiToken?: string;
+  upstreamProxyEnabled?: boolean;
+  upstreamProxyUrl?: string;
+  logRetentionDays?: number;
+  rescueJunkToInbox?: boolean;
 }
 
 export interface OAuthTokenRefreshItem {
@@ -598,6 +678,17 @@ export type ThemeMode = "system" | "light" | "dark";
 
 export type EmailDarkMode = "auto" | "light";
 
+export type AppLanguage =
+  | "system"
+  | "zh-CN"
+  | "zh-TW"
+  | "en"
+  | "ja"
+  | "ko"
+  | "ru"
+  | "es"
+  | "fr";
+
 export interface UiPreferences {
   darkTheme: boolean;
   themeId: ThemeId;
@@ -606,6 +697,7 @@ export interface UiPreferences {
   preferredDarkTheme?: ThemeId;
   emailDarkMode: EmailDarkMode;
   launchAnimation?: boolean;
+  language?: AppLanguage;
   accountColumnWidths?: Record<string, number>;
   fontFamily: string;
   fontSize: number;

@@ -9,6 +9,7 @@ pub mod local_api;
 pub mod mail_parser;
 pub mod net_proxy;
 pub mod oauth;
+pub mod outlook_helper;
 pub mod protocols_mail;
 pub mod providers;
 pub mod win_native;
@@ -21,34 +22,38 @@ use crate::db::Database;
 use crate::domain::{
     format_sender_display, AccountAliveCheckItem, AccountFetchSummary, AccountSendOutcome,
     AccountStatus, AddAccountsResult, AdvancedFilterRequest, AliveCheckProgressEvent,
-    AttachmentPreviewPayload, AutomationRule, BackupRestoreOutcome, BatchAttachmentExportOutcome,
-    BatchLinkVisitOutcome, BatchTokenRefreshSummary, ContentFilterHit, DashboardOverview,
+    AttachmentPreviewPayload, AutomationRule, BackupRestoreOutcome, BatchAccountPatchRequest,
+    BatchAttachmentExportOutcome, BatchLinkVisitOutcome, BatchOutlookRuleOutcome,
+    BatchTokenRefreshSummary, ContentFilterHit, CreateOutlookServerRuleRequest, DashboardOverview,
     DeviceCodeChallenge, EmailAccount, EnterpriseSettings, FetchRequest, FulltextSearchHit, Group,
-    ImportPreviewRow, LocalApiStatus, MailAttachment, MailMergeBatchOutcome,
-    MailMergeBatchRequest, MailMergeProgressEvent, MailMessageDetail, MailMessageSummary,
-    OAuthAuthorizationOutcome, OAuthTokenRefreshItem, OutgoingAttachment, OutgoingDraft,
-    ParsedMailMessage, PostAction, ProtocolType, ProxyConfig, ProxySpeedOutcome, ProxyType,
-    SecurityAuditOutcome, SendStatus, SingleQuickFetchOutcome, StorageOptimizeOutcome,
-    StorageStats, Tag, TotpLivePreview, UiPreferences, UpdateCheckOutcome, WebhookConfig,
-    WindowBoundsState,
+    ImportPreviewRow, LocalApiStatus, MailAttachment, MailMergeBatchOutcome, MailMergeBatchRequest,
+    MailMergeProgressEvent, MailMessageDetail, MailMessageSummary, OAuthAuthorizationOutcome,
+    OAuthTokenRefreshItem, OutgoingAttachment, OutgoingDraft, OutlookRulesSnapshot,
+    OutlookServerRule, ParsedMailMessage, PostAction, ProtocolType, ProxyConfig,
+    ProxySpeedOutcome, ProxyType, SecurityAuditOutcome, SendStatus, SingleQuickFetchOutcome,
+    StorageOptimizeOutcome, StorageStats, Tag, TotpLivePreview, UiPreferences, UpdateCheckOutcome,
+    WebhookConfig, WindowBoundsState,
 };
 use crate::enterprise::{
     audit_outlook_security_rules, batch_visit_action_links, check_github_update,
     copy_text_with_optional_burn, copy_totp_with_auto_clear, download_remote_images_for_html,
     download_verified_update, export_accounts_csv_file, export_accounts_txt_file,
     export_audit_report_zip, export_encrypted_backup_file, export_matched_attachments_to_dir,
-    export_messages_csv_file, filter_messages_advanced, filter_messages_content,
-    format_filter_hits_tsv, import_encrypted_backup_file, normalize_webhook_target_url,
-    poll_microsoft_device_code_once, push_formatted_webhook, run_automation_for_messages,
-    save_eml_atomic, sniff_image_magic, start_microsoft_device_code, sync_windows_autostart,
-    translate_email_text, validate_webhook_url, verify_host_resolves_public, write_filter_hits_csv,
-    RemoteImageCache, WebhookPushMessage, BUILTIN_TRUSTED_WEBHOOK_HOSTS,
+    export_messages_csv_file, export_messages_html_archive_to_dir, filter_messages_advanced,
+    filter_messages_content, format_filter_hits_tsv, import_encrypted_backup_file,
+    normalize_webhook_target_url, poll_microsoft_device_code_once, push_formatted_webhook,
+    run_automation_for_messages, save_eml_atomic, sniff_image_magic, start_microsoft_device_code,
+    sync_windows_autostart, translate_email_text, validate_webhook_url,
+    verify_host_resolves_public, write_filter_hits_csv, RemoteImageCache, WebhookPushMessage,
+    BUILTIN_TRUSTED_WEBHOOK_HOSTS,
 };
 use crate::local_api::{
     generate_local_api_token, render_mail_merge_template, LocalApiController,
 };
 use crate::graph_client::{
-    fetch_graph_account, send_via_graph, test_graph_connection,
+    create_outlook_server_rule, delete_outlook_server_rule, fetch_graph_account,
+    list_outlook_server_rules, rescue_graph_junk_to_inbox_now, send_via_graph,
+    test_graph_connection,
 };
 use crate::importer::{import_accounts_file, parse_import_text};
 use crate::mail_parser::{
@@ -56,8 +61,8 @@ use crate::mail_parser::{
     validate_custom_regex, web_remote_image_urls,
 };
 use crate::net_proxy::{
-    fetch_proxies_from_remote_api, parse_proxy_lines, probe_proxy_latency, ComplianceThrottle,
-    RouteResolver,
+    fetch_proxies_from_remote_api, parse_proxy_lines, parse_single_proxy_spec, probe_proxy_latency,
+    set_global_upstream_proxy, ComplianceThrottle, RouteResolver,
 };
 use crate::oauth::{
     authorize_oauth_pkce_browser, poll_standalone_microsoft_device_code,
@@ -66,8 +71,8 @@ use crate::oauth::{
 };
 use crate::protocols_mail::{
     classify_protocol_error, discover_custom_imap, fetch_imap_account, fetch_pop3_account,
-    send_smtp_probe, send_via_smtp, test_imap_connection, test_pop3_connection,
-    wait_imap_idle_signal, ImapIdleSignal,
+    rescue_imap_junk_to_inbox_now, send_smtp_probe, send_via_smtp, test_imap_connection,
+    test_pop3_connection, wait_imap_idle_signal, ImapIdleSignal,
 };
 use crate::providers::{
     official_webmail_url, resolve_email_provider_smart, ProviderPreset, ResolvedProviderSuggestion,
@@ -116,9 +121,13 @@ pub struct AppState {
     pub bounds_save_seq: Arc<AtomicU64>,
     pub cached_normal_bounds: Arc<Mutex<Option<WindowBoundsState>>>,
     pub hotkeys: Arc<Mutex<GlobalHotkeyController>>,
+    pub active_locale: Arc<Mutex<String>>,
     pub tray_icon: Arc<Mutex<Option<tauri::tray::TrayIcon<tauri::Wry>>>>,
     pub tray_copy_item: Arc<Mutex<Option<MenuItem<tauri::Wry>>>>,
+    pub tray_fetch_item: Arc<Mutex<Option<MenuItem<tauri::Wry>>>>,
     pub tray_proxy_item: Arc<Mutex<Option<MenuItem<tauri::Wry>>>>,
+    pub tray_show_item: Arc<Mutex<Option<MenuItem<tauri::Wry>>>>,
+    pub tray_quit_item: Arc<Mutex<Option<MenuItem<tauri::Wry>>>>,
     pub pending_launch_eml: Arc<Mutex<Option<String>>>,
     pub local_api: Arc<LocalApiController>,
 }
@@ -166,33 +175,157 @@ struct HotkeyCopiedEvent {
     subject: String,
 }
 
+fn detect_os_locale() -> &'static str {
+    #[cfg(windows)]
+    {
+        extern "system" {
+            fn GetUserDefaultLocaleName(lp_locale_name: *mut u16, cch_locale_name: i32) -> i32;
+        }
+        let mut buf = [0u16; 85];
+        let len = unsafe { GetUserDefaultLocaleName(buf.as_mut_ptr(), buf.len() as i32) };
+        if len > 1 {
+            let tag = String::from_utf16_lossy(&buf[..(len as usize - 1)]).to_ascii_lowercase();
+            return map_bcp47_to_locale(&tag);
+        }
+    }
+    if let Ok(env_lang) = std::env::var("LC_ALL").or_else(|_| std::env::var("LANG")) {
+        return map_bcp47_to_locale(&env_lang.to_ascii_lowercase());
+    }
+    "zh-CN"
+}
+
+fn map_bcp47_to_locale(lower: &str) -> &'static str {
+    if lower.starts_with("zh-tw")
+        || lower.starts_with("zh_tw")
+        || lower.starts_with("zh-hk")
+        || lower.starts_with("zh_hk")
+        || lower.starts_with("zh-mo")
+        || lower.contains("hant")
+    {
+        "zh-TW"
+    } else if lower.starts_with("zh") {
+        "zh-CN"
+    } else if lower.starts_with("ja") {
+        "ja"
+    } else if lower.starts_with("ko") {
+        "ko"
+    } else if lower.starts_with("ru")
+        || lower.starts_with("uk")
+        || lower.starts_with("be")
+        || lower.starts_with("kk")
+    {
+        "ru"
+    } else if lower.starts_with("es") {
+        "es"
+    } else if lower.starts_with("fr") {
+        "fr"
+    } else {
+        "en"
+    }
+}
+
+fn resolve_rust_locale(pref: &str) -> &'static str {
+    match pref {
+        "zh-CN" => "zh-CN",
+        "zh-TW" => "zh-TW",
+        "en" => "en",
+        "ja" => "ja",
+        "ko" => "ko",
+        "ru" => "ru",
+        "es" => "es",
+        "fr" => "fr",
+        _ => detect_os_locale(),
+    }
+}
+
+fn localized_window_title(locale: &str) -> &'static str {
+    match locale {
+        "zh-TW" => "MailDesk · 郵箱工作台",
+        "en" => "MailDesk · Email Workspace",
+        "ja" => "MailDesk · メールワークスペース",
+        "ko" => "MailDesk · 메일 워크스페이스",
+        "ru" => "MailDesk · Почтовая студия",
+        "es" => "MailDesk · Espacio de correo",
+        "fr" => "MailDesk · Espace Mail",
+        _ => "MailDesk · 邮箱工作台",
+    }
+}
+
 /// 生成系统托盘悬停动态状态摘要（注意 Windows Shell_NotifyIconW szTip 上限为 127 个宽字符）
+#[cfg(test)]
 pub(crate) fn format_tray_tooltip_summary(
     total_accounts: usize,
     abnormal_accounts: usize,
     unread_messages: usize,
     latest_code: Option<&str>,
 ) -> String {
-    let mut parts = vec![format!("账号 {total_accounts}")];
+    format_tray_tooltip_summary_localized(
+        "zh-CN",
+        total_accounts,
+        abnormal_accounts,
+        unread_messages,
+        latest_code,
+    )
+}
+
+pub(crate) fn format_tray_tooltip_summary_localized(
+    locale: &str,
+    total_accounts: usize,
+    abnormal_accounts: usize,
+    unread_messages: usize,
+    latest_code: Option<&str>,
+) -> String {
+    let (k_acc, k_err, k_unread, k_code) = match locale {
+        "zh-TW" => ("帳號", "異常", "未讀", "最新碼"),
+        "en" => ("Accounts", "Issues", "Unread", "Code"),
+        "ja" => ("アカウント", "異常", "未読", "コード"),
+        "ko" => ("계정", "오류", "미읽음", "코드"),
+        "ru" => ("Акк.", "Ошибки", "Непроч.", "Код"),
+        "es" => ("Cuentas", "Alertas", "No leídos", "Código"),
+        "fr" => ("Comptes", "Erreurs", "Non lus", "Code"),
+        _ => ("账号", "异常", "未读", "最新码"),
+    };
+    let mut parts = vec![format!("{k_acc} {total_accounts}")];
     if abnormal_accounts > 0 {
-        parts.push(format!("异常 {abnormal_accounts}"));
+        parts.push(format!("{k_err} {abnormal_accounts}"));
     }
-    parts.push(format!("未读 {unread_messages}"));
+    parts.push(format!("{k_unread} {unread_messages}"));
     if let Some(code) = latest_code.map(str::trim).filter(|s| !s.is_empty()) {
         let short_code: String = code.chars().take(16).collect();
-        parts.push(format!("最新码 {short_code}"));
+        parts.push(format!("{k_code} {short_code}"));
     }
     let full = format!("MailDesk · {}", parts.join(" | "));
     full.chars().take(120).collect()
 }
 
-/// 动态刷新系统托盘悬停摘要、右键菜单上的最新验证码文案与全局代理状态文案
+/// 动态刷新系统托盘悬停摘要与全部 5 项右键菜单多语言文案
 fn refresh_tray_dynamic_labels(app: &AppHandle) {
     let st = app.state::<AppState>();
+    let locale = st
+        .active_locale
+        .lock()
+        .ok()
+        .map(|g| g.clone())
+        .unwrap_or_else(|| resolve_rust_locale(&st.db.load_ui_preferences().language).to_string());
+
     let latest_code_opt = st.db.latest_verification_code();
-    let copy_label = match latest_code_opt.as_ref() {
-        Some((code, _, _)) => format!("📋 复制最新验证码 ({code})"),
-        None => "📋 复制最新验证码 (暂无)".to_string(),
+    let copy_label = match (locale.as_str(), latest_code_opt.as_ref()) {
+        ("zh-TW", Some((code, _, _))) => format!("📋 複製最新驗證碼 ({code})"),
+        ("zh-TW", None) => "📋 複製最新驗證碼 (暫無)".to_string(),
+        ("en", Some((code, _, _))) => format!("📋 Copy Latest Code ({code})"),
+        ("en", None) => "📋 Copy Latest Code (None)".to_string(),
+        ("ja", Some((code, _, _))) => format!("📋 最新認証コードをコピー ({code})"),
+        ("ja", None) => "📋 最新認証コードをコピー (なし)".to_string(),
+        ("ko", Some((code, _, _))) => format!("📋 최신 인증코드 복사 ({code})"),
+        ("ko", None) => "📋 최신 인증코드 복사 (없음)".to_string(),
+        ("ru", Some((code, _, _))) => format!("📋 Копировать код ({code})"),
+        ("ru", None) => "📋 Копировать код (нет)".to_string(),
+        ("es", Some((code, _, _))) => format!("📋 Copiar último código ({code})"),
+        ("es", None) => "📋 Copiar último código (ninguno)".to_string(),
+        ("fr", Some((code, _, _))) => format!("📋 Copier le dernier code ({code})"),
+        ("fr", None) => "📋 Copier le dernier code (aucun)".to_string(),
+        (_, Some((code, _, _))) => format!("📋 复制最新验证码 ({code})"),
+        (_, None) => "📋 复制最新验证码 (暂无)".to_string(),
     };
     if let Ok(g) = st.tray_copy_item.lock() {
         if let Some(item) = g.as_ref() {
@@ -200,11 +333,40 @@ fn refresh_tray_dynamic_labels(app: &AppHandle) {
         }
     }
 
+    let fetch_label = match locale.as_str() {
+        "zh-TW" => "▶ 立即背景全部取件",
+        "en" => "▶ Fetch All Accounts Now",
+        "ja" => "▶ 今すぐ全アカウント受信",
+        "ko" => "▶ 지금 전체 계정 가져오기",
+        "ru" => "▶ Проверить всю почту",
+        "es" => "▶ Recibir todas las cuentas",
+        "fr" => "▶ Tout relever maintenant",
+        _ => "▶ 立即后台全部取件",
+    };
+    if let Ok(g) = st.tray_fetch_item.lock() {
+        if let Some(item) = g.as_ref() {
+            let _ = item.set_text(fetch_label);
+        }
+    }
+
     let proxy_on = st.db.load_enterprise_settings().proxy_fetch_enabled;
-    let proxy_label = if proxy_on {
-        "🌐 全局代理轮询：已开启 (点击关闭)"
-    } else {
-        "🌐 全局代理轮询：未开启 (点击开启)"
+    let proxy_label = match (locale.as_str(), proxy_on) {
+        ("zh-TW", true) => "🌐 全域代理輪詢：已開啟 (點擊關閉)",
+        ("zh-TW", false) => "🌐 全域代理輪詢：未開啟 (點擊開啟)",
+        ("en", true) => "🌐 Global Proxy Pool: ON (Click to disable)",
+        ("en", false) => "🌐 Global Proxy Pool: OFF (Click to enable)",
+        ("ja", true) => "🌐 グローバルプロキシ：ON (クリックで無効化)",
+        ("ja", false) => "🌐 グローバルプロキシ：OFF (クリックで有効化)",
+        ("ko", true) => "🌐 글로벌 프록시 풀: 켜짐 (클릭하여 끄기)",
+        ("ko", false) => "🌐 글로벌 프록시 풀: 꺼짐 (클릭하여 켜기)",
+        ("ru", true) => "🌐 Пул прокси: ВКЛ (нажмите для откл.)",
+        ("ru", false) => "🌐 Пул прокси: ВЫКЛ (нажмите для вкл.)",
+        ("es", true) => "🌐 Pool de proxy global: ACTIVO",
+        ("es", false) => "🌐 Pool de proxy global: INACTIVO",
+        ("fr", true) => "🌐 Pool proxy global : ACTIVÉ",
+        ("fr", false) => "🌐 Pool proxy global : DÉSACTIVÉ",
+        (_, true) => "🌐 全局代理轮询：已开启 (点击关闭)",
+        (_, false) => "🌐 全局代理轮询：未开启 (点击开启)",
     };
     if let Ok(g) = st.tray_proxy_item.lock() {
         if let Some(item) = g.as_ref() {
@@ -212,8 +374,46 @@ fn refresh_tray_dynamic_labels(app: &AppHandle) {
         }
     };
 
+    let show_base = match locale.as_str() {
+        "zh-TW" => "顯示主視窗",
+        "en" => "Show Main Window",
+        "ja" => "メインウィンドウを表示",
+        "ko" => "메인 창 표시",
+        "ru" => "Показать главное окно",
+        "es" => "Mostrar ventana principal",
+        "fr" => "Afficher la fenêtre principale",
+        _ => "显示主窗口",
+    };
+    let show_label = if cfg!(windows) {
+        format!("{show_base} (Alt+X)")
+    } else {
+        show_base.to_string()
+    };
+    if let Ok(g) = st.tray_show_item.lock() {
+        if let Some(item) = g.as_ref() {
+            let _ = item.set_text(show_label);
+        }
+    }
+
+    let quit_label = match locale.as_str() {
+        "zh-TW" => "徹底結束 MailDesk",
+        "en" => "Quit MailDesk",
+        "ja" => "MailDesk を終了",
+        "ko" => "MailDesk 종료",
+        "ru" => "Выйти из MailDesk",
+        "es" => "Salir de MailDesk",
+        "fr" => "Quitter MailDesk",
+        _ => "彻底退出 MailDesk",
+    };
+    if let Ok(g) = st.tray_quit_item.lock() {
+        if let Some(item) = g.as_ref() {
+            let _ = item.set_text(quit_label);
+        }
+    }
+
     if let Ok(ov) = st.db.dashboard_overview() {
-        let tip = format_tray_tooltip_summary(
+        let tip = format_tray_tooltip_summary_localized(
+            &locale,
             ov.total_accounts,
             ov.abnormal_accounts,
             ov.unread_messages,
@@ -400,6 +600,7 @@ fn parse_eml_path_to_detail(
             created_at: chrono::Utc::now().to_rfc3339(),
             is_read: true,
             is_starred: false,
+            note: String::new(),
         },
         text_body: parsed.text_body,
         sanitized_web_html,
@@ -439,7 +640,7 @@ pub(crate) fn is_outlook_oauth_protocol_mismatch(err: &str) -> bool {
 }
 
 /// 统一执行账号连通性测活（完整覆盖 Outlook Graph ⇄ IMAP OAuth2 双栈自愈以及 office365 / imap-mail 双主机回退）
-async fn probe_account_connection_with_self_heal(
+pub(crate) async fn probe_account_connection_with_self_heal(
     db: &Database,
     account: &EmailAccount,
     proxy: Option<&ProxyConfig>,
@@ -669,12 +870,11 @@ pub(crate) async fn execute_single_account_fetch(
                 }
             }
 
+            let fetched_count = parsed_list.len();
+            let inserted_count = db.save_messages(account_id, &parsed_list).unwrap_or(0);
             if !parsed_list.is_empty() {
                 run_automation_for_messages(db, &account, &parsed_list, route.proxy.as_ref()).await;
             }
-
-            let fetched_count = parsed_list.len();
-            let inserted_count = db.save_messages(account_id, &parsed_list).unwrap_or(0);
             let detail = if inserted_count > 0 {
                 format!("新增 {inserted_count} 封邮件")
             } else {
@@ -739,6 +939,7 @@ pub(crate) fn build_fetch_request_from_settings(settings: &EnterpriseSettings) -
         post_action: settings.post_action,
         action_target_folder: settings.action_target.clone(),
         confirmed_actions: settings.confirm_actions,
+        rescue_junk_to_inbox: settings.rescue_junk_to_inbox,
     }
 }
 
@@ -1387,23 +1588,48 @@ async fn confirm_import_accounts(
     state: State<'_, AppState>,
     accounts: Vec<EmailAccount>,
     group_id: Option<i64>,
+    inline_proxies: Option<Vec<Option<ProxyConfig>>>,
 ) -> Result<AddAccountsResult, String> {
     let mut prepared = accounts;
     let settings = state.db.load_enterprise_settings();
+    let mut existing_proxies = state.db.list_proxies().unwrap_or_default();
     let proxy = if settings.proxy_fetch_enabled {
-        state
-            .db
-            .list_proxies()
-            .ok()
-            .and_then(|list| list.into_iter().find(|p| p.enabled))
+        existing_proxies.iter().find(|p| p.enabled).cloned()
     } else {
         None
     };
 
-    for a in &mut prepared {
+    let mut bound_proxy_count = 0usize;
+    for (idx, a) in prepared.iter_mut().enumerate() {
         if let Some(gid) = group_id {
             if a.group_id.is_none() {
                 a.group_id = Some(gid);
+            }
+        }
+        // 同行带专属代理：自动复用同参数代理或创建新代理节点并绑定到该邮箱
+        if a.proxy_id.is_none() {
+            if let Some(Some(px)) = inline_proxies.as_ref().and_then(|list| list.get(idx)) {
+                if !px.host.trim().is_empty() && px.port > 0 {
+                    let matched_pid = existing_proxies
+                        .iter()
+                        .find(|ep| {
+                            ep.proxy_type == px.proxy_type
+                                && ep.host.eq_ignore_ascii_case(&px.host)
+                                && ep.port == px.port
+                                && ep.username == px.username
+                        })
+                        .and_then(|ep| ep.proxy_id);
+                    if let Some(pid) = matched_pid {
+                        a.proxy_id = Some(pid);
+                        bound_proxy_count += 1;
+                    } else if let Ok(pid) = state.db.add_proxy(px) {
+                        let mut saved_px = px.clone();
+                        saved_px.proxy_id = Some(pid);
+                        existing_proxies.push(saved_px);
+                        a.proxy_id = Some(pid);
+                        bound_proxy_count += 1;
+                    }
+                }
             }
         }
         // 对未知后缀的自定义域名邮箱自动通过 DNS MX 识别背后托管企业邮局（按域名进程缓存，批量同域名仅查一次）
@@ -1431,15 +1657,34 @@ async fn confirm_import_accounts(
     }
     let res = state.db.add_accounts(&prepared)?;
     sync_idle_watchers(&app);
+    let proxy_suffix = if bound_proxy_count > 0 {
+        format!("，自动绑定专属代理 {bound_proxy_count} 个")
+    } else {
+        String::new()
+    };
     state.emit_log(
         &app,
         "INFO",
         &format!(
-            "批量导入完成：新增 {}，更新 {}，跳过重复 {}",
+            "批量导入完成：新增 {}，更新 {}，跳过重复 {}{proxy_suffix}",
             res.inserted, res.updated, res.duplicates
         ),
     );
     Ok(res)
+}
+
+#[tauri::command]
+fn batch_patch_accounts_cmd(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    request: BatchAccountPatchRequest,
+) -> Result<usize, String> {
+    let n = state.db.batch_patch_accounts(&request)?;
+    if n > 0 {
+        sync_idle_watchers(&app);
+        state.emit_log(&app, "INFO", &format!("已批量修改 {n} 个邮箱账号的配置"));
+    }
+    Ok(n)
 }
 
 #[tauri::command]
@@ -2021,6 +2266,32 @@ fn set_messages_starred_batch_cmd(
 }
 
 #[tauri::command]
+fn update_message_note_cmd(
+    state: State<'_, AppState>,
+    message_id: i64,
+    note: String,
+) -> Result<String, String> {
+    state.db.update_message_note(message_id, &note)
+}
+
+#[tauri::command]
+fn clear_all_messages_global_cmd(
+    app: AppHandle,
+    state: State<'_, AppState>,
+) -> Result<usize, String> {
+    let n = state
+        .db
+        .clear_all_messages_global(Some(&state.paths.eml_dir))?;
+    refresh_tray_dynamic_labels(&app);
+    state.emit_log(
+        &app,
+        "INFO",
+        &format!("已清空全库 {n} 封本地归档邮件并重置收件游标（全部邮箱账号与配置已完整保留）"),
+    );
+    Ok(n)
+}
+
+#[tauri::command]
 fn delete_messages_cmd(
     app: AppHandle,
     state: State<'_, AppState>,
@@ -2039,6 +2310,7 @@ async fn delete_messages_with_options_cmd(
     state: State<'_, AppState>,
     message_ids: Vec<i64>,
     delete_remote: bool,
+    skip_tombstone: Option<bool>,
 ) -> Result<crate::domain::DeleteMessagesOutcome, String> {
     let remote_targets = if delete_remote {
         state.db.collect_remote_delete_targets(&message_ids)?
@@ -2047,7 +2319,10 @@ async fn delete_messages_with_options_cmd(
     };
     let remote_requested = remote_targets.len();
 
-    let local_deleted = state.db.delete_messages(&message_ids)?;
+    let allow_re_receive = !delete_remote && skip_tombstone.unwrap_or(false);
+    let local_deleted = state
+        .db
+        .delete_messages_with_tombstone_mode(&message_ids, allow_re_receive)?;
     if local_deleted > 0 {
         refresh_tray_dynamic_labels(&app);
     }
@@ -2554,6 +2829,8 @@ async fn send_mail_merge_batch_cmd(
             to: vec![to_addr.to_string()],
             cc: Vec::new(),
             bcc: Vec::new(),
+            reply_to: request.reply_to.clone(),
+            importance: request.importance.clone(),
             subject: rendered_subject,
             text_body: rendered_text,
             html_body: rendered_html,
@@ -2824,6 +3101,281 @@ async fn poll_outlook_reauth(
 }
 
 #[tauri::command]
+async fn authorize_oauth_isolated_webview_cmd(
+    app: AppHandle,
+    provider: String,
+    client_id: Option<String>,
+    tenant: Option<String>,
+    proxy_id: Option<i64>,
+    account_id: Option<i64>,
+    email_hint: Option<String>,
+) -> Result<OAuthAuthorizationOutcome, String> {
+    outlook_helper::authorize_oauth_isolated_webview(
+        app,
+        &provider,
+        &client_id.unwrap_or_default(),
+        &tenant.unwrap_or_default(),
+        proxy_id,
+        account_id,
+        email_hint,
+    )
+    .await
+}
+
+#[tauri::command]
+fn open_outlook_web_assistant_cmd(
+    app: AppHandle,
+    account_id: i64,
+    mode: String,
+    preset_value: Option<String>,
+) -> Result<String, String> {
+    outlook_helper::open_outlook_maintenance_webview(app, account_id, &mode, preset_value)
+}
+
+#[tauri::command]
+async fn rescue_junk_to_inbox_now_cmd(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    account_id: i64,
+) -> Result<usize, String> {
+    let acc = state
+        .db
+        .get_account(account_id)?
+        .ok_or_else(|| "找不到该邮箱账号".to_string())?;
+    let route = state.route_resolver.resolve(&state.db, &acc)?;
+    let moved = match acc.protocol {
+        ProtocolType::Graph => {
+            match rescue_graph_junk_to_inbox_now(&acc, route.proxy.as_ref()).await {
+                Ok(n) => n,
+                Err(graph_err)
+                    if acc.is_microsoft_oauth()
+                        && is_outlook_oauth_protocol_mismatch(&graph_err) =>
+                {
+                    let imap_acc = acc.with_outlook_imap_defaults(None);
+                    rescue_imap_junk_to_inbox_now(&imap_acc, route.proxy.as_ref()).await?
+                }
+                Err(e) => return Err(e),
+            }
+        }
+        ProtocolType::Imap => {
+            match rescue_imap_junk_to_inbox_now(&acc, route.proxy.as_ref()).await {
+                Ok(n) => n,
+                Err(imap_err)
+                    if acc.is_microsoft_oauth()
+                        && is_outlook_oauth_protocol_mismatch(&imap_err) =>
+                {
+                    let graph_acc = acc.with_outlook_graph_defaults();
+                    rescue_graph_junk_to_inbox_now(&graph_acc, route.proxy.as_ref()).await?
+                }
+                Err(e) => return Err(e),
+            }
+        }
+        ProtocolType::Pop3 => {
+            return Err("POP3 协议不支持服务端垃圾箱转移，请使用 Graph 或 IMAP 协议".to_string());
+        }
+    };
+
+    state.emit_log(
+        &app,
+        "INFO",
+        &format!("{} 已将 {moved} 封服务端垃圾箱邮件转移回收件箱", acc.email),
+    );
+    Ok(moved)
+}
+
+#[tauri::command]
+async fn list_outlook_server_rules_cmd(
+    state: State<'_, AppState>,
+    account_id: i64,
+) -> Result<OutlookRulesSnapshot, String> {
+    let acc = state
+        .db
+        .get_account(account_id)?
+        .ok_or_else(|| "找不到该邮箱账号".to_string())?;
+    let route = state.route_resolver.resolve(&state.db, &acc)?;
+    let graph_acc = if acc.protocol == ProtocolType::Graph {
+        acc
+    } else {
+        acc.with_outlook_graph_defaults()
+    };
+    Ok( list_outlook_server_rules(&graph_acc, route.proxy.as_ref()).await )
+}
+
+#[tauri::command]
+async fn create_outlook_server_rule_cmd(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    account_id: i64,
+    request: CreateOutlookServerRuleRequest,
+) -> Result<OutlookServerRule, String> {
+    let acc = state
+        .db
+        .get_account(account_id)?
+        .ok_or_else(|| "找不到该邮箱账号".to_string())?;
+    let route = state.route_resolver.resolve(&state.db, &acc)?;
+    let graph_acc = if acc.protocol == ProtocolType::Graph {
+        acc.clone()
+    } else {
+        acc.with_outlook_graph_defaults()
+    };
+    let created = create_outlook_server_rule(&graph_acc, &request, route.proxy.as_ref()).await?;
+    state.db.record_audit(
+        "outlook_create_rule",
+        "success",
+        &format!("{} 新建云端规则 {}", acc.email, created.display_name),
+        Some(account_id),
+    );
+    state.emit_log(
+        &app,
+        "INFO",
+        &format!("{} 已创建微软云端收件箱规则「{}」", acc.email, created.display_name),
+    );
+    Ok(created)
+}
+
+#[tauri::command]
+async fn batch_create_outlook_server_rule_cmd(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    account_ids: Vec<i64>,
+    request: CreateOutlookServerRuleRequest,
+) -> Result<BatchOutlookRuleOutcome, String> {
+    if account_ids.is_empty() {
+        return Err("请至少选择 1 个 Outlook 账号".to_string());
+    }
+    let total = account_ids.len();
+    let mut succeeded = 0usize;
+    let mut failed = 0usize;
+    let mut errors = Vec::new();
+
+    for aid in account_ids {
+        let Ok(Some(acc)) = state.db.get_account(aid) else {
+            failed += 1;
+            continue;
+        };
+        let route = match state.route_resolver.resolve(&state.db, &acc) {
+            Ok(r) => r,
+            Err(e) => {
+                failed += 1;
+                errors.push(format!("{}: {e}", acc.email));
+                continue;
+            }
+        };
+        let graph_acc = if acc.protocol == ProtocolType::Graph {
+            acc.clone()
+        } else {
+            acc.with_outlook_graph_defaults()
+        };
+        match create_outlook_server_rule(&graph_acc, &request, route.proxy.as_ref()).await {
+            Ok(_) => {
+                succeeded += 1;
+                state.db.record_audit(
+                    "outlook_batch_rule",
+                    "success",
+                    &format!("{} 批量部署云端规则 {}", acc.email, request.display_name),
+                    Some(aid),
+                );
+            }
+            Err(e) => {
+                failed += 1;
+                errors.push(format!("{}: {e}", acc.email));
+            }
+        }
+    }
+
+    state.emit_log(
+        &app,
+        "INFO",
+        &format!("批量下发 Outlook 云端规则完成：成功 {succeeded}/{total}，失败 {failed}"),
+    );
+    Ok(BatchOutlookRuleOutcome {
+        total,
+        succeeded,
+        failed,
+        details: errors,
+    })
+}
+
+#[tauri::command]
+async fn delete_outlook_server_rule_cmd(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    account_id: i64,
+    rule_id: String,
+) -> Result<(), String> {
+    let acc = state
+        .db
+        .get_account(account_id)?
+        .ok_or_else(|| "找不到该邮箱账号".to_string())?;
+    let route = state.route_resolver.resolve(&state.db, &acc)?;
+    let graph_acc = if acc.protocol == ProtocolType::Graph {
+        acc.clone()
+    } else {
+        acc.with_outlook_graph_defaults()
+    };
+    delete_outlook_server_rule(&graph_acc, &rule_id, route.proxy.as_ref()).await?;
+    state.db.record_audit(
+        "outlook_delete_rule",
+        "success",
+        &format!("{} 已删除云端规则 {}", acc.email, rule_id),
+        Some(account_id),
+    );
+    state.emit_log(
+        &app,
+        "INFO",
+        &format!("{} 已删除云端收件箱规则 ({rule_id})", acc.email),
+    );
+    Ok(())
+}
+
+#[tauri::command]
+async fn purge_risky_outlook_rules_cmd(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    account_id: i64,
+) -> Result<usize, String> {
+    let acc = state
+        .db
+        .get_account(account_id)?
+        .ok_or_else(|| "找不到该邮箱账号".to_string())?;
+    let route = state.route_resolver.resolve(&state.db, &acc)?;
+    let graph_acc = if acc.protocol == ProtocolType::Graph {
+        acc.clone()
+    } else {
+        acc.with_outlook_graph_defaults()
+    };
+    let snap = list_outlook_server_rules(&graph_acc, route.proxy.as_ref()).await;
+    if snap.kind != "ok" {
+        return Err(snap.message);
+    }
+    let mut removed = 0usize;
+    for r in snap
+        .rules
+        .into_iter()
+        .filter(|r| r.is_risky && !r.rule_id.is_empty())
+    {
+        if delete_outlook_server_rule(&graph_acc, &r.rule_id, route.proxy.as_ref())
+            .await
+            .is_ok()
+        {
+            removed += 1;
+        }
+    }
+    state.db.record_audit(
+        "outlook_purge_risky_rules",
+        "success",
+        &format!("{} 一键清除高危云端转发/删信规则 {removed} 条", acc.email),
+        Some(account_id),
+    );
+    state.emit_log(
+        &app,
+        "INFO",
+        &format!("{} 已一键清除 {removed} 条高危云端转发/静默删信规则", acc.email),
+    );
+    Ok(removed)
+}
+
+#[tauri::command]
 async fn translate_message_body(
     state: State<'_, AppState>,
     text: String,
@@ -2887,6 +3439,15 @@ fn batch_export_attachments_cmd(
     target_dir: String,
 ) -> Result<BatchAttachmentExportOutcome, String> {
     export_matched_attachments_to_dir(&state.db, &message_ids, Path::new(&target_dir))
+}
+
+#[tauri::command]
+fn export_messages_html_archive_cmd(
+    state: State<'_, AppState>,
+    message_ids: Vec<i64>,
+    target_dir: String,
+) -> Result<BatchAttachmentExportOutcome, String> {
+    export_messages_html_archive_to_dir(&state.db, &message_ids, Path::new(&target_dir))
 }
 
 #[tauri::command]
@@ -3712,6 +4273,23 @@ fn delete_automation_rule(state: State<'_, AppState>, rule_id: i64) -> Result<()
 }
 
 #[tauri::command]
+fn sync_app_language_cmd(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    locale: String,
+) -> Result<(), String> {
+    let eff = resolve_rust_locale(&locale).to_string();
+    if let Ok(mut g) = state.active_locale.lock() {
+        *g = eff.clone();
+    }
+    if let Some(win) = app.get_webview_window("main") {
+        let _ = win.set_title(localized_window_title(&eff));
+    }
+    refresh_tray_dynamic_labels(&app);
+    Ok(())
+}
+
+#[tauri::command]
 fn get_all_settings(
     state: State<'_, AppState>,
 ) -> Result<(EnterpriseSettings, UiPreferences, Vec<String>), String> {
@@ -3742,10 +4320,25 @@ fn save_all_settings(
     if enterprise.post_action != PostAction::None && !enterprise.confirm_actions {
         return Err("启用邮件修改/删除后处理时，必须勾选风险确认项".to_string());
     }
+    if enterprise.upstream_proxy_enabled {
+        if enterprise.upstream_proxy_url.trim().is_empty() {
+            return Err(
+                "开启前置中转代理时，请填写前置代理地址（例如 socks5://127.0.0.1:7890）"
+                    .to_string(),
+            );
+        }
+        if parse_single_proxy_spec(&enterprise.upstream_proxy_url, ProxyType::Socks5).is_none() {
+            return Err(
+                "前置中转代理格式无效，请使用 socks5://IP:端口、http://IP:端口 或 IP:端口:账号:密码"
+                    .to_string(),
+            );
+        }
+    }
     enterprise.ip_concurrency = enterprise.ip_concurrency.clamp(1, 50);
     enterprise.schedule_interval = enterprise.schedule_interval.clamp(1, 10080);
     enterprise.outlook_token_refresh_hours = enterprise.outlook_token_refresh_hours.clamp(1, 720);
     enterprise.app_lock_auto_minutes = enterprise.app_lock_auto_minutes.min(1440);
+    enterprise.log_retention_days = enterprise.log_retention_days.min(3650);
 
     if let Some(win) = app.get_webview_window("main") {
         let _ = win.set_background_color(Some(theme_native_bg_color(&ui.theme_id)));
@@ -3765,10 +4358,23 @@ fn save_all_settings(
     let rule_changed = prev_ent.extract_keywords != enterprise.extract_keywords
         || prev_ent.extract_pattern != enterprise.extract_pattern;
     state.db.save_enterprise_settings(&enterprise)?;
+    set_global_upstream_proxy(
+        enterprise.upstream_proxy_enabled,
+        &enterprise.upstream_proxy_url,
+    );
+    state.logger.prune_old_logs(enterprise.log_retention_days);
     if rule_changed {
         let _ = state.db.recompute_all_matched_values();
     }
     state.db.save_ui_preferences(&ui)?;
+    let eff_locale = resolve_rust_locale(&ui.language).to_string();
+    if let Ok(mut g) = state.active_locale.lock() {
+        *g = eff_locale.clone();
+    }
+    if let Some(win) = app.get_webview_window("main") {
+        let _ = win.set_title(localized_window_title(&eff_locale));
+    }
+    refresh_tray_dynamic_labels(&app);
     state.db.upsert_schedule(
         schedule_group_id,
         enterprise.schedule_interval,
@@ -4699,6 +5305,9 @@ pub fn run() {
     }
 
     let logger = Arc::new(AppLogger::new(paths.log_file.clone()));
+    let boot_ent = db.load_enterprise_settings();
+    set_global_upstream_proxy(boot_ent.upstream_proxy_enabled, &boot_ent.upstream_proxy_url);
+    logger.prune_old_logs(boot_ent.log_retention_days);
     let protection_name = if cfg!(target_os = "macos") {
         "macOS 钥匙串"
     } else {
@@ -4718,6 +5327,7 @@ pub fn run() {
     let window_revealed = Arc::new(AtomicBool::new(false));
     let initial_eml_str = cli_eml.map(|p| p.to_string_lossy().into_owned());
 
+    let boot_locale = resolve_rust_locale(&db.load_ui_preferences().language).to_string();
     let app_state = AppState {
         paths: paths.clone(),
         db: db.clone(),
@@ -4739,9 +5349,13 @@ pub fn run() {
         bounds_save_seq: Arc::new(AtomicU64::new(0)),
         cached_normal_bounds: Arc::new(Mutex::new(db.load_window_bounds())),
         hotkeys: Arc::new(Mutex::new(GlobalHotkeyController::default())),
+        active_locale: Arc::new(Mutex::new(boot_locale)),
         tray_icon: Arc::new(Mutex::new(None)),
         tray_copy_item: Arc::new(Mutex::new(None)),
+        tray_fetch_item: Arc::new(Mutex::new(None)),
         tray_proxy_item: Arc::new(Mutex::new(None)),
+        tray_show_item: Arc::new(Mutex::new(None)),
+        tray_quit_item: Arc::new(Mutex::new(None)),
         pending_launch_eml: Arc::new(Mutex::new(initial_eml_str)),
         local_api: Arc::new(LocalApiController::new()),
     };
@@ -4759,6 +5373,8 @@ pub fn run() {
                 let saved_ent = st.db.load_enterprise_settings();
                 let _ = main_win
                     .set_background_color(Some(theme_native_bg_color(&saved_ui.theme_id)));
+                let _ = main_win
+                    .set_title(localized_window_title(resolve_rust_locale(&saved_ui.language)));
                 set_window_screen_capture_protection(&main_win, saved_ent.privacy_screen_shield);
 
                 let mut want_maximized = false;
@@ -4930,8 +5546,17 @@ pub fn run() {
                 if let Ok(mut g) = st.tray_copy_item.lock() {
                     *g = Some(copy_code_item.clone());
                 }
+                if let Ok(mut g) = st.tray_fetch_item.lock() {
+                    *g = Some(fetch_now_item.clone());
+                }
                 if let Ok(mut g) = st.tray_proxy_item.lock() {
                     *g = Some(proxy_toggle_item.clone());
+                }
+                if let Ok(mut g) = st.tray_show_item.lock() {
+                    *g = Some(show_item.clone());
+                }
+                if let Ok(mut g) = st.tray_quit_item.lock() {
+                    *g = Some(quit_item.clone());
                 };
             }
             refresh_tray_dynamic_labels(app.handle());
@@ -5214,6 +5839,9 @@ pub fn run() {
             Ok(())
         })
         .on_window_event(|window, event| {
+            if window.label() != "main" {
+                return;
+            }
             let ah = window.app_handle();
             let st = ah.state::<AppState>();
             match event {
@@ -5269,6 +5897,7 @@ pub fn run() {
             preview_import_text,
             preview_import_file,
             confirm_import_accounts,
+            batch_patch_accounts_cmd,
             move_accounts_to_group,
             bind_accounts_proxy,
             delete_accounts,
@@ -5288,10 +5917,12 @@ pub fn run() {
             mark_all_messages_read_cmd,
             set_message_starred_cmd,
             set_messages_starred_batch_cmd,
+            update_message_note_cmd,
             delete_messages_cmd,
             delete_messages_with_options_cmd,
             clear_junk_messages_cmd,
             clear_account_messages_cmd,
+            clear_all_messages_global_cmd,
             export_encrypted_backup_cmd,
             import_encrypted_backup_cmd,
             save_attachment_to_disk,
@@ -5309,6 +5940,14 @@ pub fn run() {
             run_outlook_security_audit,
             start_outlook_reauth,
             poll_outlook_reauth,
+            authorize_oauth_isolated_webview_cmd,
+            open_outlook_web_assistant_cmd,
+            rescue_junk_to_inbox_now_cmd,
+            list_outlook_server_rules_cmd,
+            create_outlook_server_rule_cmd,
+            batch_create_outlook_server_rule_cmd,
+            delete_outlook_server_rule_cmd,
+            purge_risky_outlook_rules_cmd,
             start_oauth_device_login,
             poll_oauth_device_login,
             authorize_oauth_browser_pkce,
@@ -5319,6 +5958,7 @@ pub fn run() {
             run_content_filter,
             run_advanced_content_filter_cmd,
             batch_export_attachments_cmd,
+            export_messages_html_archive_cmd,
             batch_visit_action_links_cmd,
             export_content_filter_hits,
             export_data_bundle,
@@ -5342,6 +5982,7 @@ pub fn run() {
             delete_automation_rule,
             get_all_settings,
             save_all_settings,
+            sync_app_language_cmd,
             get_local_api_status_cmd,
             regenerate_local_api_token_cmd,
             save_hidden_columns,

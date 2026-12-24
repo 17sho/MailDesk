@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from "react";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { api } from "../api";
+import { useLocale } from "../i18n/core";
 import { AnimatePresence, motion } from "framer-motion";
 import {
   ChevronDown,
@@ -183,6 +184,7 @@ export const CustomTitlebar: React.FC<CustomTitlebarProps> = ({
   onLockApp,
   onMaximizedChange,
 }) => {
+  useLocale();
   const [maximized, setMaximized] = useState(false);
   const [importOpen, setImportOpen] = useState(false);
   const [themeOpen, setThemeOpen] = useState(false);
@@ -928,6 +930,7 @@ export const SlimNavRail: React.FC<SlimNavRailProps> = ({
   onImportEncryptedBackup,
   onOpenSettings,
 }) => {
+  useLocale();
   const [exportOpen, setExportOpen] = useState(false);
 
   useEffect(() => {

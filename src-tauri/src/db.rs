@@ -110,6 +110,7 @@ CREATE TABLE IF NOT EXISTS messages (
     eml_path TEXT NOT NULL DEFAULT '',
     is_read INTEGER NOT NULL DEFAULT 0,
     is_starred INTEGER NOT NULL DEFAULT 0,
+    note TEXT NOT NULL DEFAULT '',
     created_at TEXT NOT NULL,
     UNIQUE(account_id, provider_message_id, folder)
 );
@@ -200,6 +201,7 @@ CREATE TABLE IF NOT EXISTS automation_rules (
     extract_before TEXT NOT NULL DEFAULT '',
     extract_after TEXT NOT NULL DEFAULT '',
     auto_visit_links INTEGER NOT NULL DEFAULT 0,
+    set_message_note TEXT NOT NULL DEFAULT '',
     action TEXT NOT NULL DEFAULT 'none',
     target_folder TEXT NOT NULL DEFAULT '',
     webhook_id INTEGER REFERENCES webhooks(id) ON DELETE SET NULL,
@@ -429,10 +431,18 @@ impl Database {
                 "ALTER TABLE automation_rules ADD COLUMN auto_visit_links INTEGER NOT NULL DEFAULT 0",
                 [],
             );
+            let _ = conn.execute(
+                "ALTER TABLE messages ADD COLUMN note TEXT NOT NULL DEFAULT ''",
+                [],
+            );
+            let _ = conn.execute(
+                "ALTER TABLE automation_rules ADD COLUMN set_message_note TEXT NOT NULL DEFAULT ''",
+                [],
+            );
             let v: i32 = conn
                 .query_row("PRAGMA user_version", [], |r| r.get(0))
                 .unwrap_or(0);
-            conn.execute_batch("PRAGMA user_version = 20;")
+            conn.execute_batch("PRAGMA user_version = 21;")
                 .map_err(|e| format!("写入数据库版本失败: {e}"))?;
             v
         };
@@ -1462,6 +1472,139 @@ impl Database {
         Ok(())
     }
 
+    /// 批量简易修改多选账号配置（支持收件主机端口、发件主机端口、密码、备注覆盖以及一键清空失效令牌/2FA）
+    pub fn batch_patch_accounts(
+        &self,
+        req: &crate::domain::BatchAccountPatchRequest,
+    ) -> Result<usize, String> {
+        let unique: Vec<i64> = req
+            .account_ids
+            .iter()
+            .copied()
+            .filter(|&id| id > 0)
+            .collect::<HashSet<_>>()
+            .into_iter()
+            .collect();
+        if unique.is_empty() {
+            return Ok(0);
+        }
+        let secret_ct_opt = if req.update_secret {
+            Some(self.cipher.encrypt_text(req.secret.trim())?)
+        } else {
+            None
+        };
+        let cleaned_note = truncate_chars(req.note.trim(), 500);
+        let now = now_iso();
+
+        let mut conn = self.write_conn()?;
+        let tx = conn.transaction().map_err(|e| e.to_string())?;
+        let mut touched = 0usize;
+
+        for &aid in &unique {
+            let mut changed = false;
+            if req.update_imap {
+                if let Some(proto) = req.protocol {
+                    let _ = tx.execute(
+                        "UPDATE OR IGNORE accounts SET protocol = ?1, updated_at = ?2 WHERE id = ?3",
+                        params![proto.as_str(), &now, aid],
+                    );
+                    changed = true;
+                }
+                if !req.host.trim().is_empty() {
+                    tx.execute(
+                        "UPDATE accounts SET host = ?1, updated_at = ?2 WHERE id = ?3",
+                        params![req.host.trim().to_lowercase(), &now, aid],
+                    )
+                    .map_err(|e| e.to_string())?;
+                    changed = true;
+                }
+                if req.port > 0 {
+                    tx.execute(
+                        "UPDATE accounts SET port = ?1, updated_at = ?2 WHERE id = ?3",
+                        params![req.port, &now, aid],
+                    )
+                    .map_err(|e| e.to_string())?;
+                    changed = true;
+                }
+                if let Some(sec) = req.security {
+                    tx.execute(
+                        "UPDATE accounts SET security = ?1, updated_at = ?2 WHERE id = ?3",
+                        params![sec.as_str(), &now, aid],
+                    )
+                    .map_err(|e| e.to_string())?;
+                    changed = true;
+                }
+            }
+            if req.update_smtp {
+                if !req.smtp_host.trim().is_empty() {
+                    tx.execute(
+                        "UPDATE accounts SET smtp_host = ?1, updated_at = ?2 WHERE id = ?3",
+                        params![req.smtp_host.trim().to_lowercase(), &now, aid],
+                    )
+                    .map_err(|e| e.to_string())?;
+                    changed = true;
+                }
+                if req.smtp_port > 0 {
+                    tx.execute(
+                        "UPDATE accounts SET smtp_port = ?1, updated_at = ?2 WHERE id = ?3",
+                        params![req.smtp_port, &now, aid],
+                    )
+                    .map_err(|e| e.to_string())?;
+                    changed = true;
+                }
+                if let Some(ssec) = req.smtp_security {
+                    tx.execute(
+                        "UPDATE accounts SET smtp_security = ?1, updated_at = ?2 WHERE id = ?3",
+                        params![ssec.as_str(), &now, aid],
+                    )
+                    .map_err(|e| e.to_string())?;
+                    changed = true;
+                }
+            }
+            if let Some(ref sec_ct) = secret_ct_opt {
+                tx.execute(
+                    "UPDATE accounts SET secret_ciphertext = ?1, updated_at = ?2 WHERE id = ?3",
+                    params![sec_ct, &now, aid],
+                )
+                .map_err(|e| e.to_string())?;
+                changed = true;
+            }
+            if req.update_note {
+                tx.execute(
+                    "UPDATE accounts SET note = ?1, updated_at = ?2 WHERE id = ?3",
+                    params![&cleaned_note, &now, aid],
+                )
+                .map_err(|e| e.to_string())?;
+                changed = true;
+            }
+            if req.clear_oauth_tokens {
+                tx.execute(
+                    "UPDATE accounts
+                     SET refresh_token_ciphertext = '', client_id = '', oauth_provider = '',
+                         token_refreshed_at = NULL, updated_at = ?1
+                     WHERE id = ?2",
+                    params![&now, aid],
+                )
+                .map_err(|e| e.to_string())?;
+                changed = true;
+            }
+            if req.clear_totp {
+                tx.execute(
+                    "UPDATE accounts SET totp_ciphertext = '', updated_at = ?1 WHERE id = ?2",
+                    params![&now, aid],
+                )
+                .map_err(|e| e.to_string())?;
+                changed = true;
+            }
+            if changed {
+                touched += 1;
+            }
+        }
+
+        tx.commit().map_err(|e| e.to_string())?;
+        Ok(touched)
+    }
+
     pub fn delete_accounts(&self, account_ids: &[i64], eml_root: &Path) -> Result<usize, String> {
         let unique: Vec<i64> = account_ids
             .iter()
@@ -1724,6 +1867,9 @@ impl Database {
         let action_links_json: String = row
             .get::<_, String>("action_links_json")
             .unwrap_or_default();
+        let msg_note: String = row
+            .get::<_, String>("msg_note")
+            .unwrap_or_default();
         let sender: String = row.get(6)?;
         let sender_name: String = row.get(7)?;
         let sender_display = format_sender_display(&sender_name, &sender);
@@ -1753,7 +1899,43 @@ impl Database {
             subject: row.get(16)?,
             is_read: row.get::<_, i32>(17).unwrap_or(0) != 0,
             is_starred: row.get::<_, i32>(18).unwrap_or(0) != 0,
+            note: msg_note,
         })
+    }
+
+    pub fn update_message_note(&self, message_id: i64, note: &str) -> Result<String, String> {
+        if message_id <= 0 {
+            return Err("无效的邮件 ID".to_string());
+        }
+        let cleaned = truncate_chars(note.trim(), 300);
+        let conn = self.write_conn()?;
+        conn.execute(
+            "UPDATE messages SET note = ?1 WHERE id = ?2",
+            params![&cleaned, message_id],
+        )
+        .map_err(|e| format!("更新邮件备注失败: {e}"))?;
+        Ok(cleaned)
+    }
+
+    pub fn apply_automation_note_if_empty(
+        &self,
+        account_id: i64,
+        provider_message_id: &str,
+        folder: &str,
+        note: &str,
+    ) {
+        let cleaned = truncate_chars(note.trim(), 300);
+        if cleaned.is_empty() || account_id <= 0 {
+            return;
+        }
+        if let Ok(conn) = self.write_conn() {
+            let _ = conn.execute(
+                "UPDATE messages SET note = ?1
+                 WHERE account_id = ?2 AND provider_message_id = ?3 AND folder = ?4
+                   AND COALESCE(note, '') = ''",
+                params![cleaned, account_id, provider_message_id, folder],
+            );
+        }
     }
 
     pub fn set_message_read(&self, message_id: i64, is_read: bool) -> Result<(), String> {
@@ -1890,8 +2072,16 @@ impl Database {
         Ok(out)
     }
 
-    /// 批量或单封删除本地邮件（自动记录防重拉墓碑，同步清理正文、附件、FTS5 全文索引以及磁盘 `.eml` 原件）
+    /// 批量或单封删除本地邮件（`skip_tombstone = true` 时不记录防重拉墓碑并重置文件夹增量游标，以便下次刷新重新完整接收）
     pub fn delete_messages(&self, message_ids: &[i64]) -> Result<usize, String> {
+        self.delete_messages_with_tombstone_mode(message_ids, false)
+    }
+
+    pub fn delete_messages_with_tombstone_mode(
+        &self,
+        message_ids: &[i64],
+        skip_tombstone: bool,
+    ) -> Result<usize, String> {
         let unique: Vec<i64> = message_ids
             .iter()
             .copied()
@@ -1925,7 +2115,18 @@ impl Database {
                     )
                     .optional()
                 {
-                    if !tid.trim().is_empty() {
+                    if skip_tombstone {
+                        if !tid.trim().is_empty() {
+                            let _ = tx.execute(
+                                "DELETE FROM deleted_message_tombstones WHERE account_id = ?1 AND folder = ?2 AND transport_id = ?3",
+                                params![aid, folder.to_lowercase(), tid.trim()],
+                            );
+                        }
+                        let _ = tx.execute(
+                            "DELETE FROM folder_sync_state WHERE account_id = ?1 AND LOWER(folder) = LOWER(?2)",
+                            params![aid, &folder],
+                        );
+                    } else if !tid.trim().is_empty() {
                         let _ = tx.execute(
                             "INSERT OR REPLACE INTO deleted_message_tombstones(account_id, folder, transport_id, deleted_at)
                              VALUES (?1, ?2, ?3, ?4)",
@@ -1949,6 +2150,44 @@ impl Database {
             let p = Path::new(&ep);
             if p.is_file() {
                 let _ = fs::remove_file(p);
+            }
+        }
+        Ok(deleted)
+    }
+
+    /// 全局一键清空全部邮件缓存、正文、附件、增量同步游标与删除墓碑（100% 保留全部账号、分组、标签、代理与规则）
+    pub fn clear_all_messages_global(&self, eml_root: Option<&Path>) -> Result<usize, String> {
+        let deleted = {
+            let mut conn = self.write_conn()?;
+            let tx = conn.transaction().map_err(|e| e.to_string())?;
+            let cnt: usize = tx
+                .query_row("SELECT COUNT(*) FROM messages", [], |r| r.get::<_, i64>(0))
+                .map(|n| n.max(0) as usize)
+                .unwrap_or(0);
+            tx.execute_batch(
+                "DELETE FROM messages_fts;
+                 DELETE FROM attachments;
+                 DELETE FROM message_bodies;
+                 DELETE FROM messages;
+                 DELETE FROM folder_sync_state;
+                 DELETE FROM deleted_message_tombstones;",
+            )
+            .map_err(|e| format!("清空全库邮件数据失败: {e}"))?;
+            tx.commit().map_err(|e| e.to_string())?;
+            cnt
+        };
+        if let Some(root) = eml_root {
+            if root.is_dir() {
+                if let Ok(entries) = fs::read_dir(root) {
+                    for ent in entries.flatten() {
+                        let p = ent.path();
+                        if p.is_dir() {
+                            let _ = fs::remove_dir_all(&p);
+                        } else if p.is_file() {
+                            let _ = fs::remove_file(&p);
+                        }
+                    }
+                }
             }
         }
         Ok(deleted)
@@ -2037,7 +2276,7 @@ impl Database {
                                m.received_at, m.matched_values_json, m.has_html, m.attachment_count,
                                m.eml_path, m.created_at, m.subject,
                                COALESCE(m.is_read, 0), COALESCE(m.is_starred, 0),
-                               COALESCE(m.action_links_json, '[]') AS action_links_json
+                               COALESCE(m.action_links_json, '[]') AS action_links_json, COALESCE(m.note, '') AS msg_note
                         FROM messages m
                         JOIN accounts a ON a.id = m.account_id";
         if let Some(aid) = account_id {
@@ -2086,7 +2325,7 @@ impl Database {
                             m.received_at, m.matched_values_json, m.has_html, m.attachment_count,
                             m.eml_path, m.created_at, m.subject,
                             COALESCE(m.is_read, 0), COALESCE(m.is_starred, 0),
-                            COALESCE(m.action_links_json, '[]') AS action_links_json
+                            COALESCE(m.action_links_json, '[]') AS action_links_json, COALESCE(m.note, '') AS msg_note
                      FROM messages_fts fts
                      JOIN messages m ON m.id = fts.rowid
                      JOIN accounts a ON a.id = m.account_id
@@ -2160,7 +2399,7 @@ impl Database {
                     m.received_at, m.matched_values_json, m.has_html, m.attachment_count,
                     m.eml_path, m.created_at, m.subject,
                     COALESCE(m.is_read, 0), COALESCE(m.is_starred, 0),
-                    COALESCE(m.action_links_json, '[]') AS action_links_json
+                    COALESCE(m.action_links_json, '[]') AS action_links_json, COALESCE(m.note, '') AS msg_note
              FROM messages m
              JOIN accounts a ON a.id = m.account_id
              LEFT JOIN message_bodies mb ON mb.message_id = m.id
@@ -2170,6 +2409,7 @@ impl Database {
                  OR m.sender_name LIKE ?1 ESCAPE '\\' COLLATE NOCASE
                  OR m.recipients_json LIKE ?1 ESCAPE '\\' COLLATE NOCASE
                  OR m.matched_values_json LIKE ?1 ESCAPE '\\' COLLATE NOCASE
+                 OR COALESCE(m.note, '') LIKE ?1 ESCAPE '\\' COLLATE NOCASE
                  OR mb.text_body LIKE ?1 ESCAPE '\\' COLLATE NOCASE
              )",
         );
@@ -2246,7 +2486,7 @@ impl Database {
                         m.received_at, m.matched_values_json, m.has_html, m.attachment_count,
                         m.eml_path, m.created_at, m.subject,
                         COALESCE(m.is_read, 0), COALESCE(m.is_starred, 0),
-                        COALESCE(m.action_links_json, '[]') AS action_links_json
+                        COALESCE(m.action_links_json, '[]') AS action_links_json, COALESCE(m.note, '') AS msg_note
                  FROM messages m JOIN accounts a ON a.id = m.account_id
                  WHERE m.id = ?1",
                 params![message_id],
@@ -2441,7 +2681,7 @@ impl Database {
                            m.eml_path, m.created_at, m.subject,
                            COALESCE(m.is_read, 0), COALESCE(m.is_starred, 0),
                            COALESCE(mb.text_body, ''), COALESCE(mb.html_body, ''),
-                           COALESCE(m.action_links_json, '[]') AS action_links_json
+                           COALESCE(m.action_links_json, '[]') AS action_links_json, COALESCE(m.note, '') AS msg_note
                     FROM messages m
                     JOIN accounts a ON a.id = m.account_id
                     LEFT JOIN message_bodies mb ON mb.message_id = m.id";
@@ -2789,7 +3029,7 @@ impl Database {
                 "SELECT id, name, pattern, action, target_folder, webhook_id, forward_to, enabled,
                         COALESCE(sender_filter, ''), COALESCE(subject_filter, ''),
                         COALESCE(extract_before, ''), COALESCE(extract_after, ''),
-                        COALESCE(auto_visit_links, 0)
+                        COALESCE(auto_visit_links, 0), COALESCE(set_message_note, '')
                  FROM automation_rules ORDER BY id ASC",
             )
             .map_err(|e| e.to_string())?;
@@ -2805,6 +3045,7 @@ impl Database {
                     extract_before: r.get(10)?,
                     extract_after: r.get(11)?,
                     auto_visit_links: r.get::<_, i32>(12)? != 0,
+                    set_message_note: r.get(13)?,
                     action: PostAction::from_str_lossy(&act),
                     target_folder: r.get(4)?,
                     webhook_id: r.get(5)?,
@@ -2823,7 +3064,8 @@ impl Database {
             || !rule.subject_filter.trim().is_empty()
             || !rule.extract_before.trim().is_empty()
             || !rule.extract_after.trim().is_empty()
-            || rule.auto_visit_links;
+            || rule.auto_visit_links
+            || !rule.set_message_note.trim().is_empty();
         if name.is_empty()
             || (raw_pattern.is_empty() && !has_struct_filter)
             || raw_pattern.chars().count() > 500
@@ -2842,9 +3084,9 @@ impl Database {
         conn.execute(
             "INSERT INTO automation_rules(
                  name, pattern, sender_filter, subject_filter, extract_before, extract_after,
-                 auto_visit_links, action, target_folder, webhook_id, forward_to, enabled, created_at
+                 auto_visit_links, set_message_note, action, target_folder, webhook_id, forward_to, enabled, created_at
              )
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14)
              ON CONFLICT(name) DO UPDATE SET
                  pattern = excluded.pattern,
                  sender_filter = excluded.sender_filter,
@@ -2852,6 +3094,7 @@ impl Database {
                  extract_before = excluded.extract_before,
                  extract_after = excluded.extract_after,
                  auto_visit_links = excluded.auto_visit_links,
+                 set_message_note = excluded.set_message_note,
                  action = excluded.action,
                  target_folder = excluded.target_folder,
                  webhook_id = excluded.webhook_id,
@@ -2865,6 +3108,7 @@ impl Database {
                 rule.extract_before.trim(),
                 rule.extract_after.trim(),
                 rule.auto_visit_links as i32,
+                truncate_chars(rule.set_message_note.trim(), 300),
                 rule.action.as_str(),
                 rule.target_folder.trim(),
                 rule.webhook_id,
@@ -3190,6 +3434,281 @@ impl Database {
         let conn = self.write_conn()?;
         conn.execute_batch("PRAGMA wal_checkpoint(TRUNCATE); VACUUM; PRAGMA optimize;")
             .map_err(|e| format!("数据库压缩整理失败: {e}"))
+    }
+
+    // ======================== Outlook 养护助手回写与跨号接码辅助 ========================
+
+    /// 同步新主别名邮箱回写本地账号表（同时保留旧邮箱记录于备注，若登录用户名等于旧邮箱则一并同步）
+    pub fn update_account_primary_email(
+        &self,
+        account_id: i64,
+        new_email: &str,
+        append_note: &str,
+    ) -> Result<EmailAccount, String> {
+        let clean = new_email.trim().to_lowercase();
+        if !clean.contains('@') || clean.len() < 5 {
+            return Err("新主别名邮箱格式无效".to_string());
+        }
+        let conn = self.write_conn()?;
+        let cur = self.read_account_by_id(&conn, account_id)?;
+        let new_username = if cur.username.trim().is_empty()
+            || cur.username.eq_ignore_ascii_case(&cur.email)
+        {
+            clean.clone()
+        } else {
+            cur.username.clone()
+        };
+        let merged_note = if append_note.trim().is_empty() {
+            cur.note.clone()
+        } else if cur.note.trim().is_empty() {
+            truncate_chars(append_note.trim(), 240)
+        } else if cur.note.contains(append_note.trim()) {
+            cur.note.clone()
+        } else {
+            truncate_chars(&format!("{} | {}", cur.note.trim(), append_note.trim()), 240)
+        };
+        let now = now_iso();
+        conn.execute(
+            "UPDATE accounts
+             SET email = ?1, username = ?2, note = ?3, updated_at = ?4
+             WHERE id = ?5",
+            params![clean, new_username, merged_note, now, account_id],
+        )
+        .map_err(|e| format!("同步新主别名失败（可能已存在同名邮箱）: {e}"))?;
+        self.read_account_by_id(&conn, account_id)
+    }
+
+    /// 仅加密更新账号密码（供微软网页改密后一键/自动加密回写本地库）
+    pub fn update_account_secret_only(
+        &self,
+        account_id: i64,
+        new_secret: &str,
+    ) -> Result<EmailAccount, String> {
+        let trimmed = new_secret.trim();
+        if trimmed.is_empty() {
+            return Err("新密码不能为空".to_string());
+        }
+        let conn = self.write_conn()?;
+        let ct = self.cipher.encrypt_text(trimmed)?;
+        let now = now_iso();
+        conn.execute(
+            "UPDATE accounts SET secret_ciphertext = ?1, updated_at = ?2 WHERE id = ?3",
+            params![ct, now, account_id],
+        )
+        .map_err(|e| format!("更新账号密码失败: {e}"))?;
+        self.read_account_by_id(&conn, account_id)
+    }
+
+    /// 加密回写微软 2FA TOTP Base32 密钥及可选 25 位恢复码到账号与备注
+    pub fn update_account_totp_and_recovery(
+        &self,
+        account_id: i64,
+        totp_secret: &str,
+        recovery_code: &str,
+    ) -> Result<EmailAccount, String> {
+        let conn = self.write_conn()?;
+        let cur = self.read_account_by_id(&conn, account_id)?;
+        let clean_totp: String = totp_secret
+            .trim()
+            .chars()
+            .filter(|c| !c.is_whitespace() && *c != '-')
+            .flat_map(|c| c.to_uppercase())
+            .collect();
+        let next_totp = if clean_totp.is_empty() {
+            cur.totp_secret.clone()
+        } else {
+            clean_totp
+        };
+        let totp_ct = self.cipher.encrypt_text(&next_totp)?;
+
+        let rec = recovery_code.trim();
+        let merged_note = if rec.is_empty() {
+            cur.note.clone()
+        } else {
+            let tag = format!("恢复码:{rec}");
+            if cur.note.contains(rec) {
+                cur.note.clone()
+            } else if cur.note.trim().is_empty() {
+                truncate_chars(&tag, 240)
+            } else {
+                truncate_chars(&format!("{} | {tag}", cur.note.trim()), 240)
+            }
+        };
+        let now = now_iso();
+        conn.execute(
+            "UPDATE accounts
+             SET totp_ciphertext = ?1, note = ?2, updated_at = ?3
+             WHERE id = ?4",
+            params![totp_ct, merged_note, now, account_id],
+        )
+        .map_err(|e| format!("保存 2FA 密钥或恢复码失败: {e}"))?;
+        self.read_account_by_id(&conn, account_id)
+    }
+
+    /// 将隔离浏览器拿到的最新 OAuth2 Refresh Token / Client ID 加密绑定回现有账号（支持纯密码号无感升级 Graph OAuth2）
+    pub fn update_account_oauth_bundle(
+        &self,
+        account_id: i64,
+        client_id: &str,
+        tenant: &str,
+        refresh_token: &str,
+        provider: &str,
+    ) -> Result<EmailAccount, String> {
+        if refresh_token.trim().is_empty() {
+            return Err("Refresh Token 为空".to_string());
+        }
+        let conn = self.write_conn()?;
+        let cur = self.read_account_by_id(&conn, account_id)?;
+        let rt_ct = self.cipher.encrypt_text(refresh_token.trim())?;
+        let is_ms = provider.eq_ignore_ascii_case("microsoft")
+            || cur.provider.to_lowercase().contains("outlook")
+            || cur.provider.to_lowercase().contains("microsoft");
+        let next_protocol = if is_ms {
+            ProtocolType::Graph
+        } else {
+            cur.protocol
+        };
+        let next_tenant = if tenant.trim().is_empty() {
+            "common"
+        } else {
+            tenant.trim()
+        };
+        let now = now_iso();
+        conn.execute(
+            "UPDATE accounts
+             SET refresh_token_ciphertext = ?1,
+                 client_id = ?2,
+                 tenant = ?3,
+                 oauth_provider = ?4,
+                 protocol = ?5,
+                 web_auth_status = 'authorized',
+                 status = 'success',
+                 status_detail = '已通过隔离浏览器获取最新 OAuth2 令牌',
+                 token_refreshed_at = ?6,
+                 updated_at = ?6
+             WHERE id = ?7",
+            params![
+                rt_ct,
+                client_id.trim(),
+                next_tenant,
+                if is_ms { "microsoft" } else { provider.trim() },
+                next_protocol.as_str(),
+                now,
+                account_id
+            ],
+        )
+        .map_err(|e| format!("写回账号 OAuth2 令牌失败: {e}"))?;
+        self.read_account_by_id(&conn, account_id)
+    }
+
+    /// 跨全库（如已绑定辅助邮箱）秒级检索最新的微软安全验证码邮件并提取 4~8 位数字验证码
+    pub fn find_latest_microsoft_security_code(
+        &self,
+        target_email_hint: Option<&str>,
+    ) -> Option<(String, String, String)> {
+        let conn = self.read_conn().ok()?;
+        let mut stmt = conn
+            .prepare(
+                "SELECT m.subject, m.sender, COALESCE(mb.text_body, ''), m.matched_values_json, a.email
+                 FROM messages m
+                 JOIN accounts a ON a.id = m.account_id
+                 LEFT JOIN message_bodies mb ON mb.message_id = m.id
+                 ORDER BY COALESCE(m.received_at, m.created_at) DESC, m.id DESC
+                 LIMIT 80",
+            )
+            .ok()?;
+        let rows = stmt
+            .query_map([], |r| {
+                Ok((
+                    r.get::<_, String>(0)?,
+                    r.get::<_, String>(1)?,
+                    r.get::<_, String>(2)?,
+                    r.get::<_, String>(3)?,
+                    r.get::<_, String>(4)?,
+                ))
+            })
+            .ok()?;
+
+        let hint_lower = target_email_hint
+            .map(|s| s.trim().to_lowercase())
+            .filter(|s| !s.is_empty());
+        let code_re = regex::Regex::new(r"\b(\d{4,8})\b").ok()?;
+        let mut best_general_ms: Option<(String, String, String)> = None;
+
+        for row in rows.flatten() {
+            let (subject, sender, body_text, matched_json, acc_email) = row;
+            let hay_lower = format!(
+                "{}\n{}\n{}",
+                subject.to_lowercase(),
+                sender.to_lowercase(),
+                body_text.to_lowercase()
+            );
+            let is_ms_security = sender.to_lowercase().contains("microsoft")
+                || sender.to_lowercase().contains("accountprotection")
+                || sender.to_lowercase().contains("live.com")
+                || hay_lower.contains("security code")
+                || hay_lower.contains("single-use code")
+                || hay_lower.contains("安全代码")
+                || hay_lower.contains("一次性代码")
+                || hay_lower.contains("微软帐户")
+                || hay_lower.contains("microsoft account");
+            if !is_ms_security {
+                continue;
+            }
+
+            // 优先使用提取引擎已命中的纯数字验证码，其次在正文中提取 6~7 位典型微软安全码
+            let mut candidate: Option<String> = None;
+            if let Ok(vals) = serde_json::from_str::<Vec<String>>(&matched_json) {
+                candidate = vals
+                    .into_iter()
+                    .map(|v| v.trim().to_string())
+                    .find(|v| (4..=8).contains(&v.len()) && v.chars().all(|c| c.is_ascii_digit()));
+            }
+            if candidate.is_none() {
+                let combined = format!("{subject}\n{body_text}");
+                // 优先 6~7 位数字（排除常见年份 2024..2030）
+                for cap in code_re.captures_iter(&combined) {
+                    let m = &cap[1];
+                    if (6..=7).contains(&m.len()) {
+                        candidate = Some(m.to_string());
+                        break;
+                    }
+                }
+                if candidate.is_none() {
+                    for cap in code_re.captures_iter(&combined) {
+                        let m = &cap[1];
+                        if !(m.len() == 4 && m.starts_with("202")) {
+                            candidate = Some(m.to_string());
+                            break;
+                        }
+                    }
+                }
+            }
+
+            if let Some(code) = candidate {
+                if let Some(ref hint) = hint_lower {
+                    if hay_lower.contains(hint) || acc_email.eq_ignore_ascii_case(hint) {
+                        return Some((code, acc_email, subject));
+                    }
+                    // 微软安全邮件常常将目标邮箱打码为 ab***@outlook.com，匹配前 2 位 + 域名后缀
+                    if let Some((local, dom)) = hint.split_once('@') {
+                        let prefix: String = local.chars().take(2).collect();
+                        if !prefix.is_empty()
+                            && hay_lower.contains(&format!("{prefix}*"))
+                            && hay_lower.contains(dom)
+                        {
+                            return Some((code, acc_email, subject));
+                        }
+                    }
+                } else {
+                    return Some((code, acc_email, subject));
+                }
+                if best_general_ms.is_none() {
+                    best_general_ms = Some((code, acc_email, subject));
+                }
+            }
+        }
+        best_general_ms
     }
 }
 

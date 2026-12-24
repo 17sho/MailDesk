@@ -1152,6 +1152,18 @@ pub async fn run_automation_for_messages(
             let mut rule_ok = true;
             let mut detail_notes = Vec::new();
 
+            if !rule.set_message_note.trim().is_empty() {
+                if let Some(aid) = account.account_id {
+                    db.apply_automation_note_if_empty(
+                        aid,
+                        &msg.provider_message_id,
+                        &msg.folder,
+                        &rule.set_message_note,
+                    );
+                    detail_notes.push("note=stamped".to_string());
+                }
+            }
+
             if rule.auto_visit_links {
                 if let Some(first_link) = msg.action_links.first() {
                     let visit_res = visit_activation_link_safely(first_link, proxy).await;
@@ -1263,7 +1275,7 @@ pub async fn run_automation_for_messages(
 // ======================== Outlook 只读安全检查与设备码授权 ========================
 
 const SECURITY_CONSENT_SCOPES: &str =
-    "offline_access https://graph.microsoft.com/Mail.Read https://graph.microsoft.com/MailboxSettings.Read";
+    "offline_access https://graph.microsoft.com/Mail.ReadWrite https://graph.microsoft.com/Mail.Send https://graph.microsoft.com/MailboxSettings.ReadWrite";
 
 pub async fn audit_outlook_security_rules(
     account: &EmailAccount,
@@ -2047,12 +2059,14 @@ fn eval_single_filter_condition(
         "recipient" => recips_joined,
         "subject" => summary.subject.clone(),
         "body" => text_body.to_string(),
+        "note" => summary.note.clone(),
         _ => format!(
-            "{} {} {} {} {}",
+            "{} {} {} {} {} {}",
             summary.account_email,
             summary.catch_all_recipient,
             summary.sender,
             summary.subject,
+            summary.note,
             text_body
         ),
     };
@@ -2198,7 +2212,9 @@ pub fn filter_messages_advanced(
         }
 
         let primary_link = summary.action_links.first().cloned().unwrap_or_default();
-        let make_hit = |matched: String, link_override: Option<String>| ContentFilterHit {
+        let make_hit = |matched: String,
+                        groups: Vec<String>,
+                        link_override: Option<String>| ContentFilterHit {
             message_id: summary.message_id,
             account_email: summary.account_email.clone(),
             catch_all_recipient: summary.catch_all_recipient.clone(),
@@ -2206,12 +2222,14 @@ pub fn filter_messages_advanced(
             subject: summary.subject.clone(),
             sender: summary.sender.clone(),
             matched_content: matched,
+            capture_groups: groups,
+            note: summary.note.clone(),
             action_link: link_override.unwrap_or_else(|| primary_link.clone()),
             attachment_count: summary.attachment_count,
             received_at: received.clone(),
         };
 
-        // 1. 若填写了前后特征词夹逼截取器，优先输出精准夹逼截取的内容
+        // 1. 若填写了前后特征词夹逼截取器（支持 `||` 分隔多组前后词实现免正则多列同时截取！）
         if has_between {
             let full_text = format!("{}\n{}", summary.subject, text_body);
             if let Some(ref re) = compiled_re_opt {
@@ -2219,13 +2237,46 @@ pub fn filter_messages_advanced(
                     continue;
                 }
             }
-            let extracted =
-                extract_between_delimiters(&full_text, &req.extract_before, &req.extract_after);
-            for item in extracted {
-                if seen.insert((summary.message_id, item.to_lowercase())) {
-                    hits.push(make_hit(item, None));
-                    if hits.len() >= 2000 {
-                        return Ok(hits);
+            if req.extract_before.contains("||") || req.extract_after.contains("||") {
+                let befores: Vec<&str> = req.extract_before.split("||").collect();
+                let afters: Vec<&str> = req.extract_after.split("||").collect();
+                let pair_cnt = befores.len().max(afters.len()).min(12);
+                let mut cols = Vec::with_capacity(pair_cnt);
+                let mut any_non_empty = false;
+                for idx in 0..pair_cnt {
+                    let b = befores.get(idx).copied().unwrap_or("");
+                    let a = afters
+                        .get(idx)
+                        .copied()
+                        .or_else(|| afters.last().copied())
+                        .unwrap_or("");
+                    let val = extract_between_delimiters(&full_text, b, a)
+                        .into_iter()
+                        .next()
+                        .unwrap_or_default();
+                    if !val.is_empty() {
+                        any_non_empty = true;
+                    }
+                    cols.push(val);
+                }
+                if any_non_empty {
+                    let joined = cols.join(" | ");
+                    if seen.insert((summary.message_id, joined.to_lowercase())) {
+                        hits.push(make_hit(joined, cols, None));
+                        if hits.len() >= 2000 {
+                            return Ok(hits);
+                        }
+                    }
+                }
+            } else {
+                let extracted =
+                    extract_between_delimiters(&full_text, &req.extract_before, &req.extract_after);
+                for item in extracted {
+                    if seen.insert((summary.message_id, item.to_lowercase())) {
+                        hits.push(make_hit(item, Vec::new(), None));
+                        if hits.len() >= 2000 {
+                            return Ok(hits);
+                        }
                     }
                 }
             }
@@ -2250,7 +2301,7 @@ pub fn filter_messages_advanced(
                         .collect()
                 });
             if seen.insert((summary.message_id, fallback_match.to_lowercase())) {
-                hits.push(make_hit(fallback_match, None));
+                hits.push(make_hit(fallback_match, Vec::new(), None));
                 if hits.len() >= 2000 {
                     return Ok(hits);
                 }
@@ -2258,7 +2309,7 @@ pub fn filter_messages_advanced(
             continue;
         };
 
-        // 3. 域名 / URL 完整链接提取模式与常规关键词/正则扫描模式
+        // 3. 域名 / URL 完整链接提取模式与常规关键词/正则（含多捕获组 $1..$N）扫描模式
         if is_link_mode {
             let mut candidate_urls = Vec::new();
             for c in href_re.captures_iter(&html_body) {
@@ -2275,10 +2326,42 @@ pub fn filter_messages_advanced(
                 if compiled_re.is_match(&u) {
                     let clipped: String = u.chars().take(1000).collect();
                     if seen.insert((summary.message_id, clipped.to_lowercase())) {
-                        hits.push(make_hit(clipped.clone(), Some(clipped)));
+                        hits.push(make_hit(clipped.clone(), Vec::new(), Some(clipped)));
                         if hits.len() >= 2000 {
                             return Ok(hits);
                         }
+                    }
+                }
+            }
+        } else if mode == "regex" && compiled_re.captures_len() > 1 {
+            // 多括号捕获组模式：同时支持跨行与单行多字段拆列提取（$1, $2, $3...）
+            let full_blob: String = format!("{}\n{}", summary.subject, text_body)
+                .chars()
+                .take(40_000)
+                .collect();
+            let group_cnt = (compiled_re.captures_len() - 1).min(12);
+            for caps in compiled_re.captures_iter(&full_blob).take(15) {
+                let whole = caps
+                    .get(0)
+                    .map(|m| m.as_str().chars().take(280).collect::<String>())
+                    .unwrap_or_default();
+                let mut groups = Vec::with_capacity(group_cnt);
+                for g_idx in 1..=group_cnt {
+                    groups.push(
+                        caps.get(g_idx)
+                            .map(|m| m.as_str().trim().chars().take(240).collect::<String>())
+                            .unwrap_or_default(),
+                    );
+                }
+                let dedup_key = if groups.iter().any(|g| !g.is_empty()) {
+                    groups.join("\x1f").to_lowercase()
+                } else {
+                    whole.to_lowercase()
+                };
+                if !whole.is_empty() && seen.insert((summary.message_id, dedup_key)) {
+                    hits.push(make_hit(whole, groups, None));
+                    if hits.len() >= 2000 {
+                        return Ok(hits);
                     }
                 }
             }
@@ -2288,6 +2371,7 @@ pub fn filter_messages_advanced(
                 summary.catch_all_recipient.as_str(),
                 summary.subject.as_str(),
                 summary.sender.as_str(),
+                summary.note.as_str(),
             ];
             for r in &summary.recipients {
                 lines_to_scan.push(r.as_str());
@@ -2310,7 +2394,7 @@ pub fn filter_messages_advanced(
                     if !snippet.is_empty()
                         && seen.insert((summary.message_id, snippet.to_lowercase()))
                     {
-                        hits.push(make_hit(snippet, None));
+                        hits.push(make_hit(snippet, Vec::new(), None));
                         if hits.len() >= 2000 {
                             return Ok(hits);
                         }
@@ -2430,39 +2514,200 @@ fn build_context_snippet(line: &str, byte_start: usize, byte_end: usize) -> Stri
     out.chars().take(280).collect()
 }
 
+/// 批量将指定邮件集合导出为可打印 / 可转存 PDF 的独立归档 `.html` 文件
+pub fn export_messages_html_archive_to_dir(
+    db: &Database,
+    message_ids: &[i64],
+    target_dir: &Path,
+) -> Result<BatchAttachmentExportOutcome, String> {
+    fs::create_dir_all(target_dir)
+        .map_err(|e| format!("无法创建邮件归档导出目录 {}: {e}", target_dir.display()))?;
+    let mut exported_files = 0usize;
+    let mut total_bytes = 0usize;
+    let mut used_names: HashSet<String> = HashSet::new();
+    let empty_remote = HashMap::new();
+
+    for &mid in message_ids {
+        let Some(detail) = db.get_message_detail(mid, &empty_remote)? else {
+            continue;
+        };
+        let s = &detail.summary;
+        let esc = |raw: &str| {
+            raw.replace('&', "&amp;")
+                .replace('<', "&lt;")
+                .replace('>', "&gt;")
+                .replace('"', "&quot;")
+        };
+        let body_html = if detail.uses_html && !detail.sanitized_web_html.trim().is_empty() {
+            detail.sanitized_web_html.clone()
+        } else {
+            format!(
+                "<pre style=\"white-space:pre-wrap;word-break:break-word;font-family:system-ui,sans-serif;font-size:13.5px;line-height:1.65;margin:0;\">{}</pre>",
+                esc(&detail.text_body)
+            )
+        };
+        let note_row = if !s.note.trim().is_empty() {
+            format!(
+                "<tr><td style=\"color:#64748b;width:82px;padding:3px 0;\">备注：</td><td style=\"color:#b45309;font-weight:600;\">{}</td></tr>",
+                esc(&s.note)
+            )
+        } else {
+            String::new()
+        };
+        let full_doc = format!(
+            "<!DOCTYPE html>\n<html lang=\"zh-CN\"><head><meta charset=\"UTF-8\"><title>{}</title>\
+<style>body{{margin:0;padding:24px;background:#f8fafc;color:#0f172a;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI','Microsoft YaHei UI',sans-serif;}}\
+.card{{max-width:860px;margin:0 auto;background:#fff;border:1px solid #e2e8f0;border-radius:14px;padding:24px;box-shadow:0 1px 3px rgba(0,0,0,.04);}}\
+@media print{{body{{background:#fff;padding:0;}}.card{{border:none;box-shadow:none;max-width:100%;padding:8px;}}}}</style></head>\
+<body><div class=\"card\">\
+<h1 style=\"font-size:18px;margin:0 0 12px 0;line-height:1.4;\">{}</h1>\
+<table style=\"width:100%;font-size:12.5px;border-collapse:collapse;border-bottom:1px solid #e2e8f0;padding-bottom:12px;margin-bottom:16px;\">\
+<tr><td style=\"color:#64748b;width:82px;padding:3px 0;\">发件人：</td><td>{}</td></tr>\
+<tr><td style=\"color:#64748b;padding:3px 0;\">所属邮箱：</td><td>{}</td></tr>\
+<tr><td style=\"color:#64748b;padding:3px 0;\">收件时间：</td><td>{}</td></tr>\
+{}</table>\
+<div>{}</div>\
+</div></body></html>",
+            esc(&s.subject),
+            esc(if s.subject.trim().is_empty() { "(无主题)" } else { &s.subject }),
+            esc(&s.sender_display),
+            esc(&s.account_email),
+            esc(s.received_at.as_deref().unwrap_or(&s.created_at)),
+            note_row,
+            body_html,
+        );
+
+        let subj_slug: String = s
+            .subject
+            .chars()
+            .map(|c| {
+                if matches!(c, '/' | '\\' | ':' | '*' | '?' | '"' | '<' | '>' | '|') || c.is_control() {
+                    '_'
+                } else {
+                    c
+                }
+            })
+            .collect::<String>()
+            .trim()
+            .chars()
+            .take(48)
+            .collect();
+        let base_stem = if subj_slug.is_empty() {
+            format!("mail_{mid}")
+        } else {
+            format!("{mid}_{subj_slug}")
+        };
+        let mut final_name = format!("{base_stem}.html");
+        let mut seq = 2usize;
+        while !used_names.insert(final_name.to_lowercase()) || target_dir.join(&final_name).exists() {
+            final_name = format!("{base_stem}_{seq}.html");
+            seq += 1;
+        }
+        let bytes = full_doc.into_bytes();
+        fs::write(target_dir.join(&final_name), &bytes)
+            .map_err(|e| format!("写入 HTML 归档 {final_name} 失败: {e}"))?;
+        exported_files += 1;
+        total_bytes += bytes.len();
+    }
+
+    Ok(BatchAttachmentExportOutcome {
+        exported_files,
+        total_bytes,
+        target_dir: target_dir.to_string_lossy().into_owned(),
+    })
+}
+
 pub fn format_filter_hits_tsv(hits: &[ContentFilterHit]) -> String {
-    let mut out = String::from("邮箱账号\t文件夹\t邮件主题\t发件人\t匹配内容\t收件时间\n");
+    let max_groups = hits
+        .iter()
+        .map(|h| h.capture_groups.len())
+        .max()
+        .unwrap_or(0);
+    let has_notes = hits.iter().any(|h| !h.note.trim().is_empty());
+
+    let mut headers = vec![
+        "邮箱账号".to_string(),
+        "文件夹".to_string(),
+        "邮件主题".to_string(),
+        "发件人".to_string(),
+        "匹配内容".to_string(),
+    ];
+    for idx in 1..=max_groups {
+        headers.push(format!("提取分组{idx} (${idx})"));
+    }
+    if has_notes {
+        headers.push("邮件备注".to_string());
+    }
+    headers.push("收件时间".to_string());
+
+    let mut out = format!("{}\n", headers.join("\t"));
+    let clean = |s: &str| s.replace(['\t', '\r', '\n'], " ");
     for h in hits {
-        let clean = |s: &str| s.replace(['\t', '\r', '\n'], " ");
-        out.push_str(&format!(
-            "{}\t{}\t{}\t{}\t{}\t{}\n",
+        let mut cols = vec![
             clean(&h.account_email),
             clean(&h.folder),
             clean(&h.subject),
             clean(&h.sender),
             clean(&h.matched_content),
-            clean(&h.received_at),
-        ));
+        ];
+        for idx in 0..max_groups {
+            cols.push(clean(h.capture_groups.get(idx).map(String::as_str).unwrap_or("")));
+        }
+        if has_notes {
+            cols.push(clean(&h.note));
+        }
+        cols.push(clean(&h.received_at));
+        out.push_str(&cols.join("\t"));
+        out.push('\n');
     }
     out
 }
 
 pub fn write_filter_hits_csv(path: &Path, hits: &[ContentFilterHit]) -> Result<(), String> {
+    let max_groups = hits
+        .iter()
+        .map(|h| h.capture_groups.len())
+        .max()
+        .unwrap_or(0);
+    let has_notes = hits.iter().any(|h| !h.note.trim().is_empty());
+
     let mut buf = vec![0xEF, 0xBB, 0xBF];
     {
         let mut wtr = csv::Writer::from_writer(&mut buf);
-        wtr.write_record(["邮箱账号", "文件夹", "邮件主题", "发件人", "匹配内容", "收件时间"])
-            .map_err(|e| e.to_string())?;
+        let mut headers = vec![
+            "邮箱账号".to_string(),
+            "文件夹".to_string(),
+            "邮件主题".to_string(),
+            "发件人".to_string(),
+            "匹配内容".to_string(),
+        ];
+        for idx in 1..=max_groups {
+            headers.push(format!("提取分组{idx} (${idx})"));
+        }
+        if has_notes {
+            headers.push("邮件备注".to_string());
+        }
+        headers.push("收件时间".to_string());
+        wtr.write_record(&headers).map_err(|e| e.to_string())?;
+
         for h in hits {
-            wtr.write_record([
+            let mut rec = vec![
                 sanitize_csv_cell(&h.account_email),
                 sanitize_csv_cell(&h.folder),
                 sanitize_csv_cell(&h.subject),
                 sanitize_csv_cell(&h.sender),
                 sanitize_csv_cell(&h.matched_content),
-                sanitize_csv_cell(&h.received_at),
-            ])
-            .map_err(|e| e.to_string())?;
+            ];
+            for idx in 0..max_groups {
+                rec.push(sanitize_csv_cell(
+                    h.capture_groups.get(idx).map(String::as_str).unwrap_or(""),
+                ));
+            }
+            if has_notes {
+                rec.push(sanitize_csv_cell(&h.note));
+            }
+            rec.push(sanitize_csv_cell(&h.received_at));
+            wtr.write_record(&rec).map_err(|e| e.to_string())?;
         }
         wtr.flush().map_err(|e| e.to_string())?;
     }

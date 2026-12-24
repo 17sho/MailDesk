@@ -1,6 +1,7 @@
 use crate::domain::{
-    AccountStatus, EmailAccount, FetchRequest, MailAttachment, MailFolder, OutgoingDraft,
-    ParsedMailMessage, PostAction, ProxyConfig, SendStatus,
+    AccountStatus, CreateOutlookServerRuleRequest, EmailAccount, FetchRequest, MailAttachment,
+    MailFolder, OutgoingDraft, OutlookRulesSnapshot, OutlookServerRule, ParsedMailMessage,
+    PostAction, ProxyConfig, SendStatus,
 };
 use crate::mail_parser::{
     clean_message_text, extract_matches, html_to_text, repair_mojibake, safe_attachment_filename,
@@ -250,7 +251,7 @@ pub async fn fetch_graph_account(
                         page_had_known = true;
                         continue;
                     }
-                    let parsed = parse_graph_message_item(
+                    let mut parsed = parse_graph_message_item(
                         &client,
                         &token,
                         item,
@@ -259,7 +260,18 @@ pub async fn fetch_graph_account(
                     )
                     .await;
 
-                    if !parsed.matched_values.is_empty()
+                    if request.rescue_junk_to_inbox
+                        && crate::domain::classify_folder_kind(&folder_label) == "junk"
+                    {
+                        if let Ok(Some(new_id)) =
+                            move_graph_message_to_inbox(&client, &token, msg_id).await
+                        {
+                            parsed.folder = "INBOX".to_string();
+                            if !new_id.is_empty() {
+                                parsed.transport_id = new_id;
+                            }
+                        }
+                    } else if !parsed.matched_values.is_empty()
                         && request.post_action != PostAction::None
                         && request.confirmed_actions
                     {
@@ -715,24 +727,46 @@ pub async fn send_via_graph(
     };
     let tracking_id = Uuid::new_v4().to_string();
 
-    let payload = json!({
-        "message": {
-            "subject": draft.subject,
-            "body": {
-                "contentType": body_type,
-                "content": body_content,
-            },
-            "toRecipients": to_list,
-            "ccRecipients": cc_list,
-            "bccRecipients": bcc_list,
-            "attachments": graph_attachments,
-            "internetMessageHeaders": [
-                {
-                    "name": "x-maildesk-tracking-id",
-                    "value": tracking_id,
-                }
-            ]
+    let graph_importance = match draft.importance.trim().to_ascii_lowercase().as_str() {
+        "high" => "high",
+        "low" => "low",
+        _ => "normal",
+    };
+    let reply_to_list: Vec<Value> = {
+        let rt = draft.reply_to.trim();
+        if !rt.is_empty() && rt.contains('@') {
+            vec![json!({ "emailAddress": { "address": rt } })]
+        } else {
+            Vec::new()
+        }
+    };
+
+    let mut msg_obj = json!({
+        "subject": draft.subject,
+        "importance": graph_importance,
+        "body": {
+            "contentType": body_type,
+            "content": body_content,
         },
+        "toRecipients": to_list,
+        "ccRecipients": cc_list,
+        "bccRecipients": bcc_list,
+        "attachments": graph_attachments,
+        "internetMessageHeaders": [
+            {
+                "name": "x-maildesk-tracking-id",
+                "value": tracking_id,
+            }
+        ]
+    });
+    if !reply_to_list.is_empty() {
+        if let Some(m) = msg_obj.as_object_mut() {
+            m.insert("replyTo".to_string(), Value::Array(reply_to_list));
+        }
+    }
+
+    let payload = json!({
+        "message": msg_obj,
         "saveToSentItems": true
     });
 
@@ -762,5 +796,533 @@ pub async fn send_via_graph(
             SendStatus::ProviderError,
             format!("Graph 发件失败 (HTTP {code})"),
         ),
+    }
+}
+
+/// 将 Graph 垃圾箱单封邮件移回收件箱（返回移动后可能更新的新 message id）
+pub async fn move_graph_message_to_inbox(
+    client: &reqwest::Client,
+    token: &str,
+    message_id: &str,
+) -> Result<Option<String>, String> {
+    let encoded_id: String =
+        url::form_urlencoded::byte_serialize(message_id.as_bytes()).collect();
+    let resp = client
+        .post(format!("{GRAPH_ROOT}/me/messages/{encoded_id}/move"))
+        .bearer_auth(token)
+        .json(&json!({ "destinationId": "inbox" }))
+        .send()
+        .await
+        .map_err(|e| format!("Graph 移动邮件失败: {e}"))?;
+    if !resp.status().is_success() {
+        return Err(format!("Graph move 返回 HTTP {}", resp.status().as_u16()));
+    }
+    let body: Value = resp.json().await.unwrap_or_else(|_| json!({}));
+    let new_id = body
+        .get("id")
+        .and_then(|v| v.as_str())
+        .map(|s| s.to_string());
+    Ok(new_id)
+}
+
+/// 立即扫描当前 Outlook 账号 Graph 垃圾邮件箱并将邮件批量捞回收件箱
+pub async fn rescue_graph_junk_to_inbox_now(
+    account: &EmailAccount,
+    proxy: Option<&ProxyConfig>,
+) -> Result<usize, String> {
+    let (token, _) = exchange_refresh_token(account, OAuthUsage::Graph, proxy).await?;
+    let client = build_http_client(proxy, 25)?;
+    let url = format!("{GRAPH_ROOT}/me/mailFolders/junkemail/messages?$top=100&$select=id");
+    let payload = graph_get_json(&client, &token, &url).await?;
+    let mut moved = 0usize;
+    if let Some(items) = payload.get("value").and_then(|v| v.as_array()) {
+        for item in items {
+            let mid = item.get("id").and_then(|v| v.as_str()).unwrap_or("");
+            if mid.is_empty() {
+                continue;
+            }
+            if move_graph_message_to_inbox(&client, &token, mid).await.is_ok() {
+                moved += 1;
+            }
+        }
+    }
+    Ok(moved)
+}
+
+// ======================== Outlook 云端收件箱规则与自动转发管理 ========================
+
+async fn acquire_graph_rules_token(
+    account: &EmailAccount,
+    write_required: bool,
+    proxy: Option<&ProxyConfig>,
+) -> Result<(reqwest::Client, String), (String, String)> {
+    if account.client_id.trim().is_empty() || account.refresh_token.trim().is_empty() {
+        return Err((
+            "error".to_string(),
+            "当前账号未配置 Microsoft OAuth2 令牌，可使用“隔离代理内嵌登录”一键获取完整权限令牌"
+                .to_string(),
+        ));
+    }
+    let client = build_http_client(proxy, 20)
+        .map_err(|e| ("error".to_string(), format!("初始化网络客户端失败: {e}")))?;
+    let tenant = if account.tenant.trim().is_empty() {
+        "common"
+    } else {
+        account.tenant.trim()
+    };
+    let encoded_tenant: String = url::form_urlencoded::byte_serialize(tenant.as_bytes()).collect();
+    let token_url = format!("https://login.microsoftonline.com/{encoded_tenant}/oauth2/v2.0/token");
+
+    let candidate_scopes: &[&str] = if write_required {
+        &[
+            "https://graph.microsoft.com/MailboxSettings.ReadWrite https://graph.microsoft.com/Mail.ReadWrite offline_access",
+            "https://graph.microsoft.com/.default offline_access",
+            "",
+        ]
+    } else {
+        &[
+            "https://graph.microsoft.com/MailboxSettings.ReadWrite https://graph.microsoft.com/Mail.ReadWrite offline_access",
+            "https://graph.microsoft.com/MailboxSettings.Read offline_access",
+            "https://graph.microsoft.com/.default offline_access",
+            "",
+        ]
+    };
+
+    let mut last_kind = "error".to_string();
+    let mut last_msg = "获取 Microsoft Graph 规则令牌失败".to_string();
+
+    for scope in candidate_scopes {
+        let mut form_vec = vec![
+            ("client_id", account.client_id.as_str()),
+            ("refresh_token", account.refresh_token.as_str()),
+            ("grant_type", "refresh_token"),
+        ];
+        if !scope.is_empty() {
+            form_vec.push(("scope", *scope));
+        }
+        let Ok(resp) = client.post(&token_url).form(&form_vec).send().await else {
+            continue;
+        };
+        let status = resp.status();
+        let payload: Value = resp.json().await.unwrap_or_else(|_| json!({}));
+        if status.is_success() {
+            if let Some(tok) = payload.get("access_token").and_then(|v| v.as_str()) {
+                if !crate::oauth::is_jwt_strictly_exchange_imap_audience(tok) {
+                    return Ok((client, tok.to_string()));
+                }
+                last_kind = "permission_required".to_string();
+                last_msg = "当前令牌仅具有传统 IMAP 权限，不含 Graph 云端规则权限".to_string();
+                continue;
+            }
+        } else {
+            let err = payload
+                .get("error")
+                .and_then(|v| v.as_str())
+                .unwrap_or("")
+                .to_lowercase();
+            let desc = payload
+                .get("error_description")
+                .and_then(|v| v.as_str())
+                .unwrap_or("")
+                .to_lowercase();
+            if matches!(
+                err.as_str(),
+                "invalid_scope" | "consent_required" | "interaction_required"
+            ) || desc.contains("aadsts65001")
+                || desc.contains("consent")
+                || desc.contains("permission")
+            {
+                last_kind = "permission_required".to_string();
+                last_msg = "当前令牌缺少 MailboxSettings 规则管理权限，请点击“隔离内嵌重新授权”升级权限"
+                    .to_string();
+            } else if matches!(err.as_str(), "invalid_grant" | "unauthorized_client") {
+                return Err((
+                    "auth_failed".to_string(),
+                    format!("Microsoft OAuth2 令牌已失效 ({err})，请重新登录授权"),
+                ));
+            } else {
+                last_msg = format!("获取令牌失败 ({err})");
+            }
+        }
+    }
+
+    Err((last_kind, last_msg))
+}
+
+pub fn parse_outlook_server_rule_json(rule: &Value) -> OutlookServerRule {
+    let rule_id = rule
+        .get("id")
+        .and_then(|v| v.as_str())
+        .unwrap_or("")
+        .to_string();
+    let display_name = rule
+        .get("displayName")
+        .and_then(|v| v.as_str())
+        .unwrap_or("未命名规则")
+        .to_string();
+    let sequence = rule.get("sequence").and_then(|v| v.as_i64()).unwrap_or(1);
+    let is_enabled = rule
+        .get("isEnabled")
+        .and_then(|v| v.as_bool())
+        .unwrap_or(true);
+
+    let mut cond_parts = Vec::new();
+    if let Some(conds) = rule.get("conditions").and_then(|v| v.as_object()) {
+        if let Some(arr) = conds.get("senderContains").and_then(|v| v.as_array()) {
+            let list: Vec<&str> = arr.iter().filter_map(|x| x.as_str()).collect();
+            if !list.is_empty() {
+                cond_parts.push(format!("发件人含: {}", list.join(", ")));
+            }
+        }
+        if let Some(arr) = conds.get("subjectContains").and_then(|v| v.as_array()) {
+            let list: Vec<&str> = arr.iter().filter_map(|x| x.as_str()).collect();
+            if !list.is_empty() {
+                cond_parts.push(format!("主题含: {}", list.join(", ")));
+            }
+        }
+        if let Some(arr) = conds.get("bodyOrSubjectContains").and_then(|v| v.as_array()) {
+            let list: Vec<&str> = arr.iter().filter_map(|x| x.as_str()).collect();
+            if !list.is_empty() {
+                cond_parts.push(format!("主题/正文含: {}", list.join(", ")));
+            }
+        }
+        if let Some(arr) = conds.get("fromAddresses").and_then(|v| v.as_array()) {
+            let list: Vec<String> = arr
+                .iter()
+                .filter_map(|x| {
+                    x.get("emailAddress")
+                        .and_then(|e| e.get("address"))
+                        .and_then(|s| s.as_str())
+                        .map(str::to_string)
+                })
+                .collect();
+            if !list.is_empty() {
+                cond_parts.push(format!("来自: {}", list.join(", ")));
+            }
+        }
+    }
+    let conditions_summary = if cond_parts.is_empty() {
+        "全部收件箱来信".to_string()
+    } else {
+        cond_parts.join(" · ")
+    };
+
+    let mut act_parts = Vec::new();
+    let mut forward_targets = Vec::new();
+    let mut redirect_targets = Vec::new();
+    let mut deletes_message = false;
+    let mut marks_as_read = false;
+    let mut moves_to_folder = String::new();
+    let mut risk_reasons = Vec::new();
+
+    if let Some(actions) = rule.get("actions") {
+        let extract_addrs = |key: &str| -> Vec<String> {
+            actions
+                .get(key)
+                .and_then(|v| v.as_array())
+                .map(|arr| {
+                    arr.iter()
+                        .filter_map(|t| {
+                            t.get("emailAddress")
+                                .and_then(|e| e.get("address"))
+                                .and_then(|v| v.as_str())
+                                .map(|s| s.to_lowercase())
+                        })
+                        .collect()
+                })
+                .unwrap_or_default()
+        };
+        forward_targets = extract_addrs("forwardTo");
+        if !forward_targets.is_empty() {
+            let label = format!("自动转发至 {}", forward_targets.join(", "));
+            act_parts.push(label.clone());
+            risk_reasons.push(label);
+        }
+        redirect_targets = extract_addrs("redirectTo");
+        if !redirect_targets.is_empty() {
+            let label = format!("自动重定向至 {}", redirect_targets.join(", "));
+            act_parts.push(label.clone());
+            risk_reasons.push(label);
+        }
+        let fwd_att = extract_addrs("forwardAsAttachmentTo");
+        if !fwd_att.is_empty() {
+            let label = format!("附件形式转发至 {}", fwd_att.join(", "));
+            act_parts.push(label.clone());
+            risk_reasons.push(label);
+            for a in fwd_att {
+                if !forward_targets.contains(&a) {
+                    forward_targets.push(a);
+                }
+            }
+        }
+        if actions.get("delete").and_then(|v| v.as_bool()) == Some(true)
+            || actions.get("permanentDelete").and_then(|v| v.as_bool()) == Some(true)
+        {
+            deletes_message = true;
+            act_parts.push("静默删除邮件".to_string());
+            risk_reasons.push("自动静默删除收件箱邮件".to_string());
+        }
+        if actions.get("markAsRead").and_then(|v| v.as_bool()) == Some(true) {
+            marks_as_read = true;
+            act_parts.push("标为已读".to_string());
+        }
+        if let Some(mv) = actions
+            .get("moveToFolder")
+            .and_then(|v| v.as_str())
+            .filter(|s| !s.is_empty())
+        {
+            moves_to_folder = mv.to_string();
+            act_parts.push(format!("移至目录 ({mv})"));
+            if mv.eq_ignore_ascii_case("deleteditems") || mv.eq_ignore_ascii_case("recoverableitemsdeletions") {
+                risk_reasons.push("自动移入已删除邮件隐藏".to_string());
+            }
+        }
+        if actions.get("stopProcessingRules").and_then(|v| v.as_bool()) == Some(true) {
+            act_parts.push("停止后续规则".to_string());
+        }
+    }
+
+    let actions_summary = if act_parts.is_empty() {
+        "无特殊动作".to_string()
+    } else {
+        act_parts.join(" + ")
+    };
+
+    OutlookServerRule {
+        rule_id,
+        display_name,
+        sequence,
+        is_enabled,
+        conditions_summary,
+        actions_summary,
+        forward_targets,
+        redirect_targets,
+        deletes_message,
+        marks_as_read,
+        moves_to_folder,
+        is_risky: !risk_reasons.is_empty(),
+        risk_reason: risk_reasons.join("；"),
+    }
+}
+
+pub async fn list_outlook_server_rules(
+    account: &EmailAccount,
+    proxy: Option<&ProxyConfig>,
+) -> OutlookRulesSnapshot {
+    let (client, token) = match acquire_graph_rules_token(account, false, proxy).await {
+        Ok(pair) => pair,
+        Err((kind, message)) => {
+            return OutlookRulesSnapshot {
+                kind,
+                rules: Vec::new(),
+                risky_count: 0,
+                message,
+            };
+        }
+    };
+
+    let resp = match client
+        .get(format!("{GRAPH_ROOT}/me/mailFolders/inbox/messageRules"))
+        .bearer_auth(&token)
+        .send()
+        .await
+    {
+        Ok(r) => r,
+        Err(e) => {
+            return OutlookRulesSnapshot {
+                kind: "error".to_string(),
+                rules: Vec::new(),
+                risky_count: 0,
+                message: format!("请求 Graph 收件箱规则失败: {e}"),
+            };
+        }
+    };
+
+    match resp.status().as_u16() {
+        403 => {
+            return OutlookRulesSnapshot {
+                kind: "permission_required".to_string(),
+                rules: Vec::new(),
+                risky_count: 0,
+                message: "当前令牌缺少 MailboxSettings 规则权限 (403)，请点击“隔离内嵌重新授权”升级权限"
+                    .to_string(),
+            };
+        }
+        401 => {
+            return OutlookRulesSnapshot {
+                kind: "auth_failed".to_string(),
+                rules: Vec::new(),
+                risky_count: 0,
+                message: "Microsoft Graph 认证失败 (401)".to_string(),
+            };
+        }
+        code if !(200..300).contains(&code) => {
+            return OutlookRulesSnapshot {
+                kind: "error".to_string(),
+                rules: Vec::new(),
+                risky_count: 0,
+                message: format!("读取收件箱规则返回 HTTP {code}"),
+            };
+        }
+        _ => {}
+    }
+
+    let payload: Value = resp.json().await.unwrap_or_else(|_| json!({}));
+    let mut rules = Vec::new();
+    if let Some(arr) = payload.get("value").and_then(|v| v.as_array()) {
+        for item in arr {
+            rules.push(parse_outlook_server_rule_json(item));
+        }
+    }
+    let risky_count = rules.iter().filter(|r| r.is_risky).count();
+    let message = if rules.is_empty() {
+        "当前账号云端未设置任何收件箱规则，安全无异常".to_string()
+    } else if risky_count > 0 {
+        format!(
+            "共读取到 {} 条云端规则，其中 {} 条包含自动转发或静默删信动作",
+            rules.len(),
+            risky_count
+        )
+    } else {
+        format!("共读取到 {} 条常规云端规则，未发现转发或静默删信风险", rules.len())
+    };
+
+    OutlookRulesSnapshot {
+        kind: "ok".to_string(),
+        rules,
+        risky_count,
+        message,
+    }
+}
+
+pub async fn create_outlook_server_rule(
+    account: &EmailAccount,
+    req: &CreateOutlookServerRuleRequest,
+    proxy: Option<&ProxyConfig>,
+) -> Result<OutlookServerRule, String> {
+    let name = req.display_name.trim();
+    if name.is_empty() {
+        return Err("规则名称不能为空".to_string());
+    }
+    let (client, token) = acquire_graph_rules_token(account, true, proxy)
+        .await
+        .map_err(|(_, msg)| msg)?;
+
+    let mut conditions = serde_json::Map::new();
+    let clean_senders: Vec<String> = req
+        .sender_contains
+        .iter()
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+        .collect();
+    if !clean_senders.is_empty() {
+        conditions.insert("senderContains".to_string(), json!(clean_senders));
+    }
+    let clean_subjects: Vec<String> = req
+        .subject_contains
+        .iter()
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+        .collect();
+    if !clean_subjects.is_empty() {
+        conditions.insert("subjectContains".to_string(), json!(clean_subjects));
+    }
+
+    let mut actions = serde_json::Map::new();
+    let clean_fwd: Vec<Value> = req
+        .forward_to
+        .iter()
+        .map(|s| s.trim())
+        .filter(|s| s.contains('@'))
+        .map(|addr| json!({ "emailAddress": { "address": addr } }))
+        .collect();
+    if !clean_fwd.is_empty() {
+        actions.insert("forwardTo".to_string(), Value::Array(clean_fwd));
+    }
+    let clean_redir: Vec<Value> = req
+        .redirect_to
+        .iter()
+        .map(|s| s.trim())
+        .filter(|s| s.contains('@'))
+        .map(|addr| json!({ "emailAddress": { "address": addr } }))
+        .collect();
+    if !clean_redir.is_empty() {
+        actions.insert("redirectTo".to_string(), Value::Array(clean_redir));
+    }
+    if req.mark_as_read {
+        actions.insert("markAsRead".to_string(), json!(true));
+    }
+    if req.move_to_inbox {
+        actions.insert("moveToFolder".to_string(), json!("inbox"));
+    }
+    if req.stop_processing_rules {
+        actions.insert("stopProcessingRules".to_string(), json!(true));
+    }
+    if actions.is_empty() {
+        return Err("请至少配置一项规则执行动作（如转发邮箱、标为已读或移入收件箱）".to_string());
+    }
+
+    let body = json!({
+        "displayName": name,
+        "sequence": 1,
+        "isEnabled": true,
+        "conditions": Value::Object(conditions),
+        "actions": Value::Object(actions),
+    });
+
+    let resp = client
+        .post(format!("{GRAPH_ROOT}/me/mailFolders/inbox/messageRules"))
+        .bearer_auth(&token)
+        .json(&body)
+        .send()
+        .await
+        .map_err(|e| format!("创建云端规则请求失败: {e}"))?;
+
+    let status = resp.status();
+    let payload: Value = resp.json().await.unwrap_or_else(|_| json!({}));
+    if !status.is_success() {
+        let detail = payload
+            .get("error")
+            .and_then(|e| e.get("message").or_else(|| e.get("code")))
+            .and_then(|v| v.as_str())
+            .unwrap_or("Graph 拒绝写入规则（若为旧只读令牌，请先用隔离内嵌登录重新授权）");
+        return Err(format!("创建云端规则失败 (HTTP {}): {detail}", status.as_u16()));
+    }
+    Ok(parse_outlook_server_rule_json(&payload))
+}
+
+pub async fn delete_outlook_server_rule(
+    account: &EmailAccount,
+    rule_id: &str,
+    proxy: Option<&ProxyConfig>,
+) -> Result<(), String> {
+    if rule_id.trim().is_empty() {
+        return Err("规则 ID 不能为空".to_string());
+    }
+    let (client, token) = acquire_graph_rules_token(account, true, proxy)
+        .await
+        .map_err(|(_, msg)| msg)?;
+    let encoded_id: String =
+        url::form_urlencoded::byte_serialize(rule_id.trim().as_bytes()).collect();
+    let resp = client
+        .delete(format!(
+            "{GRAPH_ROOT}/me/mailFolders/inbox/messageRules/{encoded_id}"
+        ))
+        .bearer_auth(&token)
+        .send()
+        .await
+        .map_err(|e| format!("删除云端规则请求失败: {e}"))?;
+
+    if resp.status().is_success() || resp.status().as_u16() == 404 {
+        Ok(())
+    } else {
+        let status = resp.status().as_u16();
+        let payload: Value = resp.json().await.unwrap_or_else(|_| json!({}));
+        let detail = payload
+            .get("error")
+            .and_then(|e| e.get("message").or_else(|| e.get("code")))
+            .and_then(|v| v.as_str())
+            .unwrap_or("当前令牌缺少写权限，请使用隔离内嵌登录升级授权");
+        Err(format!("删除云端规则失败 (HTTP {status}): {detail}"))
     }
 }

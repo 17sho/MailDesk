@@ -5,8 +5,10 @@ import { AnimatePresence, motion } from "framer-motion";
 import {
   AlertTriangle,
   Bold,
+  Bookmark,
   BookmarkPlus,
   CheckCircle2,
+  ChevronDown,
   Code2,
   Copy,
   CornerUpLeft,
@@ -15,9 +17,11 @@ import {
   ExternalLink,
   Eye,
   EyeOff,
+  FileCode,
   FileText,
   Filter,
   FolderOpen,
+  Globe,
   Image as ImageIcon,
   Italic,
   KeyRound,
@@ -29,10 +33,12 @@ import {
   Paperclip,
   Play,
   Plus,
+  Printer,
   RefreshCw,
   Search,
   Send,
   ShieldCheck,
+  SlidersHorizontal,
   Star,
   Sun,
   Trash2,
@@ -83,6 +89,7 @@ import {
   CopyChip,
   DeleteMessagesModal,
   ModalShell,
+  printEmailDetailToPdf,
   ProviderBadge,
   SPRING_FAST,
   UiRowSelector,
@@ -308,6 +315,25 @@ export const AddAccountModal: React.FC<{
         tenant,
         initial?.proxyId ?? null,
       );
+      await finalizeOAuthOutcome(res, prov);
+    } catch (e) {
+      onToast(String(e));
+    } finally {
+      setOauthBusy(false);
+    }
+  };
+
+  const handleIsolatedWebviewLogin = async (prov: "microsoft" | "google") => {
+    setOauthBusy(true);
+    try {
+      const res = await api.authorizeOauthIsolatedWebview({
+        provider: prov,
+        clientId,
+        tenant,
+        proxyId: initial?.proxyId ?? null,
+        accountId: initial?.accountId ?? null,
+        emailHint: email.trim() || null,
+      });
       await finalizeOAuthOutcome(res, prov);
     } catch (e) {
       onToast(String(e));
@@ -616,11 +642,22 @@ export const AddAccountModal: React.FC<{
                   type="button"
                   whileTap={{ scale: 0.96 }}
                   disabled={oauthBusy}
-                  onClick={() => handleBrowserPkceLogin("microsoft")}
+                  onClick={() => handleIsolatedWebviewLogin("microsoft")}
+                  title="启动独立无痕 Cookie + 遵循代理路由的内嵌浏览器登录，防串号、防直连泄露本机 IP"
                   className="inline-flex items-center gap-1.5 rounded-xl bg-sky-600 px-3 py-1.5 text-xs font-bold text-white shadow-2xs hover:bg-sky-500 disabled:opacity-40 transition cursor-pointer whitespace-nowrap"
                 >
+                  <ShieldCheck className="h-3.5 w-3.5 shrink-0" />
+                  {oauthBusy ? "等待授权…" : "隔离代理内嵌登录"}
+                </motion.button>
+                <motion.button
+                  type="button"
+                  whileTap={{ scale: 0.96 }}
+                  disabled={oauthBusy}
+                  onClick={() => handleBrowserPkceLogin("microsoft")}
+                  className="inline-flex items-center gap-1 rounded-xl border border-sky-500/30 bg-white/85 dark:bg-white/[0.07] px-2.5 py-1.5 text-xs font-semibold text-sky-700 dark:text-sky-300 hover:bg-white dark:hover:bg-white/12 disabled:opacity-40 transition cursor-pointer whitespace-nowrap"
+                >
                   <ExternalLink className="h-3.5 w-3.5 shrink-0" />
-                  {oauthBusy ? "等待浏览器授权…" : "浏览器登录一键添加"}
+                  系统浏览器登录
                 </motion.button>
                 <motion.button
                   type="button"
@@ -865,11 +902,21 @@ export const AddAccountModal: React.FC<{
                   type="button"
                   whileTap={{ scale: 0.96 }}
                   disabled={oauthBusy}
+                  onClick={() => handleIsolatedWebviewLogin("microsoft")}
+                  className="inline-flex items-center gap-1 rounded-lg bg-sky-600 px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-sky-500 disabled:opacity-40 cursor-pointer"
+                >
+                  <ShieldCheck className="h-3 w-3" />
+                  隔离代理内嵌登录
+                </motion.button>
+                <motion.button
+                  type="button"
+                  whileTap={{ scale: 0.96 }}
+                  disabled={oauthBusy}
                   onClick={() => handleBrowserPkceLogin("microsoft")}
-                  className="inline-flex items-center gap-1 rounded-lg bg-blue-600 px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-blue-500 disabled:opacity-40 cursor-pointer"
+                  className="inline-flex items-center gap-1 rounded-lg border border-blue-500/30 bg-white/80 dark:bg-white/10 px-2.5 py-1 text-[11px] font-semibold text-blue-700 dark:text-sky-300 hover:bg-white disabled:opacity-40 cursor-pointer"
                 >
                   <ExternalLink className="h-3 w-3" />
-                  Microsoft 浏览器登录
+                  系统浏览器
                 </motion.button>
                 <motion.button
                   type="button"
@@ -885,11 +932,11 @@ export const AddAccountModal: React.FC<{
                   type="button"
                   whileTap={{ scale: 0.96 }}
                   disabled={oauthBusy}
-                  onClick={() => handleBrowserPkceLogin("google")}
+                  onClick={() => handleIsolatedWebviewLogin("google")}
                   className="inline-flex items-center gap-1 rounded-lg border border-rose-500/30 bg-rose-500/10 px-2.5 py-1 text-[11px] font-semibold text-rose-700 dark:text-rose-300 hover:bg-rose-500/20 disabled:opacity-40 cursor-pointer"
                 >
-                  <ExternalLink className="h-3 w-3" />
-                  Google 浏览器登录
+                  <ShieldCheck className="h-3 w-3" />
+                  Google 隔离登录
                 </motion.button>
               </div>
             </div>
@@ -1265,21 +1312,27 @@ export const ImportModal: React.FC<{
 
   const handleConfirmImport = async () => {
     if (!rows) return;
-    const chosen = rows
-      .filter((r) => r.account && !r.error && selectedLines.has(r.lineNumber))
-      .map((r) => r.account!);
-    if (chosen.length === 0) {
+    const chosenRows = rows.filter(
+      (r) => r.account && !r.error && selectedLines.has(r.lineNumber),
+    );
+    if (chosenRows.length === 0) {
       onToast("没有勾选可导入的有效账号");
       return;
     }
+    const chosen = chosenRows.map((r) => r.account!);
+    const inlineProxies = chosenRows.map((r) => r.inlineProxy ?? null);
+    const proxyBindCount = inlineProxies.filter(Boolean).length;
     setSubmitting(true);
     try {
       const res = await api.confirmImportAccounts(
         chosen,
         targetGroup ? Number(targetGroup) : null,
+        proxyBindCount > 0 ? inlineProxies : undefined,
       );
       onToast(
-        `导入成功：新增 ${res.inserted}，更新 ${res.updated}，重复跳过 ${res.duplicates}`,
+        `导入成功：新增 ${res.inserted}，更新 ${res.updated}，重复跳过 ${res.duplicates}${
+          proxyBindCount > 0 ? `（自动绑定专属代理 ${proxyBindCount} 个）` : ""
+        }`,
       );
       onImported();
       onClose();
@@ -1309,7 +1362,7 @@ export const ImportModal: React.FC<{
           <p className="text-slate-500 dark:text-slate-400 leading-relaxed">
             支持 <code className="rounded bg-slate-100 dark:bg-white/8 px-1.5 py-0.5">邮箱----密码/授权码</code>、
             <code className="rounded bg-slate-100 dark:bg-white/8 px-1.5 py-0.5">邮箱----密码----ClientID----RefreshToken</code>、
-            <code className="rounded bg-slate-100 dark:bg-white/8 px-1.5 py-0.5">邮箱----密码----服务器----端口</code> 或任意空格/逗号分隔自由文本：
+            <code className="rounded bg-slate-100 dark:bg-white/8 px-1.5 py-0.5">邮箱----密码----代理IP:端口:账号:密码</code>（自动绑定专属代理）或自由文本：
           </p>
           <textarea
             autoFocus
@@ -1384,11 +1437,20 @@ export const ImportModal: React.FC<{
                       </td>
                       <td className="p-2.5">{r.authLabel || "—"}</td>
                       <td className="p-2.5 text-slate-500">
-                        {acc
-                          ? acc.protocol === "graph"
-                            ? "Microsoft Graph"
-                            : `${acc.host}:${acc.port}`
-                          : "—"}
+                        <div>
+                          {acc
+                            ? acc.protocol === "graph"
+                              ? "Microsoft Graph"
+                              : `${acc.host}:${acc.port}`
+                            : "—"}
+                        </div>
+                        {r.inlineProxy && (
+                          <span className="md-fs-2xs mt-0.5 inline-flex items-center gap-1 rounded bg-purple-500/15 px-1.5 py-0.5 font-mono font-semibold text-purple-700 dark:text-purple-300">
+                            <Globe className="h-2.5 w-2.5 shrink-0" />
+                            {r.inlineProxy.proxyType.toUpperCase()}{" "}
+                            {r.inlineProxy.host}:{r.inlineProxy.port}
+                          </span>
+                        )}
                       </td>
                       <td className="p-2.5">
                         <span
@@ -1475,6 +1537,352 @@ export const ImportModal: React.FC<{
           </div>
         </>
       )}
+    </ModalShell>
+  );
+};
+
+// ======================== 2.5 多选邮箱账号「批量修改配置」弹窗 ========================
+
+export const BatchEditAccountsModal: React.FC<{
+  accountIds: number[];
+  accounts: EmailAccount[];
+  onClose: () => void;
+  onSaved: () => void;
+  onToast: (msg: string) => void;
+}> = ({ accountIds, accounts, onClose, onSaved, onToast }) => {
+  const sample = useMemo(
+    () => accounts.find((a) => a.accountId != null && accountIds.includes(a.accountId)) ?? null,
+    [accounts, accountIds],
+  );
+
+  const [updateImap, setUpdateImap] = useState(false);
+  const [protocol, setProtocol] = useState<ProtocolType>(
+    sample?.protocol ?? "imap",
+  );
+  const [host, setHost] = useState(sample?.host ?? "");
+  const [port, setPort] = useState<number>(sample?.port || 993);
+  const [security, setSecurity] = useState<SecurityMode>(
+    sample?.security ?? "ssl",
+  );
+
+  const [updateSmtp, setUpdateSmtp] = useState(false);
+  const [smtpHost, setSmtpHost] = useState(sample?.smtpHost ?? "");
+  const [smtpPort, setSmtpPort] = useState<number>(sample?.smtpPort || 465);
+  const [smtpSecurity, setSmtpSecurity] = useState<SecurityMode>(
+    sample?.smtpSecurity ?? "ssl",
+  );
+
+  const [updateSecret, setUpdateSecret] = useState(false);
+  const [secret, setSecret] = useState("");
+  const [revealSecret, setRevealSecret] = useState(false);
+
+  const [updateNote, setUpdateNote] = useState(false);
+  const [note, setNote] = useState("");
+
+  const [clearOauthTokens, setClearOauthTokens] = useState(false);
+  const [clearTotp, setClearTotp] = useState(false);
+  const [saving, setSaving] = useState(false);
+
+  const hasAnyPatch =
+    updateImap ||
+    updateSmtp ||
+    updateSecret ||
+    updateNote ||
+    clearOauthTokens ||
+    clearTotp;
+
+  const handleApply = async () => {
+    if (!hasAnyPatch) {
+      onToast("请至少开启一项需要批量修改的配置开关");
+      return;
+    }
+    if (updateImap && protocol !== "graph" && !host.trim()) {
+      onToast("修改收件服务器时，请填写收件主机地址");
+      return;
+    }
+    setSaving(true);
+    try {
+      const count = await api.batchPatchAccounts({
+        accountIds,
+        updateImap,
+        protocol: updateImap ? protocol : null,
+        host: host.trim(),
+        port: Number(port) || 993,
+        security: updateImap ? security : null,
+        updateSmtp,
+        smtpHost: smtpHost.trim(),
+        smtpPort: Number(smtpPort) || 465,
+        smtpSecurity: updateSmtp ? smtpSecurity : null,
+        updateSecret,
+        secret,
+        updateNote,
+        note: note.trim(),
+        clearOauthTokens,
+        clearTotp,
+      });
+      onToast(`已批量修改 ${count} 个邮箱账号的配置`);
+      onSaved();
+      onClose();
+    } catch (e) {
+      onToast(`批量修改失败：${String(e)}`);
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  return (
+    <ModalShell onClose={onClose} maxWidthClass="max-w-xl">
+      <div className="flex items-center justify-between border-b border-slate-200/70 dark:border-white/[0.08] px-5 py-3.5">
+        <div className="flex items-center gap-2.5">
+          <span className="md-active-pill md-text-accent flex h-7 w-7 items-center justify-center rounded-xl border">
+            <SlidersHorizontal className="h-3.5 w-3.5" />
+          </span>
+          <div>
+            <h3 className="text-sm font-bold text-slate-900 dark:text-white">
+              批量修改邮箱配置（已选 {accountIds.length} 个账号）
+            </h3>
+            <p className="md-fs-2xs text-slate-500 dark:text-slate-400">
+              仅开启开关的项目会被批量覆盖，未开启的项目保持各账号原值不变
+            </p>
+          </div>
+        </div>
+        <button
+          onClick={onClose}
+          className="rounded-lg p-1 text-slate-400 hover:bg-slate-100 dark:hover:bg-white/8 hover:text-slate-600 transition cursor-pointer"
+        >
+          <X className="h-4 w-4" />
+        </button>
+      </div>
+
+      <div className="p-5 space-y-3 text-xs max-h-[72vh] overflow-y-auto">
+        {/* 1. 收件服务器与协议 */}
+        <div className="rounded-2xl border border-slate-200/80 dark:border-white/10 bg-slate-50/70 dark:bg-white/[0.025] p-3.5 space-y-2.5">
+          <div
+            onClick={() => setUpdateImap((v) => !v)}
+            className="flex items-center justify-between gap-2 cursor-pointer select-none"
+          >
+            <div>
+              <div className="font-bold text-slate-800 dark:text-slate-100">
+                批量修改收件协议与服务器
+              </div>
+              <div className="md-fs-2xs text-slate-500">
+                适用于企业自建邮局迁移域名、切换 IMAP / POP3 / Graph 协议与端口
+              </div>
+            </div>
+            <UiSwitch checked={updateImap} onChange={setUpdateImap} />
+          </div>
+          {updateImap && (
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 pt-1">
+              <UiSelect
+                size="sm"
+                value={protocol}
+                onChange={(val) => {
+                  const p = val as ProtocolType;
+                  setProtocol(p);
+                  if (p === "pop3" && port === 993) setPort(995);
+                  if (p === "imap" && port === 995) setPort(993);
+                }}
+                options={[
+                  { value: "imap", label: "IMAP" },
+                  { value: "pop3", label: "POP3" },
+                  { value: "graph", label: "Graph" },
+                ]}
+              />
+              <input
+                disabled={protocol === "graph"}
+                value={host}
+                onChange={(e) => setHost(e.target.value)}
+                placeholder="imap.example.com"
+                className={`${INPUT_CLS} sm:col-span-1 font-mono`}
+              />
+              <input
+                type="number"
+                disabled={protocol === "graph"}
+                value={port}
+                onChange={(e) => setPort(Number(e.target.value))}
+                placeholder="993"
+                className={`${INPUT_CLS} text-center tabular-nums`}
+              />
+              <UiSelect
+                size="sm"
+                disabled={protocol === "graph"}
+                value={security}
+                onChange={(val) => setSecurity(val as SecurityMode)}
+                options={[
+                  { value: "ssl", label: "SSL / TLS" },
+                  { value: "starttls", label: "STARTTLS" },
+                  { value: "plain", label: "明文" },
+                ]}
+              />
+            </div>
+          )}
+        </div>
+
+        {/* 2. SMTP 发件服务器 */}
+        <div className="rounded-2xl border border-slate-200/80 dark:border-white/10 bg-slate-50/70 dark:bg-white/[0.025] p-3.5 space-y-2.5">
+          <div
+            onClick={() => setUpdateSmtp((v) => !v)}
+            className="flex items-center justify-between gap-2 cursor-pointer select-none"
+          >
+            <div>
+              <div className="font-bold text-slate-800 dark:text-slate-100">
+                批量修改 SMTP 发件服务器
+              </div>
+              <div className="md-fs-2xs text-slate-500">
+                统一调整发信主机地址、端口（465 / 587）与加密方式
+              </div>
+            </div>
+            <UiSwitch checked={updateSmtp} onChange={setUpdateSmtp} />
+          </div>
+          {updateSmtp && (
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 pt-1">
+              <input
+                value={smtpHost}
+                onChange={(e) => setSmtpHost(e.target.value)}
+                placeholder="smtp.example.com"
+                className={`${INPUT_CLS} font-mono`}
+              />
+              <input
+                type="number"
+                value={smtpPort}
+                onChange={(e) => setSmtpPort(Number(e.target.value))}
+                placeholder="465"
+                className={`${INPUT_CLS} text-center tabular-nums`}
+              />
+              <UiSelect
+                size="sm"
+                value={smtpSecurity}
+                onChange={(val) => setSmtpSecurity(val as SecurityMode)}
+                options={[
+                  { value: "ssl", label: "SSL (465)" },
+                  { value: "starttls", label: "STARTTLS (587)" },
+                  { value: "plain", label: "明文 (25)" },
+                ]}
+              />
+            </div>
+          )}
+        </div>
+
+        {/* 3. 统一密码与统一备注 */}
+        <div className="rounded-2xl border border-slate-200/80 dark:border-white/10 bg-slate-50/70 dark:bg-white/[0.025] p-3.5 space-y-2.5">
+          <div
+            onClick={() => setUpdateSecret((v) => !v)}
+            className="flex items-center justify-between gap-2 cursor-pointer select-none"
+          >
+            <div>
+              <div className="font-bold text-slate-800 dark:text-slate-100">
+                统一覆盖密码 / 应用授权码
+              </div>
+              <div className="md-fs-2xs text-slate-500">
+                适合同批次相同初始密码的企业号或子号批量改密
+              </div>
+            </div>
+            <UiSwitch checked={updateSecret} onChange={setUpdateSecret} />
+          </div>
+          {updateSecret && (
+            <div className="relative pt-1">
+              <input
+                type={revealSecret ? "text" : "password"}
+                value={secret}
+                onChange={(e) => setSecret(e.target.value)}
+                placeholder="输入新的统一密码（留空保存将清空密码）"
+                className={`${INPUT_CLS} pr-9 font-mono`}
+              />
+              <button
+                type="button"
+                onClick={() => setRevealSecret((v) => !v)}
+                className="absolute right-2.5 top-1/2 -translate-y-1/2 rounded-md p-1 text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 cursor-pointer"
+              >
+                {revealSecret ? (
+                  <Eye className="h-3.5 w-3.5" />
+                ) : (
+                  <EyeOff className="h-3.5 w-3.5" />
+                )}
+              </button>
+            </div>
+          )}
+
+          <div className="border-t border-slate-200/60 dark:border-white/[0.06] pt-2.5">
+            <div
+              onClick={() => setUpdateNote((v) => !v)}
+              className="flex items-center justify-between gap-2 cursor-pointer select-none"
+            >
+              <div>
+                <div className="font-bold text-slate-800 dark:text-slate-100">
+                  批量设置账号备注
+                </div>
+                <div className="md-fs-2xs text-slate-500">
+                  为所选账号打上统一批次说明（留空保存可批量清空备注）
+                </div>
+              </div>
+              <UiSwitch checked={updateNote} onChange={setUpdateNote} />
+            </div>
+            {updateNote && (
+              <input
+                value={note}
+                onChange={(e) => setNote(e.target.value)}
+                placeholder="例如：2026-12 采购批次 / 已绑定业务"
+                className={`${INPUT_CLS} mt-2`}
+              />
+            )}
+          </div>
+        </div>
+
+        {/* 4. 清理失效凭据 */}
+        <div className="rounded-2xl border border-slate-200/80 dark:border-white/10 bg-slate-50/70 dark:bg-white/[0.025] p-3.5 space-y-2.5">
+          <div
+            onClick={() => setClearOauthTokens((v) => !v)}
+            className="flex items-center justify-between gap-2 cursor-pointer select-none"
+          >
+            <div>
+              <div className="font-bold text-slate-800 dark:text-slate-100">
+                清空已绑定的 OAuth2 令牌（切回纯密码鉴权）
+              </div>
+              <div className="md-fs-2xs text-slate-500">
+                清除 Refresh Token 与 Client ID，若协议为 Graph 将自动切回 IMAP
+              </div>
+            </div>
+            <UiSwitch
+              checked={clearOauthTokens}
+              onChange={setClearOauthTokens}
+            />
+          </div>
+
+          <div className="border-t border-slate-200/60 dark:border-white/[0.06] pt-2.5">
+            <div
+              onClick={() => setClearTotp((v) => !v)}
+              className="flex items-center justify-between gap-2 cursor-pointer select-none"
+            >
+              <div>
+                <div className="font-bold text-slate-800 dark:text-slate-100">
+                  清空已绑定的 2FA TOTP 动态码密钥
+                </div>
+                <div className="md-fs-2xs text-slate-500">
+                  批量移除所选账号本地存储的二步验证密钥
+                </div>
+              </div>
+              <UiSwitch checked={clearTotp} onChange={setClearTotp} />
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div className="flex justify-end gap-2 border-t border-slate-200/70 dark:border-white/[0.08] px-5 py-3 bg-slate-50/60 dark:bg-white/[0.02] text-xs">
+        <button
+          onClick={onClose}
+          className="rounded-xl px-3.5 py-1.5 font-medium text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-white/6 transition cursor-pointer"
+        >
+          取消
+        </button>
+        <motion.button
+          whileTap={{ scale: 0.96 }}
+          disabled={saving || !hasAnyPatch}
+          onClick={handleApply}
+          className="md-accent-gradient rounded-xl px-4 py-1.5 font-semibold text-white shadow-sm hover:opacity-92 disabled:opacity-40 transition cursor-pointer"
+        >
+          {saving ? "正在批量应用…" : `应用到 ${accountIds.length} 个账号`}
+        </motion.button>
+      </div>
     </ModalShell>
   );
 };
@@ -1715,6 +2123,14 @@ export const ComposeModal: React.FC<{
       : initialDraft?.editorMode ?? "plain",
   );
   const [previewHtml, setPreviewHtml] = useState(false);
+  const [activeSingleSenderId, setActiveSingleSenderId] = useState<
+    number | null
+  >(() => senderAccounts[0]?.accountId ?? allAccounts[0]?.accountId ?? null);
+  const [showAdvancedHeaders, setShowAdvancedHeaders] = useState(false);
+  const [replyTo, setReplyTo] = useState("");
+  const [importance, setImportance] = useState<"normal" | "high" | "low">(
+    "normal",
+  );
 
   const healthyPoolAccounts = useMemo(
     () =>
@@ -1729,6 +2145,19 @@ export const ComposeModal: React.FC<{
     () => allAccounts.filter((a) => Boolean(a.accountId)),
     [allAccounts],
   );
+
+  const effectiveStandardSenders = useMemo(() => {
+    if (senderAccounts.length > 1) {
+      return senderAccounts.filter((a) => Boolean(a.accountId));
+    }
+    if (activeSingleSenderId != null) {
+      const picked =
+        allValidAccounts.find((a) => a.accountId === activeSingleSenderId) ??
+        senderAccounts.find((a) => a.accountId === activeSingleSenderId);
+      if (picked) return [picked];
+    }
+    return senderAccounts.filter((a) => Boolean(a.accountId));
+  }, [senderAccounts, activeSingleSenderId, allValidAccounts]);
 
   const effectiveMergeSenders = useMemo(() => {
     if (mergeSenderPool === "healthy" && healthyPoolAccounts.length > 0) {
@@ -2087,6 +2516,8 @@ export const ComposeModal: React.FC<{
         textTemplate: plainOut,
         htmlTemplate: htmlOut,
         attachments,
+        replyTo: replyTo.trim(),
+        importance: importance === "normal" ? "" : importance,
         minDelaySec: lowDelay,
         maxDelaySec: highDelay,
       });
@@ -2118,9 +2549,17 @@ export const ComposeModal: React.FC<{
       onToast("请至少填写一个收件人地址");
       return;
     }
+    if (effectiveStandardSenders.length === 0) {
+      onToast("请至少选择一个发件邮箱账号");
+      return;
+    }
     const confirmed = await dialog.confirm({
       title: "确认发送邮件",
-      message: `即将使用 ${senderAccounts.length} 个发件邮箱，向 ${
+      message: `即将使用 ${
+        effectiveStandardSenders.length === 1
+          ? effectiveStandardSenders[0].email
+          : `${effectiveStandardSenders.length} 个发件邮箱`
+      }，向 ${
         to.length + cc.length + bcc.length
       } 个收件地址发送此邮件（附件 ${attachments.length} 个）。是否立即发送？`,
       confirmLabel: "立即发送",
@@ -2135,11 +2574,13 @@ export const ComposeModal: React.FC<{
           ? body.replace(/<[^>]+>/g, "").trim() || body
           : body;
       const outcomes = await api.sendMailBatch(
-        senderAccounts.map((a) => a.accountId!),
+        effectiveStandardSenders.map((a) => a.accountId!),
         {
           to,
           cc,
           bcc,
+          replyTo: replyTo.trim(),
+          importance: importance === "normal" ? "" : importance,
           subject,
           textBody: plainOut,
           htmlBody: htmlOut,
@@ -2197,22 +2638,55 @@ export const ComposeModal: React.FC<{
   return (
     <ModalShell onClose={onClose} maxWidthClass="max-w-2xl">
       <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200/70 dark:border-white/[0.08] px-5 py-3.5">
-        <div className="flex items-center gap-2.5">
-          {composeMode === "standard" && senderAccounts.length === 1 && (
-            <AvatarBadge
-              seed={senderAccounts[0].email}
-              sizeClass="h-7 w-7 md-fs-xs"
-            />
+        <div className="flex items-center gap-2.5 min-w-0">
+          {composeMode === "standard" &&
+            effectiveStandardSenders.length === 1 && (
+              <AvatarBadge
+                seed={effectiveStandardSenders[0].email}
+                sizeClass="h-7 w-7 md-fs-xs"
+              />
+            )}
+          {composeMode === "standard" &&
+          senderAccounts.length <= 1 &&
+          allValidAccounts.length > 1 ? (
+            <div className="flex items-center gap-2 min-w-0">
+              <span className="text-sm font-bold text-slate-900 dark:text-white whitespace-nowrap">
+                {initialSeed?.modeLabel || "发件人"}
+              </span>
+              <UiSelect
+                size="sm"
+                className="min-w-[13.5rem] max-w-[18rem]"
+                value={
+                  effectiveStandardSenders[0]?.accountId != null
+                    ? String(effectiveStandardSenders[0].accountId)
+                    : ""
+                }
+                onChange={(val) =>
+                  setActiveSingleSenderId(val ? Number(val) : null)
+                }
+                options={allValidAccounts.map((a) => ({
+                  value: String(a.accountId!),
+                  label: a.email,
+                  dotColor:
+                    a.status === "success"
+                      ? "#10b981"
+                      : a.status === "disconnected"
+                        ? "#94a3b8"
+                        : "#f59e0b",
+                }))}
+              />
+            </div>
+          ) : (
+            <h3 className="text-sm font-bold text-slate-900 dark:text-white">
+              {composeMode === "merge"
+                ? `多发件箱轮换群发 · 变量宏 (${effectiveMergeSenders.length} 发件箱)`
+                : initialSeed?.modeLabel
+                  ? `${initialSeed.modeLabel} · ${effectiveStandardSenders[0]?.email ?? ""}`
+                  : effectiveStandardSenders.length > 1
+                    ? `批量发件（共 ${effectiveStandardSenders.length} 个发件账号）`
+                    : `写邮件 · ${effectiveStandardSenders[0]?.email ?? ""}`}
+            </h3>
           )}
-          <h3 className="text-sm font-bold text-slate-900 dark:text-white">
-            {composeMode === "merge"
-              ? `多发件箱轮换群发 · 变量宏 (${effectiveMergeSenders.length} 发件箱)`
-              : initialSeed?.modeLabel
-                ? `${initialSeed.modeLabel} · ${senderAccounts[0]?.email ?? ""}`
-                : senderAccounts.length > 1
-                  ? `批量发件（共 ${senderAccounts.length} 个发件账号）`
-                  : `写邮件 · ${senderAccounts[0]?.email ?? ""}`}
-          </h3>
         </div>
         <div className="flex items-center gap-2">
           {!initialSeed && (
@@ -2563,9 +3037,72 @@ export const ComposeModal: React.FC<{
         )}
 
         <div>
-          <label className="block mb-1 font-semibold">
-            {composeMode === "merge" ? "邮件主题（支持变量宏）" : "主题"}
-          </label>
+          <div className="mb-1 flex items-center justify-between gap-2">
+            <label className="font-semibold">
+              {composeMode === "merge" ? "邮件主题（支持变量宏）" : "主题"}
+            </label>
+            <button
+              type="button"
+              onClick={() => setShowAdvancedHeaders((v) => !v)}
+              className={`md-fs-2xs inline-flex items-center gap-1 rounded-lg px-2 py-0.5 font-semibold transition cursor-pointer ${
+                showAdvancedHeaders ||
+                Boolean(replyTo.trim()) ||
+                importance !== "normal"
+                  ? "md-active-pill md-text-accent"
+                  : "text-slate-500 hover:bg-slate-100 dark:hover:bg-white/8"
+              }`}
+            >
+              <span>高级发信头（Reply-To / 优先级）</span>
+              <ChevronDown
+                className={`h-3 w-3 transition-transform ${
+                  showAdvancedHeaders ? "rotate-180" : ""
+                }`}
+              />
+            </button>
+          </div>
+          {(showAdvancedHeaders ||
+            Boolean(replyTo.trim()) ||
+            importance !== "normal") && (
+            <div className="mb-2.5 grid grid-cols-1 sm:grid-cols-3 gap-2 rounded-xl border border-slate-200/80 dark:border-white/10 bg-slate-50/75 dark:bg-white/[0.025] p-2.5">
+              <div className="sm:col-span-2">
+                <label className="md-fs-2xs block mb-1 font-semibold text-slate-500">
+                  指定回复地址 (Reply-To，可选)
+                </label>
+                <input
+                  value={replyTo}
+                  onChange={(e) => setReplyTo(e.target.value)}
+                  placeholder="收件人点击回复时自动投递至该邮箱，留空默认原发件箱"
+                  className={INPUT_CLS}
+                />
+              </div>
+              <div>
+                <label className="md-fs-2xs block mb-1 font-semibold text-slate-500">
+                  邮件紧急优先级
+                </label>
+                <UiSelect
+                  size="sm"
+                  className="w-full"
+                  value={importance}
+                  onChange={(val) =>
+                    setImportance(val as "normal" | "high" | "low")
+                  }
+                  options={[
+                    { value: "normal", label: "普通优先级" },
+                    {
+                      value: "high",
+                      label: "高优先级（紧急）",
+                      dotColor: "#ef4444",
+                    },
+                    {
+                      value: "low",
+                      label: "低优先级",
+                      dotColor: "#94a3b8",
+                    },
+                  ]}
+                />
+              </div>
+            </div>
+          )}
           <input
             value={subject}
             onFocus={() => setLastFocusedField("subject")}
@@ -3008,25 +3545,85 @@ export const ContentFilterModal: React.FC<{
     onToast(`已在浏览器打开 ${batch.length} 条链接`);
   };
 
+  const handleBatchExportHtml = async () => {
+    if (uniqueMatchedMessageIds.length === 0) return;
+    const picked = await openDialog({
+      directory: true,
+      multiple: false,
+      title: "选择邮件 HTML 网页归档导出目录",
+    });
+    if (!picked || Array.isArray(picked)) return;
+    setExportingAtt(true);
+    try {
+      const out = await api.exportMessagesHtmlArchive(
+        uniqueMatchedMessageIds,
+        picked,
+      );
+      onToast(
+        `已批量导出 ${out.exportedFiles} 封独立可打印 HTML 邮件至 ${out.targetDir}`,
+      );
+    } catch (e) {
+      onToast(`批量导出 HTML 失败：${String(e)}`);
+    } finally {
+      setExportingAtt(false);
+    }
+  };
+
   const handleCopyAll = async () => {
+    const maxGroups = hits.reduce(
+      (mx, h) => Math.max(mx, h.captureGroups?.length ?? 0),
+      0,
+    );
+    const groupHeaders = Array.from(
+      { length: maxGroups },
+      (_, idx) => `提取分组${idx + 1} ($${idx + 1})`,
+    );
+    const headerCols = [
+      "邮箱账号",
+      "泛解析子号",
+      "文件夹",
+      "邮件主题",
+      "发件人",
+      "匹配内容",
+      ...groupHeaders,
+      "邮件备注",
+      "收件时间",
+    ];
     const lines = [
-      "邮箱账号\t泛解析子号\t文件夹\t邮件主题\t发件人\t匹配内容\t收件时间",
-      ...hits.map(
-        (h) =>
-          `${h.accountEmail}\t${h.catchAllRecipient || ""}\t${h.folder || "INBOX"}\t${h.subject}\t${h.sender}\t${h.matchedContent}\t${h.receivedAt}`,
-      ),
+      headerCols.join("\t"),
+      ...hits.map((h) => {
+        const gCols = Array.from(
+          { length: maxGroups },
+          (_, idx) => h.captureGroups?.[idx] ?? "",
+        );
+        return [
+          h.accountEmail,
+          h.catchAllRecipient || "",
+          h.folder || "INBOX",
+          h.subject,
+          h.sender,
+          h.matchedContent,
+          ...gCols,
+          h.note || "",
+          h.receivedAt,
+        ].join("\t");
+      }),
     ];
     await api.writeClipboardText(lines.join("\n"));
     onToast(`已复制全部 ${hits.length} 条结果`);
   };
 
-  const handleExecuteMatchedDelete = async (deleteRemote: boolean) => {
+  const handleExecuteMatchedDelete = async (
+    deleteRemote: boolean,
+    skipTombstone: boolean = false,
+  ) => {
     if (!pendingDeleteIds || pendingDeleteIds.length === 0) return;
     setDeletingMatched(true);
     try {
       const out = await api.deleteMessagesWithOptions(
         pendingDeleteIds,
         deleteRemote,
+        skipTombstone,
       );
       const delSet = new Set(pendingDeleteIds);
       setHits((prev) => prev.filter((h) => !delSet.has(h.messageId)));
@@ -3186,23 +3783,23 @@ export const ContentFilterModal: React.FC<{
             <div className="grid grid-cols-1 md:grid-cols-3 gap-2">
               <div>
                 <label className="md-fs-2xs font-semibold text-slate-500 block mb-1">
-                  零正则前特征词（截取该词之后的内容）
+                  零正则前特征词（支持 || 分隔多列同时截取）
                 </label>
                 <input
                   value={extractBefore}
                   onChange={(e) => setExtractBefore(e.target.value)}
-                  placeholder="例如：验证码为： 或 code is "
+                  placeholder="例如：订单号：||金额： 或 code is "
                   className={INPUT_CLS}
                 />
               </div>
               <div>
                 <label className="md-fs-2xs font-semibold text-slate-500 block mb-1">
-                  零正则后特征词（截取到该词之前结束）
+                  零正则后特征词（支持 || 分隔对应每列结束词）
                 </label>
                 <input
                   value={extractAfter}
                   onChange={(e) => setExtractAfter(e.target.value)}
-                  placeholder="例如：，5分钟内有效 或 ."
+                  placeholder="例如：，||元 或 ."
                   className={INPUT_CLS}
                 />
               </div>
@@ -3277,6 +3874,7 @@ export const ContentFilterModal: React.FC<{
                       { value: "recipient", label: "收件人 / 泛解析子号" },
                       { value: "subject", label: "邮件主题" },
                       { value: "body", label: "邮件正文" },
+                      { value: "note", label: "邮件备注" },
                     ]}
                   />
                   <UiSelect
@@ -3388,8 +3986,26 @@ export const ContentFilterModal: React.FC<{
                     <td className="p-2.5 max-w-[11rem] truncate">{h.sender}</td>
                     <td className="p-2.5">
                       <div className="flex flex-wrap items-center gap-1.5">
-                        {h.matchedContent.length <= 36 &&
-                        !/^https?:\/\//i.test(h.matchedContent) ? (
+                        {h.captureGroups && h.captureGroups.length > 0 ? (
+                          h.captureGroups.map((grp, gIdx) => (
+                            <span
+                              key={`${gIdx}-${grp}`}
+                              className="inline-flex items-center gap-1"
+                            >
+                              <span className="md-fs-2xs rounded bg-indigo-500/12 px-1 py-0.5 font-mono font-bold text-indigo-600 dark:text-indigo-300">
+                                ${gIdx + 1}
+                              </span>
+                              <CopyChip
+                                compact
+                                value={grp || "—"}
+                                onCopied={(val) =>
+                                  onToast(`已复制分组 $${gIdx + 1}：${val}`)
+                                }
+                              />
+                            </span>
+                          ))
+                        ) : h.matchedContent.length <= 36 &&
+                          !/^https?:\/\//i.test(h.matchedContent) ? (
                           <CopyChip
                             compact
                             value={h.matchedContent}
@@ -3398,6 +4014,12 @@ export const ContentFilterModal: React.FC<{
                         ) : (
                           <span className="md-text-accent font-mono break-all">
                             {h.matchedContent}
+                          </span>
+                        )}
+                        {h.note && (
+                          <span className="md-fs-2xs inline-flex items-center gap-0.5 rounded bg-amber-500/15 px-1.5 py-0.5 font-semibold text-amber-700 dark:text-amber-300">
+                            <Bookmark className="h-2.5 w-2.5 fill-current" />
+                            {h.note}
                           </span>
                         )}
                         {h.actionLink && (
@@ -3467,6 +4089,15 @@ export const ContentFilterModal: React.FC<{
           )}
           {uniqueMatchedMessageIds.length > 0 && (
             <>
+              <motion.button
+                whileTap={{ scale: 0.96 }}
+                disabled={exportingAtt}
+                onClick={handleBatchExportHtml}
+                className="inline-flex items-center gap-1 rounded-xl border border-indigo-500/30 bg-indigo-500/10 px-2.5 py-1.5 font-semibold text-indigo-700 dark:text-indigo-300 hover:bg-indigo-500/18 disabled:opacity-40 transition cursor-pointer"
+              >
+                <FileCode className="h-3.5 w-3.5" />
+                导出 HTML 归档 ({uniqueMatchedMessageIds.length})
+              </motion.button>
               <motion.button
                 whileTap={{ scale: 0.96 }}
                 disabled={exportingAtt}
@@ -3727,12 +4358,20 @@ export const MailViewerModal: React.FC<{
     setViewerCheckedIds(next);
   };
 
-  const handleExecuteViewerDelete = async (deleteRemote: boolean) => {
+  const dialog = useDialog();
+  const handleExecuteViewerDelete = async (
+    deleteRemote: boolean,
+    skipTombstone: boolean = false,
+  ) => {
     if (!viewerDeleteTarget || viewerDeleteTarget.ids.length === 0) return;
     setViewerDeleting(true);
     try {
       const targetIds = viewerDeleteTarget.ids;
-      const out = await api.deleteMessagesWithOptions(targetIds, deleteRemote);
+      const out = await api.deleteMessagesWithOptions(
+        targetIds,
+        deleteRemote,
+        skipTombstone,
+      );
       const delSet = new Set(targetIds);
       const remaining = list.filter((m) => !delSet.has(m.messageId));
       setList(remaining);
@@ -4232,6 +4871,60 @@ export const MailViewerModal: React.FC<{
                           : translatedCache?.cacheKey === viewerCacheKey
                             ? "查看译文"
                             : "翻译"}
+                    </motion.button>
+                    <motion.button
+                      whileTap={{ scale: 0.96 }}
+                      onClick={async () => {
+                        const res = await dialog.prompt({
+                          title: `设置邮件备注 · ${
+                            detail.summary.subject || "（无主题）"
+                          }`,
+                          defaultValue: detail.summary.note ?? "",
+                          placeholder: "输入邮件备注（留空保存可清除）",
+                          confirmLabel: "保存备注",
+                        });
+                        if (res === null) return;
+                        const savedNote = await api.updateMessageNote(
+                          detail.summary.messageId,
+                          res.value.trim(),
+                        );
+                        setDetail((prev) =>
+                          prev
+                            ? {
+                                ...prev,
+                                summary: { ...prev.summary, note: savedNote },
+                              }
+                            : prev,
+                        );
+                        setList((prev) =>
+                          prev.map((x) =>
+                            x.messageId === detail.summary.messageId
+                              ? { ...x, note: savedNote }
+                              : x,
+                          ),
+                        );
+                        onMessagesChanged?.();
+                      }}
+                      className={`inline-flex items-center gap-1 rounded-xl border px-2.5 py-1 transition cursor-pointer ${
+                        detail.summary.note
+                          ? "border-amber-400/50 bg-amber-500/15 text-amber-700 dark:text-amber-300"
+                          : "border-slate-200 dark:border-white/10 hover:bg-slate-50 dark:hover:bg-white/6"
+                      }`}
+                    >
+                      <Bookmark
+                        className={`h-3.5 w-3.5 ${
+                          detail.summary.note ? "fill-current" : ""
+                        }`}
+                      />
+                      {detail.summary.note || "备注"}
+                    </motion.button>
+                    <motion.button
+                      whileTap={{ scale: 0.96 }}
+                      onClick={() => printEmailDetailToPdf(detail, activeTr)}
+                      className="inline-flex items-center gap-1 rounded-xl border border-slate-200 dark:border-white/10 px-2.5 py-1 hover:bg-slate-50 dark:hover:bg-white/6 transition cursor-pointer"
+                    >
+                      <Printer className="h-3.5 w-3.5 text-emerald-500" />
+                      打印 / PDF
                     </motion.button>
                     <motion.button
                       whileTap={{ scale: 0.96 }}
@@ -5079,6 +5772,14 @@ export const StandaloneEmlViewerModal: React.FC<{
                 : translated
                   ? "查看译文"
                   : "原位翻译"}
+          </button>
+
+          <button
+            onClick={() => printEmailDetailToPdf(detail, activeTr)}
+            className="inline-flex items-center gap-1 rounded-lg border border-slate-200 dark:border-white/10 px-2.5 py-1 text-xs text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-white/6 cursor-pointer"
+          >
+            <Printer className="h-3.5 w-3.5 text-emerald-500" />
+            打印 / PDF
           </button>
 
           <button

@@ -66,6 +66,7 @@ interface CommandPaletteModalProps {
   onImportEncryptedBackup: () => void;
   onOpenLocalEml?: () => void;
   onRefreshAllOutlookTokens?: () => void;
+  onOpenOutlookAssistant?: () => void;
   onOpenAliveCheck?: () => void;
   onOpenFulltextHit?: (hit: FulltextSearchHit, searchQuery: string) => void;
   onSelectTheme: (themeId: ThemeId, origin: { x: number; y: number }) => void;
@@ -97,6 +98,7 @@ export const CommandPaletteModal: React.FC<CommandPaletteModalProps> = ({
   onImportEncryptedBackup,
   onOpenLocalEml,
   onRefreshAllOutlookTokens,
+  onOpenOutlookAssistant,
   onOpenAliveCheck,
   onOpenFulltextHit,
   onSelectTheme,
@@ -203,6 +205,18 @@ export const CommandPaletteModal: React.FC<CommandPaletteModalProps> = ({
         onExecute: () => {
           onClose();
           onOpenLocalEml?.();
+        },
+      },
+      {
+        id: "cmd-outlook-assistant",
+        category: "快捷命令",
+        title: "Outlook 专属养护与云端规则中心",
+        subtitle: "隔离代理登录转 Token、垃圾箱自动捞信、云端规则/自动转发、别名管理、批量改密、2FA 与辅助解锁",
+        keywords: "outlook hotmail token junk rule alias password 2fa unlock 养护 垃圾箱 捞信 转发 别名 改密 解锁",
+        icon: <ShieldCheck className="h-4 w-4 text-sky-500" />,
+        onExecute: () => {
+          onClose();
+          onOpenOutlookAssistant?.();
         },
       },
       {

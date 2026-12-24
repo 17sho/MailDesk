@@ -6,6 +6,22 @@ This document tracks all new features, UI/UX refinements, and security fixes acr
 
 ---
 
+## [v1.6.1] - 2026-12-24
+
+### ✨ Outlook Exclusive Maintenance & Cloud Rules Suite
+- **Automatic Junk-to-Inbox Rescue**: Optional toggle to automatically move misclassified `Junk Email` messages back to `Inbox` on the server during sync (unblocking links & OTPs and protecting mailbox reputation), plus 1-click immediate single/batch Junk rescue across both `Microsoft Graph` and `IMAP MOVE`.
+- **Microsoft Cloud Inbox Rules & 24/7 Server-Side Auto-Forwarding**: Inspect all server-side inbox rules, highlight malicious external forwarding or silent-delete rules with **1-click Purge All Risky Rules**, and create or **batch-deploy 24/7 cloud rules** (`ForwardTo`, header-preserving `RedirectTo`, sender whitelists) across multiple Outlook accounts (active on Microsoft servers even when MailDesk is closed).
+- **Dedicated Proxy + Isolated Embedded WebView2 OAuth2 Login**: Built-in local `SOCKS5` loopback bridge supporting authenticated `HTTP / SOCKS5` proxies and 2-hop proxy chains with per-window ephemeral cookie directories to prevent cross-account tracking or home IP leaks; supports single-account or **batch queued password-to-OAuth2 token upgrades**.
+- **Isolated Alias Manager, Password Changer, 2FA Auto-Sniffer & Assisted Unlock**: Isolated proxy maintenance windows feature a top Shadow-DOM floating helper bar for 1-click credential/2FA fill, cross-mailbox Microsoft security code lookup, random `@outlook.com` alias generation + primary email DB sync, batch queued password rotation with `DPAPI` encrypted writeback, automatic DOM extraction of `Base32 TOTP` secrets & `25-character` Microsoft recovery codes, and 1-click online status recovery after manual unlock.
+
+### 🌍 8-Language Native Localization & Workflow Enhancements
+- **8-Language UI with Instant Hot-Switching**: Full localization across **Simplified Chinese, Traditional Chinese, English, Japanese, Korean, Russian, Spanish, and French** (2,000+ dictionary entries), automatically following OS locale on first launch and hot-switching instantly without restart (including native Windows tray menus).
+- **2-Hop Proxy Chaining & Inline Dedicated Proxy Account Import**: Added global upstream transit proxy chaining (`Local ➔ Upstream Proxy ➔ Landing Proxy ➔ Mail Server`) and inline `email----password----ip:port:user:pass` import syntax that auto-creates and binds dedicated proxies per account.
+- **Per-Message Notes, Tombstone-Free Re-Receive, Print/PDF & Standalone `.html` Archive Export**: Annotate individual emails manually or via automation rules; optionally remove local emails without tombstones so they can be re-fetched; print/save emails as PDF or batch-export standalone `.html` archives.
+- **Batch Account Config Editor, Advanced Compose Headers & Multi-Capture Regex**: Batch-update IMAP/SMTP hosts, passwords, notes, or clear tokens across selected accounts; switch sender live in Compose with custom `Reply-To` and `Importance`; extract multiple regex capture groups (`$1..$N`) into separate TSV/CSV columns alongside `||` multi-delimiter matching, natural numeric account sorting, sidebar **By Connection Status** view, auto log retention cleanup, and 1-click **Clear All Archived Emails (Keep Accounts)**.
+
+---
+
 ## [v1.6.0] - 2026-12-24
 
 ### ✨ Major New Features

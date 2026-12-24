@@ -78,8 +78,19 @@ export const api = {
     invoke<ImportPreviewRow[]>("preview_import_text", { text }),
   previewImportFile: (path: string) =>
     invoke<ImportPreviewRow[]>("preview_import_file", { path }),
-  confirmImportAccounts: (accounts: EmailAccount[], groupId: number | null) =>
-    invoke<AddAccountsResult>("confirm_import_accounts", { accounts, groupId }),
+  confirmImportAccounts: (
+    accounts: EmailAccount[],
+    groupId: number | null,
+    inlineProxies?: Array<ProxyConfig | null>,
+  ) =>
+    invoke<AddAccountsResult>("confirm_import_accounts", {
+      accounts,
+      groupId,
+      inlineProxies: inlineProxies ?? null,
+    }),
+  batchPatchAccounts: (
+    request: import("./types").BatchAccountPatchRequest,
+  ) => invoke<number>("batch_patch_accounts_cmd", { request }),
 
   moveAccountsToGroup: (accountIds: number[], groupId: number | null) =>
     invoke<void>("move_accounts_to_group", { accountIds, groupId }),
@@ -137,17 +148,25 @@ export const api = {
     invoke<void>("set_message_starred_cmd", { messageId, isStarred }),
   setMessagesStarredBatch: (messageIds: number[], isStarred: boolean) =>
     invoke<number>("set_messages_starred_batch_cmd", { messageIds, isStarred }),
+  updateMessageNote: (messageId: number, note: string) =>
+    invoke<string>("update_message_note_cmd", { messageId, note }),
   deleteMessages: (messageIds: number[]) =>
     invoke<number>("delete_messages_cmd", { messageIds }),
-  deleteMessagesWithOptions: (messageIds: number[], deleteRemote: boolean) =>
+  deleteMessagesWithOptions: (
+    messageIds: number[],
+    deleteRemote: boolean,
+    skipTombstone: boolean = false,
+  ) =>
     invoke<import("./types").DeleteMessagesOutcome>(
       "delete_messages_with_options_cmd",
-      { messageIds, deleteRemote },
+      { messageIds, deleteRemote, skipTombstone },
     ),
   clearJunkMessages: (accountId: number | null) =>
     invoke<number>("clear_junk_messages_cmd", { accountId }),
   clearAccountMessages: (accountId: number) =>
     invoke<number>("clear_account_messages_cmd", { accountId }),
+  clearAllMessagesGlobal: () =>
+    invoke<number>("clear_all_messages_global_cmd"),
   exportEncryptedBackup: (path: string, passphrase: string) =>
     invoke<number>("export_encrypted_backup_cmd", { path, passphrase }),
   importEncryptedBackup: (path: string, passphrase: string) =>
@@ -204,6 +223,60 @@ export const api = {
     invoke<DeviceCodeChallenge>("start_outlook_reauth", { accountId }),
   pollOutlookReauth: (accountId: number, deviceCode: string) =>
     invoke<boolean>("poll_outlook_reauth", { accountId, deviceCode }),
+
+  authorizeOauthIsolatedWebview: (params: {
+    provider: string;
+    clientId?: string;
+    tenant?: string;
+    proxyId?: number | null;
+    accountId?: number | null;
+    emailHint?: string | null;
+  }) =>
+    invoke<OAuthAuthorizationOutcome>("authorize_oauth_isolated_webview_cmd", {
+      provider: params.provider,
+      clientId: params.clientId ?? "",
+      tenant: params.tenant ?? "common",
+      proxyId: params.proxyId ?? null,
+      accountId: params.accountId ?? null,
+      emailHint: params.emailHint ?? null,
+    }),
+  openOutlookWebAssistant: (
+    accountId: number,
+    mode: "alias" | "password" | "security_2fa" | "unlock",
+    presetValue?: string,
+  ) =>
+    invoke<string>("open_outlook_web_assistant_cmd", {
+      accountId,
+      mode,
+      presetValue: presetValue ?? null,
+    }),
+  rescueJunkToInboxNow: (accountId: number) =>
+    invoke<number>("rescue_junk_to_inbox_now_cmd", { accountId }),
+  listOutlookServerRules: (accountId: number) =>
+    invoke<import("./types").OutlookRulesSnapshot>(
+      "list_outlook_server_rules_cmd",
+      { accountId },
+    ),
+  createOutlookServerRule: (
+    accountId: number,
+    request: import("./types").CreateOutlookServerRuleRequest,
+  ) =>
+    invoke<import("./types").OutlookServerRule>(
+      "create_outlook_server_rule_cmd",
+      { accountId, request },
+    ),
+  batchCreateOutlookServerRule: (
+    accountIds: number[],
+    request: import("./types").CreateOutlookServerRuleRequest,
+  ) =>
+    invoke<import("./types").BatchOutlookRuleOutcome>(
+      "batch_create_outlook_server_rule_cmd",
+      { accountIds, request },
+    ),
+  deleteOutlookServerRule: (accountId: number, ruleId: string) =>
+    invoke<void>("delete_outlook_server_rule_cmd", { accountId, ruleId }),
+  purgeRiskyOutlookRules: (accountId: number) =>
+    invoke<number>("purge_risky_outlook_rules_cmd", { accountId }),
 
   startOauthDeviceLogin: (
     clientId: string,
@@ -282,6 +355,11 @@ export const api = {
       "batch_export_attachments_cmd",
       { messageIds, targetDir },
     ),
+  exportMessagesHtmlArchive: (messageIds: number[], targetDir: string) =>
+    invoke<import("./types").BatchAttachmentExportOutcome>(
+      "export_messages_html_archive_cmd",
+      { messageIds, targetDir },
+    ),
   batchVisitActionLinks: (urls: string[], useProxy: boolean) =>
     invoke<import("./types").BatchLinkVisitOutcome>(
       "batch_visit_action_links_cmd",
@@ -357,6 +435,8 @@ export const api = {
     ui: UiPreferences,
     scheduleGroupId: number | null,
   ) => invoke<void>("save_all_settings", { enterprise, ui, scheduleGroupId }),
+  syncAppLanguage: (locale: string) =>
+    invoke<void>("sync_app_language_cmd", { locale }),
   getLocalApiStatus: () =>
     invoke<import("./types").LocalApiStatus>("get_local_api_status_cmd"),
   regenerateLocalApiToken: () =>

@@ -131,19 +131,68 @@ pub fn parse_import_text(text: &str) -> Result<Vec<ImportPreviewRow>, String> {
     Ok(rows)
 }
 
+fn looks_like_inline_proxy_token(tok: &str) -> Option<crate::domain::ProxyConfig> {
+    let t = tok.trim();
+    if t.is_empty() || t.len() > 160 || t.contains(' ') {
+        return None;
+    }
+    let low = t.to_ascii_lowercase();
+    if low.starts_with("socks5://")
+        || low.starts_with("socks5h://")
+        || low.starts_with("socks://")
+        || low.starts_with("http://")
+        || low.starts_with("https://")
+    {
+        return crate::net_proxy::parse_single_proxy_spec(t, crate::domain::ProxyType::Socks5);
+    }
+    if t.contains('@') || !t.contains(':') || !oauth_provider_for_client_id(t).is_empty() {
+        return None;
+    }
+    let host_part = t.split(':').next().unwrap_or("");
+    let is_ipv4 = {
+        let segs: Vec<&str> = host_part.split('.').collect();
+        segs.len() == 4 && segs.iter().all(|s| s.parse::<u8>().is_ok())
+    };
+    let is_domain = host_part.contains('.')
+        && host_part.len() >= 4
+        && host_part
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '.' || c == '-');
+    if is_ipv4 || is_domain {
+        return crate::net_proxy::parse_single_proxy_spec(t, crate::domain::ProxyType::Socks5);
+    }
+    None
+}
+
 fn parse_delimited_line(line_number: usize, line: &str) -> ImportPreviewRow {
-    let parts: Vec<&str> = line.split("----").map(|s| s.trim()).collect();
+    let raw_parts: Vec<&str> = line.split("----").map(|s| s.trim()).collect();
     let masked = mask_raw_line(line);
-    if parts.is_empty() || !patterns().email_exact.is_match(parts[0]) {
+    if raw_parts.is_empty() || !patterns().email_exact.is_match(raw_parts[0]) {
         return ImportPreviewRow {
             line_number,
             account: None,
+            inline_proxy: None,
             confidence: "low".to_string(),
             warnings: Vec::new(),
             error: Some("首字段不是有效的邮箱地址".to_string()),
             raw_masked: masked,
             auth_label: String::new(),
         };
+    }
+
+    // 自动剥离同行附带的专属代理字段（如 email----pass----1.2.3.4:1080:u:p 或 socks5://...）
+    let mut inline_proxy: Option<crate::domain::ProxyConfig> = None;
+    let mut parts: Vec<&str> = Vec::with_capacity(raw_parts.len());
+    parts.push(raw_parts[0]);
+    for (idx, &seg) in raw_parts.iter().enumerate().skip(1) {
+        // 至少保证第 2 段留给密码/ClientID，仅当总段数 >= 3 且 idx >= 2 时识别剥离代理字段
+        if raw_parts.len() >= 3 && idx >= 2 && inline_proxy.is_none() {
+            if let Some(px) = looks_like_inline_proxy_token(seg) {
+                inline_proxy = Some(px);
+                continue;
+            }
+        }
+        parts.push(seg);
     }
 
     let email = parts[0].to_lowercase();
@@ -188,6 +237,7 @@ fn parse_delimited_line(line_number: usize, line: &str) -> ImportPreviewRow {
         return ImportPreviewRow {
             line_number,
             account: Some(acc),
+            inline_proxy,
             confidence: "high".to_string(),
             warnings,
             error: None,
@@ -261,6 +311,7 @@ fn parse_delimited_line(line_number: usize, line: &str) -> ImportPreviewRow {
         return ImportPreviewRow {
             line_number,
             account: Some(acc),
+            inline_proxy,
             confidence: "high".to_string(),
             warnings,
             error: None,
@@ -305,6 +356,7 @@ fn parse_delimited_line(line_number: usize, line: &str) -> ImportPreviewRow {
         ImportPreviewRow {
             line_number,
             account: Some(acc),
+            inline_proxy,
             confidence: confidence.to_string(),
             warnings,
             error: None,
@@ -327,6 +379,7 @@ fn parse_delimited_line(line_number: usize, line: &str) -> ImportPreviewRow {
         ImportPreviewRow {
             line_number,
             account: Some(acc),
+            inline_proxy,
             confidence: "low".to_string(),
             warnings,
             error: None,
@@ -343,9 +396,10 @@ fn parse_freeform_line(line_number: usize, line: &str) -> ImportPreviewRow {
     };
     let email = m.as_str().to_lowercase();
     let mut warnings = Vec::new();
-    if patterns().proxy_search.is_match(line) {
-        warnings.push("检测到代理字段；请在代理管理中确认后单独导入".to_string());
-    }
+    let inline_proxy = patterns()
+        .proxy_search
+        .find(line)
+        .and_then(|pm| looks_like_inline_proxy_token(pm.as_str()));
 
     let remainder = &line[m.end()..];
     let trim_chars: &[char] = &[':', '=', '(', ')', '[', ']', '{', '}', '<', '>', '\'', '"'];
@@ -411,6 +465,7 @@ fn parse_freeform_line(line_number: usize, line: &str) -> ImportPreviewRow {
         return ImportPreviewRow {
             line_number,
             account: Some(acc),
+            inline_proxy,
             confidence: "medium".to_string(),
             warnings,
             error: None,
@@ -455,6 +510,7 @@ fn parse_freeform_line(line_number: usize, line: &str) -> ImportPreviewRow {
     ImportPreviewRow {
         line_number,
         account: Some(acc),
+        inline_proxy,
         confidence: confidence.to_string(),
         warnings,
         error: None,
@@ -467,6 +523,7 @@ fn error_row(line_number: usize, raw_masked: String, msg: &str) -> ImportPreview
     ImportPreviewRow {
         line_number,
         account: None,
+        inline_proxy: None,
         confidence: "low".to_string(),
         warnings: Vec::new(),
         error: Some(msg.to_string()),
@@ -514,6 +571,7 @@ fn canonical_field(raw_key: &str) -> Option<&'static str> {
             Some("provider")
         }
         "note" | "notes" | "remark" | "memo" | "备注" | "说明" | "用途" => Some("note"),
+        "proxy" | "proxyip" | "proxyurl" | "代理" | "代理ip" | "专属代理" => Some("proxy"),
         _ => None,
     }
 }
@@ -661,10 +719,14 @@ fn parse_record_map(line_number: usize, map: &HashMap<String, String>) -> Import
     if let Err(e) = acc.validate() {
         return error_row(line_number, masked, &e);
     }
+    let inline_proxy = map
+        .get("proxy")
+        .and_then(|p| looks_like_inline_proxy_token(p));
     let auth_label = auth_label_for(&acc);
     ImportPreviewRow {
         line_number,
         account: Some(acc),
+        inline_proxy,
         confidence: "high".to_string(),
         warnings: Vec::new(),
         error: None,

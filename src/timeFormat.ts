@@ -5,6 +5,8 @@
  * - 悬停 Tooltip 提供精确到秒的完整本地时间。
  */
 
+import { getCurrentLocale } from "./i18n/core";
+
 function parseIsoSafe(raw?: string | null): Date | null {
   if (!raw) return null;
   const trimmed = raw.trim();
@@ -26,10 +28,28 @@ export function formatSmartLocalTime(raw?: string | null): string {
   const d = parseIsoSafe(raw);
   if (!d) return "—";
 
+  const locale = getCurrentLocale();
   const now = new Date();
   const diffMs = now.getTime() - d.getTime();
   if (diffMs >= 0 && diffMs < 45_000) {
-    return "刚刚";
+    switch (locale) {
+      case "zh-TW":
+        return "剛剛";
+      case "en":
+        return "Just now";
+      case "ja":
+        return "たった今";
+      case "ko":
+        return "방금";
+      case "ru":
+        return "только что";
+      case "es":
+        return "Ahora";
+      case "fr":
+        return "À l'instant";
+      default:
+        return "刚刚";
+    }
   }
 
   const hhmm = `${pad2(d.getHours())}:${pad2(d.getMinutes())}`;
@@ -47,7 +67,21 @@ export function formatSmartLocalTime(raw?: string | null): string {
     d.getMonth() === yesterday.getMonth() &&
     d.getDate() === yesterday.getDate();
   if (isYesterday) {
-    return `昨天 ${hhmm}`;
+    const yLabel =
+      locale === "en"
+        ? "Yesterday"
+        : locale === "ja"
+          ? "昨日"
+          : locale === "ko"
+            ? "어제"
+            : locale === "ru"
+              ? "Вчера"
+              : locale === "es"
+                ? "Ayer"
+                : locale === "fr"
+                  ? "Hier"
+                  : "昨天";
+    return `${yLabel} ${hhmm}`;
   }
 
   const mmdd = `${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}`;

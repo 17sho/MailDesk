@@ -237,8 +237,33 @@ export function persistThemePrefsToLocalStorage(ui: UiPreferences): void {
       "md.launchAnimation",
       ui.launchAnimation === false ? "0" : "1",
     );
+    if (ui.language) {
+      localStorage.setItem("md.language", ui.language);
+    }
   } catch {
     // ignore
+  }
+}
+
+export function readBootLanguageFromLocalStorage(): import("./types").AppLanguage {
+  try {
+    const raw = localStorage.getItem("md.language");
+    if (
+      raw === "system" ||
+      raw === "zh-CN" ||
+      raw === "zh-TW" ||
+      raw === "en" ||
+      raw === "ja" ||
+      raw === "ko" ||
+      raw === "ru" ||
+      raw === "es" ||
+      raw === "fr"
+    ) {
+      return raw;
+    }
+    return "system";
+  } catch {
+    return "system";
   }
 }
 

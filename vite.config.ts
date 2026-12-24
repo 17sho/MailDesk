@@ -1,4 +1,5 @@
 import { readFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
 import { defineConfig } from "vite";
 import react from "@vitejs/plugin-react";
 import tailwindcss from "@tailwindcss/vite";
@@ -10,9 +11,19 @@ const host = process.env.TAURI_DEV_HOST;
 
 export default defineConfig({
   define: {
-    __APP_VERSION__: JSON.stringify(pkg.version || "1.5.0"),
+    __APP_VERSION__: JSON.stringify(pkg.version || "1.6.0"),
   },
-  plugins: [react(), tailwindcss()],
+  resolve: {
+    alias: {
+      "i18n-jsx/jsx-runtime": fileURLToPath(
+        new URL("./src/i18n/jsx-runtime.ts", import.meta.url),
+      ),
+      "i18n-jsx/jsx-dev-runtime": fileURLToPath(
+        new URL("./src/i18n/jsx-dev-runtime.ts", import.meta.url),
+      ),
+    },
+  },
+  plugins: [react({ jsxImportSource: "i18n-jsx" }), tailwindcss()],
   clearScreen: false,
   server: {
     port: 1420,
@@ -36,6 +47,9 @@ export default defineConfig({
     rollupOptions: {
       output: {
         manualChunks(id) {
+          if (id.includes("i18n/dictionaries")) {
+            return "i18n-dict";
+          }
           if (id.includes("node_modules/framer-motion")) {
             return "vendor-motion";
           }

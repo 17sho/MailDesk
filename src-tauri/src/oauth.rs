@@ -386,7 +386,7 @@ fn extract_email_from_id_token(id_token: &str) -> Option<String> {
     None
 }
 
-async fn resolve_authorized_email(
+pub(crate) async fn resolve_authorized_email(
     client: &reqwest::Client,
     is_google: bool,
     access_token: &str,
@@ -451,7 +451,7 @@ pub async fn start_standalone_microsoft_device_code(
     let encoded_tenant: String = url::form_urlencoded::byte_serialize(t.as_bytes()).collect();
     let url = format!("https://login.microsoftonline.com/{encoded_tenant}/oauth2/v2.0/devicecode");
 
-    let scopes = "offline_access openid email https://graph.microsoft.com/Mail.Read https://graph.microsoft.com/Mail.Send https://graph.microsoft.com/User.Read";
+    let scopes = "offline_access openid email https://graph.microsoft.com/Mail.ReadWrite https://graph.microsoft.com/Mail.Send https://graph.microsoft.com/MailboxSettings.ReadWrite https://graph.microsoft.com/User.Read";
     let resp = client
         .post(&url)
         .form(&[("client_id", cid), ("scope", scopes)])
@@ -660,7 +660,7 @@ pub async fn authorize_oauth_pkce_browser(
             .append_pair("response_type", "code")
             .append_pair(
                 "scope",
-                "offline_access openid email https://graph.microsoft.com/Mail.Read https://graph.microsoft.com/Mail.Send https://graph.microsoft.com/User.Read",
+                "offline_access openid email https://graph.microsoft.com/Mail.ReadWrite https://graph.microsoft.com/Mail.Send https://graph.microsoft.com/MailboxSettings.ReadWrite https://graph.microsoft.com/User.Read",
             )
             .append_pair("prompt", "select_account")
             .append_pair("code_challenge", &code_challenge)

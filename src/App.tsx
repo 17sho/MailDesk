@@ -37,6 +37,12 @@ import {
   type TranslatedMailResult,
 } from "./emailTranslator";
 import {
+  I18nProvider,
+  resolveAppLocale,
+  setCurrentLocale,
+  tr,
+} from "./i18n/core";
+import {
   applyThemeToDom,
   computeUiAfterPickingTheme,
   computeUiAfterSettingMode,
@@ -44,6 +50,7 @@ import {
   normalizeUiThemePreferences,
   PAIRED_THEME_MAP,
   persistThemePrefsToLocalStorage,
+  readBootLanguageFromLocalStorage,
   readBootLaunchAnimationFromLocalStorage,
   readBootThemeIdFromLocalStorage,
   runThemeRippleTransition,
@@ -52,6 +59,7 @@ import {
   APP_VERSION,
   applyFontPreferencesToDom,
   computeFontMetrics,
+  type AppLanguage,
   type AttachmentPreviewPayload,
   type ComposeInitialSeed,
   type DashboardOverview,
@@ -148,6 +156,10 @@ const [AliveCheckModal, preloadAliveCheckModal] = lazyNamed(
   () => import("./components/AliveCheckModal"),
   "AliveCheckModal",
 );
+const [OutlookAssistantModal, preloadOutlookAssistantModal] = lazyNamed(
+  () => import("./components/OutlookAssistantModal"),
+  "OutlookAssistantModal",
+);
 const [AttachmentPreviewModal, preloadUtilityModals] = lazyNamed(
   loadUtilityModalsModule,
   "AttachmentPreviewModal",
@@ -159,6 +171,10 @@ const [CredentialExportModal] = lazyNamed(
 const [AddAccountModal, preloadDialogs] = lazyNamed(
   loadDialogsModule,
   "AddAccountModal",
+);
+const [BatchEditAccountsModal] = lazyNamed(
+  loadDialogsModule,
+  "BatchEditAccountsModal",
 );
 const [ChangelogModal] = lazyNamed(loadDialogsModule, "ChangelogModal");
 const [CloseWindowModal] = lazyNamed(loadDialogsModule, "CloseWindowModal");
@@ -178,6 +194,7 @@ function preloadAllSecondaryModals(): void {
     preloadCommandPalette(),
     preloadSettingsModal(),
     preloadAliveCheckModal(),
+    preloadOutlookAssistantModal(),
     preloadUtilityModals(),
     preloadDialogs(),
   ]);
@@ -224,9 +241,12 @@ const DEFAULT_ENTERPRISE: EnterpriseSettings = {
   localApiEnabled: false,
   localApiPort: 17880,
   localApiToken: "",
+  rescueJunkToInbox: false,
 };
 
 const BOOT_THEME_ID = readBootThemeIdFromLocalStorage();
+const BOOT_LANGUAGE = readBootLanguageFromLocalStorage();
+setCurrentLocale(resolveAppLocale(BOOT_LANGUAGE));
 
 const DEFAULT_UI: UiPreferences = {
   darkTheme: getThemeById(BOOT_THEME_ID).isDark,
@@ -236,6 +256,7 @@ const DEFAULT_UI: UiPreferences = {
   preferredDarkTheme: "obsidian",
   emailDarkMode: "auto",
   launchAnimation: readBootLaunchAnimationFromLocalStorage(),
+  language: BOOT_LANGUAGE,
   fontFamily: "",
   fontSize: 10,
   fontWeight: 500,
@@ -275,6 +296,18 @@ export const App: React.FC = () => {
   const [enterprise, setEnterprise] =
     useState<EnterpriseSettings>(DEFAULT_ENTERPRISE);
   const [ui, setUi] = useState<UiPreferences>(DEFAULT_UI);
+  const [previewLanguage, setPreviewLanguage] = useState<AppLanguage | null>(
+    null,
+  );
+  const effectiveLocale = useMemo(
+    () => resolveAppLocale(previewLanguage ?? ui.language),
+    [previewLanguage, ui.language],
+  );
+  setCurrentLocale(effectiveLocale);
+
+  useEffect(() => {
+    api.syncAppLanguage(effectiveLocale).catch(() => {});
+  }, [effectiveLocale]);
   const [hiddenColumns, setHiddenColumns] = useState<string[]>([
     "protocol",
     "server",
@@ -283,6 +316,9 @@ export const App: React.FC = () => {
   const [selectedAccountId, setSelectedAccountId] = useState<number | null>(
     null,
   );
+  const [batchEditAccountIds, setBatchEditAccountIds] = useState<
+    number[] | null
+  >(null);
   const [messages, setMessages] = useState<MailMessageSummary[]>([]);
   const [messageQuery, setMessageQuery] = useState("");
   const [selectedMessageId, setSelectedMessageId] = useState<number | null>(
@@ -368,6 +404,14 @@ export const App: React.FC = () => {
     messageId?: number;
   } | null>(null);
   const [auditAccount, setAuditAccount] = useState<EmailAccount | null>(null);
+  const [outlookAssistantState, setOutlookAssistantState] = useState<{
+    targets: EmailAccount[];
+    initialTab?:
+      | "rescue_oauth"
+      | "cloud_rules"
+      | "alias_password"
+      | "security_unlock";
+  } | null>(null);
   const [standaloneEmlDetail, setStandaloneEmlDetail] =
     useState<MailMessageDetail | null>(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
@@ -455,9 +499,9 @@ export const App: React.FC = () => {
         ...prev.slice(-5),
         {
           id,
-          message: msg,
+          message: tr(msg),
           code: opts?.code,
-          actionLabel: opts?.actionLabel,
+          actionLabel: opts?.actionLabel ? tr(opts.actionLabel) : undefined,
           onAction: opts?.onAction,
           durationMs,
         },
@@ -826,7 +870,7 @@ export const App: React.FC = () => {
           if (curAid != null && m.accountId !== curAid) return false;
           if (curQ) {
             const hay =
-              `${m.subject} ${m.sender} ${m.senderDisplay} ${m.accountEmail}`.toLowerCase();
+              `${m.subject} ${m.sender} ${m.senderDisplay} ${m.accountEmail} ${m.note ?? ""}`.toLowerCase();
             if (!hay.includes(curQ)) return false;
           }
           return true;
@@ -974,6 +1018,14 @@ export const App: React.FC = () => {
         { durationMs: 5200 },
       );
     }).then((u) => unlisteners.push(u));
+
+    listen<import("./types").OutlookAssistantSyncEvent>(
+      "outlook-assistant-synced",
+      (ev) => {
+        reloadCoreData().catch(() => {});
+        showToast(`🛡️ ${ev.payload.detail}`, { durationMs: 4600 });
+      },
+    ).then((u) => unlisteners.push(u));
 
     getCurrentWebview()
       .onDragDropEvent(async (event) => {
@@ -1560,13 +1612,72 @@ export const App: React.FC = () => {
     [showToast],
   );
 
+  const handleUpdateMessageNote = useCallback(
+    async (messageId: number, noteText: string) => {
+      try {
+        const saved = await api.updateMessageNote(messageId, noteText);
+        setMessages((prev) =>
+          prev.map((m) =>
+            m.messageId === messageId ? { ...m, note: saved } : m,
+          ),
+        );
+        setSelectedMessageDetail((prev) =>
+          prev && prev.summary.messageId === messageId
+            ? { ...prev, summary: { ...prev.summary, note: saved } }
+            : prev,
+        );
+        showToast(saved ? "邮件备注已保存" : "邮件备注已清除");
+      } catch (e) {
+        showToast(`保存邮件备注失败：${String(e)}`);
+      }
+    },
+    [showToast],
+  );
+
+  const handleExportMessagesHtml = useCallback(
+    async (messageIds: number[]) => {
+      if (messageIds.length === 0) return;
+      const picked = await openDialog({
+        directory: true,
+        multiple: false,
+        title: "选择邮件 HTML 网页归档导出目录",
+      });
+      if (!picked || Array.isArray(picked)) return;
+      try {
+        const out = await api.exportMessagesHtmlArchive(messageIds, picked);
+        showToast(
+          `已导出 ${out.exportedFiles} 封独立可打印 HTML 邮件至 ${out.targetDir}`,
+        );
+      } catch (e) {
+        showToast(`导出 HTML 失败：${String(e)}`);
+      }
+    },
+    [showToast],
+  );
+
+  const handleClearAllMessagesGlobal = useCallback(async () => {
+    const deleted = await api.clearAllMessagesGlobal();
+    msgReqSeqRef.current += 1;
+    setMessages([]);
+    setSelectedMessageId(null);
+    setSelectedMessageDetail(null);
+    setHydratingRemoteImages(false);
+    await reloadCoreData();
+    return deleted;
+  }, [reloadCoreData]);
+
   const handleDeleteMessages = useCallback(
-    async (messageIds: number[], deleteRemote: boolean = false) => {
+    async (
+      messageIds: number[],
+      deleteRemote: boolean = false,
+      skipTombstone: boolean = false,
+    ) => {
       if (messageIds.length === 0) return;
       try {
         const out = await api.deleteMessagesWithOptions(
           messageIds,
           deleteRemote,
+          skipTombstone,
         );
         if (out.localDeleted === 0) return;
         const delSet = new Set(messageIds);
@@ -1611,6 +1722,10 @@ export const App: React.FC = () => {
               { durationMs: 5600 },
             );
           }
+        } else if (skipTombstone) {
+          showToast(
+            `已从本地移除 ${out.localDeleted} 封邮件并重置游标（下次取件可重新接收）`,
+          );
         } else {
           showToast(`已删除 ${out.localDeleted} 封邮件`);
         }
@@ -1947,6 +2062,7 @@ export const App: React.FC = () => {
   const hasActivePrimaryModal = Boolean(
     commandPaletteOpen ||
       addAccountModal.open ||
+      batchEditAccountIds ||
       importModal.open ||
       composeState ||
       filterAccountId !== undefined ||
@@ -1975,6 +2091,7 @@ export const App: React.FC = () => {
   };
 
   return (
+    <I18nProvider locale={effectiveLocale}>
     <div
       onMouseDown={handleGlobalBlankDragMouseDown}
       className={`md-ambient-bg relative flex h-screen w-screen flex-col overflow-hidden text-slate-900 dark:text-slate-100 ${
@@ -2355,6 +2472,9 @@ export const App: React.FC = () => {
                     onEditAccount={(acc) =>
                       setAddAccountModal({ open: true, editing: acc })
                     }
+                    onBatchEditAccounts={(aids) => {
+                      if (aids.length > 0) setBatchEditAccountIds(aids);
+                    }}
                     onComposeForAccounts={(aids) => {
                       const chosen = accounts.filter(
                         (a) => a.accountId && aids.includes(a.accountId),
@@ -2453,6 +2573,9 @@ export const App: React.FC = () => {
                       }
                     }}
                     onSecurityAudit={(acc) => setAuditAccount(acc)}
+                    onOpenOutlookAssistant={(targets, initialTab) =>
+                      setOutlookAssistantState({ targets, initialTab })
+                    }
                     onOpenWebmail={async (aid) => {
                       try {
                         await api.openAccountWebmail(aid);
@@ -2542,6 +2665,8 @@ export const App: React.FC = () => {
                     onMarkAllRead={handleMarkAllRead}
                     onToggleMessageStar={handleToggleMessageStar}
                     onBatchSetMessagesStar={handleBatchSetMessagesStar}
+                    onUpdateMessageNote={handleUpdateMessageNote}
+                    onExportMessagesHtml={handleExportMessagesHtml}
                     onDeleteMessages={handleDeleteMessages}
                     onClearJunkMessages={handleClearJunkMessages}
                     onClearAccountMessages={handleClearAccountMessages}
@@ -2757,6 +2882,9 @@ export const App: React.FC = () => {
                 setAliveCheckSeedIds(new Set());
                 setAliveCheckOpen(true);
               }}
+              onOpenOutlookAssistant={() => {
+                setOutlookAssistantState({ targets: accounts });
+              }}
               onOpenFulltextHit={(
                 hit: FulltextSearchHit,
                 searchQuery: string,
@@ -2801,6 +2929,19 @@ export const App: React.FC = () => {
               presets={presets}
               groups={groups}
               onClose={() => setAddAccountModal({ open: false, editing: null })}
+              onSaved={reloadCoreData}
+              onToast={showToast}
+            />
+          )}
+        </AnimatePresence>
+
+        <AnimatePresence>
+          {batchEditAccountIds && (
+            <BatchEditAccountsModal
+              key="modal-batch-edit-accounts"
+              accountIds={batchEditAccountIds}
+              accounts={accounts}
+              onClose={() => setBatchEditAccountIds(null)}
               onSaved={reloadCoreData}
               onToast={showToast}
             />
@@ -2899,6 +3040,24 @@ export const App: React.FC = () => {
         </AnimatePresence>
 
         <AnimatePresence>
+          {outlookAssistantState && (
+            <OutlookAssistantModal
+              key="modal-outlook-assistant"
+              targetAccounts={outlookAssistantState.targets}
+              allAccounts={accounts}
+              initialTab={outlookAssistantState.initialTab}
+              enterpriseSettings={enterprise}
+              onEnterpriseSettingsChanged={setEnterprise}
+              onClose={() => setOutlookAssistantState(null)}
+              onReloadAccounts={() => {
+                reloadCoreData().catch(() => {});
+              }}
+              onToast={showToast}
+            />
+          )}
+        </AnimatePresence>
+
+        <AnimatePresence>
           {attachmentPreviewState && (
             <AttachmentPreviewModal
               key="modal-attachment-preview"
@@ -2950,10 +3109,12 @@ export const App: React.FC = () => {
               initialUi={ui}
               proxies={proxies}
               onClose={() => {
+                setPreviewLanguage(null);
                 applyFontPreferencesToDom(ui);
                 setSettingsOpen(false);
               }}
               onSaved={(newEnt, newUi) => {
+                setPreviewLanguage(null);
                 const ruleChanged =
                   newEnt.extractKeywords !== enterprise.extractKeywords ||
                   newEnt.extractPattern !== enterprise.extractPattern;
@@ -2968,9 +3129,12 @@ export const App: React.FC = () => {
               }}
               onSelectThemeLive={handleSelectThemeWithRipple}
               onSelectThemeModeLive={handleSelectThemeModeWithRipple}
-              onPreviewUiLive={(previewUi) =>
-                applyFontPreferencesToDom(previewUi)
-              }
+              onPreviewUiLive={(previewUi) => {
+                applyFontPreferencesToDom(previewUi);
+                if (previewUi.language !== undefined) {
+                  setPreviewLanguage(previewUi.language);
+                }
+              }}
               onToggleLaunchAnimationLive={(enabled) => {
                 const nextUi: UiPreferences = { ...ui, launchAnimation: enabled };
                 setUi(nextUi);
@@ -2984,6 +3148,7 @@ export const App: React.FC = () => {
               }}
               onPinSettingsUpdated={(updatedEnt) => setEnterprise(updatedEnt)}
               onProxiesChanged={reloadCoreData}
+              onClearAllMessagesGlobal={handleClearAllMessagesGlobal}
               onCheckUpdate={handleManualCheckUpdate}
               onOpenChangelog={() => setChangelogModalOpen(true)}
               onToast={showToast}
@@ -3153,5 +3318,6 @@ export const App: React.FC = () => {
         />
       )}
     </div>
+    </I18nProvider>
   );
 };

@@ -548,6 +548,26 @@ impl ImapSession {
         }
     }
 
+    async fn move_uid_to_inbox(&mut self, uid: u32) -> Result<(), String> {
+        if self
+            .simple_cmd(&format!("UID MOVE {uid} \"INBOX\""), IMAP_CMD_TIMEOUT)
+            .await
+            .is_ok()
+        {
+            return Ok(());
+        }
+        self.simple_cmd(&format!("UID COPY {uid} \"INBOX\""), IMAP_CMD_TIMEOUT)
+            .await?;
+        let _ = self
+            .simple_cmd(
+                &format!("UID STORE {uid} +FLAGS.SILENT (\\Deleted)"),
+                IMAP_CMD_TIMEOUT,
+            )
+            .await;
+        let _ = self.simple_cmd("EXPUNGE", IMAP_CMD_TIMEOUT).await;
+        Ok(())
+    }
+
     async fn logout(mut self) {
         let _ = self.simple_cmd("LOGOUT", Duration::from_secs(5)).await;
     }
@@ -804,13 +824,16 @@ async fn fetch_imap_once(
     }
 
     let unlimited = request.max_messages == 0;
-    let readonly = request.post_action == PostAction::None;
+    let base_readonly = request.post_action == PostAction::None;
     let mut collected = Vec::new();
 
     for (raw_folder, display_folder) in target_folders {
         // 每个文件夹独立享有 max_messages 配额，避免 INBOX 邮件多时把垃圾箱和已发送配额耗尽
         let mut folder_remaining = request.max_messages;
-        let Ok(uidvalidity) = session.select_folder(&raw_folder, readonly).await else {
+        let is_junk_dir = crate::domain::classify_folder_kind(&display_folder) == "junk"
+            || crate::domain::classify_folder_kind(&raw_folder) == "junk";
+        let folder_readonly = base_readonly && !(request.rescue_junk_to_inbox && is_junk_dir);
+        let Ok(uidvalidity) = session.select_folder(&raw_folder, folder_readonly).await else {
             continue;
         };
 
@@ -873,7 +896,11 @@ async fn fetch_imap_once(
                     continue;
                 };
                 msg.transport_id = uid.to_string();
-                if !msg.matched_values.is_empty()
+                if request.rescue_junk_to_inbox && is_junk_dir {
+                    if session.move_uid_to_inbox(uid).await.is_ok() {
+                        msg.folder = "INBOX".to_string();
+                    }
+                } else if !msg.matched_values.is_empty()
                     && request.post_action != PostAction::None
                     && request.confirmed_actions
                 {
@@ -1401,11 +1428,36 @@ pub fn validate_and_build_mime(
 
     let mut mime = String::with_capacity(4096);
     mime.push_str(&format!("From: <{from_email}>\r\n"));
+    let reply_to = draft.reply_to.trim();
+    if !reply_to.is_empty() {
+        if reply_to.len() > 320
+            || reply_to.chars().any(|c| c.is_whitespace() || c.is_control())
+            || !reply_to.contains('@')
+        {
+            return Err((
+                SendStatus::ValidationError,
+                format!("Reply-To 回复地址格式无效: {reply_to}"),
+            ));
+        }
+        mime.push_str(&format!("Reply-To: <{reply_to}>\r\n"));
+    }
     if !clean_to.is_empty() {
         mime.push_str(&format!("To: {}\r\n", clean_to.join(", ")));
     }
     if !clean_cc.is_empty() {
         mime.push_str(&format!("Cc: {}\r\n", clean_cc.join(", ")));
+    }
+    match draft.importance.trim().to_ascii_lowercase().as_str() {
+        "high" => {
+            mime.push_str("Importance: high\r\n");
+            mime.push_str("X-Priority: 1 (Highest)\r\n");
+            mime.push_str("Priority: Urgent\r\n");
+        }
+        "low" => {
+            mime.push_str("Importance: low\r\n");
+            mime.push_str("X-Priority: 5 (Lowest)\r\n");
+        }
+        _ => {}
     }
     mime.push_str(&format!("Subject: {subj_b64}\r\n"));
     mime.push_str(&format!("Date: {date_hdr}\r\n"));
@@ -1708,6 +1760,8 @@ pub async fn send_smtp_probe(
         to: vec![recipient.trim().to_lowercase()],
         cc: Vec::new(),
         bcc: Vec::new(),
+        reply_to: String::new(),
+        importance: String::new(),
         subject: format!("MailDesk SMTP Probe {probe_id}"),
         text_body: format!("MailDesk SMTP permission probe. ID: {probe_id}"),
         html_body: String::new(),
@@ -1754,6 +1808,8 @@ pub async fn forward_eml_via_smtp(
         to: vec![forward_to.trim().to_lowercase()],
         cc: Vec::new(),
         bcc: Vec::new(),
+        reply_to: String::new(),
+        importance: String::new(),
         subject: format!("Fwd: MailDesk matched message [{fwd_id}]"),
         text_body: "Forwarded by a user-confirmed MailDesk automation rule.".to_string(),
         html_body: String::new(),
@@ -1766,4 +1822,39 @@ pub async fn forward_eml_via_smtp(
         }],
     };
     send_via_smtp(account, &draft, proxy).await
+}
+
+/// 立即扫描当前 IMAP 邮箱的所有垃圾邮件目录并将邮件批量捞回 INBOX
+pub async fn rescue_imap_junk_to_inbox_now(
+    account: &EmailAccount,
+    proxy: Option<&ProxyConfig>,
+) -> Result<usize, String> {
+    let mut session = ImapSession::connect(account, proxy).await?;
+    let folders = session.list_folders().await.unwrap_or_default();
+    let mut junk_dirs: Vec<String> = folders
+        .into_iter()
+        .filter(|f| is_special_folder(f))
+        .map(|f| f.name)
+        .collect();
+    if junk_dirs.is_empty() {
+        junk_dirs.push("Junk".to_string());
+        junk_dirs.push("Junk Email".to_string());
+    }
+
+    let mut moved = 0usize;
+    for raw_folder in junk_dirs {
+        if session.select_folder(&raw_folder, false).await.is_err() {
+            continue;
+        }
+        let Ok(uids) = session.uid_search("ALL").await else {
+            continue;
+        };
+        for uid in uids.into_iter().rev().take(200) {
+            if session.move_uid_to_inbox(uid).await.is_ok() {
+                moved += 1;
+            }
+        }
+    }
+    session.logout().await;
+    Ok(moved)
 }

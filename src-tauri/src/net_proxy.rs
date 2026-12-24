@@ -7,7 +7,7 @@ use std::collections::HashMap;
 use std::io;
 use std::pin::Pin;
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock, RwLock};
 use std::task::{Context, Poll};
 use std::time::{Duration, Instant};
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt, ReadBuf};
@@ -15,6 +15,36 @@ use tokio::net::TcpStream;
 use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 use tokio::time::timeout;
 use tokio_native_tls::TlsStream;
+
+static GLOBAL_UPSTREAM_PROXY: OnceLock<RwLock<Option<ProxyConfig>>> = OnceLock::new();
+static CHAIN_BRIDGES: OnceLock<Mutex<HashMap<String, u16>>> = OnceLock::new();
+
+/// 同步更新全局前置中转代理配置（二级代理链：本机 -> 前置中转代理 -> 落地代理 -> 目标邮件服务器）
+pub fn set_global_upstream_proxy(enabled: bool, raw_spec: &str) {
+    let parsed = if enabled && !raw_spec.trim().is_empty() {
+        parse_single_proxy_spec(raw_spec.trim(), ProxyType::Socks5)
+    } else {
+        None
+    };
+    let cell = GLOBAL_UPSTREAM_PROXY.get_or_init(|| RwLock::new(None));
+    if let Ok(mut w) = cell.write() {
+        *w = parsed;
+    }
+}
+
+pub fn current_upstream_proxy() -> Option<ProxyConfig> {
+    GLOBAL_UPSTREAM_PROXY
+        .get()
+        .and_then(|c| c.read().ok())
+        .and_then(|g| g.clone())
+}
+
+/// 解析单条代理表达式（支持 `socks5://user:pass@ip:port`、`http://ip:port`、`ip:port`、`ip:port:user:pass`、`ip:port:user:pass:0|1|2`）
+pub fn parse_single_proxy_spec(spec: &str, default_type: ProxyType) -> Option<ProxyConfig> {
+    parse_proxy_lines(spec.trim(), default_type)
+        .ok()
+        .and_then(|mut v| v.drain(..).next())
+}
 
 #[derive(Debug, Clone)]
 pub struct ProxyRoute {
@@ -287,21 +317,12 @@ async fn upgrade_tcp_to_tls(
     Ok(MailStream::Tls(tls))
 }
 
-async fn connect_raw_tcp(
+async fn handshake_proxy_on_stream(
+    stream: &mut TcpStream,
+    proxy: &ProxyConfig,
     target_host: &str,
     target_port: u16,
-    proxy: Option<&ProxyConfig>,
-) -> Result<TcpStream, String> {
-    let Some(proxy) = proxy else {
-        return TcpStream::connect((target_host, target_port))
-            .await
-            .map_err(|e| format!("TCP 连接 {target_host}:{target_port} 失败: {e}"));
-    };
-
-    let mut stream = TcpStream::connect((proxy.host.as_str(), proxy.port))
-        .await
-        .map_err(|e| format!("无法连接代理服务器 {}:{}: {e}", proxy.host, proxy.port))?;
-
+) -> Result<(), String> {
     match proxy.proxy_type {
         ProxyType::Http => {
             let auth_header = if !proxy.username.is_empty() {
@@ -341,10 +362,9 @@ async fn connect_raw_tcp(
             if !first_line.contains(" 200 ") {
                 return Err(format!("HTTP 代理隧道握手失败: {first_line}"));
             }
-            Ok(stream)
+            Ok(())
         }
         ProxyType::Socks5 => {
-            // Greeting
             let method_offer: &[u8] = if proxy.username.is_empty() {
                 &[0x05, 0x01, 0x00]
             } else {
@@ -363,7 +383,6 @@ async fn connect_raw_tcp(
                 return Err("代理服务器不是有效的 SOCKS5 协议".to_string());
             }
             if method_resp[1] == 0x02 {
-                // Username / Password auth (RFC 1929)
                 let u = proxy.username.as_bytes();
                 let p = proxy.password.as_bytes();
                 if u.len() > 255 || p.len() > 255 {
@@ -391,7 +410,6 @@ async fn connect_raw_tcp(
                 return Err("SOCKS5 代理拒绝了认证方式".to_string());
             }
 
-            // CONNECT via Domain name (ATYP = 0x03, remote DNS!)
             let host_bytes = target_host.as_bytes();
             if host_bytes.len() > 255 {
                 return Err("目标主机名过长".to_string());
@@ -431,9 +449,116 @@ async fn connect_raw_tcp(
                 .read_exact(&mut discard)
                 .await
                 .map_err(|e| format!("读取 SOCKS5 绑定地址失败: {e}"))?;
-            Ok(stream)
+            Ok(())
         }
     }
+}
+
+async fn connect_raw_tcp(
+    target_host: &str,
+    target_port: u16,
+    proxy: Option<&ProxyConfig>,
+) -> Result<TcpStream, String> {
+    let Some(proxy) = proxy else {
+        return TcpStream::connect((target_host, target_port))
+            .await
+            .map_err(|e| format!("TCP 连接 {target_host}:{target_port} 失败: {e}"));
+    };
+
+    if let Some(upstream) = current_upstream_proxy() {
+        if upstream.identity() != proxy.identity() {
+            let mut stream = TcpStream::connect((upstream.host.as_str(), upstream.port))
+                .await
+                .map_err(|e| {
+                    format!(
+                        "无法连接前置中转代理 {}:{}: {e}",
+                        upstream.host, upstream.port
+                    )
+                })?;
+            handshake_proxy_on_stream(&mut stream, &upstream, &proxy.host, proxy.port)
+                .await
+                .map_err(|e| format!("前置中转代理跳转至落地代理 {}:{} 失败: {e}", proxy.host, proxy.port))?;
+            handshake_proxy_on_stream(&mut stream, proxy, target_host, target_port).await?;
+            return Ok(stream);
+        }
+    }
+
+    let mut stream = TcpStream::connect((proxy.host.as_str(), proxy.port))
+        .await
+        .map_err(|e| format!("无法连接代理服务器 {}:{}: {e}", proxy.host, proxy.port))?;
+    handshake_proxy_on_stream(&mut stream, proxy, target_host, target_port).await?;
+    Ok(stream)
+}
+
+/// 为 reqwest HTTPS 客户端建立本机环回二级链式代理桥（127.0.0.1:<ephemeral> -> 前置中转代理 -> 落地代理）
+fn ensure_local_chain_bridge(
+    upstream: &ProxyConfig,
+    landing: &ProxyConfig,
+) -> Result<u16, String> {
+    let key = format!(
+        "{}:{}->{}",
+        upstream.identity(),
+        upstream.username,
+        landing.identity()
+    );
+    let map_mutex = CHAIN_BRIDGES.get_or_init(|| Mutex::new(HashMap::new()));
+    if let Ok(guard) = map_mutex.lock() {
+        if let Some(&port) = guard.get(&key) {
+            return Ok(port);
+        }
+    }
+
+    let std_listener = std::net::TcpListener::bind("127.0.0.1:0")
+        .map_err(|e| format!("绑定二级代理本地中转端口失败: {e}"))?;
+    std_listener
+        .set_nonblocking(true)
+        .map_err(|e| format!("设置中转端口非阻塞失败: {e}"))?;
+    let local_port = std_listener
+        .local_addr()
+        .map_err(|e| format!("读取本地中转端口失败: {e}"))?
+        .port();
+
+    let up_clone = upstream.clone();
+    let land_host = landing.host.clone();
+    let land_port = landing.port;
+
+    if let Ok(handle) = tokio::runtime::Handle::try_current() {
+        handle.spawn(async move {
+            let Ok(listener) = tokio::net::TcpListener::from_std(std_listener) else {
+                return;
+            };
+            while let Ok((mut inbound, _)) = listener.accept().await {
+                let up = up_clone.clone();
+                let lh = land_host.clone();
+                tokio::spawn(async move {
+                    let Ok(Ok(mut outbound)) = timeout(
+                        Duration::from_secs(12),
+                        TcpStream::connect((up.host.as_str(), up.port)),
+                    )
+                    .await
+                    else {
+                        return;
+                    };
+                    if timeout(
+                        Duration::from_secs(12),
+                        handshake_proxy_on_stream(&mut outbound, &up, &lh, land_port),
+                    )
+                    .await
+                    .ok()
+                    .and_then(|r| r.ok())
+                    .is_some()
+                    {
+                        let _ = tokio::io::copy_bidirectional(&mut inbound, &mut outbound).await;
+                    }
+                });
+            }
+        });
+    }
+
+    if let Ok(mut guard) = map_mutex.lock() {
+        guard.insert(key, local_port);
+    }
+    Ok(local_port)
 }
 
 pub fn build_http_client(
@@ -450,7 +575,14 @@ pub fn build_http_client(
             ProxyType::Http => "http",
             ProxyType::Socks5 => "socks5h",
         };
-        let raw_url = format!("{scheme}://{}:{}", p.host, p.port);
+        let raw_url = if let Some(upstream) = current_upstream_proxy()
+            .filter(|u| u.identity() != p.identity())
+        {
+            let bridge_port = ensure_local_chain_bridge(&upstream, p)?;
+            format!("{scheme}://127.0.0.1:{bridge_port}")
+        } else {
+            format!("{scheme}://{}:{}", p.host, p.port)
+        };
         let mut req_proxy =
             reqwest::Proxy::all(&raw_url).map_err(|e| format!("代理 URL 无效: {e}"))?;
         if !p.username.is_empty() {
@@ -703,4 +835,188 @@ pub async fn probe_proxy_latency(proxy: &ProxyConfig) -> ProxySpeedOutcome {
         latency_ms: None,
         error: last_err,
     }
+}
+
+static WEBVIEW_SOCKS5_BRIDGES: OnceLock<Mutex<HashMap<String, u16>>> = OnceLock::new();
+
+/// 为隔离内嵌 WebView2 窗口构建本地免密 SOCKS5 环回桥（兼容带账号密码的 HTTP/SOCKS5 代理及二级链式代理，并对本地 localhost OAuth 回调自动直通）
+pub fn ensure_local_webview_socks5_bridge(
+    proxy: Option<&ProxyConfig>,
+) -> Result<Option<url::Url>, String> {
+    let upstream_opt = current_upstream_proxy();
+    let Some(effective_proxy) = proxy.cloned().or_else(|| upstream_opt.clone()) else {
+        return Ok(None);
+    };
+
+    let up_sig = upstream_opt
+        .as_ref()
+        .map(|u| format!("{}:{}:{}", u.identity(), u.username, u.password))
+        .unwrap_or_default();
+    let key = format!(
+        "{}:{}:{}|{}",
+        effective_proxy.identity(),
+        effective_proxy.username,
+        effective_proxy.password,
+        up_sig
+    );
+
+    let map_mutex = WEBVIEW_SOCKS5_BRIDGES.get_or_init(|| Mutex::new(HashMap::new()));
+    if let Ok(guard) = map_mutex.lock() {
+        if let Some(&port) = guard.get(&key) {
+            return url::Url::parse(&format!("socks5://127.0.0.1:{port}"))
+                .map(Some)
+                .map_err(|e| e.to_string());
+        }
+    }
+
+    let std_listener = std::net::TcpListener::bind("127.0.0.1:0")
+        .map_err(|e| format!("绑定 WebView 本地隔离代理桥端口失败: {e}"))?;
+    std_listener
+        .set_nonblocking(true)
+        .map_err(|e| format!("设置隔离代理桥端口非阻塞失败: {e}"))?;
+    let local_port = std_listener
+        .local_addr()
+        .map_err(|e| format!("读取隔离代理桥端口失败: {e}"))?
+        .port();
+
+    let proxy_for_task = effective_proxy.clone();
+    tauri::async_runtime::spawn(async move {
+        let Ok(listener) = tokio::net::TcpListener::from_std(std_listener) else {
+            return;
+        };
+        while let Ok((mut inbound, _)) = listener.accept().await {
+            let p_clone = proxy_for_task.clone();
+            tokio::spawn(async move {
+                let _ = handle_local_webview_socks5_client(&mut inbound, &p_clone).await;
+            });
+        }
+    });
+
+    if let Ok(mut guard) = map_mutex.lock() {
+        guard.insert(key, local_port);
+    }
+    url::Url::parse(&format!("socks5://127.0.0.1:{local_port}"))
+        .map(Some)
+        .map_err(|e| e.to_string())
+}
+
+async fn handle_local_webview_socks5_client(
+    inbound: &mut TcpStream,
+    proxy: &ProxyConfig,
+) -> Result<(), String> {
+    let mut hdr = [0u8; 2];
+    timeout(Duration::from_secs(8), inbound.read_exact(&mut hdr))
+        .await
+        .map_err(|_| "SOCKS5 握手超时".to_string())?
+        .map_err(|e| e.to_string())?;
+    if hdr[0] != 0x05 {
+        return Err("非 SOCKS5 握手".to_string());
+    }
+    let nmethods = hdr[1] as usize;
+    if nmethods > 0 {
+        let mut methods = vec![0u8; nmethods];
+        timeout(Duration::from_secs(8), inbound.read_exact(&mut methods))
+            .await
+            .map_err(|_| "读取 SOCKS5 方法超时".to_string())?
+            .map_err(|e| e.to_string())?;
+    }
+    inbound
+        .write_all(&[0x05, 0x00])
+        .await
+        .map_err(|e| e.to_string())?;
+
+    let mut req = [0u8; 4];
+    timeout(Duration::from_secs(10), inbound.read_exact(&mut req))
+        .await
+        .map_err(|_| "读取 SOCKS5 请求头超时".to_string())?
+        .map_err(|e| e.to_string())?;
+    if req[0] != 0x05 || req[1] != 0x01 {
+        let _ = inbound
+            .write_all(&[0x05, 0x07, 0x00, 0x01, 0, 0, 0, 0, 0, 0])
+            .await;
+        return Err("仅支持 SOCKS5 CONNECT".to_string());
+    }
+
+    let dest_host = match req[3] {
+        0x01 => {
+            let mut ip = [0u8; 4];
+            inbound
+                .read_exact(&mut ip)
+                .await
+                .map_err(|e| e.to_string())?;
+            format!("{}.{}.{}.{}", ip[0], ip[1], ip[2], ip[3])
+        }
+        0x03 => {
+            let mut len_b = [0u8; 1];
+            inbound
+                .read_exact(&mut len_b)
+                .await
+                .map_err(|e| e.to_string())?;
+            let mut dom = vec![0u8; len_b[0] as usize];
+            inbound
+                .read_exact(&mut dom)
+                .await
+                .map_err(|e| e.to_string())?;
+            String::from_utf8_lossy(&dom).into_owned()
+        }
+        0x04 => {
+            let mut ip6 = [0u8; 16];
+            inbound
+                .read_exact(&mut ip6)
+                .await
+                .map_err(|e| e.to_string())?;
+            std::net::Ipv6Addr::from(ip6).to_string()
+        }
+        _ => {
+            let _ = inbound
+                .write_all(&[0x05, 0x08, 0x00, 0x01, 0, 0, 0, 0, 0, 0])
+                .await;
+            return Err("不支持的 SOCKS5 地址类型".to_string());
+        }
+    };
+
+    let mut port_b = [0u8; 2];
+    inbound
+        .read_exact(&mut port_b)
+        .await
+        .map_err(|e| e.to_string())?;
+    let dest_port = u16::from_be_bytes(port_b);
+
+    let is_local_callback = dest_host.eq_ignore_ascii_case("localhost")
+        || dest_host == "127.0.0.1"
+        || dest_host == "::1";
+
+    let outbound_res = if is_local_callback {
+        timeout(
+            Duration::from_secs(6),
+            TcpStream::connect(("127.0.0.1", dest_port)),
+        )
+        .await
+        .map_err(|_| "本地回调连接超时".to_string())
+        .and_then(|r| r.map_err(|e| e.to_string()))
+    } else {
+        timeout(
+            Duration::from_secs(18),
+            connect_raw_tcp(&dest_host, dest_port, Some(proxy)),
+        )
+        .await
+        .map_err(|_| format!("通过代理连接 {dest_host}:{dest_port} 超时"))?
+    };
+
+    let mut outbound = match outbound_res {
+        Ok(s) => s,
+        Err(e) => {
+            let _ = inbound
+                .write_all(&[0x05, 0x05, 0x00, 0x01, 0, 0, 0, 0, 0, 0])
+                .await;
+            return Err(e);
+        }
+    };
+
+    inbound
+        .write_all(&[0x05, 0x00, 0x00, 0x01, 0, 0, 0, 0, 0, 0])
+        .await
+        .map_err(|e| e.to_string())?;
+    let _ = tokio::io::copy_bidirectional(inbound, &mut outbound).await;
+    Ok(())
 }

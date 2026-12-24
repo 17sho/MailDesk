@@ -13,8 +13,10 @@ import {
   ArrowDown,
   ArrowUp,
   ArrowUpDown,
+  Bookmark,
   Check,
   CheckCheck,
+  ChevronDown,
   ChevronRight,
   Columns3,
   Copy,
@@ -24,6 +26,7 @@ import {
   ExternalLink,
   Eye,
   EyeOff,
+  FileCode,
   Filter,
   FolderInput,
   FolderPlus,
@@ -43,12 +46,15 @@ import {
   Paperclip,
   Pencil,
   Play,
+  Printer,
   Radar,
   RefreshCw,
   RotateCcw,
   Search,
   Send,
   ShieldAlert,
+  ShieldCheck,
+  SlidersHorizontal,
   Star,
   Sun,
   Tag as TagIcon,
@@ -57,6 +63,7 @@ import {
   Zap,
 } from "lucide-react";
 import { api } from "../api";
+import { useLocale } from "../i18n/core";
 import { formatFullLocalTime, formatSmartLocalTime } from "../timeFormat";
 import {
   classifyFolderKind,
@@ -78,10 +85,15 @@ import type { TranslatedMailResult } from "../emailTranslator";
 import { BrandLogoMark } from "./BrandLogo";
 import { IsolatedEmailFrame } from "./IsolatedEmailFrame";
 import {
+  isOutlookFamilyAccount,
+  type OutlookAssistantTab,
+} from "./OutlookAssistantModal";
+import {
   ActionLinkChip,
   AvatarBadge,
   CopyChip,
   DeleteMessagesModal,
+  printEmailDetailToPdf,
   ProviderBadge,
   SPRING_FAST,
   TotpCountdownChip,
@@ -92,6 +104,11 @@ import {
   UiSwitch,
   useDialog,
 } from "./UiPrimitives";
+
+const NATURAL_COLLATOR = new Intl.Collator(undefined, {
+  numeric: true,
+  sensitivity: "base",
+});
 
 interface WorkspaceTabProps {
   themeId?: ThemeId;
@@ -131,6 +148,7 @@ interface WorkspaceTabProps {
   externalCheckedIds?: number[] | null;
   onConsumeExternalCheckedIds?: () => void;
   onEditAccount: (account: EmailAccount) => void;
+  onBatchEditAccounts?: (accountIds: number[]) => void;
   onComposeForAccounts: (accountIds: number[]) => void;
   onCopyTotp: (accountId: number) => void;
   totpPreviews?: Record<string, TotpLivePreview>;
@@ -141,6 +159,10 @@ interface WorkspaceTabProps {
   onDiscoverServer: (accountId: number) => void;
   onSmtpProbe: (accountId: number) => void;
   onSecurityAudit: (account: EmailAccount) => void;
+  onOpenOutlookAssistant?: (
+    targets: EmailAccount[],
+    initialTab?: OutlookAssistantTab,
+  ) => void;
   onOpenWebmail: (accountId: number) => void;
   onOpenStandaloneViewer: (account: EmailAccount, messageId?: number) => void;
   onOpenContentFilter: (accountId: number | null) => void;
@@ -174,9 +196,15 @@ interface WorkspaceTabProps {
   onMarkAllRead: (accountId: number | null) => void;
   onToggleMessageStar: (messageId: number, isStarred: boolean) => void;
   onBatchSetMessagesStar?: (messageIds: number[], isStarred: boolean) => void;
+  onUpdateMessageNote?: (
+    messageId: number,
+    note: string,
+  ) => Promise<void> | void;
+  onExportMessagesHtml?: (messageIds: number[]) => Promise<void> | void;
   onDeleteMessages?: (
     messageIds: number[],
     deleteRemote?: boolean,
+    skipTombstone?: boolean,
   ) => Promise<void> | void;
   onClearJunkMessages?: (accountId: number | null) => void;
   onClearAccountMessages?: (accountId: number) => void;
@@ -289,6 +317,7 @@ export const WorkspaceTab: React.FC<WorkspaceTabProps> = (props) => {
   } = props;
 
   const dialog = useDialog();
+  useLocale();
   const fontMetrics = useMemo(
     () => computeFontMetrics(props.fontSize),
     [props.fontSize],
@@ -331,6 +360,7 @@ export const WorkspaceTab: React.FC<WorkspaceTabProps> = (props) => {
   const [selectedGroupFilter, setSelectedGroupFilter] = useState<
     "all" | "ungrouped" | number
   >("all");
+  const [statusNavOpen, setStatusNavOpen] = useState<boolean>(true);
   const [checkedIds, setCheckedIds] = useState<Set<number>>(new Set());
   const [accountSearch, setAccountSearch] = useState("");
   const [tagFilter, setTagFilter] = useState<number | "all">("all");
@@ -484,6 +514,7 @@ export const WorkspaceTab: React.FC<WorkspaceTabProps> = (props) => {
   const [pendingDeleteMails, setPendingDeleteMails] = useState<{
     ids: number[];
     label?: string;
+    skipTombstone?: boolean;
   } | null>(null);
   const [deletingMails, setDeletingMails] = useState<boolean>(false);
 
@@ -561,7 +592,10 @@ export const WorkspaceTab: React.FC<WorkspaceTabProps> = (props) => {
     }
     return Array.from(counts.entries())
       .map(([key, v]) => ({ key, sub: v.display, count: v.count }))
-      .sort((a, b) => b.count - a.count || a.sub.localeCompare(b.sub));
+      .sort(
+        (a, b) =>
+          b.count - a.count || NATURAL_COLLATOR.compare(a.sub, b.sub),
+      );
   }, [baseFilteredMessages]);
 
   const visibleMessages = useMemo(() => {
@@ -642,17 +676,24 @@ export const WorkspaceTab: React.FC<WorkspaceTabProps> = (props) => {
     setCheckedMailIds(next);
   };
 
-  const openMailDeleteModal = (ids: number[], label?: string) => {
+  const openMailDeleteModal = (
+    ids: number[],
+    label?: string,
+    skipTombstone: boolean = false,
+  ) => {
     if (!props.onDeleteMessages || ids.length === 0) return;
-    setPendingDeleteMails({ ids, label });
+    setPendingDeleteMails({ ids, label, skipTombstone });
   };
 
-  const executePendingMailDelete = async (deleteRemote: boolean) => {
+  const executePendingMailDelete = async (
+    deleteRemote: boolean,
+    skipTombstone: boolean = false,
+  ) => {
     if (!pendingDeleteMails || !props.onDeleteMessages) return;
     const targetIds = pendingDeleteMails.ids;
     setDeletingMails(true);
     try {
-      await props.onDeleteMessages(targetIds, deleteRemote);
+      await props.onDeleteMessages(targetIds, deleteRemote, skipTombstone);
       setCheckedMailIds((prev) => {
         if (prev.size === 0) return prev;
         const next = new Set(prev);
@@ -662,6 +703,40 @@ export const WorkspaceTab: React.FC<WorkspaceTabProps> = (props) => {
       setPendingDeleteMails(null);
     } finally {
       setDeletingMails(false);
+    }
+  };
+
+  const handleEditMessageNote = async (mail: MailMessageSummary) => {
+    if (!props.onUpdateMessageNote) return;
+    const res = await dialog.prompt({
+      title: `设置邮件备注 · ${mail.subject || "（无主题）"}`,
+      defaultValue: mail.note ?? "",
+      placeholder: "输入备注标记（例如：已核验 / 高优订单，留空保存可清除）",
+      confirmLabel: "保存备注",
+    });
+    if (res !== null) {
+      await props.onUpdateMessageNote(mail.messageId, res.value.trim());
+    }
+  };
+
+  const handlePrintMailById = async (messageId: number) => {
+    try {
+      if (
+        selectedMessageDetail &&
+        selectedMessageDetail.summary.messageId === messageId
+      ) {
+        printEmailDetailToPdf(selectedMessageDetail, activeTranslation);
+        return;
+      }
+      const detail = await api.getMessageDetail(
+        messageId,
+        props.settings.autoLoadImages,
+      );
+      if (detail) {
+        printEmailDetailToPdf(detail, null);
+      }
+    } catch (e) {
+      onToast(`打印准备失败：${String(e)}`);
     }
   };
 
@@ -1012,6 +1087,23 @@ export const WorkspaceTab: React.FC<WorkspaceTabProps> = (props) => {
           acc.status === "connecting"
         )
           return false;
+      } else if (statusFilter === "blocked_rate") {
+        if (acc.status !== "blocked" && acc.status !== "rate_limited") {
+          return false;
+        }
+      } else if (statusFilter === "net_timeout") {
+        if (
+          acc.status !== "timeout" &&
+          acc.status !== "network_error" &&
+          acc.status !== "config_error" &&
+          acc.status !== "unknown_error"
+        ) {
+          return false;
+        }
+      } else if (statusFilter === "disconnected") {
+        if (acc.status !== "disconnected" && acc.status !== "cancelled") {
+          return false;
+        }
       } else if (statusFilter !== "all" && acc.status !== statusFilter) {
         return false;
       }
@@ -1044,20 +1136,23 @@ export const WorkspaceTab: React.FC<WorkspaceTabProps> = (props) => {
     return [...base].sort((a, b) => {
       switch (accountSort.field) {
         case "email":
-          return a.email.localeCompare(b.email) * sign;
+          return NATURAL_COLLATOR.compare(a.email, b.email) * sign;
         case "provider":
-          return (a.provider || "").localeCompare(b.provider || "") * sign;
+          return (
+            (NATURAL_COLLATOR.compare(a.provider || "", b.provider || "") ||
+              NATURAL_COLLATOR.compare(a.email, b.email)) * sign
+          );
         case "lastFetch": {
           const ta = a.lastFetchAt || "";
           const tb = b.lastFetchAt || "";
-          if (ta === tb) return a.email.localeCompare(b.email);
+          if (ta === tb) return NATURAL_COLLATOR.compare(a.email, b.email);
           return (ta > tb ? 1 : -1) * sign;
         }
         case "status": {
           const wa = statusWeight(a.status);
           const wb = statusWeight(b.status);
           if (wa !== wb) return (wa - wb) * sign;
-          return a.email.localeCompare(b.email);
+          return NATURAL_COLLATOR.compare(a.email, b.email);
         }
         default:
           return 0;
@@ -1203,6 +1298,37 @@ export const WorkspaceTab: React.FC<WorkspaceTabProps> = (props) => {
     () => accounts.find((a) => a.accountId === selectedAccountId) ?? null,
     [accounts, selectedAccountId],
   );
+
+  const statusBuckets = useMemo(() => {
+    const okIds: number[] = [];
+    const authIds: number[] = [];
+    const blockIds: number[] = [];
+    const netIds: number[] = [];
+    const idleIds: number[] = [];
+    for (const a of accounts) {
+      if (a.accountId == null) continue;
+      if (a.status === "success") okIds.push(a.accountId);
+      else if (a.status === "auth_failed") authIds.push(a.accountId);
+      else if (a.status === "blocked" || a.status === "rate_limited")
+        blockIds.push(a.accountId);
+      else if (
+        a.status === "timeout" ||
+        a.status === "network_error" ||
+        a.status === "config_error" ||
+        a.status === "unknown_error"
+      )
+        netIds.push(a.accountId);
+      else if (a.status === "disconnected" || a.status === "cancelled")
+        idleIds.push(a.accountId);
+    }
+    return [
+      { key: "success", label: "正常在线", dot: "#10b981", ids: okIds },
+      { key: "auth_failed", label: "密码/令牌失效", dot: "#ef4444", ids: authIds },
+      { key: "blocked_rate", label: "风控 / 限流", dot: "#f59e0b", ids: blockIds },
+      { key: "net_timeout", label: "超时 / 网络异常", dot: "#f97316", ids: netIds },
+      { key: "disconnected", label: "未检测", dot: "#94a3b8", ids: idleIds },
+    ];
+  }, [accounts]);
 
   const ungroupedCount = useMemo(
     () => accounts.filter((a) => a.groupId == null).length,
@@ -1746,6 +1872,58 @@ export const WorkspaceTab: React.FC<WorkspaceTabProps> = (props) => {
               </div>
 
               {renderGroupNodes(null, 0)}
+
+              {/* 按连接状态快捷分组视图（单击即筛、右键支持按状态组一键收信/测活/改配置/导出） */}
+              <div className="pt-2 mt-2 border-t border-slate-200/65 dark:border-white/[0.06]">
+                <button
+                  type="button"
+                  onClick={() => setStatusNavOpen((v) => !v)}
+                  className="flex w-full items-center justify-between px-2 py-1 text-left md-fs-2xs font-bold uppercase tracking-wider text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 transition cursor-pointer"
+                >
+                  <span>按连接状态</span>
+                  <ChevronDown
+                    className={`h-3 w-3 transition-transform ${
+                      statusNavOpen ? "" : "-rotate-90"
+                    }`}
+                  />
+                </button>
+                {statusNavOpen && (
+                  <div className="mt-0.5 space-y-0.5">
+                    {statusBuckets.map((b) => {
+                      const active = statusFilter === b.key;
+                      return (
+                        <div
+                          key={b.key}
+                          onClick={() =>
+                            setStatusFilter((cur) =>
+                              cur === b.key ? "all" : b.key,
+                            )
+                          }
+                          onContextMenu={(e) =>
+                            openGroupContextMenu(e, "all", b.label, b.ids)
+                          }
+                          className={`flex items-center justify-between gap-1.5 rounded-xl px-2.5 py-1.5 text-xs transition cursor-pointer ${
+                            active
+                              ? "md-active-pill md-text-accent font-semibold"
+                              : "text-slate-600 dark:text-slate-300 hover:bg-slate-100/80 dark:hover:bg-white/[0.05]"
+                          }`}
+                        >
+                          <span className="inline-flex items-center gap-1.5 min-w-0">
+                            <span
+                              className="h-2 w-2 shrink-0 rounded-full"
+                              style={{ backgroundColor: b.dot }}
+                            />
+                            <span className="truncate">{b.label}</span>
+                          </span>
+                          <span className="md-fs-2xs rounded-full bg-slate-200/70 dark:bg-white/10 px-1.5 tabular-nums text-slate-500 dark:text-slate-400 shrink-0">
+                            {b.ids.length}
+                          </span>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
             </div>
 
             {/* 底部彩色标签面板 */}
@@ -1893,6 +2071,33 @@ export const WorkspaceTab: React.FC<WorkspaceTabProps> = (props) => {
                       }`}
                     />
                     {props.refreshingTokens ? "刷票中…" : "刷新 Outlook Token"}
+                  </motion.button>
+                )}
+
+              {props.onOpenOutlookAssistant &&
+                accounts.some(isOutlookFamilyAccount) &&
+                checkedList.length === 0 && (
+                  <motion.button
+                    whileTap={{ scale: 0.95 }}
+                    onClick={() => {
+                      const selAcc = accounts.find(
+                        (a) => a.accountId === selectedAccountId,
+                      );
+                      const targets =
+                        selAcc && isOutlookFamilyAccount(selAcc)
+                          ? [selAcc]
+                          : filteredAccounts.filter(isOutlookFamilyAccount);
+                      props.onOpenOutlookAssistant?.(
+                        targets.length > 0
+                          ? targets
+                          : accounts.filter(isOutlookFamilyAccount),
+                      );
+                    }}
+                    title="Outlook 专属养护中心：隔离代理登录转 Token、垃圾箱自动捞信、云端规则/自动转发、别名管理、改密回写、2FA 与辅助解锁"
+                    className="inline-flex items-center gap-1 rounded-xl border border-sky-500/30 bg-sky-500/10 px-2.5 py-1 text-xs font-semibold text-sky-700 dark:text-sky-300 hover:bg-sky-500/18 transition cursor-pointer whitespace-nowrap"
+                  >
+                    <ShieldCheck className="h-3.5 w-3.5 shrink-0" />
+                    Outlook 专属养护
                   </motion.button>
                 )}
 
@@ -2062,14 +2267,17 @@ export const WorkspaceTab: React.FC<WorkspaceTabProps> = (props) => {
 
             <UiSelect
               size="sm"
-              className="min-w-[8.2rem]"
+              className="min-w-[8.6rem]"
               value={statusFilter}
               onChange={setStatusFilter}
               options={[
                 { value: "all", label: "全部状态" },
                 { value: "abnormal", label: "异常待处理", dotColor: "#f59e0b" },
-                { value: "success", label: "连接正常", dotColor: "#10b981" },
-                { value: "disconnected", label: "未连接", dotColor: "#94a3b8" },
+                { value: "success", label: "正常在线", dotColor: "#10b981" },
+                { value: "auth_failed", label: "密码/令牌失效", dotColor: "#ef4444" },
+                { value: "blocked_rate", label: "风控 / 限流", dotColor: "#f59e0b" },
+                { value: "net_timeout", label: "超时 / 网络异常", dotColor: "#f97316" },
+                { value: "disconnected", label: "未检测", dotColor: "#94a3b8" },
                 { value: "connecting", label: "正在连接", dotColor: "#3b82f6" },
               ]}
             />
@@ -2144,6 +2352,31 @@ export const WorkspaceTab: React.FC<WorkspaceTabProps> = (props) => {
                             }`}
                           />
                           刷新 Token
+                        </motion.button>
+                      )}
+
+                    {props.onOpenOutlookAssistant &&
+                      accounts.some(
+                        (a) =>
+                          a.accountId != null &&
+                          checkedIds.has(a.accountId) &&
+                          isOutlookFamilyAccount(a),
+                      ) && (
+                        <motion.button
+                          whileTap={{ scale: 0.95 }}
+                          onClick={() => {
+                            const targets = accounts.filter(
+                              (a) =>
+                                a.accountId != null &&
+                                checkedIds.has(a.accountId) &&
+                                isOutlookFamilyAccount(a),
+                            );
+                            props.onOpenOutlookAssistant?.(targets);
+                          }}
+                          className="inline-flex items-center gap-1 rounded-xl border border-sky-500/35 bg-sky-500/10 px-2.5 py-1 text-xs font-semibold text-sky-700 dark:text-sky-300 hover:bg-sky-500/20 transition cursor-pointer whitespace-nowrap"
+                        >
+                          <ShieldCheck className="h-3 w-3 shrink-0" />
+                          Outlook 批量养护
                         </motion.button>
                       )}
 
@@ -2263,6 +2496,18 @@ export const WorkspaceTab: React.FC<WorkspaceTabProps> = (props) => {
                       <Send className="h-3 w-3 shrink-0" />
                       批量发件
                     </motion.button>
+
+                    {props.onBatchEditAccounts && (
+                      <motion.button
+                        whileTap={{ scale: 0.95 }}
+                        onClick={() => props.onBatchEditAccounts?.(checkedList)}
+                        title="批量修改所选账号的收发服务器端口、统一密码/备注或清空失效令牌"
+                        className="inline-flex items-center gap-1 rounded-xl border border-slate-200/80 dark:border-white/10 bg-white dark:bg-white/[0.04] px-2.5 py-1 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-white/8 transition cursor-pointer whitespace-nowrap"
+                      >
+                        <SlidersHorizontal className="h-3 w-3 shrink-0 md-text-accent" />
+                        批量改配置
+                      </motion.button>
+                    )}
 
                     {(props.onOpenCredentialExport || props.onExportAccounts) && (
                       <motion.button
@@ -3282,6 +3527,21 @@ export const WorkspaceTab: React.FC<WorkspaceTabProps> = (props) => {
                                 ★
                               </button>
                             )}
+                            {props.onExportMessagesHtml && (
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  props.onExportMessagesHtml?.(
+                                    checkedVisibleMailIds,
+                                  )
+                                }
+                                title="批量将所选邮件导出为独立可打印 .html 归档文件"
+                                className="md-fs-2xs inline-flex items-center gap-1 rounded-lg border border-slate-200/85 dark:border-white/10 bg-white dark:bg-white/[0.04] px-2 py-0.5 font-semibold text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-white/8 cursor-pointer"
+                              >
+                                <FileCode className="h-3 w-3 text-indigo-500" />
+                                导出HTML
+                              </button>
+                            )}
                             <button
                               type="button"
                               onClick={() =>
@@ -3602,6 +3862,7 @@ export const WorkspaceTab: React.FC<WorkspaceTabProps> = (props) => {
                             </div>
                             {m.matchedValues.length === 0 &&
                               (m.actionLinks?.length ?? 0) === 0 &&
+                              !m.note &&
                               m.attachmentCount === 0 && (
                                 <span
                                   title={formatFullLocalTime(msgStamp)}
@@ -3614,9 +3875,10 @@ export const WorkspaceTab: React.FC<WorkspaceTabProps> = (props) => {
 
                           {(m.matchedValues.length > 0 ||
                             (m.actionLinks?.length ?? 0) > 0 ||
+                            Boolean(m.note) ||
                             m.attachmentCount > 0) && (
                             <div className="mt-1.5 flex items-center justify-between gap-1">
-                              <div className="flex flex-wrap items-center gap-1">
+                              <div className="flex flex-wrap items-center gap-1 min-w-0">
                                 {m.matchedValues.slice(0, 2).map((code) => (
                                   <CopyChip
                                     key={code}
@@ -3636,6 +3898,20 @@ export const WorkspaceTab: React.FC<WorkspaceTabProps> = (props) => {
                                     }
                                     onOpenExternal={props.onExternalLink}
                                   />
+                                )}
+                                {m.note && (
+                                  <button
+                                    type="button"
+                                    onClick={(e) => {
+                                      e.stopPropagation();
+                                      handleEditMessageNote(m);
+                                    }}
+                                    title={`邮件备注：${m.note}（点击编辑）`}
+                                    className="md-fs-2xs inline-flex max-w-[10rem] items-center gap-1 rounded-md border border-amber-500/30 bg-amber-500/12 px-1.5 py-0.5 font-semibold text-amber-700 dark:text-amber-300 hover:bg-amber-500/20 cursor-pointer"
+                                  >
+                                    <Bookmark className="h-2.5 w-2.5 shrink-0 fill-current" />
+                                    <span className="truncate">{m.note}</span>
+                                  </button>
                                 )}
                                 {m.attachmentCount > 0 && (
                                   <span className="md-fs-xs inline-flex items-center gap-0.5 text-slate-400">
@@ -3860,6 +4136,49 @@ export const WorkspaceTab: React.FC<WorkspaceTabProps> = (props) => {
                             <Search className="h-3.5 w-3.5" />
                           </button>
 
+                          {props.onUpdateMessageNote && (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                handleEditMessageNote(
+                                  selectedMessageDetail.summary,
+                                )
+                              }
+                              title={
+                                selectedMessageDetail.summary.note
+                                  ? `邮件备注：${selectedMessageDetail.summary.note}（点击修改）`
+                                  : "为当前邮件添加备注标记"
+                              }
+                              className={`rounded-lg p-1.5 transition cursor-pointer ${
+                                selectedMessageDetail.summary.note
+                                  ? "bg-amber-500/15 text-amber-600 dark:text-amber-300"
+                                  : "text-slate-500 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-white/8 hover:text-slate-800 dark:hover:text-white"
+                              }`}
+                            >
+                              <Bookmark
+                                className={`h-3.5 w-3.5 ${
+                                  selectedMessageDetail.summary.note
+                                    ? "fill-current"
+                                    : ""
+                                }`}
+                              />
+                            </button>
+                          )}
+
+                          <button
+                            type="button"
+                            onClick={() =>
+                              printEmailDetailToPdf(
+                                selectedMessageDetail,
+                                activeTranslation,
+                              )
+                            }
+                            title="打印此邮件或通过 Microsoft Print to PDF 导出为 PDF"
+                            className="rounded-lg p-1.5 text-slate-500 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-white/8 hover:text-slate-800 dark:hover:text-white transition cursor-pointer"
+                          >
+                            <Printer className="h-3.5 w-3.5" />
+                          </button>
+
                           <button
                             type="button"
                             onClick={() =>
@@ -3961,11 +4280,29 @@ export const WorkspaceTab: React.FC<WorkspaceTabProps> = (props) => {
                         </div>
                       </div>
 
-                      {/* 提取验证码与验证链接一键复制胶囊组 */}
+                      {/* 提取验证码、邮件备注与验证链接一键复制胶囊组 */}
                       {(selectedMessageDetail.summary.matchedValues.length > 0 ||
+                        Boolean(selectedMessageDetail.summary.note) ||
                         (selectedMessageDetail.summary.actionLinks?.length ?? 0) >
                           0) && (
                         <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+                          {selectedMessageDetail.summary.note && (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                handleEditMessageNote(
+                                  selectedMessageDetail.summary,
+                                )
+                              }
+                              title={`点击编辑邮件备注：${selectedMessageDetail.summary.note}`}
+                              className="md-fs-xs inline-flex max-w-[14rem] items-center gap-1 rounded-md border border-amber-500/35 bg-amber-500/12 px-2 py-0.5 font-bold text-amber-700 dark:text-amber-300 hover:bg-amber-500/20 cursor-pointer"
+                            >
+                              <Bookmark className="h-3 w-3 shrink-0 fill-current" />
+                              <span className="truncate">
+                                {selectedMessageDetail.summary.note}
+                              </span>
+                            </button>
+                          )}
                           {selectedMessageDetail.summary.matchedValues.map((v) => (
                             <CopyChip
                               key={v}
@@ -4379,6 +4716,21 @@ export const WorkspaceTab: React.FC<WorkspaceTabProps> = (props) => {
               <ExternalLink className="h-3.5 w-3.5 text-slate-400" /> 打开官方网页邮箱
             </button>
 
+            {props.onOpenOutlookAssistant &&
+              isOutlookFamilyAccount(ctxMenu.account) && (
+                <button
+                  onClick={() => {
+                    const target = ctxMenu.account;
+                    setCtxMenu(null);
+                    props.onOpenOutlookAssistant?.([target]);
+                  }}
+                  className="flex w-full items-center gap-2 rounded-xl px-2.5 py-1.5 font-semibold text-sky-700 dark:text-sky-300 hover:bg-sky-500/12 transition cursor-pointer"
+                >
+                  <ShieldCheck className="h-3.5 w-3.5 text-sky-500" />
+                  Outlook 专属养护与云端规则
+                </button>
+              )}
+
             <button
               onClick={() => {
                 const targetAcc = ctxMenu.account;
@@ -4631,6 +4983,22 @@ export const WorkspaceTab: React.FC<WorkspaceTabProps> = (props) => {
               >
                 <Activity className="h-3.5 w-3.5 text-emerald-500" />
                 <span>测活此分组账号</span>
+              </button>
+            )}
+
+            {props.onBatchEditAccounts && (
+              <button
+                type="button"
+                disabled={groupCtxMenu.accountIds.length === 0}
+                onClick={() => {
+                  const ids = groupCtxMenu.accountIds;
+                  setGroupCtxMenu(null);
+                  props.onBatchEditAccounts?.(ids);
+                }}
+                className="flex w-full items-center gap-2 rounded-xl px-2.5 py-1.5 hover:bg-slate-100 dark:hover:bg-white/8 disabled:opacity-35 transition cursor-pointer"
+              >
+                <SlidersHorizontal className="h-3.5 w-3.5 md-text-accent" />
+                <span>批量修改此组配置</span>
               </button>
             )}
 
@@ -4906,6 +5274,22 @@ export const WorkspaceTab: React.FC<WorkspaceTabProps> = (props) => {
               </span>
             </button>
 
+            {props.onUpdateMessageNote && (
+              <button
+                onClick={() => {
+                  const targetMail = mailCtxMenu.mail;
+                  setMailCtxMenu(null);
+                  handleEditMessageNote(targetMail);
+                }}
+                className="flex w-full items-center gap-2 rounded-xl px-2.5 py-1.5 hover:bg-slate-100 dark:hover:bg-white/8 transition cursor-pointer"
+              >
+                <Bookmark className="h-3.5 w-3.5 shrink-0 text-amber-500" />
+                <span>
+                  {mailCtxMenu.mail.note ? "修改邮件备注" : "设置邮件备注"}
+                </span>
+              </button>
+            )}
+
             <button
               onClick={() => {
                 const owner =
@@ -4924,6 +5308,32 @@ export const WorkspaceTab: React.FC<WorkspaceTabProps> = (props) => {
               <Maximize2 className="h-3.5 w-3.5 shrink-0 text-indigo-500" />
               <span>在独立大窗中打开</span>
             </button>
+
+            <button
+              onClick={() => {
+                const mid = mailCtxMenu.mail.messageId;
+                setMailCtxMenu(null);
+                handlePrintMailById(mid);
+              }}
+              className="flex w-full items-center gap-2 rounded-xl px-2.5 py-1.5 hover:bg-slate-100 dark:hover:bg-white/8 transition cursor-pointer"
+            >
+              <Printer className="h-3.5 w-3.5 shrink-0 text-emerald-500" />
+              <span>打印 / 导出为 PDF</span>
+            </button>
+
+            {props.onExportMessagesHtml && (
+              <button
+                onClick={() => {
+                  const mid = mailCtxMenu.mail.messageId;
+                  setMailCtxMenu(null);
+                  props.onExportMessagesHtml?.([mid]);
+                }}
+                className="flex w-full items-center gap-2 rounded-xl px-2.5 py-1.5 hover:bg-slate-100 dark:hover:bg-white/8 transition cursor-pointer"
+              >
+                <FileCode className="h-3.5 w-3.5 shrink-0 text-indigo-500" />
+                <span>导出为 HTML 网页归档</span>
+              </button>
+            )}
 
             <button
               onClick={() => {
@@ -4955,6 +5365,18 @@ export const WorkspaceTab: React.FC<WorkspaceTabProps> = (props) => {
                 >
                   <CheckCheck className="h-3.5 w-3.5 shrink-0 md-text-accent" />
                   <span>进入批量勾选管理</span>
+                </button>
+                <button
+                  onClick={() => {
+                    const mid = mailCtxMenu.mail.messageId;
+                    const subj = mailCtxMenu.mail.subject || "（无主题）";
+                    setMailCtxMenu(null);
+                    openMailDeleteModal([mid], subj, true);
+                  }}
+                  className="flex w-full items-center gap-2 rounded-xl px-2.5 py-1.5 text-amber-600 dark:text-amber-400 hover:bg-amber-500/10 transition cursor-pointer"
+                >
+                  <RotateCcw className="h-3.5 w-3.5 shrink-0" />
+                  <span>从本地移除以便重收</span>
                 </button>
                 <button
                   onClick={() => {
@@ -4993,10 +5415,13 @@ export const WorkspaceTab: React.FC<WorkspaceTabProps> = (props) => {
       <AnimatePresence>
         {pendingDeleteMails && (
           <DeleteMessagesModal
-            key="workspace-delete-mails-modal"
+            key={`workspace-delete-mails-modal:${
+              pendingDeleteMails.skipTombstone ? "re" : "std"
+            }`}
             count={pendingDeleteMails.ids.length}
             scopeLabel={pendingDeleteMails.label}
             busy={deletingMails}
+            initialSkipTombstone={Boolean(pendingDeleteMails.skipTombstone)}
             onConfirm={executePendingMailDelete}
             onClose={() => !deletingMails && setPendingDeleteMails(null)}
           />

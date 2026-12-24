@@ -21,6 +21,7 @@ import {
   X,
 } from "lucide-react";
 import { api } from "../api";
+import { useLocale } from "../i18n/core";
 
 export const SPRING_FAST = {
   type: "spring" as const,
@@ -198,6 +199,7 @@ const TAG_SWATCHES = [
 export const DialogProvider: React.FC<{ children: React.ReactNode }> = ({
   children,
 }) => {
+  useLocale();
   const [confirmState, setConfirmState] = useState<{
     opts: ConfirmOptions;
     resolve: (ok: boolean) => void;
@@ -1696,28 +1698,171 @@ export const ToastStack: React.FC<{
   );
 };
 
-// ======================== 统一邮件删除 / 批量删除确认弹窗（支持同步删除服务器原件） ========================
+// ======================== 邮件阅读器一键打印 / 导出 PDF (Windows 原生 Print to PDF) ========================
+
+export function printEmailDetailToPdf(
+  detail: import("../types").MailMessageDetail,
+  translated?: {
+    subject: string;
+    html: string;
+    plainText: string;
+    usesHtml: boolean;
+  } | null,
+): void {
+  const s = detail.summary;
+  const esc = (raw: string) =>
+    (raw || "")
+      .replace(/&/g, "&amp;")
+      .replace(/</g, "&lt;")
+      .replace(/>/g, "&gt;")
+      .replace(/"/g, "&quot;");
+
+  const subj = (translated ? translated.subject : s.subject) || "（无主题）";
+  const usesHtml = translated ? translated.usesHtml : detail.usesHtml;
+  const htmlBody = translated ? translated.html : detail.sanitizedWebHtml;
+  const textBody = translated ? translated.plainText : detail.textBody;
+
+  const renderedBody =
+    usesHtml && htmlBody.trim()
+      ? htmlBody
+      : `<pre style="white-space:pre-wrap;word-break:break-word;font-family:system-ui,'Microsoft YaHei UI',sans-serif;font-size:13.5px;line-height:1.65;margin:0;">${esc(
+          textBody,
+        )}</pre>`;
+
+  const noteRow = s.note?.trim()
+    ? `<tr><td style="color:#64748b;width:86px;padding:3px 0;">邮件备注：</td><td style="color:#b45309;font-weight:600;">${esc(
+        s.note,
+      )}</td></tr>`
+    : "";
+
+  const docHtml = `<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8" />
+<title>${esc(subj)}</title>
+<style>
+  @page { margin: 14mm; }
+  body {
+    margin: 0;
+    padding: 0;
+    background: #ffffff;
+    color: #0f172a;
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "Microsoft YaHei UI", sans-serif;
+    -webkit-print-color-adjust: exact;
+    print-color-adjust: exact;
+  }
+  .hdr {
+    border-bottom: 1.5px solid #cbd5e1;
+    padding-bottom: 12px;
+    margin-bottom: 16px;
+  }
+  .hdr h1 {
+    font-size: 18px;
+    margin: 0 0 10px 0;
+    line-height: 1.4;
+    word-break: break-word;
+  }
+  .meta {
+    width: 100%;
+    font-size: 12.5px;
+    border-collapse: collapse;
+  }
+  .meta td { vertical-align: top; word-break: break-word; }
+  img { max-width: 100% !important; height: auto !important; }
+</style>
+</head>
+<body>
+  <div class="hdr">
+    <h1>${esc(subj)}</h1>
+    <table class="meta">
+      <tr><td style="color:#64748b;width:86px;padding:3px 0;">发件人：</td><td>${esc(
+        s.senderDisplay || s.sender,
+      )}</td></tr>
+      <tr><td style="color:#64748b;padding:3px 0;">收件邮箱：</td><td>${esc(
+        s.recipients.join(", ") || s.accountEmail,
+      )}</td></tr>
+      <tr><td style="color:#64748b;padding:3px 0;">时间：</td><td>${esc(
+        s.receivedAt || s.createdAt,
+      )}</td></tr>
+      ${noteRow}
+    </table>
+  </div>
+  <div>${renderedBody}</div>
+</body>
+</html>`;
+
+  const iframe = document.createElement("iframe");
+  iframe.style.position = "fixed";
+  iframe.style.right = "0";
+  iframe.style.bottom = "0";
+  iframe.style.width = "0";
+  iframe.style.height = "0";
+  iframe.style.border = "0";
+  iframe.style.opacity = "0";
+  iframe.setAttribute("aria-hidden", "true");
+  document.body.appendChild(iframe);
+
+  const cleanup = () => {
+    window.setTimeout(() => {
+      try {
+        iframe.remove();
+      } catch {
+        // ignore
+      }
+    }, 1500);
+  };
+
+  const win = iframe.contentWindow;
+  const doc = iframe.contentDocument || win?.document;
+  if (!win || !doc) {
+    cleanup();
+    return;
+  }
+  doc.open();
+  doc.write(docHtml);
+  doc.close();
+
+  window.setTimeout(() => {
+    try {
+      win.focus();
+      win.print();
+    } finally {
+      cleanup();
+    }
+  }, 180);
+}
+
+// ======================== 统一邮件删除 / 批量删除确认弹窗（支持同步删除服务器原件 & 无墓碑重新接收） ========================
 
 export const DeleteMessagesModal: React.FC<{
   count: number;
   scopeLabel?: string;
   busy?: boolean;
-  onConfirm: (deleteRemote: boolean) => void;
+  initialSkipTombstone?: boolean;
+  onConfirm: (deleteRemote: boolean, skipTombstone?: boolean) => void;
   onClose: () => void;
-}> = ({ count, scopeLabel, busy = false, onConfirm, onClose }) => {
+}> = ({
+  count,
+  scopeLabel,
+  busy = false,
+  initialSkipTombstone = false,
+  onConfirm,
+  onClose,
+}) => {
   const [deleteRemote, setDeleteRemote] = useState(false);
+  const [skipTombstone, setSkipTombstone] = useState(initialSkipTombstone);
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (busy) return;
       if (e.key === "Enter") {
         e.preventDefault();
-        onConfirm(deleteRemote);
+        onConfirm(deleteRemote, !deleteRemote && skipTombstone);
       }
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [busy, deleteRemote, onConfirm]);
+  }, [busy, deleteRemote, skipTombstone, onConfirm]);
 
   return (
     <ModalShell
@@ -1787,10 +1932,51 @@ export const DeleteMessagesModal: React.FC<{
             <UiSwitch
               checked={deleteRemote}
               disabled={busy}
-              onChange={setDeleteRemote}
+              onChange={(on) => {
+                setDeleteRemote(on);
+                if (on) setSkipTombstone(false);
+              }}
             />
           </div>
         </div>
+
+        {!deleteRemote && (
+          <div
+            onClick={() => !busy && setSkipTombstone((v) => !v)}
+            className={`flex items-start justify-between gap-3 rounded-2xl border p-3.5 transition cursor-pointer select-none ${
+              skipTombstone
+                ? "border-amber-500/40 bg-amber-500/10"
+                : "border-slate-200/80 dark:border-white/10 bg-slate-50/80 dark:bg-white/[0.03] hover:bg-slate-100/80 dark:hover:bg-white/[0.05]"
+            }`}
+          >
+            <div className="space-y-1 min-w-0">
+              <div
+                className={`font-bold ${
+                  skipTombstone
+                    ? "text-amber-700 dark:text-amber-300"
+                    : "text-slate-800 dark:text-slate-100"
+                }`}
+              >
+                从本地删除以便重新接收
+              </div>
+              <p className="md-fs-2xs text-slate-500 dark:text-slate-400 leading-relaxed">
+                {skipTombstone
+                  ? "已开启：清除本地防重拉记录并重置目录同步游标，下次取件会从邮局重新拉取此邮件"
+                  : "开启后不记录防重拉墓碑，方便重新测试提取规则或修复残缺邮件"}
+              </p>
+            </div>
+            <div
+              className="pt-0.5 shrink-0"
+              onClick={(e) => e.stopPropagation()}
+            >
+              <UiSwitch
+                checked={skipTombstone}
+                disabled={busy}
+                onChange={setSkipTombstone}
+              />
+            </div>
+          </div>
+        )}
       </div>
 
       <div className="flex justify-end gap-2 border-t border-slate-200/70 dark:border-white/[0.08] px-5 py-3 bg-slate-50/60 dark:bg-white/[0.02] text-xs">
@@ -1806,7 +1992,7 @@ export const DeleteMessagesModal: React.FC<{
           type="button"
           whileTap={{ scale: 0.96 }}
           disabled={busy}
-          onClick={() => onConfirm(deleteRemote)}
+          onClick={() => onConfirm(deleteRemote, !deleteRemote && skipTombstone)}
           className="inline-flex items-center gap-1.5 rounded-xl bg-gradient-to-r from-red-600 to-rose-600 px-4 py-1.5 font-semibold text-white shadow-sm hover:from-red-500 hover:to-rose-500 disabled:opacity-50 transition cursor-pointer"
         >
           <Trash2 className="h-3.5 w-3.5" />
@@ -1816,7 +2002,9 @@ export const DeleteMessagesModal: React.FC<{
               : "正在删除…"
             : deleteRemote
               ? `本地 + 服务器彻底删除 (${count})`
-              : `确认删除 (${count})`}
+              : skipTombstone
+                ? `删除以便重收 (${count})`
+                : `确认删除 (${count})`}
         </motion.button>
       </div>
     </ModalShell>

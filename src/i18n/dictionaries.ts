@@ -1,0 +1,18030 @@
+// Auto-generated 8-language UI dictionary for MailDesk
+// Tuple order: [zh-TW, en, ja, ko, ru, es, fr] (source key = zh-CN)
+
+export type LocaleTuple7 = readonly [
+  zhTW: string,
+  en: string,
+  ja: string,
+  ko: string,
+  ru: string,
+  es: string,
+  fr: string,
+];
+
+export const EXACT_DICT: Record<string, LocaleTuple7> = {
+  "+ 备注": [
+    "+ 備註",
+    "+ Note",
+    "+ メモ",
+    "+ 메모",
+    "+ Заметка",
+    "+ Nota",
+    "+ Note"
+  ],
+  "+ 新建": [
+    "+ 新增",
+    "+ New",
+    "+ 新規",
+    "+ 새로 만들기",
+    "+ Создать",
+    "+ Nuevo",
+    "+ Nouveau"
+  ],
+  "1. 规则名称与过滤条件": [
+    "1. 規則名稱與篩選條件",
+    "1. Rule Name & Filter Criteria",
+    "1. ルール名とフィルター条件",
+    "1. 규칙 이름 및 필터 조건",
+    "1. Имя правила и условия фильтрации",
+    "1. Nombre de regla y filtros",
+    "1. Nom de la règle et critères de filtrage"
+  ],
+  "139 邮箱": [
+    "139 信箱",
+    "139 Mail",
+    "139 メール",
+    "139 메일",
+    "139 Mail",
+    "139 Mail",
+    "139 Mail"
+  ],
+  "15 秒": [
+    "15 秒",
+    "15s",
+    "15秒",
+    "15초",
+    "15 сек",
+    "15 s",
+    "15 s"
+  ],
+  "15天": [
+    "15天",
+    "15d",
+    "15日",
+    "15일",
+    "15 дн.",
+    "15 d",
+    "15 j"
+  ],
+  "189 邮箱": [
+    "189 信箱",
+    "189 Mail",
+    "189 メール",
+    "189 메일",
+    "189 Mail",
+    "189 Mail",
+    "189 Mail"
+  ],
+  "1天": [
+    "1天",
+    "1d",
+    "1日",
+    "1일",
+    "1 дн.",
+    "1 d",
+    "1 j"
+  ],
+  "2. 内容截取规则（免正则前后词或高级正则）": [
+    "2. 內容擷取規則（免正規表示式前後詞或進階正規表示式）",
+    "2. Extraction Rule (Prefix/Suffix or Advanced Regex)",
+    "2. 抽出ルール（前後キーワードまたは正規表現）",
+    "2. 추출 규칙 (앞뒤 키워드 또는 고급 정규식)",
+    "2. Правило извлечения (префикс/суффикс или Regex)",
+    "2. Regla de extracción (prefijo/sufijo o Regex avanzado)",
+    "2. Règle d'extraction (préfixe/suffixe ou Regex avancé)"
+  ],
+  "2FA TOTP 密钥": [
+    "2FA TOTP 金鑰",
+    "2FA TOTP Secret",
+    "2FA TOTP シークレット",
+    "2FA TOTP 시크릿 키",
+    "Секретный ключ 2FA TOTP",
+    "Clave secreta 2FA TOTP",
+    "Clé secrète 2FA TOTP"
+  ],
+  "2FA TOTP 密钥（可选，Base32）": [
+    "2FA TOTP 金鑰（選填，Base32）",
+    "2FA TOTP Secret (Optional, Base32)",
+    "2FA TOTP シークレット（任意、Base32）",
+    "2FA TOTP 시크릿 키 (선택, Base32)",
+    "Секрет 2FA TOTP (необяз., Base32)",
+    "Clave 2FA TOTP (opcional, Base32)",
+    "Clé 2FA TOTP (optionnel, Base32)"
+  ],
+  "2FA 动态码已复制，30 秒后自动清除": [
+    "已複製 2FA 動態驗證碼，將於 30 秒後自動清除",
+    "2FA TOTP code copied; clipboard clears in 30s",
+    "2FA コードをコピーしました（30秒後に自動消去）",
+    "2FA 인증 코드 복사됨 (30초 후 자동 삭제)",
+    "Код 2FA скопирован и очистится через 30 сек",
+    "Código 2FA copiado; se borrará en 30 s",
+    "Code 2FA copié ; effacement auto dans 30 s"
+  ],
+  "3. 命中后触发动作": [
+    "3. 符合條件後觸發動作",
+    "3. Actions on Match",
+    "3. 一致時のアクション",
+    "3. 조건 일치 시 실행 동작",
+    "3. Действия при совпадении",
+    "3. Acciones al coincidir",
+    "3. Actions en cas de correspondance"
+  ],
+  "30 秒": [
+    "30 秒",
+    "30s",
+    "30秒",
+    "30초",
+    "30 сек",
+    "30 s",
+    "30 s"
+  ],
+  "30天": [
+    "30天",
+    "30d",
+    "30日",
+    "30일",
+    "30 дн.",
+    "30 d",
+    "30 j"
+  ],
+  "3天": [
+    "3天",
+    "3d",
+    "3日",
+    "3일",
+    "3 дн.",
+    "3 d",
+    "3 j"
+  ],
+  "45 秒": [
+    "45 秒",
+    "45s",
+    "45秒",
+    "45초",
+    "45 сек",
+    "45 s",
+    "45 s"
+  ],
+  "60 秒": [
+    "60 秒",
+    "60s",
+    "60秒",
+    "60초",
+    "60 сек",
+    "60 s",
+    "60 s"
+  ],
+  "7天": [
+    "7天",
+    "7d",
+    "7日",
+    "7일",
+    "7 дн.",
+    "7 d",
+    "7 j"
+  ],
+  "88 邮箱": [
+    "88 信箱",
+    "88 Mail",
+    "88 メール",
+    "88 메일",
+    "88 Mail",
+    "88 Mail",
+    "88 Mail"
+  ],
+  "<p>您好：</p><p>相关资料已整理并随本邮件发送，请查收附件或核对正文信息。如遇任何问题请直接回复联系。</p><p>此致<br/>敬礼</p>": [
+    "<p>您好：</p><p>相關資料已整理並隨本郵件寄出，請查收附件或核對內文資訊。如有任何問題請直接回覆聯繫。</p><p>此致<br/>敬禮</p>",
+    "<p>Hello,</p><p>Please find the requested materials attached and detailed below. Feel free to reply directly if you have any questions.</p><p>Best regards,</p>",
+    "<p>いつもお世話になっております。</p><p>関連資料を整理し本メールにてお送りいたします。添付ファイルまたは本文をご確認ください。ご不明な点がございましたら、このままご返信ください。</p><p>よろしくお願いいたします。</p>",
+    "<p>안녕하세요.</p><p>관련 자료를 정리하여 본 메일과 함께 보내드리오니 첨부파일 또는 본문 내용을 확인해 주시기 바랍니다. 문의 사항이 있으시면 바로 회신해 주세요.</p><p>감사합니다.</p>",
+    "<p>Здравствуйте!</p><p>Подготовленные материалы направлены в этом письме. Пожалуйста, проверьте вложения и информацию в тексте. При возникновении вопросов просто ответьте на это письмо.</p><p>С уважением,</p>",
+    "<p>Hola:</p><p>Adjunto encontrará la documentación preparada junto con los detalles en este mensaje. Si tiene alguna consulta, no dude en responder directamente a este correo.</p><p>Atentamente,</p>",
+    "<p>Bonjour,</p><p>Veuillez trouver ci-joint les documents préparés ainsi que les informations correspondantes dans ce message. N'hésitez pas à répondre directement en cas de question.</p><p>Cordialement,</p>"
+  ],
+  "AES-256-GCM + PBKDF2 主密码保护账号、OAuth Token、2FA 与代理": [
+    "以 AES-256-GCM + PBKDF2 主密碼保護帳號、OAuth Token、2FA 與代理",
+    "AES-256-GCM + PBKDF2 master password protecting accounts, OAuth2 tokens, 2FA & proxies",
+    "AES-256-GCM + PBKDF2 マスターパスワードでアカウント・OAuth Token・2FA・プロキシを保護",
+    "AES-256-GCM + PBKDF2 마스터 비밀번호로 계정, OAuth Token, 2FA 및 프록시 보호",
+    "Мастер-пароль AES-256-GCM + PBKDF2 для защиты аккаунтов, OAuth Token, 2FA и прокси",
+    "Contraseña maestra AES-256-GCM + PBKDF2 para proteger cuentas, OAuth Token, 2FA y proxies",
+    "Mot de passe maître AES-256-GCM + PBKDF2 protégeant comptes, OAuth Token, 2FA et proxys"
+  ],
+  "API Token 已复制到剪贴板": [
+    "API Token 已複製到剪貼簿",
+    "API Token copied to clipboard",
+    "API Token をクリップボードにコピーしました",
+    "API Token이 클립보드에 복사되었습니다",
+    "API Token скопирован в буфер обмена",
+    "API Token copiado al portapapeles",
+    "API Token copié dans le presse-papiers"
+  ],
+  "API直链": [
+    "API 直連",
+    "Direct API URL",
+    "API 直リンク",
+    "API 직접 링크",
+    "Прямой API URL",
+    "URL directa API",
+    "Lien API direct"
+  ],
+  "Alt+X 呼出或隐藏窗口 · Ctrl+Alt+C 一键复制最新验证码": [
+    "Alt+X 喚出或隱藏視窗 · Ctrl+Alt+C 一鍵複製最新驗證碼",
+    "Alt+X toggle window · Ctrl+Alt+C copy latest verification code",
+    "Alt+X ウィンドウ表示切替 · Ctrl+Alt+C 最新の認証コードをコピー",
+    "Alt+X 창 표시/숨기기 · Ctrl+Alt+C 최신 인증코드 복사",
+    "Alt+X показать/скрыть окно · Ctrl+Alt+C копировать последний код",
+    "Alt+X mostrar/ocultar ventana · Ctrl+Alt+C copiar último código",
+    "Alt+X afficher/masquer la fenêtre · Ctrl+Alt+C copier le dernier code"
+  ],
+  "Bark Device Key 或自建 https://bark.xxx/Key": [
+    "Bark Device Key 或自建 https://bark.xxx/Key",
+    "Bark Device Key or self-hosted https://bark.xxx/Key",
+    "Bark Device Key または自前 https://bark.xxx/Key",
+    "Bark Device Key 또는 자체 호스팅 https://bark.xxx/Key",
+    "Bark Device Key или свой https://bark.xxx/Key",
+    "Bark Device Key o servidor propio https://bark.xxx/Key",
+    "Bark Device Key ou URL auto-hébergée https://bark.xxx/Key"
+  ],
+  "Bot Token (123456:AAH...) 或完整接口 URL": [
+    "Bot Token (123456:AAH...) 或完整介面 URL",
+    "Bot Token (123456:AAH...) or full endpoint URL",
+    "Bot Token (123456:AAH...) または完全な API URL",
+    "Bot Token (123456:AAH...) 또는 전체 엔드포인트 URL",
+    "Bot Token (123456:AAH...) или полный URL API",
+    "Bot Token (123456:AAH...) o URL completa del endpoint",
+    "Bot Token (123456:AAH...) ou URL complète de l'API"
+  ],
+  "Client ID（留空默认使用 Microsoft 公共客户端 ID）": [
+    "Client ID（留空預設使用 Microsoft 公共用戶端 ID）",
+    "Client ID (leave blank for default Microsoft public Client ID)",
+    "Client ID（空欄時は Microsoft 標準パブリック Client ID を使用）",
+    "Client ID (비워두면 기본 Microsoft 공용 Client ID 사용)",
+    "Client ID (пусто — публичный Client ID Microsoft по умолчанию)",
+    "Client ID (vacío usa el Client ID público de Microsoft)",
+    "Client ID (laisser vide pour le Client ID public Microsoft par défaut)"
+  ],
+  "EML 原件 (": [
+    "EML 原件 (",
+    "Raw EML (",
+    "EML 原文 (",
+    "EML 원본 (",
+    "Исходный EML (",
+    "EML original (",
+    "EML brut ("
+  ],
+  "Ed25519 签名已验证": [
+    "Ed25519 簽章已驗證",
+    "Ed25519 signature verified",
+    "Ed25519 署名を検証済み",
+    "Ed25519 서명 검증됨",
+    "Подпись Ed25519 проверена",
+    "Firma Ed25519 verificada",
+    "Signature Ed25519 vérifiée"
+  ],
+  "Excel / 飞书分列表格": [
+    "Excel / 飛書分列表格",
+    "Excel / Lark Tabular Sheet",
+    "Excel / Lark 区切り表",
+    "Excel / Lark 탭 구분 표",
+    "Таблица Excel / Lark",
+    "Tabla Excel / Lark",
+    "Tableau Excel / Lark"
+  ],
+  "Google 浏览器登录": [
+    "Google 瀏覽器登入",
+    "Sign in via Google Browser",
+    "Google ブラウザログイン",
+    "Google 브라우저 로그인",
+    "Вход через браузер Google",
+    "Iniciar sesión con Google en navegador",
+    "Connexion Google via navigateur"
+  ],
+  "HTML 富文本": [
+    "HTML 富文字",
+    "Rich HTML",
+    "HTML リッチテキスト",
+    "HTML 서식 텍스트",
+    "Форматированный HTML",
+    "HTML enriquecido",
+    "HTML enrichi"
+  ],
+  "HTTP 协议": [
+    "HTTP 協定",
+    "HTTP Protocol",
+    "HTTP プロトコル",
+    "HTTP 프로토콜",
+    "Протокол HTTP",
+    "Protocolo HTTP",
+    "Protocole HTTP"
+  ],
+  "IDLE 秒级接码 (": [
+    "IDLE 秒級接碼 (",
+    "Live IDLE (",
+    "IDLE リアルタイム受信 (",
+    "IDLE 실시간 수신 (",
+    "IDLE-приём (",
+    "IDLE en vivo (",
+    "IDLE temps réel ("
+  ],
+  "Linear 蓝黑 · 电光靛青": [
+    "Linear 藍黑 · 電光靛青",
+    "Linear Slate · Electric Indigo",
+    "Linear ブルーブラック · エレクトリックインディゴ",
+    "Linear 블루블랙 · 일렉트릭 인디고",
+    "Тёмный Linear · Электрический индиго",
+    "Linear Azul Oscuro · Índigo Eléctrico",
+    "Linear Ardoise · Indigo Électrique"
+  ],
+  "MailDesk · 多邮箱极速工作台": [
+    "MailDesk · 多信箱極速工作台",
+    "MailDesk · High-Speed Multi-Account Workspace",
+    "MailDesk · マルチメール高速ワークスペース",
+    "MailDesk · 초고속 멀티 메일 워크스페이스",
+    "MailDesk · Быстрое рабочее пространство для почты",
+    "MailDesk · Espacio ultrarrápido multicorreo",
+    "MailDesk · Espace multi-messagerie ultra-rapide"
+  ],
+  "MailDesk 加密迁移包": [
+    "MailDesk 加密遷移封裝",
+    "MailDesk Encrypted Migration Bundle",
+    "MailDesk 暗号化移行パッケージ",
+    "MailDesk 암호화 마이그레이션 패키지",
+    "Зашифрованный пакет миграции MailDesk",
+    "Paquete de migración cifrado de MailDesk",
+    "Archive de migration chiffrée MailDesk"
+  ],
+  "MailDesk 新邮件": [
+    "MailDesk 新郵件",
+    "MailDesk New Mail",
+    "MailDesk 新着メール",
+    "MailDesk 새 메일",
+    "Новое письмо MailDesk",
+    "Nuevo correo en MailDesk",
+    "Nouveau message MailDesk"
+  ],
+  "MailDesk 版本更新说明": [
+    "MailDesk 版本更新說明",
+    "MailDesk Release Notes",
+    "MailDesk リリースノート",
+    "MailDesk 버전 업데이트 안내",
+    "Примечания к выпуску MailDesk",
+    "Notas de la versión de MailDesk",
+    "Notes de version MailDesk"
+  ],
+  "MailDesk 隐私屏幕已锁定": [
+    "MailDesk 隱私螢幕已鎖定",
+    "MailDesk Privacy Screen Locked",
+    "MailDesk プライバシー画面ロック中",
+    "MailDesk 프라이버시 화면 잠김",
+    "Экран конфиденциальности MailDesk заблокирован",
+    "Pantalla de privacidad de MailDesk bloqueada",
+    "Écran de confidentialité MailDesk verrouillé"
+  ],
+  "Microsoft 授权已更新，正在重新检查收件规则…": [
+    "Microsoft 授權已更新，正在重新檢查收件規則…",
+    "Microsoft authorization updated; re-checking inbox rules…",
+    "Microsoft 認証を更新しました。受信ルールを再確認中…",
+    "Microsoft 인증이 갱신되었습니다. 수신 규칙을 다시 확인하는 중…",
+    "Авторизация Microsoft обновлена, повторная проверка правил…",
+    "Autorización de Microsoft actualizada; revisando reglas…",
+    "Autorisation Microsoft mise à jour, revérification des règles…"
+  ],
+  "Microsoft 浏览器登录": [
+    "Microsoft 瀏覽器登入",
+    "Sign in via Microsoft Browser",
+    "Microsoft ブラウザログイン",
+    "Microsoft 브라우저 로그인",
+    "Вход через браузер Microsoft",
+    "Iniciar sesión con Microsoft en navegador",
+    "Connexion Microsoft via navigateur"
+  ],
+  "Microsoft 设备码": [
+    "Microsoft 裝置碼",
+    "Microsoft Device Code",
+    "Microsoft デバイスコード",
+    "Microsoft 디바이스 코드",
+    "Код устройства Microsoft",
+    "Código de dispositivo Microsoft",
+    "Code d'appareil Microsoft"
+  ],
+  "Outlook OAuth2 自动刷票保活": [
+    "Outlook OAuth2 自動刷新憑證保活",
+    "Outlook OAuth2 Auto Token Keep-Alive",
+    "Outlook OAuth2 トークン自動更新・維持",
+    "Outlook OAuth2 토큰 자동 갱신 유지",
+    "Автообновление токенов Outlook OAuth2",
+    "Renovación automática OAuth2 de Outlook",
+    "Renouvellement auto des jetons Outlook OAuth2"
+  ],
+  "Outlook 收件规则只读安全检查 ·": [
+    "Outlook 收件規則唯讀安全檢查 ·",
+    "Outlook Inbox Rules Read-Only Audit ·",
+    "Outlook 受信ルール読み取り専用セキュリティ診断 ·",
+    "Outlook 수신 규칙 읽기 전용 보안 점검 ·",
+    "Аудит правил Outlook (только чтение) ·",
+    "Auditoría de reglas Outlook (solo lectura) ·",
+    "Audit des règles Outlook (lecture seule) ·"
+  ],
+  "Outlook 规则安全检查": [
+    "Outlook 規則安全檢查",
+    "Outlook Rules Security Audit",
+    "Outlook ルール安全診断",
+    "Outlook 규칙 보안 점검",
+    "Проверка безопасности правил Outlook",
+    "Auditoría de reglas de Outlook",
+    "Audit de sécurité des règles Outlook"
+  ],
+  "PIN 码不正确，请重试": [
+    "PIN 碼不正確，請重試",
+    "Incorrect PIN, please try again",
+    "PIN が正しくありません。再試行してください",
+    "PIN 번호가 올바르지 않습니다. 다시 시도해 주세요",
+    "Неверный PIN-код, попробуйте снова",
+    "PIN incorrecto, inténtelo de nuevo",
+    "Code PIN incorrect, veuillez réessayer"
+  ],
+  "QQ 邮箱": [
+    "QQ 信箱",
+    "QQ Mail",
+    "QQ メール",
+    "QQ 메일",
+    "QQ Mail",
+    "QQ Mail",
+    "QQ Mail"
+  ],
+  "RFC 5322 邮件原件": [
+    "RFC 5322 郵件原件",
+    "RFC 5322 Raw Message",
+    "RFC 5322 メール原文",
+    "RFC 5322 메일 원본",
+    "Исходное письмо RFC 5322",
+    "Mensaje original RFC 5322",
+    "Message brut RFC 5322"
+  ],
+  "SMTP 加密": [
+    "SMTP 加密",
+    "SMTP Encryption",
+    "SMTP 暗号化",
+    "SMTP 암호화",
+    "Шифрование SMTP",
+    "Cifrado SMTP",
+    "Chiffrement SMTP"
+  ],
+  "SMTP 发件权限自检": [
+    "SMTP 寄件權限自我檢測",
+    "SMTP Send Permission Check",
+    "SMTP 送信権限チェック",
+    "SMTP 발송 권한 점검",
+    "Проверка прав отправки SMTP",
+    "Verificación de envío SMTP",
+    "Vérification d'envoi SMTP"
+  ],
+  "SMTP 发信权限自检": [
+    "SMTP 寄信權限自我檢測",
+    "SMTP Outbound Check",
+    "SMTP 送信権限テスト",
+    "SMTP 발신 권한 자가 진단",
+    "Тест прав отправки SMTP",
+    "Autocomprobación de envío SMTP",
+    "Auto-test des droits d'envoi SMTP"
+  ],
+  "SMTP 服务器（可选）": [
+    "SMTP 伺服器（選填）",
+    "SMTP Server (Optional)",
+    "SMTP サーバー（任意）",
+    "SMTP 서버 (선택)",
+    "SMTP-сервер (необяз.)",
+    "Servidor SMTP (opcional)",
+    "Serveur SMTP (optionnel)"
+  ],
+  "SMTP 端口": [
+    "SMTP 連接埠",
+    "SMTP Port",
+    "SMTP ポート",
+    "SMTP 포트",
+    "Порт SMTP",
+    "Puerto SMTP",
+    "Port SMTP"
+  ],
+  "SMTP 自动转发邮箱（可选）": [
+    "SMTP 自動轉寄信箱（選填）",
+    "SMTP Auto-Forward Address (Optional)",
+    "SMTP 自動転送先アドレス（任意）",
+    "SMTP 자동 전달 메일 주소 (선택)",
+    "Адрес автопересылки SMTP (необяз.)",
+    "Correo de reenvío SMTP (opcional)",
+    "Adresse de transfert auto SMTP (optionnel)"
+  ],
+  "SOCKS5 协议": [
+    "SOCKS5 協定",
+    "SOCKS5 Protocol",
+    "SOCKS5 プロトコル",
+    "SOCKS5 프로토콜",
+    "Протокол SOCKS5",
+    "Protocolo SOCKS5",
+    "Protocole SOCKS5"
+  ],
+  "SQLite 数据库": [
+    "SQLite 資料庫",
+    "SQLite Database",
+    "SQLite データベース",
+    "SQLite 데이터베이스",
+    "База данных SQLite",
+    "Base de datos SQLite",
+    "Base de données SQLite"
+  ],
+  "Tab 分列含表头，复制后可直接粘贴进表格": [
+    "Tab 分欄含表頭，複製後可直接貼上至試算表",
+    "Tab-separated with headers; copy and paste directly into spreadsheets",
+    "ヘッダー付きタブ区切り（コピーして表計算ソフトへ直接貼り付け可能）",
+    "헤더 포함 탭 구분 형식 (복사 후 스프레드시트에 바로 붙여넣기 가능)",
+    "Разделение табуляцией с заголовками для прямой вставки в таблицы",
+    "Separado por tabulaciones con encabezados para pegar directo en hojas de cálculo",
+    "Séparé par tabulations avec en-têtes, prêt à coller dans un tableur"
+  ],
+  "Windows DPAPI 本地加密 · 读写分离 WAL · WebView2 沙箱隔离": [
+    "Windows DPAPI 本機加密 · 讀寫分離 WAL · WebView2 沙箱隔離",
+    "Windows DPAPI local encryption · Read/write WAL · WebView2 sandbox isolation",
+    "Windows DPAPI ローカル暗号化 · 読み書き分離 WAL · WebView2 サンドボックス隔離",
+    "Windows DPAPI 로컬 암호화 · 읽기/쓰기 분리 WAL · WebView2 샌드박스 격리",
+    "Локальное шифрование Windows DPAPI · WAL · Изоляция песочницы WebView2",
+    "Cifrado local Windows DPAPI · WAL lectura/escritura · Sandbox WebView2",
+    "Chiffrement local Windows DPAPI · WAL lecture/écriture · Sandbox WebView2"
+  ],
+  "Zoho 中国": [
+    "Zoho 中國",
+    "Zoho China",
+    "Zoho 中国",
+    "Zoho 중국",
+    "Zoho Китай",
+    "Zoho China",
+    "Zoho Chine"
+  ],
+  "add account 添加 新增 邮箱 oauth": [
+    "add account 新增 加入 帳號 信箱 oauth",
+    "add account new mailbox email oauth",
+    "add account 追加 新規 メール アカウント oauth",
+    "add account 계정 추가 신규 메일함 oauth",
+    "add account добавить аккаунт почта oauth",
+    "add account añadir agregar cuenta correo oauth",
+    "add account ajouter nouveau compte boîte oauth"
+  ],
+  "alive check health triage 测活 筛号 存活 失效 检测 体检": [
+    "alive check health triage 測活 篩號 存活 失效 檢測 健檢",
+    "alive check health triage verify valid invalid status",
+    "alive check health triage 生存確認 アカウント診断 有効 無効 チェック",
+    "alive check health triage 계정 생존 확인 유효 만료 진단 점검",
+    "alive check health triage проверка валидность живые аккаунты диагностика",
+    "alive check health triage verificar salud cuentas activas inválidas",
+    "alive check health triage vérifier état comptes actifs invalides diagnostic"
+  ],
+  "backup export mdbak 备份 导出 加密 迁移 换电脑": [
+    "backup export mdbak 備份 匯出 加密 遷移 換電腦",
+    "backup export mdbak encrypted migration transfer",
+    "backup export mdbak バックアップ エクスポート 暗号化 移行",
+    "backup export mdbak 백업 내보내기 암호화 마이그레이션 기기변경",
+    "backup export mdbak резервная копия экспорт шифрование перенос",
+    "backup export mdbak respaldo exportar cifrado migración",
+    "backup export mdbak sauvegarde exporter chiffrement migration"
+  ],
+  "dark 深色 暗黑": [
+    "dark 深色 暗黑",
+    "dark mode night theme",
+    "dark ダーク 暗色 夜間",
+    "dark 다크 어두운 테마",
+    "dark тёмная тема ночной",
+    "dark oscuro modo noche",
+    "dark sombre mode nuit"
+  ],
+  "dashboard overview 概览 大屏 统计": [
+    "dashboard overview 概覽 總覽 統計",
+    "dashboard overview metrics stats summary",
+    "dashboard overview 概要 ダッシュボード 統計",
+    "dashboard overview 개요 대시보드 통계",
+    "dashboard overview обзор статистика сводка",
+    "dashboard overview resumen panel estadísticas",
+    "dashboard overview aperçu tableau statistiques"
+  ],
+  "email,姓名,专属码\nalice@example.com,张经理,VIP-8821\nbob@example.com,李总监,VIP-9930": [
+    "email,姓名,專屬碼\nalice@example.com,張經理,VIP-8821\nbob@example.com,李總監,VIP-9930",
+    "email,Name,Code\nalice@example.com,Alex Carter,VIP-8821\nbob@example.com,Jordan Lee,VIP-9930",
+    "email,氏名,専用コード\nalice@example.com,佐藤マネージャー,VIP-8821\nbob@example.com,鈴木ディレクター,VIP-9930",
+    "email,이름,전용코드\nalice@example.com,김매니저,VIP-8821\nbob@example.com,이디렉터,VIP-9930",
+    "email,Имя,Код\nalice@example.com,Алексей,VIP-8821\nbob@example.com,Борис,VIP-9930",
+    "email,Nombre,Código\nalice@example.com,Ana García,VIP-8821\nbob@example.com,Luis Pérez,VIP-9930",
+    "email,Nom,Code\nalice@example.com,Alice Martin,VIP-8821\nbob@example.com,Marc Bernard,VIP-9930"
+  ],
+  "eml open local 打开 本地 邮件 文件 阅读": [
+    "eml open local 開啟 本機 郵件 檔案 閱讀",
+    "eml open local mail file viewer read",
+    "eml open local 開く ローカル メール ファイル 閲覧",
+    "eml open local 로컬 메일 파일 열기 읽기",
+    "eml open local открыть локальный файл письмо чтение",
+    "eml open local abrir archivo correo local leer",
+    "eml open local ouvrir fichier message local lire"
+  ],
+  "fetch sync 取件 收件 刷新": [
+    "fetch sync 取件 收件 重新整理",
+    "fetch sync check mail refresh inbox",
+    "fetch sync 受信 同期 更新 リフレッシュ",
+    "fetch sync 메일 가져오기 동기화 새로고침",
+    "fetch sync получить синхронизация обновить почту",
+    "fetch sync recibir sincronizar actualizar correo",
+    "fetch sync relever synchroniser actualiser courrier"
+  ],
+  "filter extract 筛选 提取 导出 验证码": [
+    "filter extract 篩選 擷取 匯出 驗證碼",
+    "filter extract export otp code link",
+    "filter extract フィルター 抽出 エクスポート 認証コード",
+    "filter extract 필터 추출 내보내기 인증코드",
+    "filter extract фильтр извлечение экспорт код",
+    "filter extract filtrar extraer exportar código",
+    "filter extract filtrer extraire exporter code"
+  ],
+  "import paste 导入 粘贴 批量": [
+    "import paste 匯入 貼上 批次",
+    "import paste batch bulk accounts",
+    "import paste インポート 貼り付け 一括",
+    "import paste 가져오기 붙여넣기 일괄",
+    "import paste импорт вставить массово пакетно",
+    "import paste importar pegar lote masivo",
+    "import paste importer coller lot masse"
+  ],
+  "light 浅色 亮色": [
+    "light 淺色 亮色",
+    "light mode day bright",
+    "light ライト 明色 昼間",
+    "light 라이트 밝은 테마",
+    "light светлая тема дневной",
+    "light claro modo día",
+    "light clair mode jour"
+  ],
+  "logs terminal 日志 控制台": [
+    "logs terminal 日誌 主控台",
+    "logs terminal console debug diagnostics",
+    "logs terminal ログ コンソール ターミナル",
+    "logs terminal 로그 콘솔 터미널",
+    "logs terminal журнал консоль логи",
+    "logs terminal registros consola diagnóstico",
+    "logs terminal journaux console diagnostic"
+  ],
+  "macOS 钥匙串本地加密 · 读写分离 WAL · WKWebView 沙箱隔离": [
+    "macOS Keychain 本機加密 · 讀寫分離 WAL · WKWebView 沙箱隔離",
+    "macOS Keychain local encryption · Read/write WAL · WKWebView sandbox isolation",
+    "macOS Keychain ローカル暗号化 · 読み書き分離 WAL · WKWebView サンドボックス隔離",
+    "macOS Keychain 로컬 암호화 · 읽기/쓰기 분리 WAL · WKWebView 샌드박스 격리",
+    "Локальное шифрование macOS Keychain · WAL · Изоляция песочницы WKWebView",
+    "Cifrado local macOS Keychain · WAL lectura/escritura · Sandbox WKWebView",
+    "Chiffrement local macOS Keychain · WAL lecture/écriture · Sandbox WKWebView"
+  ],
+  "outlook token refresh oauth 刷新 令牌 保活 最新": [
+    "outlook token refresh oauth 重新整理 權杖 保活 最新",
+    "outlook token refresh oauth keep-alive renew latest",
+    "outlook token refresh oauth トークン更新 維持 最新",
+    "outlook token refresh oauth 토큰 갱신 유지 최신",
+    "outlook token refresh oauth обновить токен актуальный",
+    "outlook token refresh oauth renovar token mantener activo",
+    "outlook token refresh oauth actualiser jeton maintenir actif"
+  ],
+  "proxy socks5 http 代理 网络": [
+    "proxy socks5 http 代理 網路",
+    "proxy socks5 http network pool",
+    "proxy socks5 http プロキシ ネットワーク",
+    "proxy socks5 http 프록시 네트워크",
+    "proxy socks5 http прокси сеть",
+    "proxy socks5 http proxy red",
+    "proxy socks5 http proxy réseau"
+  ],
+  "restore import mdbak 恢复 还原 导入 迁移": [
+    "restore import mdbak 復原 還原 匯入 遷移",
+    "restore import mdbak recover migration bundle",
+    "restore import mdbak 復元 リストア インポート 移行",
+    "restore import mdbak 복원 복구 가져오기 마이그레이션",
+    "restore import mdbak восстановление импорт перенос",
+    "restore import mdbak restaurar recuperar importar migración",
+    "restore import mdbak restaurer récupérer importer migration"
+  ],
+  "settings config 设置 代理测速 开机自启": [
+    "settings config 設定 代理測速 開機自動啟動",
+    "settings config preferences proxy latency autostart",
+    "settings config 設定 プロキシ速度 起動時自動実行",
+    "settings config 설정 프록시 속도 측정 자동 시작",
+    "settings config настройки тест прокси автозапуск",
+    "settings config ajustes velocidad proxy inicio automático",
+    "settings config paramètres test proxy démarrage auto"
+  ],
+  "theme system auto 跟随系统 自动 黑白 日夜 主题 模式": [
+    "theme system auto 跟隨系統 自動 黑白 日夜 主題 模式",
+    "theme system auto appearance dark light mode",
+    "theme system auto システム連動 自動 テーマ モード",
+    "theme system auto 시스템 설정 자동 다크 라이트 테마 모드",
+    "theme system auto системная тема авто режим день ночь",
+    "theme system auto tema sistema automático claro oscuro",
+    "theme system auto thème système auto clair sombre"
+  ],
+  "workspace accounts 邮箱 列表 阅读": [
+    "workspace accounts 信箱 帳號 清單 閱讀",
+    "workspace accounts inbox mail list reader",
+    "workspace accounts メール アカウント 一覧 閲覧",
+    "workspace accounts 메일함 계정 목록 읽기",
+    "workspace accounts почта аккаунты список чтение",
+    "workspace accounts cuentas bandeja lista lectura",
+    "workspace accounts comptes boîtes liste lecture"
+  ],
+  "· ⚡ 实时接码": [
+    "· ⚡ 即時接碼",
+    "· ⚡ Live OTP",
+    "· ⚡ リアルタイム受信",
+    "· ⚡ 실시간 수신",
+    "· ⚡ Мгновенный приём",
+    "· ⚡ Recepción en vivo",
+    "· ⚡ Réception en direct"
+  ],
+  "· 失败": [
+    "· 失敗",
+    "· Failed",
+    "· 失敗",
+    "· 실패",
+    "· Ошибка",
+    "· Fallido",
+    "· Échec"
+  ],
+  "· 拖至左侧分组松手": [
+    "· 拖曳至左側分組放開",
+    "· Drop onto a group on the left",
+    "· 左のグループへドロップ",
+    "· 왼쪽 그룹으로 드래그하여 놓기",
+    "· Перетащите в группу слева",
+    "· Suelte en un grupo a la izquierda",
+    "· Déposez sur un groupe à gauche"
+  ],
+  "· 文件：": [
+    "· 檔案：",
+    "· File: ",
+    "· ファイル：",
+    "· 파일: ",
+    "· Файл: ",
+    "· Archivo: ",
+    "· Fichier : "
+  ],
+  "· 松手立即归入该组": [
+    "· 放開立即歸入該組",
+    "· Release to assign to this group",
+    "· ドロップしてこのグループに移動",
+    "· 놓아서 이 그룹에 바로 배정",
+    "· Отпустите для добавления в группу",
+    "· Suelte para mover a este grupo",
+    "· Relâchez pour affecter à ce groupe"
+  ],
+  "↑↓ 移动选择": [
+    "↑↓ 移動選擇",
+    "↑↓ Navigate",
+    "↑↓ 選択移動",
+    "↑↓ 이동",
+    "↑↓ Навигация",
+    "↑↓ Navegar",
+    "↑↓ Naviguer"
+  ],
+  "→ 最新": [
+    "→ 最新",
+    "→ Latest",
+    "→ 最新",
+    "→ 최신",
+    "→ Новая",
+    "→ Última",
+    "→ Dernière"
+  ],
+  "↵ 回车执行": [
+    "↵ Enter 執行",
+    "↵ Run",
+    "↵ 実行",
+    "↵ 실행",
+    "↵ Выполнить",
+    "↵ Ejecutar",
+    "↵ Exécuter"
+  ],
+  "● 正在监听剪贴板：请在浏览器复制新生成的": [
+    "● 正在監聽剪貼簿：請在瀏覽器複製新產生的",
+    "● Watching clipboard: copy the newly generated",
+    "● クリップボード監視中：ブラウザで新しく生成された",
+    "● 클립보드 감지 중: 브라우저에서 새로 생성된 항목을 복사하세요 —",
+    "● Ожидание буфера обмена: скопируйте в браузере новый",
+    "● Escuchando portapapeles: copie en el navegador el nuevo",
+    "● Écoute du presse-papiers : copiez dans le navigateur le nouveau"
+  ],
+  "⚡ 已开启秒级接码监听 (IMAP IDLE)": [
+    "⚡ 已開啟秒級接碼監聽 (IMAP IDLE)",
+    "⚡ Instant code listener active (IMAP IDLE)",
+    "⚡ リアルタイム受信待機中 (IMAP IDLE)",
+    "⚡ 실시간 코드 수신 대기 활성화됨 (IMAP IDLE)",
+    "⚡ Мгновенный приём включён (IMAP IDLE)",
+    "⚡ Escucha instantánea activa (IMAP IDLE)",
+    "⚡ Écoute instantanée activée (IMAP IDLE)"
+  ],
+  "⚡ 正在后台静默请求激活链接…": [
+    "⚡ 正在背景靜默請求啟用連結…",
+    "⚡ Silently requesting activation link in background…",
+    "⚡ バックグラウンドで有効化リンクにリクエスト中…",
+    "⚡ 백그라운드에서 활성화 링크를 조용히 요청하는 중…",
+    "⚡ Фоновый запрос ссылки активации…",
+    "⚡ Solicitando enlace de activación en segundo plano…",
+    "⚡ Requête du lien d'activation en arrière-plan…"
+  ],
+  "✅ OAuth Token 刷新校验成功（当前已是最新）": [
+    "✅ OAuth Token 重新整理驗證成功（目前已是最新）",
+    "✅ OAuth Token verified and up to date",
+    "✅ OAuth Token の更新検証に成功しました（最新です）",
+    "✅ OAuth Token 갱신 검증 완료 (현재 최신 상태)",
+    "✅ OAuth Token успешно проверен и актуален",
+    "✅ OAuth Token verificado y actualizado",
+    "✅ OAuth Token vérifié et à jour"
+  ],
+  "✨ 已成功获取并保存微软最新滚动签发的 Refresh Token": [
+    "✨ 已成功取得並儲存 Microsoft 最新滾動簽發的 Refresh Token",
+    "✨ Fetched and saved the latest rolling Microsoft Refresh Token",
+    "✨ Microsoft の最新ローリング Refresh Token を取得・保存しました",
+    "✨ Microsoft 최신 롤링 Refresh Token을 가져와 저장했습니다",
+    "✨ Получен и сохранён новый Refresh Token от Microsoft",
+    "✨ Nuevo Refresh Token rotativo de Microsoft obtenido y guardado",
+    "✨ Dernier Refresh Token Microsoft récupéré et enregistré"
+  ],
+  "「主题」": [
+    "「主旨」",
+    "\"Subject\"",
+    "「件名」",
+    "「제목」",
+    "«Тема»",
+    "«Asunto»",
+    "« Objet »"
+  ],
+  "「正文」": [
+    "「內文」",
+    "\"Body\"",
+    "「本文」",
+    "「본문」",
+    "«Текст»",
+    "«Cuerpo»",
+    "« Corps »"
+  ],
+  "一键刷新获取全部 Outlook 最新 OAuth Token": [
+    "一鍵重新整理取得全部 Outlook 最新 OAuth Token",
+    "Refresh All Outlook OAuth Tokens",
+    "全 Outlook の最新 OAuth Token を一括更新",
+    "모든 Outlook 최신 OAuth Token 일괄 갱신",
+    "Обновить OAuth Token для всех Outlook",
+    "Renovar todos los OAuth Token de Outlook",
+    "Actualiser tous les OAuth Token Outlook"
+  ],
+  "一键复制全部": [
+    "一鍵複製全部",
+    "Copy All",
+    "すべてコピー",
+    "전체 복사",
+    "Копировать всё",
+    "Copiar todo",
+    "Tout copier"
+  ],
+  "一键微软登录拿 Token": [
+    "一鍵 Microsoft 登入取得 Token",
+    "One-Click Microsoft Sign-In for Token",
+    "Microsoft ワンクリックログインで Token 取得",
+    "Microsoft 원클릭 로그인으로 Token 발급",
+    "Вход в Microsoft в 1 клик для получения Token",
+    "Obtener Token con inicio rápido de Microsoft",
+    "Connexion Microsoft en 1 clic pour obtenir le Token"
+  ],
+  "一键自动刷新全部 Outlook 账号的最新 OAuth Refresh Token 并加密保存保活": [
+    "一鍵自動重新整理全部 Outlook 帳號的最新 OAuth Refresh Token 並加密儲存保活",
+    "Automatically refresh and encrypt the latest OAuth2 Refresh Tokens across all Outlook accounts",
+    "全 Outlook アカウントの最新 OAuth2 Refresh Token を一括自動更新し暗号化保存",
+    "모든 Outlook 계정의 최신 OAuth2 Refresh Token을 일괄 갱신하고 암호화 저장",
+    "Автообновление и шифрование актуальных OAuth2 Refresh Token для всех аккаунтов Outlook",
+    "Renueva y cifra automáticamente los últimos Refresh Token OAuth2 de todas las cuentas Outlook",
+    "Actualise et chiffre automatiquement les derniers Refresh Token OAuth2 de tous les comptes Outlook"
+  ],
+  "一键自动升级并重启": [
+    "一鍵自動升級並重新啟動",
+    "Update & Restart Now",
+    "自動アップデートして再起動",
+    "자동 업데이트 및 재시작",
+    "Обновить и перезапустить",
+    "Actualizar y reiniciar ahora",
+    "Mettre à jour et redémarrer"
+  ],
+  "上下翻信": [
+    "上下切換郵件",
+    "Prev / Next Mail",
+    "前後のメールへ移動",
+    "이전/다음 메일",
+    "Пред./след. письмо",
+    "Correo ant./sig.",
+    "Message préc./suiv."
+  ],
+  "下一步：选择保存位置": [
+    "下一步：選擇儲存位置",
+    "Next: Choose Save Location",
+    "次へ：保存先を選択",
+    "다음: 저장 위치 선택",
+    "Далее: выбор папки сохранения",
+    "Siguiente: elegir ubicación",
+    "Suivant : choisir l'emplacement"
+  ],
+  "不包含": [
+    "不包含",
+    "Excludes",
+    "含まない",
+    "제외",
+    "Не содержит",
+    "No contiene",
+    "Ne contient pas"
+  ],
+  "不执行修改（只读安全）": [
+    "不執行修改（唯讀安全）",
+    "No modifications (read-only safe)",
+    "変更なし（読み取り専用で安全）",
+    "변경 안 함 (읽기 전용 안전 모드)",
+    "Без изменений (безопасное чтение)",
+    "Sin cambios (solo lectura segura)",
+    "Aucune modification (lecture seule sécurisée)"
+  ],
+  "不推送指定通道": [
+    "不推送指定通道",
+    "Do Not Push to Channel",
+    "通知チャンネルへ送信しない",
+    "지정 채널로 푸시 안 함",
+    "Не отправлять в канал",
+    "No enviar a canal",
+    "Ne pas notifier de canal"
+  ],
+  "不绑定": [
+    "不綁定",
+    "Unbound",
+    "指定なし",
+    "연결 안 함",
+    "Без привязки",
+    "Sin vincular",
+    "Non lié"
+  ],
+  "不自动上锁": [
+    "不自動上鎖",
+    "Never Auto-Lock",
+    "自動ロックしない",
+    "자동 잠금 안 함",
+    "Не блокировать автом.",
+    "Sin bloqueo automático",
+    "Ne jamais verrouiller auto."
+  ],
+  "不限": [
+    "不限",
+    "Any",
+    "制限なし",
+    "제한 없음",
+    "Любой",
+    "Sin límite",
+    "Illimité"
+  ],
+  "不限时间": [
+    "不限時間",
+    "All Time",
+    "全期間",
+    "전체 기간",
+    "За всё время",
+    "Todo el tiempo",
+    "Toute période"
+  ],
+  "个": [
+    "個",
+    "items",
+    "件",
+    "개",
+    "шт.",
+    "elem.",
+    "élém."
+  ],
+  "个账号": [
+    "個帳號",
+    "accounts",
+    "アカウント",
+    "개 계정",
+    "акк.",
+    "cuentas",
+    "comptes"
+  ],
+  "个账号需关注": [
+    "個帳號需關注",
+    "accounts need attention",
+    "件のアカウントに確認が必要",
+    "개 계정 확인 필요",
+    "акк. требуют внимания",
+    "cuentas requieren atención",
+    "comptes requièrent attention"
+  ],
+  "个账号，包含已自动刷新的最新 Refresh Token）": [
+    "個帳號，包含已自動重新整理的最新 Refresh Token）",
+    "accounts, including auto-refreshed Refresh Tokens)",
+    "アカウント、自動更新済みの最新 Refresh Token を含む）",
+    "개 계정, 자동 갱신된 최신 Refresh Token 포함)",
+    "акк., включая обновлённые Refresh Token)",
+    "cuentas, incluidos los últimos Refresh Token renovados)",
+    "comptes, incluant les derniers Refresh Token actualisés)"
+  ],
+  "个邮箱分别发送这封邮件": [
+    "個信箱分別寄送這封郵件",
+    "recipients individually",
+    "件の宛先へ個別送信",
+    "개 메일 주소로 개별 발송",
+    "адресатам по отдельности",
+    "destinatarios individualmente",
+    "destinataires individuellement"
+  ],
+  "个附件": [
+    "個附件",
+    "attachments",
+    "件の添付ファイル",
+    "개 첨부파일",
+    "влож.",
+    "adjuntos",
+    "pièces jointes"
+  ],
+  "中": [
+    "中",
+    "Medium",
+    "中",
+    "보통",
+    "Средний",
+    "Medio",
+    "Moyen"
+  ],
+  "主密码长度至少需要 6 位字符": [
+    "主密碼長度至少需要 6 個字元",
+    "Master password must be at least 6 characters",
+    "マスターパスワードは6文字以上必要です",
+    "마스터 비밀번호는 최소 6자 이상이어야 합니다",
+    "Мастер-пароль должен содержать минимум 6 символов",
+    "La contraseña maestra debe tener al menos 6 caracteres",
+    "Le mot de passe maître doit contenir au moins 6 caractères"
+  ],
+  "主扫描目录名称": [
+    "主掃描資料夾名稱",
+    "Primary Scan Folder Name",
+    "メインスキャンフォルダ名",
+    "기본 스캔 폴더 이름",
+    "Основная папка сканирования",
+    "Carpeta principal de escaneo",
+    "Dossier principal à analyser"
+  ],
+  "主机 IP / 域名": [
+    "主機 IP / 網域名稱",
+    "Host IP / Domain",
+    "ホスト IP / ドメイン",
+    "호스트 IP / 도메인",
+    "IP / домен хоста",
+    "IP / dominio del host",
+    "IP / domaine de l'hôte"
+  ],
+  "主机端点": [
+    "主機端點",
+    "Host Endpoint",
+    "ホストエンドポイント",
+    "호스트 엔드포인트",
+    "Адрес узла",
+    "Endpoint del host",
+    "Point de terminaison"
+  ],
+  "主题": [
+    "主旨",
+    "Subject",
+    "件名",
+    "제목",
+    "Тема",
+    "Asunto",
+    "Objet"
+  ],
+  "主题:": [
+    "主旨:",
+    "Subject:",
+    "件名:",
+    "제목:",
+    "Тема:",
+    "Asunto:",
+    "Objet :"
+  ],
+  "主题与日夜联动": [
+    "主題與日夜連動",
+    "Theme & Appearance Sync",
+    "テーマと外観モード連動",
+    "테마 및 다크/라이트 연동",
+    "Тема и дневной/ночной режим",
+    "Tema y modo claro/oscuro",
+    "Thème et mode clair/sombre"
+  ],
+  "主题包含（可选）": [
+    "主旨包含（選填）",
+    "Subject Contains (Optional)",
+    "件名に含む（任意）",
+    "제목 포함 (선택)",
+    "Тема содержит (необяз.)",
+    "El asunto contiene (opcional)",
+    "L'objet contient (optionnel)"
+  ],
+  "人": [
+    "人",
+    "recipients",
+    "名",
+    "명",
+    "чел.",
+    "dest.",
+    "dest."
+  ],
+  "仅刷此号": [
+    "僅刷新此號",
+    "Sync Only This",
+    "このアカウントのみ更新",
+    "이 계정만 새로고침",
+    "Обновить только этот",
+    "Sincronizar solo esta",
+    "Actualiser ce compte"
+  ],
+  "仅垃圾箱": [
+    "僅垃圾郵件匣",
+    "Spam / Trash Only",
+    "迷惑メール・ゴミ箱のみ",
+    "스팸/휴지통만",
+    "Только спам/корзина",
+    "Solo spam/papelera",
+    "Spam/corbeille uniq."
+  ],
+  "仅安全绑定本机环回地址 127.0.0.1，拒绝局域网外部访问": [
+    "僅安全綁定本機迴路位址 127.0.0.1，拒絕區域網路外部存取",
+    "Bound strictly to localhost 127.0.0.1; blocks external LAN access",
+    "ローカルループバック 127.0.0.1 のみに安全バインドし、LAN 外部アクセスを遮断",
+    "로컬 루프백 127.0.0.1에만 안전하게 바인딩하며 외부 LAN 접근 차단",
+    "Привязка строго к localhost 127.0.0.1, доступ из локальной сети закрыт",
+    "Vinculado solo a localhost 127.0.0.1; bloquea accesos externos de red",
+    "Lié uniquement à localhost 127.0.0.1, accès réseau externe bloqué"
+  ],
+  "仅已勾选 (": [
+    "僅已勾選 (",
+    "Checked Only (",
+    "選択中のみ (",
+    "선택 항목만 (",
+    "Только выбранные (",
+    "Solo seleccionados (",
+    "Sélectionnés uniq. ("
+  ],
+  "仅已发送": [
+    "僅寄件備份",
+    "Sent Only",
+    "送信済みのみ",
+    "보낸편지함만",
+    "Только отправленные",
+    "Solo enviados",
+    "Envoyés uniq."
+  ],
+  "仅执行轻量级 TLS + IMAP / OAuth2 / POP3 握手鉴权，不下载邮件正文，秒级筛出失效与风控账号": [
+    "僅執行輕量級 TLS + IMAP / OAuth2 / POP3 交握驗證，不下載郵件內文，秒級篩出失效與風控帳號",
+    "Performs lightweight TLS + IMAP / OAuth2 / POP3 auth handshakes without downloading bodies to detect invalid or restricted accounts in seconds",
+    "軽量な TLS + IMAP / OAuth2 / POP3 認証ハンドシェイクのみを実行し、本文を取得せず無効・制限アカウントを瞬時に検出",
+    "본문 다운로드 없이 경량 TLS + IMAP / OAuth2 / POP3 핸드셰이크 인증만 수행하여 만료·제한 계정을 수초 내 분류",
+    "Лёгкая проверка авторизации TLS + IMAP / OAuth2 / POP3 без загрузки писем для мгновенного выявления невалидных аккаунтов",
+    "Realiza solo autenticación ligera TLS + IMAP / OAuth2 / POP3 sin descargar cuerpos para detectar cuentas inválidas al instante",
+    "Exécute uniquement l'authentification légère TLS + IMAP / OAuth2 / POP3 sans télécharger les messages pour isoler les comptes invalides"
+  ],
+  "仅接收最近邮件": [
+    "僅接收最近郵件",
+    "Fetch Recent Mail Only",
+    "最近のメールのみ受信",
+    "최근 메일만 수신",
+    "Только недавние письма",
+    "Recibir solo recientes",
+    "Messages récents uniquement"
+  ],
+  "仅握手鉴权不下拉邮件，秒级批量筛出密码失效、Token 过期或风控封禁账号": [
+    "僅交握驗證不下載郵件，秒級批次篩出密碼失效、Token 過期或風控封鎖帳號",
+    "Auth handshake only (no mail download) to batch-detect bad passwords, expired tokens, or locked accounts",
+    "メールを取得せず認証のみ行い、パスワード無効・Token 期限切れ・凍結アカウントを一括検出",
+    "메일 다운로드 없이 인증만 수행하여 비밀번호 오류, Token 만료 및 차단 계정을 빠르게 분류",
+    "Только проверка входа без загрузки писем: быстрый поиск неверных паролей, истёкших токенов и блокировок",
+    "Solo verifica autenticación sin bajar correos para detectar contraseñas inválidas, tokens caducados o bloqueos",
+    "Vérifie l'authentification sans télécharger les e-mails pour détecter mots de passe invalides, jetons expirés ou blocages"
+  ],
+  "仅收件箱": [
+    "僅收件匣",
+    "Inbox Only",
+    "受信トレイのみ",
+    "받은편지함만",
+    "Только «Входящие»",
+    "Solo recibidos",
+    "Boîte de réception uniq."
+  ],
+  "仅针对异常账号单独重新执行并发取件": [
+    "僅針對異常帳號單獨重新執行並行取件",
+    "Retry concurrent mail fetch for failed accounts only",
+    "エラーアカウントのみ並列受信を再試行",
+    "오류 계정만 별도로 동시 메일 가져오기 재시도",
+    "Повторить параллельную загрузку только для проблемных аккаунтов",
+    "Reintentar recepción concurrente solo en cuentas con error",
+    "Relancer la relève parallèle uniquement pour les comptes en erreur"
+  ],
+  "仅针对鉴权失败、超时或限流的异常账号单独重新执行并发取件，无需重跑全部正常账号": [
+    "僅針對驗證失敗、逾時或限流的異常帳號單獨重新執行並行取件，無需重跑全部正常帳號",
+    "Retries concurrent fetching only for accounts with auth errors, timeouts, or rate limits, skipping healthy ones",
+    "認証失敗・タイムアウト・レート制限のアカウントのみを再試行し、正常なアカウントはスキップします",
+    "인증 실패, 시간 초과, 속도 제한이 발생한 계정만 다시 가져오며 정상 계정은 건너뜁니다",
+    "Повторная загрузка только для аккаунтов с ошибками входа, таймаутом или лимитами без опроса рабочих ящиков",
+    "Reintenta la descarga concurrente solo en cuentas con fallo de acceso, tiempo agotado o límite de tasa",
+    "Relance la récupération uniquement pour les comptes en échec d'authentification, délai dépassé ou limités"
+  ],
+  "从剪贴板填入": [
+    "從剪貼簿填入",
+    "Paste from Clipboard",
+    "クリップボードから入力",
+    "클립보드에서 붙여넣기",
+    "Вставить из буфера",
+    "Pegar del portapapeles",
+    "Coller du presse-papiers"
+  ],
+  "从加密迁移包恢复 (.mdbak)": [
+    "從加密遷移封裝復原 (.mdbak)",
+    "Restore from Migration Bundle (.mdbak)",
+    "暗号化移行パッケージから復元 (.mdbak)",
+    "암호화 마이그레이션 패키지에서 복원 (.mdbak)",
+    "Восстановить из пакета миграции (.mdbak)",
+    "Restaurar desde paquete cifrado (.mdbak)",
+    "Restaurer depuis une archive chiffrée (.mdbak)"
+  ],
+  "从加密迁移包恢复全量数据 (.mdbak)": [
+    "從加密遷移封裝復原完整資料 (.mdbak)",
+    "Restore Full Data from Encrypted Bundle (.mdbak)",
+    "暗号化移行パッケージから全データを復元 (.mdbak)",
+    "암호화 마이그레이션 패키지에서 전체 데이터 복원 (.mdbak)",
+    "Полное восстановление данных из пакета (.mdbak)",
+    "Restaurar todos los datos desde paquete (.mdbak)",
+    "Restaurer toutes les données depuis l'archive (.mdbak)"
+  ],
+  "从文件导入 (TXT/CSV/JSON)": [
+    "從檔案匯入 (TXT/CSV/JSON)",
+    "Import from File (TXT/CSV/JSON)",
+    "ファイルからインポート (TXT/CSV/JSON)",
+    "파일에서 가져오기 (TXT/CSV/JSON)",
+    "Импорт из файла (TXT/CSV/JSON)",
+    "Importar archivo (TXT/CSV/JSON)",
+    "Importer un fichier (TXT/CSV/JSON)"
+  ],
+  "代理": [
+    "代理",
+    "Proxy",
+    "プロキシ",
+    "프록시",
+    "Прокси",
+    "Proxy",
+    "Proxy"
+  ],
+  "代理池管理": [
+    "代理池管理",
+    "Proxy Pool",
+    "プロキシプール管理",
+    "프록시 풀 관리",
+    "Пул прокси",
+    "Gestor de proxies",
+    "Pool de proxys"
+  ],
+  "代理节点已添加": [
+    "已新增代理節點",
+    "Proxy node added",
+    "プロキシノードを追加しました",
+    "프록시 노드가 추가되었습니다",
+    "Прокси-узел добавлен",
+    "Nodo proxy añadido",
+    "Nœud proxy ajouté"
+  ],
+  "代码片段": [
+    "程式碼片段",
+    "Code Snippet",
+    "コードスニペット",
+    "코드 스니펫",
+    "Фрагмент кода",
+    "Fragmento de código",
+    "Extrait de code"
+  ],
+  "企业微信": [
+    "企業微信",
+    "WeCom",
+    "WeCom (企業微信)",
+    "WeCom",
+    "WeCom",
+    "WeCom",
+    "WeCom"
+  ],
+  "低": [
+    "低",
+    "Low",
+    "低",
+    "낮음",
+    "Низкий",
+    "Bajo",
+    "Faible"
+  ],
+  "使用 Bearer 请求头安全获取最新验证码": [
+    "使用 Bearer 標頭安全取得最新驗證碼",
+    "Fetch latest verification codes securely via Bearer header",
+    "Bearer ヘッダーを使用して最新の認証コードを安全に取得",
+    "Bearer 헤더를 사용하여 최신 인증코드를 안전하게 조회",
+    "Безопасное получение последнего кода через заголовок Bearer",
+    "Obtener el último código de forma segura con encabezado Bearer",
+    "Récupérer le dernier code de façon sécurisée via l'en-tête Bearer"
+  ],
+  "使用 Windows DPAPI + AES-256-GCM 本地加密保存": [
+    "使用 Windows DPAPI + AES-256-GCM 本機加密儲存",
+    "Encrypted locally with Windows DPAPI + AES-256-GCM",
+    "Windows DPAPI + AES-256-GCM でローカル暗号化保存",
+    "Windows DPAPI + AES-256-GCM으로 로컬 암호화 저장",
+    "Локальное шифрование Windows DPAPI + AES-256-GCM",
+    "Cifrado local mediante Windows DPAPI + AES-256-GCM",
+    "Chiffrement local via Windows DPAPI + AES-256-GCM"
+  ],
+  "使用 macOS 钥匙串 + AES-256-GCM 本地加密保存": [
+    "使用 macOS Keychain + AES-256-GCM 本機加密儲存",
+    "Encrypted locally with macOS Keychain + AES-256-GCM",
+    "macOS Keychain + AES-256-GCM でローカル暗号化保存",
+    "macOS Keychain + AES-256-GCM으로 로컬 암호화 저장",
+    "Локальное шифрование macOS Keychain + AES-256-GCM",
+    "Cifrado local mediante macOS Keychain + AES-256-GCM",
+    "Chiffrement local via macOS Keychain + AES-256-GCM"
+  ],
+  "使用此邮箱写信": [
+    "使用此信箱寫信",
+    "Compose from This Account",
+    "このアドレスから作成",
+    "이 메일 계정으로 작성",
+    "Написать с этого адреса",
+    "Redactar desde esta cuenta",
+    "Écrire depuis ce compte"
+  ],
+  "例如：shop01@yourdomain.com": [
+    "例如：shop01@yourdomain.com",
+    "e.g. shop01@yourdomain.com",
+    "例：shop01@yourdomain.com",
+    "예: shop01@yourdomain.com",
+    "Напр.: shop01@yourdomain.com",
+    "Ej.: shop01@yourdomain.com",
+    "Ex. : shop01@yourdomain.com"
+  ],
+  "例如：主力号 / 已绑 ChatGPT / 2027到期（留空保存可清空备注）": [
+    "例如：主力號 / 已綁 ChatGPT / 2027 到期（留空儲存可清空備註）",
+    "e.g. Primary / ChatGPT linked / Exp 2027 (save blank to clear note)",
+    "例：メイン / ChatGPT 連携済 / 2027期限（空欄で保存するとメモを消去）",
+    "예: 주계정 / ChatGPT 연동 / 2027 만료 (비워두고 저장 시 메모 삭제)",
+    "Напр.: Основной / ChatGPT / до 2027 (оставьте пустым для очистки)",
+    "Ej.: Principal / ChatGPT / vence 2027 (guardar vacío borra la nota)",
+    "Ex. : Principal / lié à ChatGPT / exp. 2027 (laisser vide pour effacer)"
+  ],
+  "例如：主力工作号 / 已绑 ChatGPT / 2027-06 到期": [
+    "例如：主力工作號 / 已綁 ChatGPT / 2027-06 到期",
+    "e.g. Work Primary / ChatGPT linked / Exp 2027-06",
+    "例：業務メイン / ChatGPT 連携済 / 2027-06 期限",
+    "예: 업무 주계정 / ChatGPT 연동 / 2027-06 만료",
+    "Напр.: Рабочий / ChatGPT / до 2027-06",
+    "Ej.: Trabajo principal / ChatGPT / vence 2027-06",
+    "Ex. : Pro principal / lié à ChatGPT / exp. 2027-06"
+  ],
+  "例如：主力工作号 / 营销测试组": [
+    "例如：主力工作號 / 行銷測試組",
+    "e.g. Primary Work / QA Group",
+    "例：業務メイン / テストグループ",
+    "예: 업무 주계정 / 마케팅 테스트 그룹",
+    "Напр.: Рабочие / Тестовая группа",
+    "Ej.: Trabajo principal / Grupo de pruebas",
+    "Ex. : Pro principal / Groupe de test"
+  ],
+  "例如：您好 {{$2}}，您的专属激活码为 {{$3}}": [
+    "例如：您好 {{$2}}，您的專屬啟用碼為 {{$3}}",
+    "e.g. Hello {{$2}}, your activation code is {{$3}}",
+    "例：{{$2}} 様、専用アクティベーションコードは {{$3}} です",
+    "예: 안녕하세요 {{$2}}님, 전용 활성화 코드는 {{$3}}입니다",
+    "Напр.: Здравствуйте, {{$2}}, ваш код активации: {{$3}}",
+    "Ej.: Hola {{$2}}, su código de activación es {{$3}}",
+    "Ex. : Bonjour {{$2}}, votre code d'activation est {{$3}}"
+  ],
+  "例如：验证码为： 或 code is": [
+    "例如：驗證碼為： 或 code is",
+    "e.g. Code: or code is",
+    "例：認証コード： または code is",
+    "예: 인증번호: 또는 code is",
+    "Напр.: Код: или code is",
+    "Ej.: Código: o code is",
+    "Ex. : Code : ou code is"
+  ],
+  "例如：高频 / 待续费 / 企业号": [
+    "例如：高頻 / 待續費 / 企業號",
+    "e.g. Priority / Renewal / Enterprise",
+    "例：高頻度 / 更新予定 / 法人",
+    "예: 자주 사용 / 갱신 필요 / 기업용",
+    "Напр.: Важный / Продлить / Корп.",
+    "Ej.: Frecuente / Renovar / Empresa",
+    "Ex. : Prioritaire / À renouveler / Pro"
+  ],
+  "例如：，5分钟内有效 或 .": [
+    "例如：，5分鐘內有效 或 .",
+    "e.g. , valid for 5 minutes or .",
+    "例：、5分間有効 または .",
+    "예: , 5분 내 유효 또는 .",
+    "Напр.: , действует 5 минут или .",
+    "Ej.: , válido por 5 minutos o .",
+    "Ex. : , valable 5 minutes ou ."
+  ],
+  "供本机外部脚本、指纹浏览器自动化导号、刷信与秒取验证码": [
+    "供本機外部腳本、指紋瀏覽器自動化匯入帳號、收信與秒取驗證碼",
+    "For local scripts & anti-detect browsers to automate account import, sync & instant OTP retrieval",
+    "ローカルスクリプトやアンチディテクトブラウザからの自動インポート・受信・認証コード即時取得用",
+    "로컬 스크립트 및 지문 브라우저의 계정 자동 연동, 메일 동기화 및 인증코드 즉시 조회용",
+    "Для локальных скриптов и антидетект-браузеров: автоимпорт, синхронизация и мгновенное получение кодов",
+    "Para scripts locales y navegadores antihuella: automatización de cuentas, sincronización y lectura de códigos",
+    "Pour scripts locaux et navigateurs anti-empreinte : import auto, synchro et récupération instantanée de codes"
+  ],
+  "俄语": [
+    "俄文",
+    "Russian",
+    "ロシア語",
+    "러시아어",
+    "Русский",
+    "Ruso",
+    "Russe"
+  ],
+  "保存": [
+    "儲存",
+    "Save",
+    "保存",
+    "저장",
+    "Сохранить",
+    "Guardar",
+    "Enregistrer"
+  ],
+  "保存中…": [
+    "儲存中…",
+    "Saving…",
+    "保存中…",
+    "저장 중…",
+    "Сохранение…",
+    "Guardando…",
+    "Enregistrement…"
+  ],
+  "保存为发件模板": [
+    "儲存為寄件範本",
+    "Save as Template",
+    "送信テンプレートとして保存",
+    "발송 템플릿으로 저장",
+    "Сохранить как шаблон",
+    "Guardar como plantilla",
+    "Enregistrer comme modèle"
+  ],
+  "保存后自动生成": [
+    "儲存後自動產生",
+    "Auto-generated after saving",
+    "保存後に自動生成",
+    "저장 후 자동 생성",
+    "Создаётся после сохранения",
+    "Se genera al guardar",
+    "Généré après enregistrement"
+  ],
+  "保存备注": [
+    "儲存備註",
+    "Save Note",
+    "メモを保存",
+    "메모 저장",
+    "Сохранить заметку",
+    "Guardar nota",
+    "Enregistrer la note"
+  ],
+  "保存模板": [
+    "儲存範本",
+    "Save Template",
+    "テンプレートを保存",
+    "템플릿 저장",
+    "Сохранить шаблон",
+    "Guardar plantilla",
+    "Enregistrer le modèle"
+  ],
+  "保存规则": [
+    "儲存規則",
+    "Save Rule",
+    "ルールを保存",
+    "규칙 저장",
+    "Сохранить правило",
+    "Guardar regla",
+    "Enregistrer la règle"
+  ],
+  "保存设置": [
+    "儲存設定",
+    "Save Settings",
+    "設定を保存",
+    "설정 저장",
+    "Сохранить настройки",
+    "Guardar ajustes",
+    "Enregistrer"
+  ],
+  "保存设置后立即启动": [
+    "儲存設定後立即啟動",
+    "Starts immediately after saving settings",
+    "設定を保存するとすぐに起動します",
+    "설정 저장 후 즉시 시작됨",
+    "Запускается сразу после сохранения настроек",
+    "Se inicia al guardar los ajustes",
+    "Démarre dès l'enregistrement des paramètres"
+  ],
+  "保存账号": [
+    "儲存帳號",
+    "Save Account",
+    "アカウントを保存",
+    "계정 저장",
+    "Сохранить аккаунт",
+    "Guardar cuenta",
+    "Enregistrer le compte"
+  ],
+  "保存通道": [
+    "儲存通道",
+    "Save Channel",
+    "チャンネルを保存",
+    "채널 저장",
+    "Сохранить канал",
+    "Guardar canal",
+    "Enregistrer le canal"
+  ],
+  "保持原排版样式翻译邮件正文": [
+    "保留原排版樣式翻譯郵件內文",
+    "Translate email body while preserving original layout",
+    "元のレイアウトを保ったまま本文を翻訳",
+    "원본 서식을 유지한 채 메일 본문 번역",
+    "Перевести письмо с сохранением исходной вёрстки",
+    "Traducir mensaje conservando el formato original",
+    "Traduire le message en conservant la mise en page"
+  ],
+  "修改 / 关闭": [
+    "修改 / 關閉",
+    "Edit / Disable",
+    "変更 / 無効化",
+    "수정 / 끄기",
+    "Изменить / выкл.",
+    "Editar / desactivar",
+    "Modifier / désactiver"
+  ],
+  "修改账号备注": [
+    "修改帳號備註",
+    "Edit Account Note",
+    "アカウントメモを編集",
+    "계정 메모 수정",
+    "Изменить заметку аккаунта",
+    "Editar nota de la cuenta",
+    "Modifier la note du compte"
+  ],
+  "停止": [
+    "停止",
+    "Stop",
+    "停止",
+    "중지",
+    "Стоп",
+    "Detener",
+    "Arrêter"
+  ],
+  "停止中": [
+    "停止中",
+    "Stopping",
+    "停止中",
+    "중지 중",
+    "Остановка",
+    "Deteniendo",
+    "Arrêt"
+  ],
+  "停止所有后台任务并完全关闭应用程序": [
+    "停止所有背景任務並完全關閉應用程式",
+    "Stop all background tasks and quit application completely",
+    "すべてのバックグラウンド処理を停止しアプリを完全終了",
+    "모든 백그라운드 작업을 중지하고 앱 완전히 종료",
+    "Остановить все фоновые задачи и полностью выйти из приложения",
+    "Detener todas las tareas en segundo plano y salir por completo",
+    "Arrêter toutes les tâches en arrière-plan et quitter l'application"
+  ],
+  "停止检测": [
+    "停止檢測",
+    "Stop Check",
+    "診断を停止",
+    "점검 중지",
+    "Остановить проверку",
+    "Detener revisión",
+    "Arrêter le test"
+  ],
+  "健康在线": [
+    "健康在線",
+    "Healthy",
+    "正常オンライン",
+    "정상 온라인",
+    "Активен",
+    "Activo",
+    "Opérationnel"
+  ],
+  "健康存活": [
+    "健康存活",
+    "Active & Healthy",
+    "正常稼働",
+    "정상 활성",
+    "Рабочий",
+    "Cuenta activa",
+    "Compte valide"
+  ],
+  "免填账密 · 登录微软邮箱一键自动添加": [
+    "免填帳密 · 登入 Microsoft 信箱一鍵自動新增",
+    "Passwordless · Sign in to Microsoft to add automatically",
+    "パスワード入力不要 · Microsoft ログインで自動追加",
+    "비밀번호 입력 불필요 · Microsoft 로그인으로 원클릭 자동 추가",
+    "Без ввода пароля · войдите в Microsoft для автодобавления",
+    "Sin contraseña · inicie sesión en Microsoft para añadir al instante",
+    "Sans mot de passe · connectez-vous à Microsoft pour ajouter en un clic"
+  ],
+  "免手动卸载 · 100% 保留本地数据": [
+    "免手動解除安裝 · 100% 保留本機資料",
+    "No manual uninstall needed · 100% local data preserved",
+    "手動アンインストール不要 · ローカルデータを100%保持",
+    "수동 삭제 불필요 · 로컬 데이터 100% 보존",
+    "Без ручного удаления · 100% локальных данных сохраняется",
+    "Sin desinstalación manual · conserva el 100 % de los datos locales",
+    "Sans désinstallation manuelle · 100 % des données locales conservées"
+  ],
+  "免手填令牌：一键拉起浏览器完成 OAuth2 登录": [
+    "免手動填入權杖：一鍵開啟瀏覽器完成 OAuth2 登入",
+    "No manual token paste: launch browser for one-click OAuth2 sign-in",
+    "トークン手入力不要：ブラウザを開いて OAuth2 ログインを完了",
+    "토큰 수동 입력 불필요: 브라우저를 열어 원클릭 OAuth2 로그인",
+    "Без ручного ввода токена: вход через браузер по OAuth2 в один клик",
+    "Sin pegar tokens manualmente: abre el navegador para iniciar sesión OAuth2",
+    "Sans saisie manuelle de jeton : ouvre le navigateur pour la connexion OAuth2"
+  ],
+  "全局中英文无衬线字体族": [
+    "全域中英文無襯線字型家族",
+    "Global Sans-Serif Font Family",
+    "グローバルサンセリフフォント",
+    "전역 산세리프 글꼴 모음",
+    "Глобальный шрифт без засечек",
+    "Familia tipográfica global sin serifas",
+    "Police globale sans empattement"
+  ],
+  "全局字号缩放": [
+    "全域字級縮放",
+    "Global Font Scale",
+    "全体の文字サイズ倍率",
+    "전역 글자 크기 배율",
+    "Масштаб шрифта",
+    "Escala global de fuente",
+    "Échelle globale de police"
+  ],
+  "全局轮询：": [
+    "全域輪詢：",
+    "Global Rotation: ",
+    "全体ローテーション：",
+    "전역 순환: ",
+    "Глобальная ротация: ",
+    "Rotación global: ",
+    "Rotation globale : "
+  ],
+  "全库正文秒搜 (SQLite FTS5)": [
+    "全庫內文秒搜 (SQLite FTS5)",
+    "Instant Full-Text Search (SQLite FTS5)",
+    "全文高速検索 (SQLite FTS5)",
+    "전체 본문 초고속 검색 (SQLite FTS5)",
+    "Мгновенный полнотекстовый поиск (SQLite FTS5)",
+    "Búsqueda instantánea de texto completo (SQLite FTS5)",
+    "Recherche plein texte instantanée (SQLite FTS5)"
+  ],
+  "全选": [
+    "全選",
+    "Select All",
+    "全選択",
+    "전체 선택",
+    "Выбрать все",
+    "Sel. todo",
+    "Tout sélect."
+  ],
+  "全选 / 取消全选当前列表": [
+    "全選 / 取消全選目前清單",
+    "Select / Deselect All in Current List",
+    "現在のリストを全選択 / 選択解除",
+    "현재 목록 전체 선택 / 선택 해제",
+    "Выбрать все / снять выделение в списке",
+    "Seleccionar / deseleccionar toda la lista",
+    "Tout sélectionner / désélectionner dans la liste"
+  ],
+  "全选 / 取消全选当前列表邮件": [
+    "全選 / 取消全選目前清單郵件",
+    "Select / Deselect All Messages in View",
+    "表示中のメールを全選択 / 選択解除",
+    "현재 목록의 메일 전체 선택 / 선택 해제",
+    "Выбрать все / снять выделение с писем",
+    "Seleccionar / deseleccionar todos los correos",
+    "Sélectionner / désélectionner tous les messages"
+  ],
+  "全部": [
+    "全部",
+    "All",
+    "すべて",
+    "전체",
+    "Все",
+    "Todo",
+    "Tout"
+  ],
+  "全部健康邮箱 (": [
+    "全部健康信箱 (",
+    "All Healthy Accounts (",
+    "すべての正常アカウント (",
+    "모든 정상 계정 (",
+    "Все рабочие ящики (",
+    "Todas las cuentas sanas (",
+    "Tous les comptes sains ("
+  ],
+  "全部字段": [
+    "全部欄位",
+    "All Fields",
+    "全フィールド",
+    "전체 필드",
+    "Все поля",
+    "Todos los campos",
+    "Tous les champs"
+  ],
+  "全部异常号": [
+    "全部異常號",
+    "All Failed Accounts",
+    "全エラーアカウント",
+    "전체 오류 계정",
+    "Все с ошибками",
+    "Todas con error",
+    "Tous en erreur"
+  ],
+  "全部收件": [
+    "全部收件",
+    "Fetch All",
+    "すべて受信",
+    "전체 수신",
+    "Получить всё",
+    "Recibir todo",
+    "Tout relever"
+  ],
+  "全部文件夹": [
+    "全部資料夾",
+    "All Folders",
+    "すべてのフォルダ",
+    "전체 폴더",
+    "Все папки",
+    "Todas las carpetas",
+    "Tous les dossiers"
+  ],
+  "全部标签": [
+    "全部標籤",
+    "All Tags",
+    "すべてのタグ",
+    "전체 태그",
+    "Все теги",
+    "Todas las etiquetas",
+    "Tous les tags"
+  ],
+  "全部测速": [
+    "全部測速",
+    "Test All",
+    "一括速度テスト",
+    "전체 속도 측정",
+    "Проверить все",
+    "Probar todos",
+    "Tout tester"
+  ],
+  "全部状态": [
+    "全部狀態",
+    "All Statuses",
+    "すべての状態",
+    "전체 상태",
+    "Все статусы",
+    "Todos los estados",
+    "Tous les états"
+  ],
+  "全部账号": [
+    "全部帳號",
+    "All Accounts",
+    "すべてのアカウント",
+    "전체 계정",
+    "Все аккаунты",
+    "Todas las cuentas",
+    "Tous les comptes"
+  ],
+  "全部账号 (": [
+    "全部帳號 (",
+    "All Accounts (",
+    "すべてのアカウント (",
+    "전체 계정 (",
+    "Все аккаунты (",
+    "Todas las cuentas (",
+    "Tous les comptes ("
+  ],
+  "全部账号运行平稳": [
+    "全部帳號運作順暢",
+    "All accounts running smoothly",
+    "すべてのアカウントは正常に稼働しています",
+    "모든 계정이 정상 작동 중입니다",
+    "Все аккаунты работают стабильно",
+    "Todas las cuentas funcionan sin problemas",
+    "Tous les comptes fonctionnent normalement"
+  ],
+  "全部邮箱": [
+    "全部信箱",
+    "All Mailboxes",
+    "すべてのメール",
+    "전체 메일함",
+    "Все ящики",
+    "Todos los buzones",
+    "Toutes les boîtes"
+  ],
+  "全部邮箱 (": [
+    "全部信箱 (",
+    "All Mailboxes (",
+    "すべてのメール (",
+    "전체 메일함 (",
+    "Все ящики (",
+    "Todos los buzones (",
+    "Toutes les boîtes ("
+  ],
+  "全量加密迁移包一键解密恢复": [
+    "完整加密遷移封裝一鍵解密復原",
+    "One-Click Decrypt & Restore Full Migration Bundle",
+    "暗号化移行パッケージをワンクリックで復号・復元",
+    "전체 암호화 마이그레이션 패키지 원클릭 복호화 및 복원",
+    "Расшифровка и полное восстановление из пакета миграции в один клик",
+    "Descifrado y restauración completa del paquete de migración en un clic",
+    "Déchiffrement et restauration complète de l'archive de migration en un clic"
+  ],
+  "共": [
+    "共",
+    "Total",
+    "計",
+    "총",
+    "Всего",
+    "Total",
+    "Total"
+  ],
+  "关于近期合作事项的沟通确认": [
+    "關於近期合作事項的溝通確認",
+    "Follow-Up & Confirmation on Our Upcoming Collaboration",
+    "今後の協力案件に関するご確認・ご連絡",
+    "최근 협업 진행 사항에 대한 확인 안내",
+    "Подтверждение деталей по текущему сотрудничеству",
+    "Confirmación y seguimiento sobre nuestra colaboración",
+    "Confirmation et suivi concernant notre collaboration"
+  ],
+  "关闭": [
+    "關閉",
+    "Close",
+    "閉じる",
+    "닫기",
+    "Закрыть",
+    "Cerrar",
+    "Fermer"
+  ],
+  "关闭 MailDesk 窗口": [
+    "關閉 MailDesk 視窗",
+    "Close MailDesk Window",
+    "MailDesk ウィンドウを閉じる",
+    "MailDesk 창 닫기",
+    "Закрыть окно MailDesk",
+    "Cerrar ventana de MailDesk",
+    "Fermer la fenêtre MailDesk"
+  ],
+  "关闭主窗口时": [
+    "關閉主視窗時",
+    "When Closing Main Window",
+    "メインウィンドウを閉じる時",
+    "메인 창을 닫을 때",
+    "При закрытии главного окна",
+    "Al cerrar la ventana principal",
+    "À la fermeture de la fenêtre principale"
+  ],
+  "关闭全局代理池轮询": [
+    "關閉全域代理池輪詢",
+    "Disable Global Proxy Pool Rotation",
+    "グローバルプロキシローテーションを無効化",
+    "전역 프록시 풀 순환 끄기",
+    "Отключить ротацию пула прокси",
+    "Desactivar rotación global de proxies",
+    "Désactiver la rotation globale du pool proxy"
+  ],
+  "关闭后仅存入本地加密数据库，节省长期磁盘占用": [
+    "關閉後僅存入本機加密資料庫，節省長期磁碟空間",
+    "When disabled, messages stay only in the encrypted local DB to save disk space",
+    "オフにすると暗号化ローカルDBのみに保存し、ディスク容量を節約します",
+    "끄면 로컬 암호화 DB에만 저장하여 장기 디스크 사용량을 절약합니다",
+    "При отключении письма хранятся только в зашифрованной локальной БД для экономии места",
+    "Al desactivar, solo se guarda en la BD local cifrada para ahorrar espacio en disco",
+    "Désactivé, stocke uniquement dans la base chiffrée locale pour économiser l'espace disque"
+  ],
+  "关闭实时 IDLE": [
+    "關閉即時 IDLE",
+    "Disable IDLE",
+    "リアルタイム IDLE を停止",
+    "실시간 IDLE 끄기",
+    "Отключить IDLE",
+    "Desactivar IDLE",
+    "Désactiver IDLE"
+  ],
+  "关闭秒级接码监听 (IDLE)": [
+    "關閉秒級接碼監聽 (IDLE)",
+    "Disable Instant Push Listener (IDLE)",
+    "リアルタイム受信待機を停止 (IDLE)",
+    "실시간 수신 대기 끄기 (IDLE)",
+    "Отключить мгновенный приём (IDLE)",
+    "Desactivar escucha instantánea (IDLE)",
+    "Désactiver l'écoute instantanée (IDLE)"
+  ],
+  "关闭通知": [
+    "關閉通知",
+    "Dismiss",
+    "通知を閉じる",
+    "알림 닫기",
+    "Закрыть уведомление",
+    "Cerrar aviso",
+    "Fermer l'alerte"
+  ],
+  "关闭锁屏": [
+    "關閉鎖定螢幕",
+    "Disable Lock Screen",
+    "画面ロックを解除",
+    "화면 잠금 끄기",
+    "Отключить блокировку",
+    "Desactivar bloqueo",
+    "Désactiver le verrouillage"
+  ],
+  "内容筛选与提取导出": [
+    "內容篩選與擷取匯出",
+    "Content Filter & Extraction Export",
+    "コンテンツ絞り込み・抽出エクスポート",
+    "콘텐츠 필터링 및 추출 내보내기",
+    "Фильтрация, извлечение и экспорт",
+    "Filtrado, extracción y exportación",
+    "Filtrage, extraction et exportation"
+  ],
+  "内容筛选与激活链接提取": [
+    "內容篩選與啟用連結擷取",
+    "Content Filter & Activation Link Extractor",
+    "コンテンツ絞り込み・有効化リンク抽出",
+    "콘텐츠 필터 및 활성화 링크 추출",
+    "Фильтрация и извлечение ссылок активации",
+    "Filtro de contenido y extractor de enlaces",
+    "Filtrage et extraction de liens d'activation"
+  ],
+  "写信": [
+    "寫信",
+    "Compose",
+    "作成",
+    "쓰기",
+    "Написать",
+    "Redactar",
+    "Écrire"
+  ],
+  "写入中…": [
+    "寫入中…",
+    "Writing…",
+    "書き込み中…",
+    "기록 중…",
+    "Запись…",
+    "Escribiendo…",
+    "Écriture…"
+  ],
+  "写邮件": [
+    "撰寫郵件",
+    "Compose Mail",
+    "メール作成",
+    "메일 쓰기",
+    "Написать письмо",
+    "Redactar correo",
+    "Nouveau message"
+  ],
+  "冷启动时展示简短品牌过渡动画（单击画面可跳过）": [
+    "冷啟動時顯示簡短品牌過場動畫（點擊畫面可略過）",
+    "Show brief brand splash animation on cold launch (click anywhere to skip)",
+    "起動時に短いブランドアニメーションを表示（クリックでスキップ可能）",
+    "앱 시작 시 짧은 브랜드 인트로 애니메이션 표시 (클릭하여 건너뛰기 가능)",
+    "Показывать короткую анимацию при запуске (клик пропускает заставку)",
+    "Mostrar animación breve al iniciar la aplicación (clic para omitir)",
+    "Afficher une courte animation au démarrage (cliquer pour passer)"
+  ],
+  "冷白冰晶 · 经典天蓝": [
+    "冷白冰晶 · 經典天藍",
+    "Crisp Ice White · Classic Sky Blue",
+    "クリスタルホワイト · クラシックスカイブルー",
+    "크리스탈 화이트 · 클래식 스카이 블루",
+    "Холодный белый · Классический голубой",
+    "Blanco Cristal · Azul Cielo Clásico",
+    "Blanc Cristal · Bleu Ciel Classique"
+  ],
+  "准备中…": [
+    "準備中…",
+    "Preparing…",
+    "準備中…",
+    "준비 중…",
+    "Подготовка…",
+    "Preparando…",
+    "Préparation…"
+  ],
+  "凭据已自动脱敏": [
+    "憑證已自動遮罩",
+    "Credentials automatically redacted",
+    "認証情報は自動的にマスク済み",
+    "자격 증명 자동 마스킹됨",
+    "Учётные данные скрыты автоматически",
+    "Credenciales ocultadas automáticamente",
+    "Identifiants masqués automatiquement"
+  ],
+  "分": [
+    "分",
+    "min",
+    "分",
+    "분",
+    "мин",
+    "min",
+    "min"
+  ],
+  "分配标签": [
+    "指派標籤",
+    "Assign Tags",
+    "タグを割り当て",
+    "태그 지정",
+    "Назначить теги",
+    "Asignar etiquetas",
+    "Attribuer des tags"
+  ],
+  "切回查看全部邮箱的邮件": [
+    "切回檢視全部信箱的郵件",
+    "Switch back to all mailboxes",
+    "すべてのメール表示に戻る",
+    "전체 메일함 보기로 돌아가기",
+    "Вернуться ко всем почтовым ящикам",
+    "Volver a ver todos los buzones",
+    "Revenir à toutes les boîtes"
+  ],
+  "切换原文": [
+    "切換原文",
+    "Show Original",
+    "原文を表示",
+    "원문 보기",
+    "Показать оригинал",
+    "Ver original",
+    "Voir l'original"
+  ],
+  "切换未绑定固定代理账号的全局出口策略": [
+    "切換未綁定固定代理帳號的全域出口策略",
+    "Switch global outbound routing for accounts without a dedicated proxy",
+    "固定プロキシ未設定アカウントのグローバル通信ポリシーを切り替え",
+    "고정 프록시가 지정되지 않은 계정의 전역 외부 연결 정책 전환",
+    "Переключить глобальную стратегию выхода для аккаунтов без фиксированного прокси",
+    "Cambiar la estrategia de salida global para cuentas sin proxy fijo",
+    "Changer la stratégie réseau globale des comptes sans proxy dédié"
+  ],
+  "列配置": [
+    "欄位設定",
+    "Columns",
+    "列設定",
+    "열 설정",
+    "Столбцы",
+    "Columnas",
+    "Colonnes"
+  ],
+  "刚刚": [
+    "剛剛",
+    "Just now",
+    "たった今",
+    "방금",
+    "Только что",
+    "Ahora",
+    "À l'instant"
+  ],
+  "刚刚收到新邮件": [
+    "剛剛收到新郵件",
+    "New mail received just now",
+    "たった今新着メールを受信しました",
+    "방금 새 메일이 도착했습니다",
+    "Только что получено новое письмо",
+    "Nuevo correo recibido ahora mismo",
+    "Nouveau message reçu à l'instant"
+  ],
+  "创建分组": [
+    "建立分組",
+    "Create Group",
+    "グループを作成",
+    "그룹 만들기",
+    "Создать группу",
+    "Crear grupo",
+    "Créer un groupe"
+  ],
+  "创建标签": [
+    "建立標籤",
+    "Create Tag",
+    "タグを作成",
+    "태그 만들기",
+    "Создать тег",
+    "Crear etiqueta",
+    "Créer un tag"
+  ],
+  "删除": [
+    "刪除",
+    "Delete",
+    "削除",
+    "삭제",
+    "Удалить",
+    "Eliminar",
+    "Supprimer"
+  ],
+  "删除 (": [
+    "刪除 (",
+    "Delete (",
+    "削除 (",
+    "삭제 (",
+    "Удалить (",
+    "Eliminar (",
+    "Supprimer ("
+  ],
+  "删除分组": [
+    "刪除分組",
+    "Delete Group",
+    "グループを削除",
+    "그룹 삭제",
+    "Удалить группу",
+    "Eliminar grupo",
+    "Supprimer le groupe"
+  ],
+  "删除命中邮件 (": [
+    "刪除符合郵件 (",
+    "Delete Matched (",
+    "一致メールを削除 (",
+    "일치 메일 삭제 (",
+    "Удалить найденные (",
+    "Eliminar coincidentes (",
+    "Supprimer correspondants ("
+  ],
+  "删除当前选中的发件模板": [
+    "刪除目前選取的寄件範本",
+    "Delete selected email template",
+    "選択中の送信テンプレートを削除",
+    "현재 선택된 발송 템플릿 삭제",
+    "Удалить выбранный шаблон письма",
+    "Eliminar la plantilla seleccionada",
+    "Supprimer le modèle sélectionné"
+  ],
+  "删除所选邮箱": [
+    "刪除所選信箱",
+    "Delete Selected Accounts",
+    "選択したアカウントを削除",
+    "선택한 계정 삭제",
+    "Удалить выбранные ящики",
+    "Eliminar cuentas seleccionadas",
+    "Supprimer les comptes sélectionnés"
+  ],
+  "删除此分组": [
+    "刪除此分組",
+    "Delete This Group",
+    "このグループを削除",
+    "이 그룹 삭제",
+    "Удалить эту группу",
+    "Eliminar este grupo",
+    "Supprimer ce groupe"
+  ],
+  "删除此邮件 (Del)": [
+    "刪除此郵件 (Del)",
+    "Delete Message (Del)",
+    "このメールを削除 (Del)",
+    "이 메일 삭제 (Del)",
+    "Удалить письмо (Del)",
+    "Eliminar correo (Del)",
+    "Supprimer ce message (Del)"
+  ],
+  "删除此邮件 (快捷键 Delete，可选同步删除服务器原件)": [
+    "刪除此郵件 (快捷鍵 Delete，可選同步刪除伺服器原件)",
+    "Delete message (Shortcut: Delete; optionally delete from server)",
+    "このメールを削除 (ショートカット Delete、サーバー上の原本も同時削除可能)",
+    "이 메일 삭제 (단축키 Delete, 서버 원본 동시 삭제 선택 가능)",
+    "Удалить письмо (клавиша Delete, опционально с удалением на сервере)",
+    "Eliminar correo (atajo Delete; opción de borrar también del servidor)",
+    "Supprimer ce message (touche Delete ; suppression serveur en option)"
+  ],
+  "删除此邮件 (支持选择同步删除服务器原件)": [
+    "刪除此郵件 (支援選擇同步刪除伺服器原件)",
+    "Delete message (optionally delete from server too)",
+    "このメールを削除 (サーバー上の原本の同時削除にも対応)",
+    "이 메일 삭제 (서버 원본 동시 삭제 선택 지원)",
+    "Удалить письмо (с возможностью удаления на сервере)",
+    "Eliminar correo (permite borrar también del servidor)",
+    "Supprimer ce message (option de suppression sur le serveur)"
+  ],
+  "删除此邮箱账号": [
+    "刪除此信箱帳號",
+    "Delete This Account",
+    "このメールアカウントを削除",
+    "이 메일 계정 삭제",
+    "Удалить этот почтовый аккаунт",
+    "Eliminar esta cuenta de correo",
+    "Supprimer ce compte e-mail"
+  ],
+  "删除远端匹配邮件": [
+    "刪除遠端符合郵件",
+    "Delete Remote Matched Mail",
+    "サーバー上の一致メールを削除",
+    "서버의 일치 메일 삭제",
+    "Удалить письма на сервере",
+    "Eliminar correos remotos coincidentes",
+    "Supprimer le message distant correspondant"
+  ],
+  "删除邮件": [
+    "刪除郵件",
+    "Delete Mail",
+    "メールを削除",
+    "메일 삭제",
+    "Удалить письмо",
+    "Eliminar correo",
+    "Supprimer le message"
+  ],
+  "删除邮箱账号": [
+    "刪除信箱帳號",
+    "Delete Account",
+    "アカウントを削除",
+    "계정 삭제",
+    "Удалить аккаунт",
+    "Eliminar cuenta",
+    "Supprimer le compte"
+  ],
+  "制表符表格 (.tsv / .txt)": [
+    "定位字元表格 (.tsv / .txt)",
+    "Tab-Separated (.tsv / .txt)",
+    "タブ区切り表 (.tsv / .txt)",
+    "탭 구분 표 (.tsv / .txt)",
+    "Таблица с табуляцией (.tsv / .txt)",
+    "Tabla por tabulaciones (.tsv / .txt)",
+    "Tableau tabulé (.tsv / .txt)"
+  ],
+  "刷新 Outlook Token": [
+    "重新整理 Outlook Token",
+    "Refresh Outlook Token",
+    "Outlook Token を更新",
+    "Outlook Token 갱신",
+    "Обновить Outlook Token",
+    "Renovar Token de Outlook",
+    "Actualiser le Token Outlook"
+  ],
+  "刷新 Token": [
+    "重新整理 Token",
+    "Refresh Token",
+    "Token 更新",
+    "Token 갱신",
+    "Обновить Token",
+    "Renovar Token",
+    "Actualiser Token"
+  ],
+  "刷新中…": [
+    "重新整理中…",
+    "Refreshing…",
+    "更新中…",
+    "새로고침 중…",
+    "Обновление…",
+    "Actualizando…",
+    "Actualisation…"
+  ],
+  "刷新列表": [
+    "重新整理清單",
+    "Refresh List",
+    "リストを更新",
+    "목록 새로고침",
+    "Обновить список",
+    "Actualizar lista",
+    "Actualiser la liste"
+  ],
+  "刷新统计": [
+    "重新整理統計",
+    "Refresh Stats",
+    "統計を更新",
+    "통계 새로고침",
+    "Обновить сводку",
+    "Actualizar datos",
+    "Actualiser les stats"
+  ],
+  "刷新获取最新 Refresh Token": [
+    "重新整理取得最新 Refresh Token",
+    "Fetch Latest Refresh Token",
+    "最新の Refresh Token を更新取得",
+    "최신 Refresh Token 갱신 조회",
+    "Получить новый Refresh Token",
+    "Obtener último Refresh Token",
+    "Obtenir le dernier Refresh Token"
+  ],
+  "刷新获取最新 Token": [
+    "重新整理取得最新 Token",
+    "Fetch Latest Token",
+    "最新の Token を更新取得",
+    "최신 Token 갱신 조회",
+    "Получить актуальный Token",
+    "Obtener último Token",
+    "Obtenir le dernier Token"
+  ],
+  "刷票中…": [
+    "刷新憑證中…",
+    "Refreshing tokens…",
+    "トークン更新中…",
+    "토큰 갱신 중…",
+    "Обновление токенов…",
+    "Renovando tokens…",
+    "Actualisation des jetons…"
+  ],
+  "前往工作台数据概览": [
+    "前往工作台資料概覽",
+    "Go to Overview Dashboard",
+    "ダッシュボード概要へ移動",
+    "워크스페이스 데이터 개요로 이동",
+    "Перейти к обзору данных",
+    "Ir al panel de resumen",
+    "Aller à la vue d'ensemble"
+  ],
+  "前往邮箱账号与阅读工作区": [
+    "前往信箱帳號與閱讀工作區",
+    "Go to Mailboxes & Reader Workspace",
+    "メールアカウント・閲覧ワークスペースへ移動",
+    "메일 계정 및 읽기 워크스페이스로 이동",
+    "Перейти к почтовым ящикам и чтению писем",
+    "Ir a cuentas de correo y área de lectura",
+    "Aller aux comptes et à l'espace de lecture"
+  ],
+  "前特征词（如：验证码：）": [
+    "前特徵詞（如：驗證碼：）",
+    "Prefix Keyword (e.g. Code:)",
+    "前方キーワード（例：認証コード：）",
+    "앞 키워드 (예: 인증번호:)",
+    "Префикс (напр., Код:)",
+    "Texto previo (ej.: Código:)",
+    "Préfixe (ex. : Code :)"
+  ],
+  "前缀匹配": [
+    "前綴比對",
+    "Prefix Match",
+    "前方一致",
+    "접두사 일치",
+    "По префиксу",
+    "Prefijo",
+    "Préfixe"
+  ],
+  "剔除失效": [
+    "剔除失效",
+    "Remove Invalid",
+    "無効を除外",
+    "만료 계정 제거",
+    "Удалить невалидные",
+    "Quitar inválidas",
+    "Retirer invalides"
+  ],
+  "剪切": [
+    "剪下",
+    "Cut",
+    "切り取り",
+    "잘라내기",
+    "Вырезать",
+    "Cortar",
+    "Couper"
+  ],
+  "剪贴板为空": [
+    "剪貼簿為空",
+    "Clipboard is empty",
+    "クリップボードが空です",
+    "클립보드가 비어 있습니다",
+    "Буфер обмена пуст",
+    "El portapapeles está vacío",
+    "Le presse-papiers est vide"
+  ],
+  "加粗": [
+    "粗體",
+    "Bold",
+    "太字",
+    "굵게",
+    "Жирный",
+    "Negrita",
+    "Gras"
+  ],
+  "加载远程图": [
+    "載入遠端圖片",
+    "Load Images",
+    "外部画像を表示",
+    "외부 이미지 로드",
+    "Загрузить картинки",
+    "Cargar imágenes",
+    "Charger les images"
+  ],
+  "加载远程图中…": [
+    "載入遠端圖片中…",
+    "Loading images…",
+    "外部画像を読込中…",
+    "외부 이미지 로드 중…",
+    "Загрузка картинок…",
+    "Cargando imágenes…",
+    "Chargement des images…"
+  ],
+  "动态 API": [
+    "動態 API",
+    "Dynamic API",
+    "動的 API",
+    "동적 API",
+    "Динамический API",
+    "API dinámica",
+    "API dynamique"
+  ],
+  "勾选存活号": [
+    "勾選存活號",
+    "Select Healthy",
+    "正常アカウントを選択",
+    "정상 계정 선택",
+    "Выбрать рабочие",
+    "Marcar activas",
+    "Sélect. valides"
+  ],
+  "勾选异常号": [
+    "勾選異常號",
+    "Select Failed",
+    "エラーアカウントを選択",
+    "오류 계정 선택",
+    "Выбрать с ошибками",
+    "Marcar con error",
+    "Sélect. erreurs"
+  ],
+  "包含": [
+    "包含",
+    "Contains",
+    "含む",
+    "포함",
+    "Содержит",
+    "Contiene",
+    "Contient"
+  ],
+  "北欧森林 · 极光青翠": [
+    "北歐森林 · 極光青翠",
+    "Nordic Forest · Aurora Emerald",
+    "北欧の森 · オーロラエメラルド",
+    "노르딕 포레스트 · 오로라 에메랄드",
+    "Северный лес · Изумрудная аврора",
+    "Bosque Nórdico · Esmeralda Aurora",
+    "Forêt Nordique · Émeraude Boréale"
+  ],
+  "半粗": [
+    "半粗",
+    "Semibold",
+    "セミボールド",
+    "세미볼드",
+    "Полужирный",
+    "Seminegrita",
+    "Semi-gras"
+  ],
+  "协议": [
+    "協定",
+    "Protocol",
+    "プロトコル",
+    "프로토콜",
+    "Протокол",
+    "Protocolo",
+    "Protocole"
+  ],
+  "单 IP 最大带载邮箱数": [
+    "單一 IP 最大承載信箱數",
+    "Max Accounts per IP",
+    "1 IPあたりの最大アカウント数",
+    "단일 IP당 최대 계정 수",
+    "Макс. аккаунтов на 1 IP",
+    "Máx. cuentas por IP",
+    "Comptes max. par IP"
+  ],
+  "单个节点累计服务达 N 个账号后自动切换下一 IP，池满自动调 API 补池（0 为不限）": [
+    "單一節點累計服務達 N 個帳號後自動切換下一 IP，池滿自動呼叫 API 補池（0 為不限）",
+    "Rotate to next IP after serving N accounts per node; auto-refill pool via API when exhausted (0 = unlimited)",
+    "1ノードがN件のアカウントを処理後に次のIPへ自動切替し、枯渇時はAPIで自動補充（0は無制限）",
+    "단일 노드가 N개 계정 처리 후 다음 IP로 자동 전환하며, 풀 소진 시 API로 자동 보충 (0 = 무제한)",
+    "Смена IP после N аккаунтов на узел; автопополнение пула через API при исчерпании (0 = без лимита)",
+    "Rotar a la siguiente IP tras N cuentas por nodo; rellenar pool vía API al agotarse (0 = sin límite)",
+    "Passer à l'IP suivante après N comptes par nœud ; recharger le pool via API si épuisé (0 = illimité)"
+  ],
+  "单出口 IP 最大并发连接": [
+    "單一出口 IP 最大並行連線",
+    "Max Concurrent Connections per Egress IP",
+    "単一出口IPの最大同時接続数",
+    "단일 출구 IP당 최대 동시 연결",
+    "Макс. одновременных подключений на выходной IP",
+    "Máx. conexiones simultáneas por IP de salida",
+    "Connexions simultanées max. par IP de sortie"
+  ],
+  "单击切换查看该账号邮件，双击打开独立阅读器": [
+    "單擊切換檢視該帳號郵件，雙擊開啟獨立閱讀器",
+    "Click to view account emails; double-click to open standalone reader",
+    "クリックでこのアカウントのメールを表示、ダブルクリックで独立リーダーを開く",
+    "클릭하여 계정 메일 보기, 더블 클릭하여 독립 리더 열기",
+    "Клик — просмотр писем аккаунта, двойной клик — отдельное окно чтения",
+    "Clic para ver correos de la cuenta; doble clic para abrir lector independiente",
+    "Clic pour voir les e-mails du compte ; double-clic pour ouvrir le lecteur dédié"
+  ],
+  "单击勾选；按住 Shift 单击可连续区间批量勾选": [
+    "單擊勾選；按住 Shift 單擊可連續區間批次勾選",
+    "Click to select; Shift+Click to select a range",
+    "クリックで選択、Shift+クリックで範囲一括選択",
+    "클릭하여 선택; Shift+클릭으로 연속 구간 일괄 선택",
+    "Клик — выбрать; Shift+Клик — выбрать диапазон",
+    "Clic para seleccionar; Shift+Clic para seleccionar un rango",
+    "Clic pour sélectionner ; Maj+Clic pour sélectionner une plage"
+  ],
+  "单击复制当前 2FA TOTP 动态验证码": [
+    "單擊複製目前 2FA TOTP 動態驗證碼",
+    "Click to copy current 2FA TOTP code",
+    "クリックして現在の 2FA TOTP コードをコピー",
+    "클릭하여 현재 2FA TOTP 동적 인증코드 복사",
+    "Нажмите, чтобы скопировать текущий код 2FA TOTP",
+    "Clic para copiar el código 2FA TOTP actual",
+    "Cliquer pour copier le code 2FA TOTP actuel"
+  ],
+  "单击验证码胶囊可直接复制": [
+    "單擊驗證碼膠囊可直接複製",
+    "Click OTP pill to copy directly",
+    "認証コードピルをクリックして直接コピー",
+    "인증코드 배지를 클릭하여 바로 복사",
+    "Нажмите на капсулу кода для копирования",
+    "Haz clic en la píldora del código para copiarlo",
+    "Cliquez sur la pastille du code pour le copier"
+  ],
+  "单刷": [
+    "單刷",
+    "Refresh",
+    "単体更新",
+    "단일 새로고침",
+    "Обновить",
+    "Actualizar",
+    "Actualiser"
+  ],
+  "单号取码": [
+    "單號取碼",
+    "Fetch OTP",
+    "単体コード取得",
+    "단일 코드 조회",
+    "Получить код",
+    "Obtener código",
+    "Obtenir code"
+  ],
+  "单条添加": [
+    "單筆新增",
+    "Add Single",
+    "1件追加",
+    "단일 추가",
+    "Добавить один",
+    "Añadir uno",
+    "Ajout unitaire"
+  ],
+  "单目录最多拉取封数": [
+    "單一目錄最多拉取封數",
+    "Max Emails Fetched per Folder",
+    "フォルダごとの最大取得件数",
+    "폴더당 최대 가져오기 메일 수",
+    "Макс. писем за раз из папки",
+    "Máx. correos por carpeta",
+    "E-mails max. récupérés par dossier"
+  ],
+  "印度尼西亚语": [
+    "印尼語",
+    "Indonesian",
+    "インドネシア語",
+    "인도네시아어",
+    "Индонезийский",
+    "Indonesio",
+    "Indonésien"
+  ],
+  "即时检索邮箱、备注、标签、服务商、主机或状态… (Ctrl+F)": [
+    "即時檢索信箱、備註、標籤、服務商、主機或狀態… (Ctrl+F)",
+    "Filter accounts, notes, tags, providers, hosts, or status… (Ctrl+F)",
+    "メール、メモ、タグ、プロバイダ、ホスト、状態を即時検索… (Ctrl+F)",
+    "이메일, 메모, 태그, 제공업체, 호스트 또는 상태 즉시 검색… (Ctrl+F)",
+    "Поиск по почте, заметкам, тегам, провайдеру, хосту или статусу… (Ctrl+F)",
+    "Filtrar correos, notas, etiquetas, proveedor, host o estado… (Ctrl+F)",
+    "Filtrer e-mails, notes, tags, fournisseur, hôte ou statut… (Ctrl+F)"
+  ],
+  "压缩数据库并释放闲置内存": [
+    "壓縮資料庫並釋放閒置記憶體",
+    "Compact database and free idle memory",
+    "データベースを圧縮し未使用メモリを解放",
+    "데이터베이스 압축 및 유휴 메모리 해제",
+    "Сжать базу данных и освободить память",
+    "Compactar base de datos y liberar memoria inactiva",
+    "Compacter la base de données et libérer la mémoire"
+  ],
+  "原位翻译": [
+    "原位翻譯",
+    "Inline Translate",
+    "インライン翻訳",
+    "인라인 번역",
+    "Перевод на месте",
+    "Traducción en línea",
+    "Traduction intégrée"
+  ],
+  "原地单线程极速收取当前选中账号新邮件 (快捷键 F5)": [
+    "原地單執行緒極速收取目前選取帳號新郵件 (快捷鍵 F5)",
+    "Fast single-thread sync for selected account (F5)",
+    "選択中アカウントの新着メールを高速単一スレッド取得 (F5)",
+    "선택한 계정의 새 메일을 단일 스레드로 즉시 수신 (F5)",
+    "Быстрая проверка выбранного аккаунта в один поток (F5)",
+    "Sincronización rápida para la cuenta seleccionada (F5)",
+    "Synchronisation rapide du compte sélectionné (F5)"
+  ],
+  "原地极速刷新此邮箱新邮件 (快捷键 F5)": [
+    "原地極速重新整理此信箱新郵件 (快捷鍵 F5)",
+    "Fast refresh new emails for this mailbox (F5)",
+    "このメールボックスの新着を高速更新 (F5)",
+    "이 메일함의 새 메일 즉시 새로고침 (F5)",
+    "Быстрое обновление писем этого ящика (F5)",
+    "Actualización rápida de este buzón (F5)",
+    "Actualisation rapide de cette boîte (F5)"
+  ],
+  "原地极速刷新该账号新邮件": [
+    "原地極速重新整理該帳號新郵件",
+    "Fast refresh new emails for this account",
+    "このアカウントの新着メールを高速更新",
+    "이 계정의 새 메일 즉시 새로고침",
+    "Быстрое обновление писем этого аккаунта",
+    "Actualizar rápidamente nuevos correos de esta cuenta",
+    "Actualiser rapidement les nouveaux e-mails de ce compte"
+  ],
+  "原文": [
+    "原文",
+    "Original",
+    "原文",
+    "원문",
+    "Оригинал",
+    "Original",
+    "Original"
+  ],
+  "原色纸张": [
+    "原色紙張",
+    "Original Paper",
+    "オリジナル紙面",
+    "원본 용지",
+    "Светлый лист",
+    "Papel original",
+    "Papier original"
+  ],
+  "去官方专页生成授权码": [
+    "前往官方專頁產生授權碼",
+    "Generate App Password on Official Page",
+    "公式ページでアプリパスワードを生成",
+    "공식 페이지에서 앱 비밀번호 생성",
+    "Создать пароль приложения на оф. странице",
+    "Generar contraseña de aplicación en página oficial",
+    "Générer un mot de passe d'application officiel"
+  ],
+  "发件与已发归档": [
+    "寄件與已寄封存",
+    "Sending & Sent Archive",
+    "送信と送信済みアーカイブ",
+    "발신 및 보낸편지 보관",
+    "Отправка и архив отправленных",
+    "Envío y archivo de enviados",
+    "Envoi et archive des envoyés"
+  ],
+  "发件人": [
+    "寄件者",
+    "Sender",
+    "差出人",
+    "보낸사람",
+    "Отправитель",
+    "Remitente",
+    "Expéditeur"
+  ],
+  "发件人:": [
+    "寄件者:",
+    "From:",
+    "差出人:",
+    "보낸사람:",
+    "От:",
+    "De:",
+    "De :"
+  ],
+  "发件人包含（可选）": [
+    "寄件者包含（選填）",
+    "Sender contains (optional)",
+    "差出人に含む（任意）",
+    "보낸사람 포함 (선택)",
+    "Отправитель содержит (необяз.)",
+    "El remitente contiene (opcional)",
+    "L'expéditeur contient (optionnel)"
+  ],
+  "发件人地址": [
+    "寄件者位址",
+    "Sender Address",
+    "差出人アドレス",
+    "보낸사람 주소",
+    "Адрес отправителя",
+    "Dirección del remitente",
+    "Adresse de l'expéditeur"
+  ],
+  "发件人：": [
+    "寄件者：",
+    "From: ",
+    "差出人：",
+    "보낸사람: ",
+    "От: ",
+    "De: ",
+    "De : "
+  ],
+  "发件模板": [
+    "寄件範本",
+    "Templates",
+    "送信テンプレート",
+    "발신 템플릿",
+    "Шаблоны писем",
+    "Plantillas",
+    "Modèles"
+  ],
+  "发件箱": [
+    "寄件匣",
+    "Outbox",
+    "送信トレイ",
+    "보낼편지함",
+    "Исходящие",
+    "Bandeja de salida",
+    "Boîte d'envoi"
+  ],
+  "发件箱自动轮换池": [
+    "寄件匣自動輪替池",
+    "Sender Rotation Pool",
+    "送信アカウント自動ローテーションプール",
+    "발신 계정 자동 순환 풀",
+    "Пул ротации отправителей",
+    "Pool de rotación de remitentes",
+    "Pool de rotation d'expéditeurs"
+  ],
+  "发现新版本 v": [
+    "發現新版本 v",
+    "New version v",
+    "新バージョン v",
+    "새 버전 v",
+    "Новая версия v",
+    "Nueva versión v",
+    "Nouvelle version v"
+  ],
+  "发送中…": [
+    "傳送中…",
+    "Sending…",
+    "送信中…",
+    "보내는 중…",
+    "Отправка…",
+    "Enviando…",
+    "Envoi…"
+  ],
+  "发送外部翻译请求": [
+    "傳送外部翻譯請求",
+    "Send external translation request",
+    "外部翻訳リクエストを送信",
+    "외부 번역 요청 전송",
+    "Отправить запрос внешнему переводчику",
+    "Enviar solicitud de traducción externa",
+    "Envoyer une requête de traduction externe"
+  ],
+  "取件任务已完成": [
+    "收件工作已完成",
+    "Mail fetch task completed",
+    "メール取得タスクが完了しました",
+    "메일 가져오기 작업 완료",
+    "Получение писем завершено",
+    "Tarea de recepción completada",
+    "Récupération des e-mails terminée"
+  ],
+  "取消": [
+    "取消",
+    "Cancel",
+    "キャンセル",
+    "취소",
+    "Отмена",
+    "Cancelar",
+    "Annuler"
+  ],
+  "取消星标 (S)": [
+    "取消星號 (S)",
+    "Unstar (S)",
+    "スター解除 (S)",
+    "별표 해제 (S)",
+    "Снять звезду (S)",
+    "Quitar estrella (S)",
+    "Retirer l'étoile (S)"
+  ],
+  "取消星标收藏": [
+    "取消星號收藏",
+    "Remove Star",
+    "スターを解除",
+    "별표 해제",
+    "Убрать из избранного",
+    "Quitar estrella",
+    "Retirer des favoris"
+  ],
+  "取消星标收藏 (快捷键 S)": [
+    "取消星號收藏 (快捷鍵 S)",
+    "Remove star (Shortcut: S)",
+    "スターを解除 (ショートカット S)",
+    "별표 해제 (단축키 S)",
+    "Снять звезду (клавиша S)",
+    "Quitar estrella (Atajo: S)",
+    "Retirer l'étoile (Raccourci : S)"
+  ],
+  "取消等待": [
+    "取消等待",
+    "Cancel Wait",
+    "待機をキャンセル",
+    "대기 취소",
+    "Отменить ожидание",
+    "Cancelar espera",
+    "Annuler l'attente"
+  ],
+  "取消编辑": [
+    "取消編輯",
+    "Cancel Edit",
+    "編集をキャンセル",
+    "편집 취소",
+    "Отменить правку",
+    "Cancelar edición",
+    "Annuler la modification"
+  ],
+  "取消选择": [
+    "取消選取",
+    "Deselect",
+    "選択解除",
+    "선택 해제",
+    "Снять выделение",
+    "Deseleccionar",
+    "Désélectionner"
+  ],
+  "另存为": [
+    "另存新檔",
+    "Save As",
+    "名前を付けて保存",
+    "다른 이름으로 저장",
+    "Сохранить как",
+    "Guardar como",
+    "Enregistrer sous"
+  ],
+  "另存为文件": [
+    "另存為檔案",
+    "Save as File",
+    "ファイルとして保存",
+    "파일로 저장",
+    "Сохранить в файл",
+    "Guardar como archivo",
+    "Enregistrer dans un fichier"
+  ],
+  "只查看需要处理的异常账号": [
+    "只檢視需要處理的異常帳號",
+    "Show only accounts needing attention",
+    "対応が必要なエラーアカウントのみ表示",
+    "조치가 필요한 오류 계정만 보기",
+    "Показать только проблемные аккаунты",
+    "Mostrar solo cuentas con errores pendientes",
+    "Afficher uniquement les comptes en erreur"
+  ],
+  "可保存邮箱原始网页登录密码以便随时查看与完整导出": [
+    "可儲存信箱原始網頁登入密碼以便隨時檢視與完整匯出",
+    "Store original web login password for quick reference and full export",
+    "Webログイン用パスワードを保存し、いつでも確認・完全エクスポート可能にします",
+    "언제든 확인하고 전체 내보낼 수 있도록 원본 웹 로그인 비밀번호 저장 가능",
+    "Сохраните пароль веб-входа для быстрого просмотра и полного экспорта",
+    "Guarda la contraseña web original para consultarla y exportarla completa",
+    "Enregistrer le mot de passe web d'origine pour consultation et export complet"
+  ],
+  "可在设置中编排": [
+    "可在設定中編排",
+    "Customizable in Settings",
+    "設定でカスタマイズ可能",
+    "설정에서 구성 가능",
+    "Настраивается в параметрах",
+    "Configurable en Ajustes",
+    "Configurable dans les paramètres"
+  ],
+  "可将 TXT / CSV / JSON 账号文件直接拖入窗口或按 Ctrl+V 粘贴导入": [
+    "可將 TXT / CSV / JSON 帳號檔案直接拖入視窗或按 Ctrl+V 貼上匯入",
+    "Drag & drop TXT / CSV / JSON account files here, or press Ctrl+V to paste",
+    "TXT / CSV / JSON ファイルをウィンドウへドラッグ＆ドロップ、または Ctrl+V で貼り付けてインポート",
+    "TXT / CSV / JSON 계정 파일을 창으로 드래그하거나 Ctrl+V로 붙여넣어 가져오기",
+    "Перетащите файл аккаунтов TXT / CSV / JSON в окно или нажмите Ctrl+V",
+    "Arrastra archivos TXT / CSV / JSON a la ventana o pulsa Ctrl+V para importar",
+    "Glissez un fichier TXT / CSV / JSON dans la fenêtre ou appuyez sur Ctrl+V"
+  ],
+  "可用代理节点": [
+    "可用代理節點",
+    "Available Proxy Nodes",
+    "利用可能なプロキシノード",
+    "사용 가능한 프록시 노드",
+    "Доступные прокси-узлы",
+    "Nodos proxy disponibles",
+    "Nœuds proxy disponibles"
+  ],
+  "可选：Bark 通知分组名（默认 MailDesk）": [
+    "選填：Bark 通知分組名稱（預設 MailDesk）",
+    "Optional: Bark notification group (default: MailDesk)",
+    "任意：Bark 通知グループ名（既定: MailDesk）",
+    "선택: Bark 알림 그룹명 (기본값: MailDesk)",
+    "Необязательно: группа уведомлений Bark (по умолч. MailDesk)",
+    "Opcional: grupo de notificación Bark (pred.: MailDesk)",
+    "Optionnel : groupe de notification Bark (défaut : MailDesk)"
+  ],
+  "可选：机器人加签 / 签名校验密钥": [
+    "選填：機器人加簽 / 簽章驗證金鑰",
+    "Optional: Bot signing / HMAC verification secret",
+    "任意：ボット署名 / 署名検証シークレット",
+    "선택: 봇 서명 / 서명 검증 시크릿 키",
+    "Необязательно: секретный ключ подписи бота",
+    "Opcional: clave secreta de firma del bot",
+    "Optionnel : clé secrète de signature du bot"
+  ],
+  "同一公网 IP 同时建立的最大邮箱连接数（1–50）": [
+    "同一公網 IP 同時建立的最大信箱連線數（1–50）",
+    "Max simultaneous mailbox connections per public IP (1–50)",
+    "同一グローバルIPで同時接続する最大メールボックス数（1–50）",
+    "동일 공인 IP당 동시 연결 가능한 최대 메일함 수 (1–50)",
+    "Макс. одновременных подключений к ящикам с одного публичного IP (1–50)",
+    "Máx. conexiones simultáneas a buzones por IP pública (1–50)",
+    "Connexions simultanées max. aux boîtes par IP publique (1–50)"
+  ],
+  "同时从远端邮箱服务器彻底删除原邮件": [
+    "同時從遠端信箱伺服器徹底刪除原郵件",
+    "Also permanently delete original emails from remote server",
+    "リモートサーバー上の元メールも完全に削除する",
+    "원격 메일 서버에서도 원본 메일 영구 삭제",
+    "Также навсегда удалять оригиналы писем с удалённого сервера",
+    "Eliminar también permanentemente los correos originales del servidor remoto",
+    "Supprimer aussi définitivement les e-mails originaux du serveur distant"
+  ],
+  "同时扫描垃圾箱 / 废件箱": [
+    "同時掃描垃圾匣 / 廢件匣",
+    "Also scan Spam / Junk folders",
+    "迷惑メール / ゴミ箱も同時にスキャン",
+    "스팸함 / 정크 메일함 동시 스캔",
+    "Также сканировать папку «Спам»",
+    "Escanear también carpetas de Spam / Correo no deseado",
+    "Analyser également les dossiers Spam / Indésirables"
+  ],
+  "同步“已发送”邮件记录": [
+    "同步「已寄出」郵件記錄",
+    "Sync \"Sent\" folder history",
+    "「送信済み」メール履歴を同期",
+    "'보낸편지함' 메일 기록 동기화",
+    "Синхронизировать папку «Отправленные»",
+    "Sincronizar historial de correos «Enviados»",
+    "Synchroniser l'historique des e-mails « Envoyés »"
+  ],
+  "同步目录与省流加速": [
+    "同步目錄與省流加速",
+    "Sync Folders & Data Saver",
+    "同期フォルダと省データ高速化",
+    "동기화 폴더 및 데이터 절약 가속",
+    "Папки синхронизации и экономия трафика",
+    "Carpetas sincronizadas y ahorro de datos",
+    "Dossiers synchronisés et économie de données"
+  ],
+  "后台保持秒级接码与定时收信，不直接弹出主窗口": [
+    "背景保持秒級接碼與定時收信，不直接彈出主視窗",
+    "Keep real-time OTP push & scheduled sync running without opening main window",
+    "メインウィンドウを表示せず、バックグラウンドでリアルタイム受信と定期取得を継続",
+    "메인 창을 띄우지 않고 백그라운드에서 실시간 코드 수신 및 정기 메일 확인 유지",
+    "Мгновенный приём кодов и проверка почты в фоне без открытия главного окна",
+    "Mantener recepción instantánea y programada en segundo plano sin abrir la ventana",
+    "Maintenir la réception OTP instantanée et planifiée en arrière-plan sans ouvrir la fenêtre"
+  ],
+  "后台周期自动收信": [
+    "背景週期自動收信",
+    "Background Periodic Sync",
+    "バックグラウンド定期自動受信",
+    "백그라운드 주기적 자동 수신",
+    "Автопроверка почты в фоне",
+    "Sincronización periódica en segundo plano",
+    "Synchronisation périodique en arrière-plan"
+  ],
+  "后台多线程并发取件中…": [
+    "背景多執行緒並行收件中…",
+    "Fetching mail concurrently in background…",
+    "バックグラウンドで並列メール取得中…",
+    "백그라운드 멀티스레드 동시 수신 중…",
+    "Многопоточное получение почты в фоне…",
+    "Recibiendo correos en paralelo en segundo plano…",
+    "Récupération parallèle des e-mails en arrière-plan…"
+  ],
+  "后台定时收件、IMAP IDLE 秒级接码与 Token 保活仍在正常运行中，请输入 PIN 码解锁界面": [
+    "背景定時收件、IMAP IDLE 秒級接碼與 Token 保活仍在正常執行中，請輸入 PIN 碼解鎖介面",
+    "Scheduled sync, IMAP IDLE push, and Token keep-alive remain active in background. Enter PIN to unlock.",
+    "定期受信・IMAP IDLE リアルタイム取得・Token キープアライブはバックグラウンドで稼働中です。PIN を入力してロック解除してください",
+    "백그라운드 정기 수신, IMAP IDLE 실시간 수신 및 Token 유지가 정상 작동 중입니다. PIN을 입력해 잠금을 해제하세요",
+    "Фоновая проверка, IMAP IDLE и поддержание Token продолжают работать. Введите PIN для разблокировки",
+    "La sincronización, IMAP IDLE y renovación de Token siguen activos en segundo plano. Introduce el PIN para desbloquear",
+    "La synchro planifiée, IMAP IDLE et le maintien des Tokens restent actifs en arrière-plan. Entrez le PIN pour déverrouiller"
+  ],
+  "后台运行": [
+    "背景執行",
+    "Run in Background",
+    "バックグラウンド実行",
+    "백그라운드 실행",
+    "Работа в фоне",
+    "Ejecutar en segundo plano",
+    "Exécuter en arrière-plan"
+  ],
+  "后台静默下载并无感升级": [
+    "背景靜默下載並無感升級",
+    "Silent background download & seamless update",
+    "バックグラウンドで自動ダウンロード＆シームレス更新",
+    "백그라운드 자동 다운로드 및 무중단 업데이트",
+    "Тихая загрузка в фоне и бесшовное обновление",
+    "Descarga silenciosa en segundo plano y actualización fluida",
+    "Téléchargement silencieux et mise à jour transparente"
+  ],
+  "后特征词（如：，请勿）": [
+    "後特徵詞（如：，請勿）",
+    "Suffix delimiter (e.g. . Do not)",
+    "後方キーワード（例：。他人に）",
+    "뒤 특징어 (예: . 타인에게)",
+    "Суффикс-маркер (напр.: . Никому)",
+    "Texto posterior (ej.: . No compartas)",
+    "Mot-clé suivant (ex. : . Ne partagez)"
+  ],
+  "向下还原（悬停或右键打开 Win11 分屏布局）": [
+    "向下還原（懸停或右鍵開啟 Win11 分割畫面配置）",
+    "Restore Down (Hover or right-click for Win11 Snap Layouts)",
+    "元に戻す（ホバーまたは右クリックで Win11 スナップレイアウト）",
+    "이전 크기로 복원 (마우스를 올리거나 우클릭하여 Win11 스냅 레이아웃 열기)",
+    "Свернуть в окно (наведите или ПКМ для макетов Win11)",
+    "Restaurar (pasar cursor o clic derecho para diseños Win11)",
+    "Restaurer (survoler ou clic droit pour les dispositions Win11)"
+  ],
+  "吗？": [
+    "嗎？",
+    "?",
+    "？",
+    "?",
+    "?",
+    "?",
+    " ?"
+  ],
+  "含": [
+    "含",
+    "Incl.",
+    "含む",
+    "포함",
+    "Вкл.",
+    "Incl.",
+    "Incl."
+  ],
+  "含 2FA 密钥与备注": [
+    "含 2FA 金鑰與備註",
+    "Includes 2FA secrets & notes",
+    "2FA シークレットとメモを含む",
+    "2FA 시크릿 및 메모 포함",
+    "Включая ключи 2FA и заметки",
+    "Incluye claves 2FA y notas",
+    "Inclut les clés 2FA et les notes"
+  ],
+  "启动开场动画": [
+    "啟動開場動畫",
+    "Launch Splash Animation",
+    "起動スプラッシュアニメーション",
+    "시작 인트로 애니메이션",
+    "Анимация при запуске",
+    "Animación de inicio",
+    "Animation de démarrage"
+  ],
+  "启动软件或按 Ctrl+L 锁定界面，后台收码与刷票照常运行": [
+    "啟動軟體或按 Ctrl+L 鎖定介面，背景收碼與重新整理權杖照常執行",
+    "Lock UI on startup or via Ctrl+L while background OTP sync & token refresh continue",
+    "起動時または Ctrl+L で画面をロック（バックグラウンド受信とトークン更新は継続）",
+    "실행 시 또는 Ctrl+L로 화면 잠금 (백그라운드 코드 수신 및 토큰 갱신은 정상 유지)",
+    "Блокировка при запуске или по Ctrl+L (приём кодов и обновление токенов в фоне продолжаются)",
+    "Bloquear al iniciar o con Ctrl+L; la recepción OTP y renovación de tokens siguen activas",
+    "Verrouiller au lancement ou via Ctrl+L (réception OTP et rafraîchissement des jetons actifs)"
+  ],
+  "启用「秒级接码模式 (IMAP IDLE 长连接实时推送)」— 新验证码到达 1 秒内弹窗并自动复制": [
+    "啟用「秒級接碼模式 (IMAP IDLE 長連線即時推播)」— 新驗證碼到達 1 秒內彈窗並自動複製",
+    "Enable Instant OTP Mode (IMAP IDLE push) — pop up and auto-copy within 1s of arrival",
+    "「即時コード受信モード (IMAP IDLE 常時接続プッシュ)」を有効化 — 到着後1秒以内に通知＆自動コピー",
+    "'실시간 코드 수신 모드 (IMAP IDLE 푸시)' 활성화 — 새 인증코드 도착 1초 내 알림 및 자동 복사",
+    "Мгновенный режим OTP (IMAP IDLE push) — уведомление и автокопирование за 1 сек после получения",
+    "Activar Modo OTP Instantáneo (IMAP IDLE push) — aviso y copia automática en 1 s al llegar",
+    "Activer le mode OTP instantané (push IMAP IDLE) — notification et copie auto en moins d'1 s"
+  ],
+  "启用全局代理池轮询": [
+    "啟用全域代理池輪詢",
+    "Enable Global Proxy Pool Rotation",
+    "グローバルプロキシプール巡回を有効化",
+    "전역 프록시 풀 순환 활성화",
+    "Включить ротацию глобального прокси-пула",
+    "Activar rotación global del pool de proxies",
+    "Activer la rotation du pool de proxys global"
+  ],
+  "启用后台定时取件": [
+    "啟用背景定時收件",
+    "Enable Scheduled Background Sync",
+    "バックグラウンド定期受信を有効化",
+    "백그라운드 정기 수신 활성화",
+    "Включить фоновую проверку по расписанию",
+    "Activar recepción programada en segundo plano",
+    "Activer la synchronisation planifiée en arrière-plan"
+  ],
+  "启用本地 HTTP 接口": [
+    "啟用本機 HTTP 介面",
+    "Enable Local HTTP API",
+    "ローカル HTTP API を有効化",
+    "로컬 HTTP API 활성화",
+    "Включить локальный HTTP API",
+    "Activar API HTTP local",
+    "Activer l'API HTTP locale"
+  ],
+  "命令": [
+    "命令",
+    "Commands",
+    "コマンド",
+    "명령",
+    "Команды",
+    "Comandos",
+    "Commandes"
+  ],
+  "命令 · J/K 翻信 · C 复制码 · S 星标 · R 回复": [
+    "命令 · J/K 翻信 · C 複製碼 · S 星號 · R 回覆",
+    "Commands · J/K Nav · C Copy OTP · S Star · R Reply",
+    "コマンド · J/K 移動 · C コードコピー · S スター · R 返信",
+    "명령 · J/K 이동 · C 코드복사 · S 별표 · R 답장",
+    "Команды · J/K Навиг. · C Код · S Звезда · R Ответ",
+    "Comandos · J/K Nav. · C Copiar OTP · S Estrella · R Resp.",
+    "Commandes · J/K Nav. · C Copier OTP · S Étoile · R Rép."
+  ],
+  "商务沟通与合作跟进": [
+    "商務溝通與合作跟進",
+    "Business outreach & follow-up",
+    "ビジネス連絡と提携フォローアップ",
+    "비즈니스 커뮤니케이션 및 협업 팔로업",
+    "Деловая переписка и развитие партнёрства",
+    "Comunicación comercial y seguimiento",
+    "Communication professionnelle et suivi"
+  ],
+  "回复": [
+    "回覆",
+    "Reply",
+    "返信",
+    "답장",
+    "Ответить",
+    "Responder",
+    "Répondre"
+  ],
+  "回复 / 转发": [
+    "回覆 / 轉寄",
+    "Reply / Forward",
+    "返信 / 転送",
+    "답장 / 전달",
+    "Ответить / Переслать",
+    "Responder / Reenviar",
+    "Répondre / Transférer"
+  ],
+  "回复邮件": [
+    "回覆郵件",
+    "Reply Email",
+    "メールに返信",
+    "메일 답장",
+    "Ответить на письмо",
+    "Responder correo",
+    "Répondre à l'e-mail"
+  ],
+  "固定代理": [
+    "固定代理",
+    "Static Proxy",
+    "固定プロキシ",
+    "고정 프록시",
+    "Постоянный прокси",
+    "Proxy fijo",
+    "Proxy fixe"
+  ],
+  "土耳其语": [
+    "土耳其語",
+    "Turkish",
+    "トルコ語",
+    "터키어",
+    "Турецкий",
+    "Turco",
+    "Turc"
+  ],
+  "在外部浏览器打开链接": [
+    "在外部瀏覽器開啟連結",
+    "Open link in external browser",
+    "外部ブラウザでリンクを開く",
+    "외부 브라우저에서 링크 열기",
+    "Открыть ссылку во внешнем браузере",
+    "Abrir enlace en navegador externo",
+    "Ouvrir le lien dans le navigateur externe"
+  ],
+  "在左侧列表选择一封邮件阅读": [
+    "在左側清單選擇一封郵件閱讀",
+    "Select an email from the list to read",
+    "左のリストからメールを選択して表示",
+    "왼쪽 목록에서 읽을 메일을 선택하세요",
+    "Выберите письмо в списке слева для чтения",
+    "Selecciona un correo de la lista izquierda para leer",
+    "Sélectionnez un e-mail dans la liste pour le lire"
+  ],
+  "在当前邮件正文中查找高亮关键词": [
+    "在目前郵件內文中尋找並醒目提示關鍵字",
+    "Find and highlight keywords in current email",
+    "現在のメール本文からキーワードを検索・ハイライト",
+    "현재 메일 본문에서 키워드 찾기 및 강조",
+    "Найти и подсветить слова в тексте письма",
+    "Buscar y resaltar palabras clave en este correo",
+    "Rechercher et surligner des mots-clés dans cet e-mail"
+  ],
+  "在最小与最大秒数之间随机等待，规避批量并发风控": [
+    "在最小與最大秒數之間隨機等待，規避批次並行風控",
+    "Random delay between min and max seconds to avoid rate-limit triggers",
+    "最小〜最大秒数の間でランダム待機し、一括送信レート制限を回避",
+    "최소~최대 초 사이 무작위 대기로 대량 요청 속도 제한 회피",
+    "Случайная задержка между мин. и макс. секундами для обхода антифрода",
+    "Espera aleatoria entre mín. y máx. segundos para evitar bloqueos",
+    "Délai aléatoire entre min et max secondes pour éviter les limitations"
+  ],
+  "在浏览器打开": [
+    "在瀏覽器開啟",
+    "Open in Browser",
+    "ブラウザで開く",
+    "브라우저에서 열기",
+    "Открыть в браузере",
+    "Abrir en navegador",
+    "Ouvrir dans le navigateur"
+  ],
+  "在独立大窗中打开": [
+    "在獨立大視窗中開啟",
+    "Open in Standalone Window",
+    "独立ウィンドウで開く",
+    "독립 큰 창에서 열기",
+    "Открыть в отдельном окне",
+    "Abrir en ventana independiente",
+    "Ouvrir dans une fenêtre dédiée"
+  ],
+  "垃圾": [
+    "垃圾",
+    "Spam",
+    "迷惑",
+    "스팸",
+    "Спам",
+    "Spam",
+    "Spam"
+  ],
+  "垃圾箱": [
+    "垃圾匣",
+    "Spam",
+    "迷惑メール",
+    "스팸함",
+    "Спам",
+    "Spam",
+    "Spam"
+  ],
+  "填入示例": [
+    "填入範例",
+    "Fill Example",
+    "サンプルを入力",
+    "예시 채우기",
+    "Вставить пример",
+    "Rellenar ejemplo",
+    "Insérer un exemple"
+  ],
+  "增量包": [
+    "增量套件",
+    "Delta Update",
+    "差分パッケージ",
+    "증분 패키지",
+    "Дельта-пакет",
+    "Paquete delta",
+    "Paquet delta"
+  ],
+  "备注": [
+    "備註",
+    "Notes",
+    "メモ",
+    "메모",
+    "Заметка",
+    "Nota",
+    "Note"
+  ],
+  "备注 / 用途说明（可选，支持表格内直接展示与搜索）": [
+    "備註 / 用途說明（選填，支援表格內直接顯示與搜尋）",
+    "Notes / usage (optional, displayed and searchable in table)",
+    "メモ / 用途（任意、テーブル内表示および検索に対応）",
+    "메모 / 용도 설명 (선택, 테이블 내 표시 및 검색 지원)",
+    "Заметка / назначение (необяз., отображается и ищется в таблице)",
+    "Nota / uso (opcional, visible y buscable en la tabla)",
+    "Note / usage (optionnel, affiché et recherchable dans le tableau)"
+  ],
+  "备注名称（可选）": [
+    "備註名稱（選填）",
+    "Label / Note (optional)",
+    "メモ名（任意）",
+    "메모 이름 (선택)",
+    "Название / заметка (необяз.)",
+    "Nombre de nota (opcional)",
+    "Nom / note (optionnel)"
+  ],
+  "备注已更新": [
+    "備註已更新",
+    "Note updated",
+    "メモを更新しました",
+    "메모 업데이트됨",
+    "Заметка обновлена",
+    "Nota actualizada",
+    "Note mise à jour"
+  ],
+  "备注已清空": [
+    "備註已清空",
+    "Note cleared",
+    "メモを消去しました",
+    "메모 비워짐",
+    "Заметка очищена",
+    "Nota borrada",
+    "Note effacée"
+  ],
+  "备用链接": [
+    "備用連結",
+    "Fallback Link",
+    "代替リンク",
+    "보조 링크",
+    "Резервная ссылка",
+    "Enlace alternativo",
+    "Lien de secours"
+  ],
+  "复制": [
+    "複製",
+    "Copy",
+    "コピー",
+    "복사",
+    "Копировать",
+    "Copiar",
+    "Copier"
+  ],
+  "复制 Client ID": [
+    "複製 Client ID",
+    "Copy Client ID",
+    "Client ID をコピー",
+    "Client ID 복사",
+    "Копировать Client ID",
+    "Copiar Client ID",
+    "Copier le Client ID"
+  ],
+  "复制 Refresh Token": [
+    "複製 Refresh Token",
+    "Copy Refresh Token",
+    "Refresh Token をコピー",
+    "Refresh Token 복사",
+    "Копировать Refresh Token",
+    "Copiar Refresh Token",
+    "Copier le Refresh Token"
+  ],
+  "复制专属取码 API 直链": [
+    "複製專屬取碼 API 直連",
+    "Copy Dedicated OTP API URL",
+    "専用コード取得 API URL をコピー",
+    "전용 코드 조회 API URL 복사",
+    "Копировать прямой URL API для кода",
+    "Copiar URL directa de API OTP",
+    "Copier l'URL directe de l'API OTP"
+  ],
+  "复制代码": [
+    "複製程式碼",
+    "Copy Code",
+    "コードをコピー",
+    "코드 복사",
+    "Копировать код",
+    "Copiar código",
+    "Copier le code"
+  ],
+  "复制全文": [
+    "複製全文",
+    "Copy Full Text",
+    "全文をコピー",
+    "전체 텍스트 복사",
+    "Копировать весь текст",
+    "Copiar texto completo",
+    "Copier tout le texte"
+  ],
+  "复制发件人地址": [
+    "複製寄件者位址",
+    "Copy Sender Address",
+    "差出人アドレスをコピー",
+    "보낸사람 주소 복사",
+    "Копировать адрес отправителя",
+    "Copiar dirección del remitente",
+    "Copier l'adresse de l'expéditeur"
+  ],
+  "复制失败": [
+    "複製失敗",
+    "Copy failed",
+    "コピー失敗",
+    "복사 실패",
+    "Ошибка копирования",
+    "Error al copiar",
+    "Échec de la copie"
+  ],
+  "复制子号取码直链 (": [
+    "複製子號取碼直連 (",
+    "Copy alias OTP URL (",
+    "サブアドレス取得URLをコピー (",
+    "서브 계정 코드 URL 복사 (",
+    "Копировать URL кода алиаса (",
+    "Copiar URL OTP de alias (",
+    "Copier l'URL OTP d'alias ("
+  ],
+  "复制完整账号凭据串 (----)": [
+    "複製完整帳號憑證串 (----)",
+    "Copy Full Credential String (----)",
+    "完全な認証情報文字列をコピー (----)",
+    "전체 계정 자격증명 문자열 복사 (----)",
+    "Копировать полную строку учётных данных (----)",
+    "Copiar cadena completa de credenciales (----)",
+    "Copier la chaîne complète d'identifiants (----)"
+  ],
+  "复制密码": [
+    "複製密碼",
+    "Copy Password",
+    "パスワードをコピー",
+    "비밀번호 복사",
+    "Копировать пароль",
+    "Copiar contraseña",
+    "Copier le mot de passe"
+  ],
+  "复制密码 / 应用授权码": [
+    "複製密碼 / 應用程式授權碼",
+    "Copy Password / App Password",
+    "パスワード / アプリパスワードをコピー",
+    "비밀번호 / 앱 비밀번호 복사",
+    "Копировать пароль / пароль приложения",
+    "Copiar contraseña / clave de aplicación",
+    "Copier mot de passe / clé d'application"
+  ],
+  "复制密码、Token 或验证码后超时自动清空系统剪贴板": [
+    "複製密碼、Token 或驗證碼後逾時自動清空系統剪貼簿",
+    "Auto-clear clipboard after copying passwords, Tokens, or OTP codes",
+    "パスワード・Token・認証コードのコピー後、一定時間でクリップボードを自動消去",
+    "비밀번호, Token 또는 인증코드 복사 후 일정 시간 뒤 클립보드 자동 비우기",
+    "Автоочистка буфера обмена после копирования паролей, Token или кодов",
+    "Vaciar portapapeles automáticamente tras copiar contraseñas, Tokens o códigos",
+    "Vider automatiquement le presse-papiers après copie de mots de passe, Tokens ou codes"
+  ],
+  "复制密钥": [
+    "複製金鑰",
+    "Copy Secret",
+    "シークレットをコピー",
+    "시크릿 키 복사",
+    "Копировать ключ",
+    "Copiar clave",
+    "Copier la clé"
+  ],
+  "复制当前 2FA 动态码": [
+    "複製目前 2FA 動態碼",
+    "Copy Current 2FA Code",
+    "現在の 2FA コードをコピー",
+    "현재 2FA 코드 복사",
+    "Копировать текущий код 2FA",
+    "Copiar código 2FA actual",
+    "Copier le code 2FA actuel"
+  ],
+  "复制整串": [
+    "複製整串",
+    "Copy Full Line",
+    "文字列全体をコピー",
+    "전체 문자열 복사",
+    "Копировать строку",
+    "Copiar cadena",
+    "Copier la chaîne"
+  ],
+  "复制最新 Access Token (1h)": [
+    "複製最新 Access Token (1h)",
+    "Copy Latest Access Token (1h)",
+    "最新の Access Token (1h) をコピー",
+    "최신 Access Token (1h) 복사",
+    "Копировать актуальный Access Token (1h)",
+    "Copiar último Access Token (1h)",
+    "Copier le dernier Access Token (1h)"
+  ],
+  "复制最新 Refresh Token": [
+    "複製最新 Refresh Token",
+    "Copy Latest Refresh Token",
+    "最新の Refresh Token をコピー",
+    "최신 Refresh Token 복사",
+    "Копировать актуальный Refresh Token",
+    "Copiar último Refresh Token",
+    "Copier le dernier Refresh Token"
+  ],
+  "复制直链": [
+    "複製直連",
+    "Copy Direct URL",
+    "直リンクをコピー",
+    "직접 링크 복사",
+    "Копировать URL",
+    "Copiar URL directa",
+    "Copier le lien direct"
+  ],
+  "复制码/链接": [
+    "複製碼/連結",
+    "Copy OTP/Link",
+    "コード/URLコピー",
+    "코드/링크 복사",
+    "Копир. код/URL",
+    "Copiar cód./URL",
+    "Copier code/lien"
+  ],
+  "复制示例": [
+    "複製範例",
+    "Copy Example",
+    "サンプルをコピー",
+    "예시 복사",
+    "Копировать пример",
+    "Copiar ejemplo",
+    "Copier l'exemple"
+  ],
+  "复制结果": [
+    "複製結果",
+    "Copy Result",
+    "結果をコピー",
+    "결과 복사",
+    "Копировать результат",
+    "Copiar resultado",
+    "Copier le résultat"
+  ],
+  "复制邮件主题": [
+    "複製郵件主旨",
+    "Copy Subject",
+    "件名をコピー",
+    "메일 제목 복사",
+    "Копировать тему письма",
+    "Copiar asunto",
+    "Copier l'objet"
+  ],
+  "复制邮箱地址": [
+    "複製信箱位址",
+    "Copy Email Address",
+    "メールアドレスをコピー",
+    "이메일 주소 복사",
+    "Копировать адрес почты",
+    "Copiar dirección de correo",
+    "Copier l'adresse e-mail"
+  ],
+  "复制验证 / 激活链接": [
+    "複製驗證 / 啟用連結",
+    "Copy Verification / Activation Link",
+    "認証 / 有効化リンクをコピー",
+    "인증 / 활성화 링크 복사",
+    "Копировать ссылку подтверждения",
+    "Copiar enlace de verificación / activación",
+    "Copier le lien de vérification / activation"
+  ],
+  "复制验证码 (": [
+    "複製驗證碼 (",
+    "Copy code (",
+    "認証コードをコピー (",
+    "인증코드 복사 (",
+    "Копировать код (",
+    "Copiar código (",
+    "Copier le code ("
+  ],
+  "外文邮件一键翻译": [
+    "外文郵件一鍵翻譯",
+    "One-Click Email Translation",
+    "外国語メールのワンクリック翻訳",
+    "외국어 메일 원클릭 번역",
+    "Перевод писем в один клик",
+    "Traducción de correos en un clic",
+    "Traduction d'e-mails en un clic"
+  ],
+  "外观与主题": [
+    "外觀與主題",
+    "Appearance & Theme",
+    "外観とテーマ",
+    "외관 및 테마",
+    "Оформление и тема",
+    "Apariencia y tema",
+    "Apparence et thème"
+  ],
+  "外观模式与配对主题": [
+    "外觀模式與配對主題",
+    "Color Mode & Paired Themes",
+    "外観モードとペアテーマ",
+    "화면 모드 및 페어링 테마",
+    "Режим оформления и парные темы",
+    "Modo de apariencia y temas vinculados",
+    "Mode d'apparence et thèmes associés"
+  ],
+  "多个目录用逗号分隔，默认 INBOX": [
+    "多個目錄請以逗號分隔，預設 INBOX",
+    "Separate multiple folders with commas (default: INBOX)",
+    "複数フォルダはカンマ区切り（既定: INBOX）",
+    "여러 폴더는 쉼표로 구분 (기본값: INBOX)",
+    "Несколько папок через запятую (по умолч. INBOX)",
+    "Separar carpetas con comas (pred.: INBOX)",
+    "Séparer les dossiers par des virgules (défaut : INBOX)"
+  ],
+  "多字段逻辑条件": [
+    "多欄位邏輯條件",
+    "Multi-Field Conditions",
+    "複数フィールド論理条件",
+    "다중 필드 논리 조건",
+    "Многополевые условия",
+    "Condiciones multicampo",
+    "Conditions multi-champs"
+  ],
+  "多条件组合筛选、前后特征词截取、批量导出附件与批删": [
+    "多條件組合篩選、前後特徵詞擷取、批次匯出附件與批次刪除",
+    "Multi-criteria filtering, delimiter extraction, bulk attachment export & deletion",
+    "複合条件フィルタ、前後キーワード抽出、添付一括保存・一括削除",
+    "다중 조건 필터링, 앞뒤 키워드 추출, 첨부파일 일괄 내보내기 및 일괄 삭제",
+    "Комбинированные фильтры, извлечение по маркерам, массовый экспорт вложений и удаление",
+    "Filtro multicriterio, extracción por delimitadores, exportación de adjuntos y borrado masivo",
+    "Filtrage multicritère, extraction par délimiteurs, export groupé des pièces jointes et suppression"
+  ],
+  "多条件组合筛选、前后词截取与批量导出": [
+    "多條件組合篩選、前後詞擷取與批次匯出",
+    "Multi-criteria filtering, substring extraction & bulk export",
+    "複合条件フィルタ、前後テキスト抽出、一括エクスポート",
+    "다중 조건 필터링, 앞뒤 텍스트 추출 및 일괄 내보내기",
+    "Комбинированные фильтры, извлечение текста и массовый экспорт",
+    "Filtro multicriterio, extracción de texto y exportación masiva",
+    "Filtrage multicritère, extraction de texte et export groupé"
+  ],
+  "多账号依次轮流一对一发送，大幅分散单号发信频次、规避 SMTP 限流": [
+    "多帳號依序輪流一對一傳送，大幅分散單一帳號寄信頻率、規避 SMTP 限流",
+    "Rotate multiple senders 1-to-1 to distribute volume and avoid SMTP rate limits",
+    "複数アカウントを順番に1対1送信し、単一アカウントの送信頻度を分散して SMTP 制限を回避",
+    "여러 계정을 순차 회전하며 1:1 발송하여 계정당 발송 빈도를 분산하고 SMTP 제한 회피",
+    "Поочерёдная отправка 1-к-1 с разных аккаунтов для снижения нагрузки и обхода лимитов SMTP",
+    "Rotar múltiples cuentas 1 a 1 para distribuir envíos y evitar límites SMTP",
+    "Alterner plusieurs comptes en envoi 1-à-1 pour répartir le volume et éviter les limites SMTP"
+  ],
+  "多邮箱极速工作台": [
+    "多信箱極速工作台",
+    "High-Speed Multi-Mailbox Workspace",
+    "マルチメール高速ワークスペース",
+    "초고속 멀티 메일 워크스페이스",
+    "Скоростное рабочее пространство для почты",
+    "Espacio ultrarrápido multibuzón",
+    "Espace multi-boîtes ultra-rapide"
+  ],
+  "夜间配对主题": [
+    "夜間配對主題",
+    "Paired Dark Theme",
+    "ダーク用ペアテーマ",
+    "다크 모드 페어링 테마",
+    "Парная тёмная тема",
+    "Tema oscuro vinculado",
+    "Thème sombre associé"
+  ],
+  "夜间默认：": [
+    "夜間預設：",
+    "Dark default: ",
+    "ダーク既定：",
+    "다크 기본값: ",
+    "Тёмная по умолч.: ",
+    "Oscuro pred.: ",
+    "Sombre par défaut : "
+  ],
+  "太棒了，当前没有未读邮件": [
+    "太棒了，目前沒有未讀郵件",
+    "All caught up! No unread emails",
+    "未読メールはありません",
+    "멋져요! 현재 읽지 않은 메일이 없습니다",
+    "Отлично, непрочитанных писем нет",
+    "¡Genial, no hay correos sin leer!",
+    "Parfait, aucun e-mail non lu"
+  ],
+  "失败": [
+    "失敗",
+    "Failed",
+    "失敗",
+    "실패",
+    "Ошибка",
+    "Fallido",
+    "Échec"
+  ],
+  "子号": [
+    "子號",
+    "Alias",
+    "サブ",
+    "서브계정",
+    "Алиас",
+    "Alias",
+    "Alias"
+  ],
+  "字体与视觉动效": [
+    "字型與視覺動效",
+    "Typography & Motion",
+    "フォントとアニメーション",
+    "글꼴 및 시각 효과",
+    "Шрифты и анимация",
+    "Tipografía y animaciones",
+    "Typographie et animations"
+  ],
+  "字段分隔符：": [
+    "欄位分隔符號：",
+    "Delimiter: ",
+    "区切り文字：",
+    "필드 구분자: ",
+    "Разделитель: ",
+    "Delimitador: ",
+    "Délimiteur : "
+  ],
+  "存为模板": [
+    "存為範本",
+    "Save Template",
+    "テンプレ保存",
+    "템플릿 저장",
+    "В шаблон",
+    "Guardar plantilla",
+    "Créer un modèle"
+  ],
+  "存储与更新": [
+    "儲存與更新",
+    "Storage & Updates",
+    "ストレージと更新",
+    "저장소 및 업데이트",
+    "Хранилище и обновления",
+    "Almacenamiento y actualizaciones",
+    "Stockage et mises à jour"
+  ],
+  "安全导出数据与审计报告": [
+    "安全匯出資料與稽核報告",
+    "Secure Data Export & Audit Reports",
+    "安全なデータエクスポートと監査レポート",
+    "안전한 데이터 내보내기 및 감사 보고서",
+    "Безопасный экспорт данных и аудит-отчётов",
+    "Exportación segura de datos e informes de auditoría",
+    "Export sécurisé des données et rapports d'audit"
+  ],
+  "安全锁：开启后上述远端已读、移动或删除动作才会实际执行": [
+    "安全鎖：開啟後上述遠端已讀、移動或刪除動作才會實際執行",
+    "Safety Lock: Must be enabled for remote read, move, or delete actions to take effect",
+    "安全ロック：有効時のみ上記のリモート既読・移動・削除が実際に実行されます",
+    "안전 잠금: 활성화해야 위의 원격 읽음, 이동 또는 삭제 작업이 실제 실행됩니다",
+    "Защитный замок: удалённое прочтение, перемещение и удаление работают только при включении",
+    "Bloqueo de seguridad: actívalo para ejecutar acciones remotas de lectura, movimiento o borrado",
+    "Verrou de sécurité : doit être activé pour exécuter la lecture, le déplacement ou la suppression à distance"
+  ],
+  "完整凭据串": [
+    "完整憑證串",
+    "Full Credential String",
+    "完全認証文字列",
+    "전체 자격증명 문자열",
+    "Полная строка данных",
+    "Cadena completa",
+    "Chaîne d'identifiants"
+  ],
+  "完整账号凭据串": [
+    "完整帳號憑證串",
+    "Full Account Credentials",
+    "完全なアカウント認証情報",
+    "전체 계정 자격증명 문자열",
+    "Полная строка учётных данных",
+    "Credenciales completas de la cuenta",
+    "Chaîne complète des identifiants du compte"
+  ],
+  "定位": [
+    "定位",
+    "Locate",
+    "移動",
+    "위치 찾기",
+    "Найти",
+    "Ubicar",
+    "Localiser"
+  ],
+  "定制应用明暗联动、主题色彩与全局界面排版比例": [
+    "自訂應用程式明暗連動、主題色彩與全域介面排版比例",
+    "Customize light/dark sync, color themes, and global UI scaling",
+    "ライト/ダーク連動、テーマカラー、全体の表示スケールをカスタマイズ",
+    "라이트/다크 연동, 테마 색상 및 전역 UI 배율 사용자 지정",
+    "Настройка светлой/тёмной темы, цветовой палитры и масштаба интерфейса",
+    "Personaliza modo claro/oscuro, colores del tema y escala de la interfaz",
+    "Personnaliser le mode clair/sombre, les couleurs du thème et l'échelle de l'interface"
+  ],
+  "定时与保活": [
+    "定時與保活",
+    "Schedule & Keep-Alive",
+    "定期実行とキープアライブ",
+    "스케줄 및 세션 유지",
+    "Расписание и Keep-Alive",
+    "Programación y Keep-Alive",
+    "Planification et maintien"
+  ],
+  "实时": [
+    "即時",
+    "Live",
+    "リアルタイム",
+    "실시간",
+    "Live",
+    "En vivo",
+    "Direct"
+  ],
+  "实时 IDLE": [
+    "即時 IDLE",
+    "Live IDLE",
+    "リアルタイム IDLE",
+    "실시간 IDLE",
+    "Live IDLE",
+    "IDLE en vivo",
+    "IDLE direct"
+  ],
+  "实时 IDLE…": [
+    "即時 IDLE…",
+    "Live IDLE…",
+    "リアルタイム IDLE…",
+    "실시간 IDLE…",
+    "Live IDLE…",
+    "IDLE en vivo…",
+    "IDLE direct…"
+  ],
+  "实时监控多邮箱连接健康度、收件脉冲与自动化流转": [
+    "即時監控多信箱連線健康度、收件脈衝與自動化流轉",
+    "Monitor multi-mailbox connection health, incoming mail pulse & automation pipelines in real time",
+    "複数メールボックスの接続状態、受信パルス、自動化フローをリアルタイム監視",
+    "다중 메일함 연결 상태, 수신 현황 및 자동화 흐름 실시간 모니터링",
+    "Мониторинг состояния подключений, входящего потока и автоматизации в реальном времени",
+    "Supervisa en tiempo real la salud de conexión, pulso de entrada y flujos automatizados",
+    "Surveiller en temps réel l'état des connexions, le flux entrant et les automatisations"
+  ],
+  "实时触发单号收信并返回最新验证码 / 激活链接 JSON": [
+    "即時觸發單一帳號收信並傳回最新驗證碼 / 啟用連結 JSON",
+    "Trigger instant sync for one account and return latest OTP / activation link as JSON",
+    "単一アカウントの即時受信を実行し、最新の認証コード / 有効化リンクを JSON で返却",
+    "단일 계정 실시간 수신을 트리거하고 최신 인증코드 / 활성화 링크 JSON 반환",
+    "Мгновенно проверить ящик и вернуть последний код / ссылку активации в JSON",
+    "Sincronizar cuenta al instante y devolver último código / enlace de activación en JSON",
+    "Déclencher la réception d'un compte et renvoyer le dernier code / lien d'activation en JSON"
+  ],
+  "密码": [
+    "密碼",
+    "Password",
+    "パスワード",
+    "비밀번호",
+    "Пароль",
+    "Contraseña",
+    "Mot de passe"
+  ],
+  "密码 / Token": [
+    "密碼 / Token",
+    "Password / Token",
+    "パスワード / Token",
+    "비밀번호 / Token",
+    "Пароль / Token",
+    "Contraseña / Token",
+    "Mot de passe / Token"
+  ],
+  "密码 / 应用专用授权码": [
+    "密碼 / 應用程式專用授權碼",
+    "Password / App-Specific Password",
+    "パスワード / アプリ専用パスワード",
+    "비밀번호 / 앱 전용 비밀번호",
+    "Пароль / Пароль приложения",
+    "Contraseña / Contraseña de aplicación",
+    "Mot de passe / Mot de passe d'application"
+  ],
+  "密码 / 授权码": [
+    "密碼 / 授權碼",
+    "Password / App Password",
+    "パスワード / 認証コード",
+    "비밀번호 / 앱 비밀번호",
+    "Пароль / Код доступа",
+    "Contraseña / Clave de app",
+    "Mot de passe / Clé d'app"
+  ],
+  "密码/Token失效": [
+    "密碼/Token失效",
+    "Auth/Token Expired",
+    "認証/Token無効",
+    "비밀번호/Token 만료",
+    "Ошибка пароля/Token",
+    "Clave/Token caducado",
+    "Mdp/Token expiré"
+  ],
+  "密送 (Bcc)": [
+    "密件副本 (Bcc)",
+    "Bcc",
+    "Bcc",
+    "숨은참조 (Bcc)",
+    "Скрытая (Bcc)",
+    "CCO (Bcc)",
+    "Cci (Bcc)"
+  ],
+  "导入": [
+    "匯入",
+    "Import",
+    "インポート",
+    "가져오기",
+    "Импорт",
+    "Importar",
+    "Importer"
+  ],
+  "导入 CSV / TXT": [
+    "匯入 CSV / TXT",
+    "Import CSV / TXT",
+    "CSV / TXT インポート",
+    "CSV / TXT 가져오기",
+    "Импорт CSV / TXT",
+    "Importar CSV / TXT",
+    "Importer CSV / TXT"
+  ],
+  "导入到分组：": [
+    "匯入到分組：",
+    "Import to group: ",
+    "インポート先グループ：",
+    "그룹으로 가져오기: ",
+    "Импорт в группу: ",
+    "Importar al grupo: ",
+    "Importer dans le groupe : "
+  ],
+  "导出": [
+    "匯出",
+    "Export",
+    "エクスポート",
+    "내보내기",
+    "Экспорт",
+    "Exportar",
+    "Exporter"
+  ],
+  "导出 / 复制此组凭据": [
+    "匯出 / 複製此組憑證",
+    "Export / Copy Group Credentials",
+    "このグループの認証情報をエクスポート / コピー",
+    "이 그룹 자격증명 내보내기 / 복사",
+    "Экспорт / копирование данных группы",
+    "Exportar / copiar credenciales del grupo",
+    "Exporter / copier les identifiants du groupe"
+  ],
+  "导出 CSV": [
+    "匯出 CSV",
+    "Export CSV",
+    "CSV エクスポート",
+    "CSV 내보내기",
+    "Экспорт CSV",
+    "Exportar CSV",
+    "Exporter CSV"
+  ],
+  "导出 TXT": [
+    "匯出 TXT",
+    "Export TXT",
+    "TXT エクスポート",
+    "TXT 내보내기",
+    "Экспорт TXT",
+    "Exportar TXT",
+    "Exporter TXT"
+  ],
+  "导出健康号 (": [
+    "匯出健康帳號 (",
+    "Export healthy (",
+    "正常アカウントをエクスポート (",
+    "정상 계정 내보내기 (",
+    "Экспорт рабочих (",
+    "Exportar sanas (",
+    "Exporter comptes sains ("
+  ],
+  "导出凭据": [
+    "匯出憑證",
+    "Export Credentials",
+    "認証情報エクスポート",
+    "자격증명 내보내기",
+    "Экспорт учётных данных",
+    "Exportar credenciales",
+    "Exporter les identifiants"
+  ],
+  "导出加密迁移包 (.mdbak)": [
+    "匯出加密遷移套件 (.mdbak)",
+    "Export Encrypted Backup (.mdbak)",
+    "暗号化移行バックアップをエクスポート (.mdbak)",
+    "암호화 마이그레이션 백업 내보내기 (.mdbak)",
+    "Экспорт зашифрованного бэкапа (.mdbak)",
+    "Exportar respaldo cifrado (.mdbak)",
+    "Exporter la sauvegarde chiffrée (.mdbak)"
+  ],
+  "导出原始 .eml 邮件归档文件": [
+    "匯出原始 .eml 郵件封存檔案",
+    "Export raw .eml email archive files",
+    "元の .eml メールアーカイブをエクスポート",
+    "원본 .eml 메일 보관 파일 내보내기",
+    "Экспорт исходных файлов писем .eml",
+    "Exportar archivos de correo originales .eml",
+    "Exporter les fichiers d'archive e-mail .eml bruts"
+  ],
+  "导出原始邮件 (.eml)": [
+    "匯出原始郵件 (.eml)",
+    "Export Raw Email (.eml)",
+    "元メールをエクスポート (.eml)",
+    "원본 메일 내보내기 (.eml)",
+    "Экспорт оригинала (.eml)",
+    "Exportar correo original (.eml)",
+    "Exporter l'e-mail brut (.eml)"
+  ],
+  "导出所选": [
+    "匯出所選",
+    "Export Selected",
+    "選択をエクスポート",
+    "선택 항목 내보내기",
+    "Экспорт выбранных",
+    "Exportar selección",
+    "Exporter la sélection"
+  ],
+  "导出收发邮件与提取结果 CSV": [
+    "匯出收發郵件與擷取結果 CSV",
+    "Export Emails & Extracted Results (CSV)",
+    "送受信メールと抽出結果を CSV エクスポート",
+    "수발신 메일 및 추출 결과 CSV 내보내기",
+    "Экспорт писем и извлечённых данных в CSV",
+    "Exportar correos y resultados extraídos en CSV",
+    "Exporter les e-mails et résultats extraits en CSV"
+  ],
+  "导出脱敏审计报告 ZIP": [
+    "匯出遮罩稽核報告 ZIP",
+    "Export Redacted Audit Report (ZIP)",
+    "マスク済み監査レポートを ZIP エクスポート",
+    "비식별화 감사 보고서 ZIP 내보내기",
+    "Экспорт обезличенного аудит-отчёта (ZIP)",
+    "Exportar informe de auditoría anonimizado (ZIP)",
+    "Exporter le rapport d'audit anonymisé (ZIP)"
+  ],
+  "导出账号明文凭据 CSV (全字段)": [
+    "匯出帳號明文憑證 CSV (全欄位)",
+    "Export Plaintext Account Credentials CSV (All Fields)",
+    "アカウント平文認証情報を CSV エクスポート (全項目)",
+    "계정 평문 자격증명 CSV 내보내기 (전체 필드)",
+    "Экспорт открытых учётных данных в CSV (все поля)",
+    "Exportar credenciales en texto plano CSV (todos los campos)",
+    "Exporter les identifiants en clair CSV (tous les champs)"
+  ],
+  "导出账号明文凭据 TXT (----)": [
+    "匯出帳號明文憑證 TXT (----)",
+    "Export Plaintext Account Credentials TXT (----)",
+    "アカウント平文認証情報を TXT エクスポート (----)",
+    "계정 평문 자격증명 TXT 내보내기 (----)",
+    "Экспорт открытых учётных данных в TXT (----)",
+    "Exportar credenciales en texto plano TXT (----)",
+    "Exporter les identifiants en clair TXT (----)"
+  ],
+  "导出跨设备全量加密迁移包 (.mdbak)": [
+    "匯出跨裝置全量加密遷移套件 (.mdbak)",
+    "Export Full Cross-Device Encrypted Backup (.mdbak)",
+    "デバイス間移行用の完全暗号化バックアップをエクスポート (.mdbak)",
+    "기기 간 전체 암호화 마이그레이션 패키지 내보내기 (.mdbak)",
+    "Экспорт полного зашифрованного пакета миграции (.mdbak)",
+    "Exportar paquete completo de migración cifrado (.mdbak)",
+    "Exporter le pack complet de migration chiffré (.mdbak)"
+  ],
+  "导出附件中…": [
+    "匯出附件中…",
+    "Exporting attachments…",
+    "添付ファイルをエクスポート中…",
+    "첨부파일 내보내는 중…",
+    "Экспорт вложений…",
+    "Exportando adjuntos…",
+    "Export des pièces jointes…"
+  ],
+  "封)": [
+    "封)",
+    " msgs)",
+    "通)",
+    "통)",
+    " писем)",
+    " correos)",
+    " e-mails)"
+  ],
+  "封邮件吗？": [
+    "封郵件嗎？",
+    " emails?",
+    " 通のメール？",
+    "통의 메일?",
+    " писем?",
+    " correos?",
+    " e-mails ?"
+  ],
+  "封邮件）": [
+    "封郵件）",
+    " emails)",
+    " 通のメール）",
+    "통의 메일)",
+    " писем)",
+    " correos)",
+    " e-mails)"
+  ],
+  "将使用 PBKDF2-HMAC-SHA256 (210,000 次迭代) + AES-256-GCM 加密导出全部邮箱、密码、OAuth Token、2FA 密钥、分组标签、代理池与规则设置。请牢记主密码：": [
+    "將使用 PBKDF2-HMAC-SHA256 (210,000 次迭代) + AES-256-GCM 加密匯出全部信箱、密碼、OAuth Token、2FA 金鑰、分組標籤、代理池與規則設定。請牢記主密碼：",
+    "All accounts, passwords, OAuth Tokens, 2FA secrets, groups, tags, proxy pools, and rules will be encrypted with PBKDF2-HMAC-SHA256 (210,000 iterations) + AES-256-GCM. Remember your master password:",
+    "PBKDF2-HMAC-SHA256 (210,000回反復) + AES-256-GCM で全メール、パスワード、OAuth Token、2FA シークレット、グループ、プロキシプール、ルール設定を暗号化エクスポートします。マスターパスワードを必ず控えてください：",
+    "PBKDF2-HMAC-SHA256 (210,000회 반복) + AES-256-GCM으로 모든 메일함, 비밀번호, OAuth Token, 2FA 시크릿, 그룹 태그, 프록시 풀 및 규칙 설정을 암호화하여 내보냅니다. 마스터 비밀번호를 꼭 기억하세요:",
+    "Все ящики, пароли, OAuth Token, ключи 2FA, группы, прокси-пулы и правила будут зашифрованы через PBKDF2-HMAC-SHA256 (210 000 итераций) + AES-256-GCM. Запомните мастер-пароль:",
+    "Se exportarán todas las cuentas, contraseñas, OAuth Tokens, claves 2FA, grupos, proxies y reglas cifrados con PBKDF2-HMAC-SHA256 (210.000 iteraciones) + AES-256-GCM. Recuerda tu contraseña maestra:",
+    "Tous les comptes, mots de passe, OAuth Tokens, clés 2FA, groupes, proxys et règles seront chiffrés via PBKDF2-HMAC-SHA256 (210 000 itérations) + AES-256-GCM. Retenez bien votre mot de passe maître :"
+  ],
+  "将向该邮箱自身地址发送一封带随机 UUID 的 SMTP 权限自检邮件，是否继续？": [
+    "將向該信箱自身位址傳送一封帶隨機 UUID 的 SMTP 權限自我檢測郵件，是否繼續？",
+    "Send an SMTP self-check email with a random UUID to this mailbox's own address. Continue?",
+    "このメールアドレス宛にランダム UUID 付きの SMTP 権限セルフテストメールを送信します。続行しますか？",
+    "이 메일함의 자체 주소로 무작위 UUID가 포함된 SMTP 권한 자가 진단 메일을 보냅니다. 계속할까요?",
+    "На собственный адрес этого ящика будет отправлено тестовое письмо SMTP со случайным UUID. Продолжить?",
+    "Se enviará un correo de autodiagnóstico SMTP con un UUID aleatorio a esta misma dirección. ¿Continuar?",
+    "Un e-mail d'auto-test SMTP avec un UUID aléatoire sera envoyé à cette propre adresse. Continuer ?"
+  ],
+  "将当前主题与正文保存为可复用发件模板": [
+    "將目前主旨與內文儲存為可重複使用的寄件範本",
+    "Save current subject and body as a reusable email template",
+    "現在の件名と本文を再利用可能な送信テンプレートとして保存",
+    "현재 제목과 본문을 재사용 가능한 발신 템플릿으로 저장",
+    "Сохранить текущие тему и текст как шаблон письма",
+    "Guardar asunto y cuerpo actuales como plantilla reutilizable",
+    "Enregistrer l'objet et le corps actuels comme modèle réutilisable"
+  ],
+  "展开 / 收起脱敏运行日志抽屉": [
+    "展開 / 收合遮罩執行日誌抽屜",
+    "Toggle redacted runtime log drawer",
+    "マスク済み実行ログドロワーを開閉",
+    "비식별화 실행 로그 서랍 펼치기 / 접기",
+    "Открыть / скрыть панель обезличенных логов",
+    "Mostrar / ocultar panel de registros anonimizados",
+    "Afficher / masquer le tiroir des journaux anonymisés"
+  ],
+  "展开目录栏": [
+    "展開目錄欄",
+    "Expand Folders",
+    "フォルダ欄を展開",
+    "폴더 패널 펼치기",
+    "Развернуть папки",
+    "Expandir carpetas",
+    "Développer les dossiers"
+  ],
+  "工作台总览": [
+    "工作台總覽",
+    "Workspace Overview",
+    "ワークスペース概要",
+    "워크스페이스 총람",
+    "Обзор рабочей области",
+    "Resumen del espacio",
+    "Vue d'ensemble"
+  ],
+  "工作台概览": [
+    "工作台概覽",
+    "Dashboard",
+    "ダッシュボード",
+    "워크스페이스 개요",
+    "Панель обзора",
+    "Panel general",
+    "Tableau de bord"
+  ],
+  "工作台概览页快捷指令槽位": [
+    "工作台概覽頁快捷指令槽位",
+    "Dashboard Quick Action Slots",
+    "ダッシュボードのクイックアクションスロット",
+    "대시보드 빠른 명령 슬롯",
+    "Слоты быстрых команд на панели обзора",
+    "Ranuras de acciones rápidas del panel",
+    "Emplacements d'actions rapides du tableau de bord"
+  ],
+  "已从剪贴板填入授权码": [
+    "已從剪貼簿填入授權碼",
+    "Pasted authorization code from clipboard",
+    "クリップボードから認証コードを入力しました",
+    "클립보드에서 인증코드를 채웠습니다",
+    "Код авторизации вставлен из буфера обмена",
+    "Código de autorización pegado desde el portapapeles",
+    "Code d'autorisation collé depuis le presse-papiers"
+  ],
+  "已停止": [
+    "已停止",
+    "Stopped",
+    "停止済み",
+    "중지됨",
+    "Остановлено",
+    "Detenido",
+    "Arrêté"
+  ],
+  "已关闭全局代理池取件": [
+    "已關閉全域代理池收件",
+    "Global proxy pool fetching disabled",
+    "グローバルプロキシプール受信を無効にしました",
+    "전역 프록시 풀 수신 비활성화됨",
+    "Получение через глобальный прокси-пул отключено",
+    "Recepción con pool global de proxies desactivada",
+    "Récupération via le pool de proxys global désactivée"
+  ],
+  "已关闭应用级 PIN 码锁屏": [
+    "已關閉應用程式級 PIN 碼鎖定螢幕",
+    "App PIN lock disabled",
+    "アプリ PIN ロックを無効にしました",
+    "앱 PIN 잠금이 해제되었습니다",
+    "Блокировка приложения PIN-кодом отключена",
+    "Bloqueo con PIN de la aplicación desactivado",
+    "Verrouillage par code PIN désactivé"
+  ],
+  "已关闭秒级接码监听": [
+    "已關閉秒級接碼監聽",
+    "Instant OTP push listener disabled",
+    "リアルタイム受信リスナーを停止しました",
+    "실시간 코드 수신 감지가 꺼졌습니다",
+    "Мгновенный приём кодов отключён",
+    "Escucha instantánea de códigos desactivada",
+    "Écoute OTP instantanée désactivée"
+  ],
+  "已切换为 HTML 邮件原色白底纸张": [
+    "已切換為 HTML 郵件原色白底紙張",
+    "Switched to original white paper view for HTML email",
+    "HTML メールをオリジナルの白紙背景に切り替えました",
+    "HTML 메일 원본 흰색 용지 모드로 전환됨",
+    "Включён исходный светлый фон для HTML-письма",
+    "Cambiado a fondo blanco original para correo HTML",
+    "Basculé sur le fond papier blanc original pour l'e-mail HTML"
+  ],
+  "已删除": [
+    "已刪除",
+    "Deleted",
+    "削除済み",
+    "삭제됨",
+    "Удалено",
+    "Eliminado",
+    "Supprimé"
+  ],
+  "已勾选": [
+    "已勾選",
+    "Selected",
+    "選択中",
+    "선택됨",
+    "Выбрано",
+    "Seleccionado",
+    "Sélectionné"
+  ],
+  "已发": [
+    "已寄",
+    "Sent",
+    "送信済",
+    "보냄",
+    "Отпр.",
+    "Enviados",
+    "Envoyés"
+  ],
+  "已发送": [
+    "已寄出",
+    "Sent",
+    "送信済み",
+    "보낸편지함",
+    "Отправленные",
+    "Enviados",
+    "Envoyés"
+  ],
+  "已启用": [
+    "已啟用",
+    "Enabled",
+    "有効",
+    "활성화됨",
+    "Включено",
+    "Activado",
+    "Activé"
+  ],
+  "已启用自定义正则": [
+    "已啟用自訂正規表示式",
+    "Custom regex enabled",
+    "カスタム正規表現が有効です",
+    "사용자 지정 정규식 활성화됨",
+    "Пользовательский regex включён",
+    "Expresión regular personalizada activada",
+    "Expression régulière personnalisée activée"
+  ],
+  "已复制": [
+    "已複製",
+    "Copied",
+    "コピー完了",
+    "복사됨",
+    "Скопировано",
+    "Copiado",
+    "Copié"
+  ],
+  "已复制 Python 示例代码": [
+    "已複製 Python 範例程式碼",
+    "Copied Python example code",
+    "Python サンプルコードをコピーしました",
+    "Python 예시 코드 복사됨",
+    "Пример кода Python скопирован",
+    "Código de ejemplo en Python copiado",
+    "Exemple de code Python copié"
+  ],
+  "已复制全部 (": [
+    "已複製全部 (",
+    "Copied all (",
+    "すべてコピーしました (",
+    "모두 복사됨 (",
+    "Скопировано всё (",
+    "Todo copiado (",
+    "Tout copié ("
+  ],
+  "已复制泛解析子号取码直链": [
+    "已複製泛解析子號取碼直連",
+    "Copied Catch-All alias OTP API URL",
+    "Catch-All サブアドレス取得URLをコピーしました",
+    "Catch-All 서브 계정 코드 URL 복사됨",
+    "Прямая ссылка получения кода Catch-All скопирована",
+    "URL directa de código Catch-All copiada",
+    "URL directe de code d'alias Catch-All copiée"
+  ],
+  "已复制激活链接": [
+    "已複製啟用連結",
+    "Copied activation link",
+    "有効化リンクをコピーしました",
+    "활성화 링크 복사됨",
+    "Ссылка активации скопирована",
+    "Enlace de activación copiado",
+    "Lien d'activation copié"
+  ],
+  "已复制直链 API 示例": [
+    "已複製直連 API 範例",
+    "Copied direct API URL example",
+    "直リンク API サンプルをコピーしました",
+    "직접 링크 API 예시 복사됨",
+    "Пример прямой ссылки API скопирован",
+    "Ejemplo de URL directa de API copiado",
+    "Exemple d'URL directe d'API copié"
+  ],
+  "已复制验证 / 激活链接": [
+    "已複製驗證 / 啟用連結",
+    "Copied verification / activation link",
+    "認証 / 有効化リンクをコピーしました",
+    "인증 / 활성화 링크 복사됨",
+    "Ссылка подтверждения / активации скопирована",
+    "Enlace de verificación / activación copiado",
+    "Lien de vérification / activation copié"
+  ],
+  "已复制验证链接": [
+    "已複製驗證連結",
+    "Copied verification link",
+    "認証リンクをコピーしました",
+    "인증 링크 복사됨",
+    "Ссылка подтверждения скопирована",
+    "Enlace de verificación copiado",
+    "Lien de vérification copié"
+  ],
+  "已完成数据库碎片整理与运行内存释放": [
+    "已完成資料庫重組與執行記憶體釋放",
+    "Database compacted and runtime memory freed",
+    "データベースの最適化とメモリ解放が完了しました",
+    "데이터베이스 조각 모음 및 런타임 메모리 해제 완료",
+    "База данных оптимизирована, свободная память очищена",
+    "Base de datos compactada y memoria liberada",
+    "Base de données compactée et mémoire vive libérée"
+  ],
+  "已开启 HTML 邮件智能护眼暗色适配": [
+    "已開啟 HTML 郵件智慧護眼暗色適配",
+    "Enabled smart dark mode adaptation for HTML email",
+    "HTML メールのスマートダークモード適応を有効にしました",
+    "HTML 메일 스마트 눈 보호 다크 모드 적용됨",
+    "Включена умная тёмная адаптация HTML-письма",
+    "Adaptación oscura inteligente activada para correo HTML",
+    "Adaptation sombre intelligente activée pour l'e-mail HTML"
+  ],
+  "已开启全局代理池取件": [
+    "已開啟全域代理池收件",
+    "Global proxy pool fetching enabled",
+    "グローバルプロキシプール受信を有効にしました",
+    "전역 프록시 풀 수신 활성화됨",
+    "Получение через глобальный прокси-пул включено",
+    "Recepción con pool global de proxies activada",
+    "Récupération via le pool de proxys global activée"
+  ],
+  "已开启：将通过 IMAP / POP3 / Graph 连接服务器永久删除对应原邮件（不可恢复）": [
+    "已開啟：將透過 IMAP / POP3 / Graph 連線伺服器永久刪除對應原郵件（不可復原）",
+    "Enabled: Permanently deletes original emails on server via IMAP / POP3 / Graph (irreversible)",
+    "有効：IMAP / POP3 / Graph 経由でサーバー上の元メールを完全削除します（復元不可）",
+    "활성화됨: IMAP / POP3 / Graph를 통해 서버의 원본 메일을 영구 삭제합니다 (복구 불가)",
+    "Включено: письма будут безвозвратно удалены с сервера по IMAP / POP3 / Graph",
+    "Activado: eliminará permanentemente los correos originales del servidor vía IMAP / POP3 / Graph (irreversible)",
+    "Activé : supprime définitivement les e-mails originaux du serveur via IMAP / POP3 / Graph (irréversible)"
+  ],
+  "已恢复全部默认自适应列宽": [
+    "已恢復全部預設自適應欄寬",
+    "Restored all columns to default auto-fit widths",
+    "すべての列幅を既定の自動調整に戻しました",
+    "모든 열 너비를 기본 자동 맞춤으로 복원했습니다",
+    "Восстановлена автоширина всех столбцов по умолчанию",
+    "Restaurado el ancho automático predeterminado de todas las columnas",
+    "Largeurs automatiques par défaut restaurées pour toutes les colonnes"
+  ],
+  "已恢复该列默认自适应宽度": [
+    "已恢復該欄預設自適應寬度",
+    "Restored column to default auto-fit width",
+    "この列の幅を既定の自動調整に戻しました",
+    "이 열 너비를 기본 자동 맞춤으로 복원했습니다",
+    "Восстановлена автоширина столбца по умолчанию",
+    "Restaurado el ancho automático predeterminado de la columna",
+    "Largeur automatique par défaut restaurée pour cette colonne"
+  ],
+  "已恢复默认上下分栏比例": [
+    "已恢復預設上下分割比例",
+    "Restored default vertical split ratio",
+    "上下分割比率を既定値に戻しました",
+    "기본 상하 분할 비율로 복원됨",
+    "Восстановлена пропорция вертикального разделения",
+    "Restaurada la proporción vertical predeterminada",
+    "Proportion de division verticale par défaut restaurée"
+  ],
+  "已恢复默认目录栏宽度": [
+    "已恢復預設目錄欄寬度",
+    "Restored default folder pane width",
+    "フォルダ欄の幅を既定値に戻しました",
+    "기본 폴더 패널 너비로 복원됨",
+    "Восстановлена ширина панели папок по умолчанию",
+    "Restaurado el ancho predeterminado del panel de carpetas",
+    "Largeur par défaut du panneau des dossiers restaurée"
+  ],
+  "已恢复默认邮件列表宽度": [
+    "已恢復預設郵件清單寬度",
+    "Restored default message list width",
+    "メール一覧の幅を既定値に戻しました",
+    "기본 메일 목록 너비로 복원됨",
+    "Восстановлена ширина списка писем по умолчанию",
+    "Restaurado el ancho predeterminado de la lista de correos",
+    "Largeur par défaut de la liste des e-mails restaurée"
+  ],
+  "已星标": [
+    "已加星號",
+    "Starred",
+    "スター付き",
+    "별표됨",
+    "Избранное",
+    "Destacado",
+    "Suivi"
+  ],
+  "已测总数": [
+    "已測總數",
+    "Total Tested",
+    "テスト済数",
+    "테스트 총수",
+    "Проверено",
+    "Total probado",
+    "Total testé"
+  ],
+  "已清空历史运行日志与临时更新缓存": [
+    "已清空歷史執行日誌與暫存更新快取",
+    "Cleared runtime logs and temporary update cache",
+    "実行ログ履歴と一時更新キャッシュを消去しました",
+    "실행 로그 기록 및 임시 업데이트 캐시를 비웠습니다",
+    "Журналы работы и временный кэш обновлений очищены",
+    "Registros históricos y caché temporal de actualizaciones borrados",
+    "Journaux d'exécution et cache temporaire de mise à jour effacés"
+  ],
+  "已清空暂存草稿": [
+    "已清空暫存草稿",
+    "Draft cleared",
+    "下書きを消去しました",
+    "임시 초안을 비웠습니다",
+    "Черновик очищен",
+    "Borrador descartado",
+    "Brouillon effacé"
+  ],
+  "已禁用": [
+    "已停用",
+    "Disabled",
+    "無効",
+    "비활성화됨",
+    "Отключено",
+    "Desactivado",
+    "Désactivé"
+  ],
+  "已绑定固定代理": [
+    "已綁定固定代理",
+    "Static proxy bound",
+    "固定プロキシを紐付けました",
+    "고정 프록시 연결됨",
+    "Постоянный прокси привязан",
+    "Proxy fijo vinculado",
+    "Proxy fixe associé"
+  ],
+  "已自动回填": [
+    "已自動回填",
+    "Auto-filled",
+    "自動入力済み",
+    "자동 입력됨",
+    "Автозаполнено",
+    "Autorrellenado",
+    "Rempli automatiquement"
+  ],
+  "已自动恢复上次未发送的草稿（输入内容将实时自动暂存，发送成功后自动清除）": [
+    "已自動恢復上次未傳送的草稿（輸入內容將即時自動暫存，傳送成功後自動清除）",
+    "Restored unsent draft (changes save automatically and clear once sent)",
+    "未送信の下書きを復元しました（入力内容は自動保存され、送信完了後に消去されます）",
+    "미전송 초안을 자동 복구했습니다 (입력 내용은 실시간 임시 저장되며 발송 완료 시 자동 삭제됩니다)",
+    "Восстановлен неотправленный черновик (сохраняется автоматически и очищается после отправки)",
+    "Borrador no enviado restaurado (se guarda automáticamente al escribir y se borra al enviar)",
+    "Brouillon non envoyé restauré (sauvegardé en temps réel et effacé après l'envoi)"
+  ],
+  "已解除代理绑定": [
+    "已解除代理綁定",
+    "Proxy unbound",
+    "プロキシ紐付けを解除しました",
+    "프록시 연결 해제됨",
+    "Прокси отвязан",
+    "Proxy desvinculado",
+    "Proxy dissocié"
+  ],
+  "已设": [
+    "已設",
+    "Set",
+    "設定済",
+    "설정됨",
+    "Задан",
+    "Fijado",
+    "Défini"
+  ],
+  "已识别": [
+    "已識別",
+    "Detected",
+    "認識済み",
+    "인식됨",
+    "Распознано",
+    "Detectado",
+    "Détecté"
+  ],
+  "已读": [
+    "已讀",
+    "Read",
+    "既読",
+    "읽음",
+    "Прочит.",
+    "Leído",
+    "Lu"
+  ],
+  "已读 / 未读": [
+    "已讀 / 未讀",
+    "Read / Unread",
+    "既読 / 未読",
+    "읽음 / 안읽음",
+    "Прочит. / Непрочит.",
+    "Leído / No leído",
+    "Lu / Non lu"
+  ],
+  "已重新生成新的 API 访问令牌": [
+    "已重新產生新的 API 存取權杖",
+    "Regenerated new API access token",
+    "新しい API アクセストークンを再生成しました",
+    "새 API 액세스 토큰을 재생성했습니다",
+    "Создан новый токен доступа к API",
+    "Nuevo token de acceso API regenerado",
+    "Nouveau jeton d'accès API régénéré"
+  ],
+  "已隐藏保护（单击直接复制密码，或点左侧小眼睛查看）": [
+    "已隱藏保護（單擊直接複製密碼，或點左側小眼睛檢視）",
+    "Hidden for security (click to copy password, or click eye icon to reveal)",
+    "保護のため非表示（クリックでパスワードをコピー、左の目アイコンで表示）",
+    "보안 숨김 처리됨 (클릭하여 비밀번호 복사, 또는 왼쪽 눈 아이콘으로 보기)",
+    "Скрыто (нажмите для копирования пароля или на значок глаза слева для показа)",
+    "Oculto por seguridad (clic para copiar contraseña o icono del ojo para mostrar)",
+    "Masqué par sécurité (cliquer pour copier le mot de passe ou sur l'œil pour afficher)"
+  ],
+  "已隐藏保护（单击直接复制最新 Refresh Token，或点左侧小眼睛查看）": [
+    "已隱藏保護（單擊直接複製最新 Refresh Token，或點左側小眼睛檢視）",
+    "Hidden for security (click to copy latest Refresh Token, or click eye icon to reveal)",
+    "保護のため非表示（クリックで最新 Refresh Token をコピー、左の目アイコンで表示）",
+    "보안 숨김 처리됨 (클릭하여 최신 Refresh Token 복사, 또는 왼쪽 눈 아이콘으로 보기)",
+    "Скрыто (нажмите для копирования Refresh Token или на значок глаза слева для показа)",
+    "Oculto por seguridad (clic para copiar último Refresh Token o icono del ojo para mostrar)",
+    "Masqué par sécurité (cliquer pour copier le dernier Refresh Token ou sur l'œil pour afficher)"
+  ],
+  "常用发件模板": [
+    "常用寄件範本",
+    "Saved Email Templates",
+    "よく使う送信テンプレート",
+    "자주 쓰는 발신 템플릿",
+    "Шаблоны для отправки",
+    "Plantillas frecuentes",
+    "Modèles d'envoi fréquents"
+  ],
+  "常规与安全": [
+    "一般與安全",
+    "General & Security",
+    "一般とセキュリティ",
+    "일반 및 보안",
+    "Общие и безопасность",
+    "General y seguridad",
+    "Général et sécurité"
+  ],
+  "常规与视觉": [
+    "一般與視覺",
+    "General & Visuals",
+    "一般と外観",
+    "일반 및 비주얼",
+    "Общие и внешний вид",
+    "General y apariencia",
+    "Général et affichage"
+  ],
+  "常规体验优化与稳定性提升。": [
+    "一般體驗最佳化與穩定性提升。",
+    "General experience improvements and stability enhancements.",
+    "全般的な操作性の改善と安定性の向上。",
+    "전반적인 사용성 최적화 및 안정성 향상.",
+    "Общие улучшения интерфейса и повышение стабильности.",
+    "Mejoras generales de experiencia y mayor estabilidad.",
+    "Améliorations générales de l'expérience et de la stabilité."
+  ],
+  "常规写信": [
+    "一般寫信",
+    "Standard Compose",
+    "通常作成",
+    "일반 메일 작성",
+    "Обычное письмо",
+    "Redacción estándar",
+    "Rédaction standard"
+  ],
+  "并发": [
+    "並行",
+    "Threads",
+    "並列数",
+    "동시성",
+    "Потоки",
+    "Hilos",
+    "Threads"
+  ],
+  "并发取件": [
+    "並行收件",
+    "Batch Sync",
+    "並列受信",
+    "동시 수신",
+    "Массовый сбор",
+    "Sincr. masiva",
+    "Synchro groupée"
+  ],
+  "并发连接中…": [
+    "並行連線中…",
+    "Connecting concurrently…",
+    "並列接続中…",
+    "동시 연결 중…",
+    "Параллельное подключение…",
+    "Conectando en paralelo…",
+    "Connexion parallèle…"
+  ],
+  "并输入上述验证码。": [
+    "並輸入上述驗證碼。",
+    "and enter the verification code above.",
+    "上記の認証コードを入力してください。",
+    "위의 인증코드를 입력하세요.",
+    "и введите указанный выше код.",
+    "e introduce el código anterior.",
+    "et saisissez le code ci-dessus."
+  ],
+  "应用在后台继续静默运行并执行定时收件": [
+    "應用程式在背景繼續靜默執行並執行定時收件",
+    "App continues running silently in background for scheduled sync",
+    "アプリはバックグラウンドで動作を続け、定期受信を実行します",
+    "앱이 백그라운드에서 계속 조용히 실행되며 정기 수신을 수행합니다",
+    "Приложение продолжает тихо работать в фоне и проверять почту",
+    "La app sigue ejecutándose en segundo plano con recepción programada",
+    "L'application continue en arrière-plan pour la synchronisation planifiée"
+  ],
+  "应用级 PIN 码锁屏": [
+    "應用程式級 PIN 碼鎖定螢幕",
+    "App PIN Lock",
+    "アプリ PIN ロック",
+    "앱 PIN 화면 잠금",
+    "Блокировка по PIN-коду",
+    "Bloqueo con PIN",
+    "Verrouillage par PIN"
+  ],
+  "应用锁 PIN 码已生效": [
+    "應用程式鎖 PIN 碼已生效",
+    "App PIN lock is now active",
+    "アプリロック PIN が有効になりました",
+    "앱 잠금 PIN이 적용되었습니다",
+    "PIN-код блокировки активирован",
+    "PIN de bloqueo activado",
+    "Code PIN de verrouillage activé"
+  ],
+  "废件": [
+    "廢件",
+    "Trash",
+    "ゴミ箱",
+    "휴지통",
+    "Корзина",
+    "Papelera",
+    "Corbeille"
+  ],
+  "开启": [
+    "開啟",
+    "Enable",
+    "有効化",
+    "켜기",
+    "Вкл.",
+    "Activar",
+    "Activer"
+  ],
+  "开启全局代理池轮询": [
+    "開啟全域代理池輪詢",
+    "Enable Global Proxy Pool Rotation",
+    "グローバルプロキシプール巡回を有効化",
+    "전역 프록시 풀 순환 켜기",
+    "Включить ротацию глобального прокси-пула",
+    "Activar rotación global del pool de proxies",
+    "Activer la rotation du pool de proxys global"
+  ],
+  "开启后窗口在截图、OBS 录屏及远程桌面画面中自动隐身": [
+    "開啟後視窗在截圖、OBS 錄影及遠端桌面畫面中自動隱身",
+    "Hide window from screenshots, OBS recordings, and remote desktop capture",
+    "有効にするとスクリーンショット、OBS 録画、リモートデスクトップ画面からウィンドウを非表示化",
+    "활성화 시 스크린샷, OBS 녹화 및 원격 데스크톱 화면에서 창이 자동으로 숨겨집니다",
+    "Скрывать окно на скриншотах, при записи в OBS и в удалённом рабочем столе",
+    "Ocultar ventana automáticamente en capturas, grabaciones OBS y escritorio remoto",
+    "Masquer automatiquement la fenêtre des captures d'écran, d'OBS et du bureau à distance"
+  ],
+  "开启实时 IDLE": [
+    "開啟即時 IDLE",
+    "Enable Live IDLE",
+    "リアルタイム IDLE を有効化",
+    "실시간 IDLE 켜기",
+    "Включить Live IDLE",
+    "Activar IDLE en vivo",
+    "Activer IDLE direct"
+  ],
+  "开启实时监听的邮箱收到新验证码时自动写入系统剪贴板": [
+    "開啟即時監聽的信箱收到新驗證碼時自動寫入系統剪貼簿",
+    "Auto-copy incoming OTP codes to clipboard for mailboxes with live IDLE active",
+    "リアルタイム監視中のメールボックスで新着認証コードを受信時にクリップボードへ自動コピー",
+    "실시간 감지 중인 메일함에 새 인증코드 도착 시 시스템 클립보드에 자동 복사",
+    "Автоматически копировать новые коды в буфер обмена для ящиков с активным IDLE",
+    "Copiar automáticamente nuevos códigos al portapapeles en buzones con escucha en vivo",
+    "Copier automatiquement les nouveaux codes dans le presse-papiers pour les boîtes sous écoute IDLE"
+  ],
+  "开启秒级接码监听 (IDLE)": [
+    "開啟秒級接碼監聽 (IDLE)",
+    "Enable Instant OTP Push (IDLE)",
+    "即時コード受信を有効化 (IDLE)",
+    "실시간 코드 수신 켜기 (IDLE)",
+    "Включить мгновенный приём (IDLE)",
+    "Activar escucha instantánea (IDLE)",
+    "Activer l'écoute OTP instantanée (IDLE)"
+  ],
+  "开始批量取件": [
+    "開始批次收件",
+    "Start Batch Sync",
+    "一括受信を開始",
+    "일괄 수신 시작",
+    "Начать массовый сбор",
+    "Iniciar recepción masiva",
+    "Lancer la synchro groupée"
+  ],
+  "开始极速测活": [
+    "開始極速測活",
+    "Start Health Check",
+    "高速疎通テスト開始",
+    "초고속 상태 검사 시작",
+    "Начать проверку",
+    "Iniciar verificación",
+    "Lancer le test d'état"
+  ],
+  "开始筛选": [
+    "開始篩選",
+    "Apply Filter",
+    "フィルタ実行",
+    "필터링 시작",
+    "Фильтровать",
+    "Filtrar",
+    "Filtrer"
+  ],
+  "开始翻译": [
+    "開始翻譯",
+    "Translate",
+    "翻訳を開始",
+    "번역 시작",
+    "Перевести",
+    "Traducir",
+    "Traduire"
+  ],
+  "开始自检": [
+    "開始自我檢測",
+    "Run Self-Check",
+    "セルフテスト開始",
+    "자가 진단 시작",
+    "Начать самопроверку",
+    "Iniciar autodiagnóstico",
+    "Lancer l'auto-test"
+  ],
+  "开始轮换群发": [
+    "開始輪替群發",
+    "Start Rotated Send",
+    "ローテーション送信開始",
+    "순환 일괄 발송 시작",
+    "Начать рассылку с ротацией",
+    "Iniciar envío rotativo",
+    "Lancer l'envoi par rotation"
+  ],
+  "开机自动启动": [
+    "開機自動啟動",
+    "Launch at Login",
+    "システム起動時に自動起動",
+    "시스템 시작 시 자동 실행",
+    "Запускать при входе в систему",
+    "Iniciar con el sistema",
+    "Lancer au démarrage"
+  ],
+  "开机自启时静默隐藏到托盘": [
+    "開機自啟時靜默隱藏至系統匣",
+    "Start minimized to system tray on login",
+    "自動起動時はシステムトレイに最小化して起動",
+    "자동 실행 시 시스템 트레이로 조용히 숨김",
+    "Запускать свёрнутым в трей при автозапуске",
+    "Iniciar minimizado en la bandeja del sistema",
+    "Démarrer réduit dans la barre d'état système"
+  ],
+  "异常": [
+    "異常",
+    "Error",
+    "異常",
+    "오류",
+    "Ошибка",
+    "Error",
+    "Erreur"
+  ],
+  "异常待处理": [
+    "異常待處理",
+    "Needs Attention",
+    "要対応エラー",
+    "조치 필요 오류",
+    "Требуют внимания",
+    "Requiere atención",
+    "À traiter"
+  ],
+  "异常状态账号": [
+    "異常狀態帳號",
+    "Accounts with Errors",
+    "エラー状態のアカウント",
+    "오류 상태 계정",
+    "Проблемные аккаунты",
+    "Cuentas con errores",
+    "Comptes en erreur"
+  ],
+  "异常账号": [
+    "異常帳號",
+    "Error Accounts",
+    "異常アカウント",
+    "오류 계정",
+    "Сбойные аккаунты",
+    "Cuentas con error",
+    "Comptes en erreur"
+  ],
+  "归入「异常待处理」(": [
+    "歸入「異常待處理」(",
+    "Move to Needs Attention (",
+    "「要対応エラー」に分類 (",
+    "'조치 필요 오류'로 분류 (",
+    "В «Требуют внимания» (",
+    "Mover a Requiere atención (",
+    "Classer dans « À traiter » ("
+  ],
+  "当前 v": [
+    "目前 v",
+    "Current v",
+    "現在 v",
+    "현재 v",
+    "Текущая v",
+    "Actual v",
+    "Actuelle v"
+  ],
+  "当前为原色白底纸张，点击切换为智能护眼暗色阅读": [
+    "目前為原色白底紙張，點擊切換為智慧護眼暗色閱讀",
+    "Currently original white paper; click to switch to smart dark reading mode",
+    "現在オリジナル白紙表示です。クリックでスマートダーク閲覧に切り替え",
+    "현재 원본 흰색 용지 모드입니다. 클릭하여 스마트 눈 보호 다크 모드로 전환",
+    "Сейчас светлый фон письма; нажмите для умного тёмного режима чтения",
+    "Actualmente en papel blanco original; clic para cambiar a modo oscuro inteligente",
+    "Actuellement sur fond papier blanc ; cliquez pour passer en lecture sombre intelligente"
+  ],
+  "当前为智能护眼暗色阅读，点击切换为原色白底纸张": [
+    "目前為智慧護眼暗色閱讀，點擊切換為原色白底紙張",
+    "Currently smart dark reading mode; click to switch to original white paper",
+    "現在スマートダーク閲覧です。クリックでオリジナル白紙表示に切り替え",
+    "현재 스마트 눈 보호 다크 모드입니다. 클릭하여 원본 흰색 용지 모드로 전환",
+    "Сейчас умный тёмный режим чтения; нажмите для исходного светлого фона",
+    "Actualmente en modo oscuro inteligente; clic para cambiar a papel blanco original",
+    "Actuellement en lecture sombre intelligente ; cliquez pour revenir au papier blanc original"
+  ],
+  "当前列表中暂未提取到含验证码或验证链接的邮件": [
+    "目前清單中暫未擷取到含驗證碼或驗證連結的郵件",
+    "No emails with verification codes or links found in current list",
+    "現在のリストに認証コードまたは認証リンクを含むメールはありません",
+    "현재 목록에서 인증코드나 인증 링크가 포함된 메일을 찾지 못했습니다",
+    "В текущем списке не найдено писем с кодами или ссылками подтверждения",
+    "No se encontraron correos con códigos o enlaces de verificación en la lista actual",
+    "Aucun e-mail contenant un code ou un lien de vérification dans la liste actuelle"
+  ],
+  "当前命中的邮件中未包含可导出的本地附件": [
+    "目前命中的郵件中未包含可匯出的本機附件",
+    "Matched emails do not contain any exportable local attachments",
+    "一致したメールにエクスポート可能なローカル添付ファイルがありません",
+    "일치하는 메일에 내보낼 수 있는 로컬 첨부파일이 없습니다",
+    "В найденных письмах нет локальных вложений для экспорта",
+    "Los correos coincidentes no contienen adjuntos locales exportables",
+    "Les e-mails correspondants ne contiennent aucune pièce jointe locale exportable"
+  ],
+  "当前垃圾箱暂无邮件（点击“并发取件”自动同步垃圾箱）": [
+    "目前垃圾桶暫無郵件（點擊「並行取件」自動同步垃圾桶）",
+    "Spam/Trash is empty (click \"Batch Fetch\" to sync)",
+    "迷惑メール/ゴミ箱は空です（「一括受信」で自動同期）",
+    "스팸/휴지통에 메일이 없습니다 ('일괄 수신' 클릭 시 자동 동기화)",
+    "Корзина/Спам пусты (нажмите «Массовое получение» для синхронизации)",
+    "Papelera/Spam vacía (haz clic en «Recepción masiva» para sincronizar)",
+    "Corbeille/Spam vide (cliquez sur « Réception groupée » pour synchroniser)"
+  ],
+  "当前已勾选账号": [
+    "目前已勾選帳號",
+    "Checked Accounts",
+    "チェック済みアカウント",
+    "선택된 계정",
+    "Отмеченные аккаунты",
+    "Cuentas marcadas",
+    "Comptes cochés"
+  ],
+  "当前已开启跟随系统明暗自动切换": [
+    "目前已開啟跟隨系統明暗自動切換",
+    "Auto light/dark switching with system is active",
+    "システム連動の明暗自動切替が有効です",
+    "시스템 설정에 따른 자동 라이트/다크 전환 켜짐",
+    "Включено автопереключение темы по системе",
+    "Cambio automático claro/oscuro según el sistema activado",
+    "Bascule auto clair/sombre selon le système activée"
+  ],
+  "当前所选 (": [
+    "目前所選 (",
+    "Selected (",
+    "選択中 (",
+    "선택됨 (",
+    "Выбрано (",
+    "Seleccionados (",
+    "Sélectionnés ("
+  ],
+  "当前日期 {{date}}": [
+    "目前日期 {{date}}",
+    "Current date {{date}}",
+    "現在の日付 {{date}}",
+    "현재 날짜 {{date}}",
+    "Текущая дата {{date}}",
+    "Fecha actual {{date}}",
+    "Date actuelle {{date}}"
+  ],
+  "当前旧 PIN 码": [
+    "目前舊 PIN 碼",
+    "Current Old PIN",
+    "現在の旧 PIN コード",
+    "현재 기존 PIN 코드",
+    "Текущий старый PIN",
+    "PIN anterior actual",
+    "Ancien code PIN actuel"
+  ],
+  "当前暂无已发送或发件归档记录": [
+    "目前暫無已傳送或寄件封存記錄",
+    "No sent messages or outgoing archives yet",
+    "送信済みメールや送信アーカイブはありません",
+    "보낸 메일 또는 발송 보관 기록이 없습니다",
+    "Нет отправленных писем или архива отправок",
+    "No hay correos enviados ni registros archivados",
+    "Aucun message envoyé ni archive d'envoi"
+  ],
+  "当前没有可导出的邮箱账号": [
+    "目前沒有可匯出的信箱帳號",
+    "No email accounts available to export",
+    "エクスポート可能なメールアカウントがありません",
+    "내보낼 수 있는 이메일 계정이 없습니다",
+    "Нет почтовых аккаунтов для экспорта",
+    "No hay cuentas de correo para exportar",
+    "Aucun compte e-mail à exporter"
+  ],
+  "当前版本": [
+    "目前版本",
+    "Current Version",
+    "現在のバージョン",
+    "현재 버전",
+    "Текущая версия",
+    "Versión actual",
+    "Version actuelle"
+  ],
+  "当前筛选分类下暂无账号": [
+    "目前篩選分類下暫無帳號",
+    "No accounts in current filter",
+    "現在のフィルターに該当するアカウントはありません",
+    "현재 필터 분류에 계정이 없습니다",
+    "В текущем фильтре нет аккаунтов",
+    "No hay cuentas en el filtro actual",
+    "Aucun compte dans le filtre actuel"
+  ],
+  "当前范围内没有可测活的邮箱账号": [
+    "目前範圍內沒有可測活的信箱帳號",
+    "No accounts to verify in current scope",
+    "現在の範囲に検証可能なアカウントがありません",
+    "현재 범위에 상태를 확인할 계정이 없습니다",
+    "В выбранном диапазоне нет аккаунтов для проверки",
+    "No hay cuentas para verificar en el alcance actual",
+    "Aucun compte à vérifier dans la portée actuelle"
+  ],
+  "当前范围：": [
+    "目前範圍：",
+    "Scope:",
+    "現在の範囲：",
+    "현재 범위:",
+    "Диапазон:",
+    "Alcance:",
+    "Portée :"
+  ],
+  "当前运行 v": [
+    "目前執行 v",
+    "Running v",
+    "実行中 v",
+    "실행 중 v",
+    "Версия v",
+    "Ejecutando v",
+    "Version v"
+  ],
+  "当前邮件没有可翻译的内容": [
+    "目前郵件沒有可翻譯的內容",
+    "No translatable content in this email",
+    "このメールには翻訳可能な内容がありません",
+    "이 메일에 번역할 수 있는 내용이 없습니다",
+    "В письме нет текста для перевода",
+    "Este correo no tiene contenido traducible",
+    "Aucun contenu traduisible dans cet e-mail"
+  ],
+  "当前配对的夜间主题": [
+    "目前配對的夜間主題",
+    "Paired Dark Theme",
+    "現在の夜間ペアテーマ",
+    "현재 매칭된 다크 테마",
+    "Текущая ночная тема",
+    "Tema oscuro emparejado",
+    "Thème sombre associé"
+  ],
+  "当前配对的日间主题": [
+    "目前配對的日間主題",
+    "Paired Light Theme",
+    "現在の昼間ペアテーマ",
+    "현재 매칭된 라이트 테마",
+    "Текущая дневная тема",
+    "Tema claro emparejado",
+    "Thème clair associé"
+  ],
+  "德语": [
+    "德語",
+    "German",
+    "ドイツ語",
+    "독일어",
+    "Немецкий",
+    "Alemán",
+    "Allemand"
+  ],
+  "必填：目标 Chat ID（个人数字 ID 或 -100 开头群组 ID）": [
+    "必填：目標 Chat ID（個人數字 ID 或 -100 開頭群組 ID）",
+    "Required: Target Chat ID (numeric user ID or -100… group ID)",
+    "必須：対象 Chat ID（個人数値 ID または -100 から始まるグループ ID）",
+    "필수: 대상 Chat ID (개인 숫자 ID 또는 -100으로 시작하는 그룹 ID)",
+    "Обязательно: Chat ID (числовой ID или ID группы с -100)",
+    "Obligatorio: Chat ID de destino (ID numérico o ID de grupo -100…)",
+    "Requis : Chat ID cible (ID numérique ou ID de groupe en -100…)"
+  ],
+  "快捷命令": [
+    "快捷命令",
+    "Quick Commands",
+    "クイックコマンド",
+    "빠른 명령",
+    "Быстрые команды",
+    "Comandos rápidos",
+    "Commandes rapides"
+  ],
+  "快捷回复此邮件 (快捷键 R)": [
+    "快捷回覆此郵件 (快速鍵 R)",
+    "Quick reply to this email (Shortcut: R)",
+    "このメールにクイック返信 (ショートカット R)",
+    "이 메일에 빠른 답장 (단축키 R)",
+    "Быстрый ответ на письмо (клавиша R)",
+    "Respuesta rápida a este correo (Atajo: R)",
+    "Réponse rapide à cet e-mail (Raccourci : R)"
+  ],
+  "快捷指令": [
+    "快捷指令",
+    "Shortcuts",
+    "クイックアクション",
+    "빠른 작업",
+    "Быстрые действия",
+    "Acciones rápidas",
+    "Actions rapides"
+  ],
+  "快捷槽位": [
+    "快捷槽位",
+    "Quick Slots",
+    "クイックスロット",
+    "빠른 슬롯",
+    "Быстрые слоты",
+    "Ranuras rápidas",
+    "Emplacements rapides"
+  ],
+  "快捷键：": [
+    "快速鍵：",
+    "Shortcut:",
+    "ショートカット：",
+    "단축키:",
+    "Клавиши:",
+    "Atajo:",
+    "Raccourci :"
+  ],
+  "快速接入示例（右键任意邮箱也可直接复制专属直链）": [
+    "快速接入範例（右鍵任意信箱也可直接複製專屬直連）",
+    "Quick integration examples (right-click any mailbox to copy its direct URL)",
+    "クイック連携例（任意のメールを右クリックで専用直リンクをコピー可能）",
+    "빠른 연동 예시 (계정 우클릭으로도 전용 직링크 복사 가능)",
+    "Примеры интеграции (ПКМ по почте копирует прямую ссылку)",
+    "Ejemplos rápidos (clic derecho en cualquier buzón para copiar su enlace directo)",
+    "Exemples d'intégration (clic droit sur une boîte pour copier son lien direct)"
+  ],
+  "总占用空间": [
+    "總佔用空間",
+    "Total Storage Used",
+    "合計使用容量",
+    "총 사용 용량",
+    "Общий объём",
+    "Espacio total usado",
+    "Espace total utilisé"
+  ],
+  "恢复跨设备全量加密迁移包 (.mdbak)": [
+    "還原跨裝置全量加密遷移包 (.mdbak)",
+    "Restore Encrypted Migration Backup (.mdbak)",
+    "クロスデバイス暗号化移行バックアップ (.mdbak) を復元",
+    "기기 간 전체 암호화 마이그레이션 백업(.mdbak) 복원",
+    "Восстановить зашифрованный пакет миграции (.mdbak)",
+    "Restaurar paquete de migración cifrado (.mdbak)",
+    "Restaurer l'archive de migration chiffrée (.mdbak)"
+  ],
+  "恢复默认列宽": [
+    "恢復預設欄寬",
+    "Reset Column Widths",
+    "既定の列幅に戻す",
+    "기본 열 너비 복원",
+    "Сбросить ширину столбцов",
+    "Restablecer ancho de columnas",
+    "Réinitialiser la largeur des colonnes"
+  ],
+  "您好，\n\n感谢您的来信与支持！关于此前沟通的事项，特此跟进确认最新进展。如有任何补充资料或时间安排调整，欢迎随时回复本邮件。\n\n祝商祺！": [
+    "您好，\n\n感謝您的來信與支持！關於先前溝通的事項，特此跟進確認最新進展。如有任何補充資料或時間安排調整，歡迎隨時回覆本郵件。\n\n祝 商祺！",
+    "Hello,\n\nThank you for your message and support! I am following up regarding our previous discussion to check on the latest progress. Please feel free to reply if you have any additional details or schedule updates.\n\nBest regards,",
+    "お世話になっております。\n\nご連絡ならびにサポートいただき誠にありがとうございます。先日ご相談いたしました件につきまして、最新の進捗状況を確認させていただきたくご連絡いたしました。追加資料や日程の変更などがございましたら、いつでも本メールにご返信ください。\n\nよろしくお願いいたします。",
+    "안녕하세요,\n\n보내주신 메일과 성원에 감사드립니다! 이전에 논의한 사안과 관련하여 최신 진행 상황을 확인하고자 연락드립니다. 추가 자료나 일정 조정이 필요한 경우 언제든지 이 메일에 회신해 주세요.\n\n감사합니다.",
+    "Здравствуйте!\n\nБлагодарим вас за письмо и поддержку! Пишу, чтобы уточнить текущий статус по ранее обсуждаемому вопросу. Если появятся дополнительные материалы или изменения в расписании, пожалуйста, ответьте на это письмо.\n\nС уважением,",
+    "Hola:\n\n¡Gracias por su mensaje y apoyo! Le escribo para dar seguimiento a nuestra conversación anterior y confirmar los últimos avances. Si tiene información adicional o algún ajuste de horario, no dude en responder a este correo.\n\nSaludos cordiales,",
+    "Bonjour,\n\nMerci pour votre message et votre soutien ! Je me permets de revenir vers vous concernant nos échanges précédents afin de faire le point sur les dernières avancées. N'hésitez pas à répondre à cet e-mail pour tout complément ou ajustement de planning.\n\nCordialement,"
+  ],
+  "悬停扇区查看占比": [
+    "懸停扇區檢視佔比",
+    "Hover slices to view share",
+    "扇形にホバーして割合を表示",
+    "섹션에 마우스를 올려 비율 확인",
+    "Наведите на сектор для просмотра доли",
+    "Pasa el cursor sobre un sector para ver el porcentaje",
+    "Survolez un secteur pour voir la part"
+  ],
+  "意大利语": [
+    "義大利語",
+    "Italian",
+    "イタリア語",
+    "이탈리아어",
+    "Итальянский",
+    "Italiano",
+    "Italien"
+  ],
+  "成功": [
+    "成功",
+    "Success",
+    "成功",
+    "성공",
+    "Успешно",
+    "Éxito",
+    "Succès"
+  ],
+  "我知道了": [
+    "我知道了",
+    "Got It",
+    "了解",
+    "확인",
+    "Понятно",
+    "Entendido",
+    "Compris"
+  ],
+  "我确认使用所选": [
+    "我確認使用所選",
+    "I confirm using the selected",
+    "選択した項目を使用することを確認:",
+    "선택한 항목 사용을 확인합니다:",
+    "Подтверждаю использование выбранных",
+    "Confirmo el uso de los seleccionados",
+    "Je confirme l'utilisation de la sélection"
+  ],
+  "或": [
+    "或",
+    "or",
+    "または",
+    "또는",
+    "или",
+    "o",
+    "ou"
+  ],
+  "或任意空格/逗号分隔自由文本：": [
+    "或任意空白/逗號分隔自由文字：",
+    "Or free-form text separated by spaces/commas:",
+    "または空白・カンマ区切りの自由テキスト：",
+    "또는 공백/쉼표로 구분된 자유 텍스트:",
+    "Или произвольный текст через пробел/запятую:",
+    "O texto libre separado por espacios/comas:",
+    "Ou texte libre séparé par espaces/virgules :"
+  ],
+  "截取:": [
+    "擷取:",
+    "Extract:",
+    "抽出:",
+    "추출:",
+    "Извлечь:",
+    "Extraer:",
+    "Extraire :"
+  ],
+  "所属分组": [
+    "所屬分組",
+    "Group",
+    "所属グループ",
+    "소속 그룹",
+    "Группа",
+    "Grupo",
+    "Groupe"
+  ],
+  "所选账号已删除": [
+    "所選帳號已刪除",
+    "Selected accounts deleted",
+    "選択したアカウントを削除しました",
+    "선택한 계정이 삭제되었습니다",
+    "Выбранные аккаунты удалены",
+    "Cuentas seleccionadas eliminadas",
+    "Comptes sélectionnés supprimés"
+  ],
+  "手动检测最新发行版或查阅版本改动记录": [
+    "手動檢測最新發行版或查閱版本改動記錄",
+    "Manually check for latest releases or view changelog",
+    "最新リリースの手動確認または変更履歴の閲覧",
+    "최신 릴리스 수동 확인 또는 변경 내역 보기",
+    "Проверить наличие обновлений вручную или открыть список изменений",
+    "Buscar manualmente la última versión o ver el historial de cambios",
+    "Vérifier manuellement les mises à jour ou consulter le journal des modifications"
+  ],
+  "手机强提醒": [
+    "手機強提醒",
+    "Mobile Alerts",
+    "モバイル強通知",
+    "모바일 중요 알림",
+    "Push-уведомления",
+    "Alertas móviles",
+    "Alertes mobiles"
+  ],
+  "手机强提醒与群机器人": [
+    "手機強提醒與群機器人",
+    "Mobile Alerts & Group Bots",
+    "モバイル強通知とグループボット",
+    "모바일 알림 및 그룹 봇",
+    "Мобильные уведомления и боты",
+    "Alertas móviles y bots de grupo",
+    "Alertes mobiles et bots de groupe"
+  ],
+  "打开外部链接": [
+    "開啟外部連結",
+    "Open External Link",
+    "外部リンクを開く",
+    "외부 링크 열기",
+    "Открыть внешнюю ссылку",
+    "Abrir enlace externo",
+    "Ouvrir le lien externe"
+  ],
+  "打开官方网页邮箱": [
+    "開啟官方網頁信箱",
+    "Open Official Webmail",
+    "公式ウェブメールを開く",
+    "공식 웹메일 열기",
+    "Открыть официальную веб-почту",
+    "Abrir webmail oficial",
+    "Ouvrir le webmail officiel"
+  ],
+  "打开批量极速测活筛号工作台": [
+    "開啟批次極速測活篩號工作台",
+    "Open Batch Account Verifier Workbench",
+    "一括高速稼働チェック作業台を開く",
+    "일괄 초고속 계정 상태 검증 워크벤치 열기",
+    "Открыть панель массовой проверки аккаунтов",
+    "Abrir banco de verificación masiva rápida",
+    "Ouvrir l'atelier de vérification rapide en lot"
+  ],
+  "打开数据目录 ↗": [
+    "開啟資料目錄 ↗",
+    "Open Data Folder ↗",
+    "データフォルダを開く ↗",
+    "데이터 폴더 열기 ↗",
+    "Открыть папку данных ↗",
+    "Abrir carpeta de datos ↗",
+    "Ouvrir le dossier de données ↗"
+  ],
+  "打开本地 .eml 邮件原件阅读与翻译": [
+    "開啟本機 .eml 郵件原件閱讀與翻譯",
+    "Open local .eml file to read & translate",
+    "ローカル .eml ファイルを開いて閲覧・翻訳",
+    "로컬 .eml 원본 메일 열기 및 번역",
+    "Открыть локальный файл .eml для чтения и перевода",
+    "Abrir archivo .eml local para leer y traducir",
+    "Ouvrir un fichier .eml local pour lire et traduire"
+  ],
+  "打开独立大窗阅读器": [
+    "開啟獨立大窗閱讀器",
+    "Open in Reader Window",
+    "独立リーダーウィンドウで開く",
+    "독립 읽기 창에서 열기",
+    "Открыть в отдельном окне",
+    "Abrir en ventana de lectura",
+    "Ouvrir dans une fenêtre de lecture"
+  ],
+  "打开系统设置与企业策略": [
+    "開啟系統設定與企業原則",
+    "Open Settings & Enterprise Policies",
+    "システム設定と企業ポリシーを開く",
+    "시스템 설정 및 엔터프라이즈 정책 열기",
+    "Открыть настройки и корпоративные политики",
+    "Abrir ajustes y políticas empresariales",
+    "Ouvrir les paramètres et stratégies d'entreprise"
+  ],
+  "托盘后台深度省内存": [
+    "系統匣背景深度省記憶體",
+    "Low-Memory Tray Mode",
+    "トレイ常駐時の省メモリモード",
+    "트레이 백그라운드 메모리 절약",
+    "Глубокая экономия ОЗУ в трее",
+    "Ahorro profundo de RAM en bandeja",
+    "Économie mémoire profonde en barre d'état"
+  ],
+  "批量删信": [
+    "批次刪信",
+    "Batch Delete",
+    "一括削除",
+    "일괄 삭제",
+    "Массовое удаление",
+    "Borrado masivo",
+    "Suppression groupée"
+  ],
+  "批量勾选管理（支持全选、Shift 连选、批量删除、批量已读/星标）": [
+    "批次勾選管理（支援全選、Shift 連選、批次刪除、批次已讀/星號）",
+    "Batch selection (Select All, Shift-range, delete, mark read/star)",
+    "一括選択管理（全選択、Shift範囲選択、一括削除、既読/スター対応）",
+    "일괄 선택 관리 (전체 선택, Shift 연속 선택, 일괄 삭제, 읽음/별표)",
+    "Массовый выбор (выбрать всё, Shift-выбор, удаление, прочитано/звезда)",
+    "Selección masiva (todo, rango con Shift, eliminar, leído/destacar)",
+    "Sélection groupée (tout, plage Shift, supprimer, lu/favori)"
+  ],
+  "批量发件": [
+    "批次寄件",
+    "Batch Send",
+    "一括送信",
+    "일괄 발송",
+    "Массовая рассылка",
+    "Envío masivo",
+    "Envoi groupé"
+  ],
+  "批量取件": [
+    "批次取件",
+    "Batch Fetch",
+    "一括受信",
+    "일괄 수신",
+    "Массовое получение",
+    "Recepción masiva",
+    "Réception groupée"
+  ],
+  "批量导入": [
+    "批次匯入",
+    "Batch Import",
+    "一括インポート",
+    "일괄 가져오기",
+    "Массовый импорт",
+    "Importación masiva",
+    "Import groupé"
+  ],
+  "批量打开": [
+    "批次開啟",
+    "Batch Open",
+    "一括で開く",
+    "일괄 열기",
+    "Открыть пакетно",
+    "Abrir en lote",
+    "Ouvrir en lot"
+  ],
+  "批量极速测活": [
+    "批次極速測活",
+    "Fast Batch Verify",
+    "一括高速稼働チェック",
+    "일괄 초고속 검증",
+    "Быстрая проверка",
+    "Verificación rápida",
+    "Vérif. rapide en lot"
+  ],
+  "批量极速测活筛号工作台": [
+    "批次極速測活篩號工作台",
+    "Fast Batch Account Verifier",
+    "一括高速アカウント稼働チェック作業台",
+    "일괄 초고속 계정 상태 검증 워크벤치",
+    "Панель быстрой массовой проверки аккаунтов",
+    "Banco de verificación masiva de cuentas",
+    "Atelier de vérification rapide de comptes"
+  ],
+  "批量标上星标": [
+    "批次標上星號",
+    "Star Selected",
+    "一括スター付与",
+    "일괄 별표 표시",
+    "Отметить звездой",
+    "Destacar selección",
+    "Ajouter aux favoris"
+  ],
+  "批量标签…": [
+    "批次標籤…",
+    "Batch Tags…",
+    "一括タグ…",
+    "일괄 태그…",
+    "Теги пакетно…",
+    "Etiquetas en lote…",
+    "Étiquettes en lot…"
+  ],
+  "批量测活": [
+    "批次測活",
+    "Batch Verify",
+    "一括チェック",
+    "일괄 검증",
+    "Проверка",
+    "Verificar lote",
+    "Vérifier en lot"
+  ],
+  "批量粘贴": [
+    "批次貼上",
+    "Batch Paste",
+    "一括貼り付け",
+    "일괄 붙여넣기",
+    "Массовая вставка",
+    "Pegado masivo",
+    "Collage groupé"
+  ],
+  "批量账号清单、": [
+    "批次帳號清單、",
+    "batch account lists, ",
+    "一括アカウントリスト、",
+    "일괄 계정 목록, ",
+    "списки аккаунтов, ",
+    "listas masivas de cuentas, ",
+    "listes de comptes en lot, "
+  ],
+  "批量静默请求验证 / 激活链接": [
+    "批次靜默請求驗證 / 啟用連結",
+    "Batch silent request verification / activation links",
+    "認証・有効化リンクを一括サイレントリクエスト",
+    "인증 / 활성화 링크 일괄 백그라운드 요청",
+    "Массовый тихий запрос ссылок подтверждения / активации",
+    "Solicitud silenciosa en lote de enlaces de verificación / activación",
+    "Requête silencieuse groupée des liens de vérification / d'activation"
+  ],
+  "抄送 (Cc)": [
+    "副本 (Cc)",
+    "Cc",
+    "Cc",
+    "참조 (Cc)",
+    "Копия (Cc)",
+    "Cc",
+    "Cc"
+  ],
+  "护眼暗底": [
+    "護眼暗底",
+    "Eye-Care Dark",
+    "目に優しい暗色背景",
+    "눈 보호 어두운 배경",
+    "Тёмный комфорт",
+    "Fondo oscuro suave",
+    "Fond sombre confort"
+  ],
+  "护眼暗色": [
+    "護眼暗色",
+    "Soft Dark",
+    "アイケアダーク",
+    "눈 보호 다크",
+    "Мягкая тёмная",
+    "Oscuro suave",
+    "Sombre confort"
+  ],
+  "护眼米白 · 琥珀焦糖": [
+    "護眼米白 · 琥珀焦糖",
+    "Warm Cream · Amber Caramel",
+    "アイケアクリーム · アンバーキャラメル",
+    "웜 크림 · 앰버 카라멜",
+    "Тёплый кремовый · Янтарная карамель",
+    "Crema suave · Caramelo ámbar",
+    "Crème doux · Caramel ambré"
+  ],
+  "拉取后对远端邮件执行动作": [
+    "拉取後對遠端郵件執行動作",
+    "Remote Action After Fetch",
+    "受信後のリモートメール処理",
+    "수신 후 원격 메일 작업",
+    "Действие с письмом на сервере после загрузки",
+    "Acción en el servidor tras recibir",
+    "Action distante après réception"
+  ],
+  "拖拽调整上下分栏比例 · 双击恢复默认黄金比例": [
+    "拖曳調整上下分欄比例 · 雙擊恢復預設黃金比例",
+    "Drag to resize split · Double-click to reset ratio",
+    "ドラッグで上下比率を調整 · ダブルクリックで既定比率に戻す",
+    "드래그하여 상하 비율 조절 · 더블클릭하여 기본 비율 복원",
+    "Тяните для изменения пропорции · Двойной клик — сброс",
+    "Arrastra para ajustar paneles · Doble clic para restablecer",
+    "Glissez pour ajuster · Double-clic pour réinitialiser"
+  ],
+  "拖拽调整目录宽度 · 双击恢复默认宽度": [
+    "拖曳調整目錄寬度 · 雙擊恢復預設寬度",
+    "Drag to resize sidebar · Double-click to reset width",
+    "ドラッグでサイドバー幅を調整 · ダブルクリックで既定幅に戻す",
+    "드래그하여 폴더 너비 조절 · 더블클릭하여 기본 너비 복원",
+    "Тяните для изменения ширины панели · Двойной клик — сброс",
+    "Arrastra para ajustar ancho · Doble clic para restablecer",
+    "Glissez pour ajuster la largeur · Double-clic pour réinitialiser"
+  ],
+  "拖拽调整邮件列表宽度 · 双击恢复默认宽度": [
+    "拖曳調整郵件列表寬度 · 雙擊恢復預設寬度",
+    "Drag to resize message list · Double-click to reset width",
+    "ドラッグでメール一覧幅を調整 · ダブルクリックで既定幅に戻す",
+    "드래그하여 메일 목록 너비 조절 · 더블클릭하여 기본 너비 복원",
+    "Тяните для изменения ширины списка · Двойной клик — сброс",
+    "Arrastra para ajustar lista de correos · Doble clic para restablecer",
+    "Glissez pour ajuster la liste · Double-clic pour réinitialiser"
+  ],
+  "拟人 5~12s": [
+    "擬人 5~12s",
+    "Human-like 5~12s",
+    "人間風 5~12秒",
+    "자연스러운 지연 5~12초",
+    "Имитация 5~12 с",
+    "Humano 5~12 s",
+    "Humain 5~12 s"
+  ],
+  "按住左右拖拽调节列宽 · 双击恢复默认列宽": [
+    "按住左右拖曳調節欄寬 · 雙擊恢復預設欄寬",
+    "Drag horizontally to resize column · Double-click to reset",
+    "左右ドラッグで列幅を調整 · ダブルクリックで既定の列幅に戻す",
+    "좌우 드래그로 열 너비 조절 · 더블클릭하여 기본 열 너비 복원",
+    "Тяните влево/вправо для ширины столбца · Двойной клик — сброс",
+    "Arrastra para ajustar ancho de columna · Doble clic para restablecer",
+    "Glissez pour ajuster la colonne · Double-clic pour réinitialiser"
+  ],
+  "按关键词、通配符或正则表达式批量导出": [
+    "按關鍵字、萬用字元或正規表示式批次匯出",
+    "Batch export by keyword, wildcard, or regex",
+    "キーワード・ワイルドカード・正規表現で一括エクスポート",
+    "키워드, 와일드카드 또는 정규식으로 일괄 내보내기",
+    "Массовый экспорт по ключевым словам, маске или регулярному выражению",
+    "Exportación masiva por palabra clave, comodín o expresión regular",
+    "Export groupé par mot-clé, joker ou expression régulière"
+  ],
+  "按发件人、主题或特征词定向截取内容、静默激活链接或自动转发": [
+    "按寄件者、主旨或特徵詞定向擷取內容、靜默啟用連結或自動轉寄",
+    "Extract content, silently activate links, or auto-forward by sender, subject, or keywords",
+    "差出人・件名・キーワードに基づき内容抽出、リンク自動有効化、自動転送を実行",
+    "발신자, 제목 또는 키워드별로 내용 추출, 링크 자동 활성화 또는 자동 전달",
+    "Извлечение текста, тихая активация ссылок или автопересылка по отправителю, теме и ключевым словам",
+    "Extrae contenido, activa enlaces en silencio o reenvía según remitente, asunto o palabras clave",
+    "Extraction ciblée, activation silencieuse de liens ou transfert auto selon expéditeur, objet ou mots-clés"
+  ],
+  "按自定义内容筛选并导出结果": [
+    "按自訂內容篩選並匯出結果",
+    "Filter by custom criteria and export results",
+    "カスタム条件で絞り込んで結果をエクスポート",
+    "사용자 지정 조건으로 필터링 및 결과 내보내기",
+    "Фильтрация по условиям и экспорт результатов",
+    "Filtrar por contenido personalizado y exportar resultados",
+    "Filtrer par critères personnalisés et exporter les résultats"
+  ],
+  "按自定义格式一键复制或导出凭据（支持 ----、冒号、2FA、Excel 分列等）": [
+    "按自訂格式一鍵複製或匯出憑證（支援 ----、冒號、2FA、Excel 分欄等）",
+    "Copy or export credentials in custom formats (----, colon, 2FA, CSV/Excel columns)",
+    "カスタム形式で認証情報を一括コピー・出力（----、コロン、2FA、Excel列分割対応）",
+    "사용자 지정 형식으로 자격 증명 복사/내보내기 (----, 콜론, 2FA, Excel 열 구분 등)",
+    "Копирование и экспорт учётных данных в своём формате (----, двоеточие, 2FA, столбцы Excel)",
+    "Copia o exporta credenciales con formato personalizado (----, dos puntos, 2FA, columnas Excel)",
+    "Copier ou exporter les identifiants au format personnalisé (----, deux-points, 2FA, colonnes Excel)"
+  ],
+  "按设定周期自动并发同步全部邮箱新邮件": [
+    "按設定週期自動並行同步全部信箱新郵件",
+    "Automatically sync new emails across all accounts on schedule",
+    "設定間隔ですべてのアカウントの新着メールを自動並列同期",
+    "설정된 주기마다 모든 계정의 새 메일을 자동으로 동시 동기화",
+    "Автоматическая параллельная синхронизация новой почты по расписанию",
+    "Sincronizar automáticamente correos nuevos de todas las cuentas según el intervalo",
+    "Synchroniser automatiquement les nouveaux e-mails de tous les comptes à intervalle défini"
+  ],
+  "授权码，切回本窗口即可自动填入…": [
+    "授權碼，切回本視窗即可自動填入…",
+    "authorization code, then return to this window to auto-fill…",
+    "認証コード。このウィンドウに戻ると自動入力されます…",
+    "인증 코드, 이 창으로 돌아오면 자동으로 입력됩니다…",
+    "код авторизации — вернитесь в это окно для автозаполнения…",
+    "código de autorización; vuelve a esta ventana para autocompletar…",
+    "code d'autorisation ; revenez à cette fenêtre pour le remplissage auto…"
+  ],
+  "接码": [
+    "接碼",
+    "OTP",
+    "コード受信",
+    "코드 수신",
+    "Коды",
+    "Códigos",
+    "Codes"
+  ],
+  "推送中…": [
+    "推播中…",
+    "Pushing…",
+    "プッシュ送信中…",
+    "푸시 전송 중…",
+    "Отправка…",
+    "Enviando…",
+    "Envoi…"
+  ],
+  "推送通道已保存": [
+    "推播通道已儲存",
+    "Notification channel saved",
+    "通知チャネルを保存しました",
+    "푸시 채널이 저장되었습니다",
+    "Канал уведомлений сохранён",
+    "Canal de notificación guardado",
+    "Canal de notification enregistré"
+  ],
+  "提取": [
+    "擷取",
+    "Extract",
+    "抽出",
+    "추출",
+    "Извлечь",
+    "Extraer",
+    "Extraire"
+  ],
+  "提取 / 匹配内容": [
+    "擷取 / 比對內容",
+    "Extracted / Matched Content",
+    "抽出 / 一致内容",
+    "추출 / 일치 내용",
+    "Извлечённое / совпадения",
+    "Contenido extraído / coincidente",
+    "Contenu extrait / correspondant"
+  ],
+  "提取中…": [
+    "擷取中…",
+    "Extracting…",
+    "抽出中…",
+    "추출 중…",
+    "Извлечение…",
+    "Extrayendo…",
+    "Extraction…"
+  ],
+  "提取到新验证码或验证链接时自动推送": [
+    "擷取到新驗證碼或驗證連結時自動推播",
+    "Auto-push when new OTP codes or verification links are extracted",
+    "新しい認証コードや確認リンクを抽出時に自動プッシュ通知",
+    "새 인증번호 또는 인증 링크 추출 시 자동 푸시 알림",
+    "Автоотправка уведомлений при обнаружении нового кода или ссылки",
+    "Enviar notificación automática al extraer nuevos códigos o enlaces de verificación",
+    "Notification auto dès l'extraction d'un nouveau code ou lien de vérification"
+  ],
+  "提取新 IP 时自动清理未绑定账号的旧池节点": [
+    "擷取新 IP 時自動清理未綁定帳號的舊池節點",
+    "Auto-clean unbound old pool proxies when fetching new IPs",
+    "新規 IP 取得時にアカウント未紐付けの古いノードを自動整理",
+    "새 IP 추출 시 계정에 바인딩되지 않은 이전 풀 노드 자동 정리",
+    "Автоочистка несвязанных старых прокси при загрузке новых IP",
+    "Limpiar nodos antiguos sin cuenta vinculada al obtener nuevas IP",
+    "Nettoyer auto les anciens nœuds non liés lors de la récupération de nouvelles IP"
+  ],
+  "提取触发关键词（逗号分隔）": [
+    "擷取觸發關鍵字（逗號分隔）",
+    "Trigger Keywords (comma-separated)",
+    "抽出トリガーキーワード（カンマ区切り）",
+    "추출 트리거 키워드 (쉼표로 구분)",
+    "Ключевые слова триггера (через запятую)",
+    "Palabras clave de activación (separadas por comas)",
+    "Mots-clés déclencheurs (séparés par des virgules)"
+  ],
+  "提示 / 错误": [
+    "提示 / 錯誤",
+    "Info / Error",
+    "通知 / エラー",
+    "안내 / 오류",
+    "Инфо / Ошибка",
+    "Aviso / Error",
+    "Info / Erreur"
+  ],
+  "插入链接": [
+    "插入連結",
+    "Insert Link",
+    "リンクを挿入",
+    "링크 삽입",
+    "Вставить ссылку",
+    "Insertar enlace",
+    "Insérer un lien"
+  ],
+  "搜狐邮箱": [
+    "搜狐信箱",
+    "Sohu Mail",
+    "Sohu メール",
+    "Sohu 메일",
+    "Почта Sohu",
+    "Sohu Mail",
+    "Sohu Mail"
+  ],
+  "搜索主题、发件人或验证码…": [
+    "搜尋主旨、寄件者或驗證碼…",
+    "Search subject, sender, or code…",
+    "件名、差出人、認証コードを検索…",
+    "제목, 발신자 또는 인증번호 검색…",
+    "Поиск по теме, отправителю или коду…",
+    "Buscar asunto, remitente o código…",
+    "Rechercher objet, expéditeur ou code…"
+  ],
+  "搜索当前邮箱主题、发件人或正文…": [
+    "搜尋目前信箱主旨、寄件者或內文…",
+    "Search subject, sender, or body in current mailbox…",
+    "現在のメールボックスの件名・差出人・本文を検索…",
+    "현재 메일함의 제목, 발신자 또는 본문 검색…",
+    "Поиск по теме, отправителю или тексту в текущем ящике…",
+    "Buscar asunto, remitente o cuerpo en el buzón actual…",
+    "Rechercher objet, expéditeur ou corps dans cette boîte…"
+  ],
+  "搜索账号、验证码或命令…": [
+    "搜尋帳號、驗證碼或命令…",
+    "Search accounts, codes, or commands…",
+    "アカウント、認証コード、コマンドを検索…",
+    "계정, 인증번호 또는 명령 검색…",
+    "Поиск аккаунтов, кодов или команд…",
+    "Buscar cuentas, códigos o comandos…",
+    "Rechercher comptes, codes ou commandes…"
+  ],
+  "支持": [
+    "支援",
+    "Supports",
+    "対応:",
+    "지원:",
+    "Поддержка:",
+    "Compatible con",
+    "Prend en charge"
+  ],
+  "支持 @icloud / @yahoo / @mail.ru / @yandex / @outlook.jp / 企业域名…": [
+    "支援 @icloud / @yahoo / @mail.ru / @yandex / @outlook.jp / 企業網域…",
+    "Supports @icloud / @yahoo / @mail.ru / @yandex / @outlook.jp / custom domains…",
+    "@icloud / @yahoo / @mail.ru / @yandex / @outlook.jp / 独自ドメインに対応…",
+    "@icloud / @yahoo / @mail.ru / @yandex / @outlook.jp / 기업 도메인 지원…",
+    "Поддержка @icloud / @yahoo / @mail.ru / @yandex / @outlook.jp / корпоративных доменов…",
+    "Compatible con @icloud / @yahoo / @mail.ru / @yandex / @outlook.jp / dominios empresariales…",
+    "Compatible @icloud / @yahoo / @mail.ru / @yandex / @outlook.jp / domaines d'entreprise…"
+  ],
+  "支持 @outlook.* / @hotmail.* / @live.* 各国后缀及 Microsoft 365，登录后自动获取 Token 入库并可随时导出": [
+    "支援 @outlook.* / @hotmail.* / @live.* 各國後綴及 Microsoft 365，登入後自動取得 Token 入庫並可隨時匯出",
+    "Supports @outlook.*, @hotmail.*, @live.* regional domains & Microsoft 365; auto-saves and exports tokens after sign-in",
+    "@outlook.* / @hotmail.* / @live.* 各国ドメインと Microsoft 365 に対応。ログイン後に自動でトークンを保存しエクスポート可能",
+    "@outlook.* / @hotmail.* / @live.* 국가별 도메인 및 Microsoft 365 지원, 로그인 후 토큰 자동 저장 및 상시 내보내기 가능",
+    "Поддержка @outlook.* / @hotmail.* / @live.* и Microsoft 365; автоматическое сохранение и экспорт токенов после входа",
+    "Compatible con @outlook.*, @hotmail.*, @live.* y Microsoft 365; guarda el token tras iniciar sesión y permite exportarlo",
+    "Compatible @outlook.*, @hotmail.*, @live.* et Microsoft 365 ; enregistre automatiquement le jeton après connexion et permet son export"
+  ],
+  "支持 Ed25519 离线签名验证与免卸载后台原位热升级": [
+    "支援 Ed25519 離線簽章驗證與免解除安裝背景原位熱升級",
+    "Ed25519 offline signature verification & seamless in-place background updates",
+    "Ed25519 オフライン署名検証とアンインストール不要のインプレース自動更新に対応",
+    "Ed25519 오프라인 서명 검증 및 재설치 없는 백그라운드 인플레이스 업데이트 지원",
+    "Офлайн-проверка подписи Ed25519 и фоновое обновление без переустановки",
+    "Verificación de firma Ed25519 sin conexión y actualización en segundo plano sin desinstalar",
+    "Vérification de signature hors ligne Ed25519 et mise à jour en arrière-plan sans désinstallation"
+  ],
+  "支持嵌入 {{email}}、{{$2}}、{{date}}、{{rand6}} 等变量宏，每位收件人独立渲染…": [
+    "支援嵌入 {{email}}、{{$2}}、{{date}}、{{rand6}} 等變數巨集，每位收件者獨立渲染…",
+    "Supports macros like {{email}}, {{$2}}, {{date}}, {{rand6}}, rendered individually per recipient…",
+    "{{email}}、{{$2}}、{{date}}、{{rand6}} などの変数マクロに対応し、宛先ごとに個別展開…",
+    "{{email}}, {{$2}}, {{date}}, {{rand6}} 등의 변수 매크로 지원, 수신자별 개별 렌더링…",
+    "Поддержка макросов {{email}}, {{$2}}, {{date}}, {{rand6}} с индивидуальной подстановкой для каждого получателя…",
+    "Admite macros como {{email}}, {{$2}}, {{date}}, {{rand6}}, procesadas individualmente por destinatario…",
+    "Prend en charge les macros {{email}}, {{$2}}, {{date}}, {{rand6}}, rendues individuellement par destinataire…"
+  ],
+  "支持快捷预设或自定义分钟数": [
+    "支援快捷預設或自訂分鐘數",
+    "Quick presets or custom minutes",
+    "プリセットまたは任意の分数指定に対応",
+    "빠른 프리셋 또는 사용자 지정 분 단위 지원",
+    "Быстрые пресеты или свой интервал в минутах",
+    "Ajustes rápidos o minutos personalizados",
+    "Préréglages rapides ou minutes personnalisées"
+  ],
+  "支持拖入 .txt / .csv / .json 账号文件、.eml 邮件原件或 .mdbak 加密迁移包": [
+    "支援拖入 .txt / .csv / .json 帳號檔案、.eml 郵件原件或 .mdbak 加密遷移包",
+    "Drop .txt / .csv / .json account files, .eml messages, or .mdbak encrypted backups",
+    ".txt / .csv / .json アカウントファイル、.eml メール、.mdbak 暗号化バックアップのドロップに対応",
+    ".txt / .csv / .json 계정 파일, .eml 원본 메일 또는 .mdbak 암호화 백업 드래그 앤 드롭 지원",
+    "Перетащите файлы аккаунтов (.txt / .csv / .json), письма .eml или резервные копии .mdbak",
+    "Arrastra archivos de cuentas (.txt / .csv / .json), correos .eml o copias cifradas .mdbak",
+    "Glissez des fichiers de comptes (.txt / .csv / .json), e-mails .eml ou sauvegardes chiffrées .mdbak"
+  ],
+  "支持沙箱隔离渲染、验证码自动提取与无损原样式翻译（也可直接把 .eml 拖进窗口）": [
+    "支援沙箱隔離渲染、驗證碼自動擷取與無損原樣式翻譯（也可直接把 .eml 拖進視窗）",
+    "Sandboxed rendering, auto OTP extraction & layout-preserving translation (or drag .eml into window)",
+    "サンドボックス描画、認証コード自動抽出、レイアウト維持翻訳に対応（.eml のドロップも可）",
+    "샌드박스 격리 렌더링, 인증번호 자동 추출 및 원본 스타일 유지 번역 지원 (.eml 창 드롭 가능)",
+    "Изолированный рендеринг, автоизвлечение кодов и перевод с сохранением вёрстки (можно перетащить .eml в окно)",
+    "Renderizado aislado, extracción automática de códigos y traducción con formato intacto (o arrastra .eml a la ventana)",
+    "Rendu isolé en bac à sable, extraction auto de codes et traduction fidèle à la mise en page (ou glissez un .eml)"
+  ],
+  "支持直接拖入文件或按 Ctrl+V 粘贴剪贴板截图": [
+    "支援直接拖入檔案或按 Ctrl+V 貼上剪貼簿截圖",
+    "Drag files here or press Ctrl+V to paste clipboard screenshots",
+    "ファイルのドラッグ＆ドロップ、または Ctrl+V でクリップボード画像の貼り付けに対応",
+    "파일을 끌어다 놓거나 Ctrl+V를 눌러 클립보드 스크린샷 붙여넣기",
+    "Перетащите файлы сюда или нажмите Ctrl+V для вставки скриншота",
+    "Arrastra archivos aquí o pulsa Ctrl+V para pegar capturas del portapapeles",
+    "Glissez des fichiers ici ou appuyez sur Ctrl+V pour coller une capture d'écran"
+  ],
+  "支持输入 HTML 标签或使用右上角快捷格式按钮…": [
+    "支援輸入 HTML 標籤或使用右上角快捷格式按鈕…",
+    "Enter HTML tags or use the formatting toolbar at top-right…",
+    "HTML タグの直接入力または右上の書式ボタンを使用可能…",
+    "HTML 태그를 입력하거나 우측 상단 빠른 서식 버튼을 사용하세요…",
+    "Можно вводить HTML-теги или использовать кнопки форматирования справа вверху…",
+    "Escribe etiquetas HTML o usa los botones de formato arriba a la derecha…",
+    "Saisissez des balises HTML ou utilisez les boutons de formatage en haut à droite…"
+  ],
+  "支持零正则截取 · 批导附件 · 批量激活链接": [
+    "支援零正規擷取 · 批導附件 · 批次啟用連結",
+    "Zero-regex extraction · Batch attachment export · Batch link activation",
+    "正規表現不要の抽出 · 添付ファイル一括出力 · リンク一括有効化",
+    "무정규식 추출 · 첨부파일 일괄 저장 · 링크 일괄 활성화",
+    "Извлечение без регулярных выражений · Экспорт вложений · Массовая активация ссылок",
+    "Extracción sin regex · Exportación masiva de adjuntos · Activación masiva de enlaces",
+    "Extraction sans regex · Export groupé des pièces jointes · Activation groupée de liens"
+  ],
+  "收件与接码": [
+    "收件與接碼",
+    "Mail & OTP",
+    "受信とコード取得",
+    "메일 및 코드 수신",
+    "Почта и коды",
+    "Recepción y códigos",
+    "Réception et codes"
+  ],
+  "收件人 / 泛解析子号": [
+    "收件者 / 泛解析子號",
+    "Recipient / Catch-All Alias",
+    "宛先 / Catch-All サブアドレス",
+    "수신자 / Catch-All 서브 주소",
+    "Получатель / Catch-All алиас",
+    "Destinatario / Alias Catch-All",
+    "Destinataire / Alias Catch-All"
+  ],
+  "收件人变量名单（CSV / TXT / 多行粘贴）": [
+    "收件者變數名單（CSV / TXT / 多行貼上）",
+    "Recipient Variable List (CSV / TXT / Multi-line Paste)",
+    "宛先変数リスト（CSV / TXT / 複数行貼り付け）",
+    "수신자 변수 목록 (CSV / TXT / 여러 줄 붙여넣기)",
+    "Список получателей с переменными (CSV / TXT / многострочная вставка)",
+    "Lista de destinatarios con variables (CSV / TXT / pegado multilínea)",
+    "Liste de destinataires avec variables (CSV / TXT / collage multiligne)"
+  ],
+  "收件人（支持逗号、分号或换行分隔）": [
+    "收件者（支援逗號、分號或換行分隔）",
+    "Recipients (comma, semicolon, or newline separated)",
+    "宛先（カンマ・セミコロン・改行区切り対応）",
+    "수신자 (쉼표, 세미콜론 또는 줄바꿈으로 구분)",
+    "Получатели (через запятую, точку с запятой или с новой строки)",
+    "Destinatarios (separados por coma, punto y coma o salto de línea)",
+    "Destinataires (séparés par virgule, point-virgule ou saut de ligne)"
+  ],
+  "收件人：": [
+    "收件者：",
+    "To:",
+    "宛先：",
+    "받는 사람:",
+    "Кому:",
+    "Para:",
+    "À :"
+  ],
+  "收件协议": [
+    "收件協定",
+    "Inbound Protocol",
+    "受信プロトコル",
+    "수신 프로토콜",
+    "Протокол приёма",
+    "Protocolo entrante",
+    "Protocole entrant"
+  ],
+  "收件吞吐趋势（24 活跃小时）": [
+    "收件吞吐趨勢（24 活躍小時）",
+    "Inbound Throughput (24 Active Hours)",
+    "受信スループット推移（アクティブ24時間）",
+    "수신 처리량 추이 (활성 24시간)",
+    "Динамика входящих (24 активных часа)",
+    "Tendencia de recepción (24 h activas)",
+    "Tendance de réception (24 h actives)"
+  ],
+  "收件服务器": [
+    "收件伺服器",
+    "Incoming Server",
+    "受信サーバー",
+    "수신 서버",
+    "Сервер входящей почты",
+    "Servidor entrante",
+    "Serveur entrant"
+  ],
+  "收件箱": [
+    "收件匣",
+    "Inbox",
+    "受信トレイ",
+    "받은편지함",
+    "Входящие",
+    "Entrada",
+    "Boîte de réception"
+  ],
+  "收件箱、垃圾箱与已发送各自独立计算（0 为不限）": [
+    "收件匣、垃圾桶與已傳送各自獨立計算（0 為不限）",
+    "Counted separately for Inbox, Spam/Trash, and Sent (0 = unlimited)",
+    "受信トレイ・迷惑メール・送信済みごとに個別カウント（0 は無制限）",
+    "받은편지함, 스팸/휴지통, 보낸편지함 각각 별도 계산 (0은 무제한)",
+    "Считается отдельно для Входящих, Спама/Корзины и Отправленных (0 = без лимита)",
+    "Se calcula por separado para Entrada, Papelera/Spam y Enviados (0 = sin límite)",
+    "Calculé séparément pour Réception, Corbeille/Spam et Envoyés (0 = illimité)"
+  ],
+  "收件邮箱 {{email}}": [
+    "收件信箱 {{email}}",
+    "Recipient {{email}}",
+    "受信メール {{email}}",
+    "수신 이메일 {{email}}",
+    "Почта получателя {{email}}",
+    "Correo destinatario {{email}}",
+    "E-mail destinataire {{email}}"
+  ],
+  "收信与网络": [
+    "收信與網路",
+    "Sync & Network",
+    "受信とネットワーク",
+    "수신 및 네트워크",
+    "Почта и сеть",
+    "Sincronización y red",
+    "Synchronisation et réseau"
+  ],
+  "收发信与后台定时静默换取新令牌，防止 90 天闲置失效": [
+    "收發信與背景定時靜默換取新權杖，防止 90 天閒置失效",
+    "Silently refreshes tokens in the background to prevent 90-day inactivity expiration",
+    "送受信時およびバックグラウンドで定期的にトークンを更新し、90日間の未使用失効を防止",
+    "수발신 및 백그라운드 주기적 토큰 자동 갱신으로 90일 미사용 만료 방지",
+    "Фоновое обновление токенов по расписанию предотвращает истечение срока через 90 дней простоя",
+    "Renueva tokens en segundo plano periódicamente para evitar la caducidad por 90 días de inactividad",
+    "Renouvelle silencieusement les jetons en arrière-plan pour éviter l'expiration après 90 jours d'inactivité"
+  ],
+  "收取此分组账号": [
+    "收取此分組帳號",
+    "Fetch This Group",
+    "このグループを受信",
+    "이 그룹 계정 수신",
+    "Получить почту группы",
+    "Recibir este grupo",
+    "Relever ce groupe"
+  ],
+  "收取邮件后自动绘制流量面积曲线": [
+    "收取郵件後自動繪製流量面積曲線",
+    "Traffic area chart renders automatically after fetching mail",
+    "メール受信後にトラフィック推移グラフが自動描画されます",
+    "메일 수신 후 트래픽 영역 차트가 자동으로 그려집니다",
+    "График трафика построится автоматически после получения писем",
+    "El gráfico de tráfico se generará automáticamente tras recibir correos",
+    "La courbe de trafic s'affichera automatiquement après la réception d'e-mails"
+  ],
+  "收起": [
+    "收起",
+    "Collapse",
+    "折りたたむ",
+    "접기",
+    "Свернуть",
+    "Contraer",
+    "Réduire"
+  ],
+  "收起目录栏": [
+    "收起目錄欄",
+    "Collapse Sidebar",
+    "サイドバーを折りたたむ",
+    "사이드바 접기",
+    "Свернуть боковую панель",
+    "Contraer barra lateral",
+    "Réduire la barre latérale"
+  ],
+  "收起表单": [
+    "收起表單",
+    "Collapse Form",
+    "フォームを閉じる",
+    "양식 접기",
+    "Свернуть форму",
+    "Contraer formulario",
+    "Réduire le formulaire"
+  ],
+  "放大": [
+    "放大",
+    "Zoom In",
+    "拡大",
+    "확대",
+    "Увеличить",
+    "Ampliar",
+    "Agrandir"
+  ],
+  "敏感内容剪贴板阅后即焚": [
+    "敏感內容剪貼簿閱後即焚",
+    "Auto-Clear Sensitive Clipboard",
+    "機密データのクリップボード自動消去",
+    "민감한 클립보드 내용 자동 삭제",
+    "Автоочистка буфера обмена",
+    "Autoborrado del portapapeles sensible",
+    "Effacement auto du presse-papiers sensible"
+  ],
+  "整串": [
+    "整串",
+    "Full String",
+    "文字列全体",
+    "전체 문자열",
+    "Вся строка",
+    "Cadena completa",
+    "Chaîne complète"
+  ],
+  "文件夹": [
+    "資料夾",
+    "Folder",
+    "フォルダ",
+    "폴더",
+    "Папка",
+    "Carpeta",
+    "Dossier"
+  ],
+  "文字字重": [
+    "文字字重",
+    "Font Weight",
+    "フォントの太さ",
+    "글꼴 굵기",
+    "Насыщенность шрифта",
+    "Grosor de fuente",
+    "Graisse de police"
+  ],
+  "文本": [
+    "文字",
+    "Text",
+    "テキスト",
+    "텍스트",
+    "Текст",
+    "Texto",
+    "Texte"
+  ],
+  "斜体": [
+    "斜體",
+    "Italic",
+    "斜体",
+    "기울임꼴",
+    "Курсив",
+    "Cursiva",
+    "Italique"
+  ],
+  "新 PIN 码 (4-12 位)": [
+    "新 PIN 碼 (4-12 位)",
+    "New PIN (4–12 digits)",
+    "新しい PIN コード (4〜12桁)",
+    "새 PIN 코드 (4~12자리)",
+    "Новый PIN (4–12 символов)",
+    "Nuevo PIN (4-12 dígitos)",
+    "Nouveau PIN (4 à 12 caractères)"
+  ],
+  "新增通道": [
+    "新增通道",
+    "Add Channel",
+    "チャネルを追加",
+    "채널 추가",
+    "Добавить канал",
+    "Añadir canal",
+    "Ajouter un canal"
+  ],
+  "新建": [
+    "新增",
+    "New",
+    "新規",
+    "새로 만들기",
+    "Создать",
+    "Nuevo",
+    "Nouveau"
+  ],
+  "新建分组": [
+    "新增分組",
+    "New Group",
+    "新規グループ",
+    "새 그룹",
+    "Новая группа",
+    "Nuevo grupo",
+    "Nouveau groupe"
+  ],
+  "新建子分组": [
+    "新增子分組",
+    "New Subgroup",
+    "新規サブグループ",
+    "새 하위 그룹",
+    "Новая подгруппа",
+    "Nuevo subgrupo",
+    "Nouveau sous-groupe"
+  ],
+  "新建彩色标签": [
+    "新增彩色標籤",
+    "New Color Tag",
+    "新規カラータグ",
+    "새 컬러 태그",
+    "Новый цветной тег",
+    "Nueva etiqueta de color",
+    "Nouvelle étiquette couleur"
+  ],
+  "新建自动化规则": [
+    "新增自動化規則",
+    "New Automation Rule",
+    "新規自動化ルール",
+    "새 자동화 규칙",
+    "Новое правило автоматизации",
+    "Nueva regla de automatización",
+    "Nouvelle règle d'automatisation"
+  ],
+  "新建规则": [
+    "新增規則",
+    "New Rule",
+    "新規ルール",
+    "새 규칙",
+    "Новое правило",
+    "Nueva regla",
+    "Nouvelle règle"
+  ],
+  "新建账号分组": [
+    "新增帳號分組",
+    "New Account Group",
+    "新規アカウントグループ",
+    "새 계정 그룹",
+    "Новая группа аккаунтов",
+    "Nuevo grupo de cuentas",
+    "Nouveau groupe de comptes"
+  ],
+  "新浪邮箱": [
+    "新浪信箱",
+    "Sina Mail",
+    "Sina メール",
+    "Sina 메일",
+    "Почта Sina",
+    "Sina Mail",
+    "Sina Mail"
+  ],
+  "无加密": [
+    "無加密",
+    "None (Plain)",
+    "暗号化なし",
+    "암호화 없음",
+    "Без шифрования",
+    "Sin cifrado",
+    "Sans chiffrement"
+  ],
+  "无法读取剪贴板，请直接在输入框 Ctrl+V 粘贴": [
+    "無法讀取剪貼簿，請直接在輸入框 Ctrl+V 貼上",
+    "Cannot read clipboard; please press Ctrl+V directly in the input box",
+    "クリップボードを読み取れません。入力欄で直接 Ctrl+V で貼り付けてください",
+    "클립보드를 읽을 수 없습니다. 입력창에 직접 Ctrl+V로 붙여넣어 주세요",
+    "Не удалось прочитать буфер обмена — нажмите Ctrl+V прямо в поле ввода",
+    "No se pudo leer el portapapeles; pulsa Ctrl+V directamente en el campo",
+    "Impossible de lire le presse-papiers ; collez directement avec Ctrl+V dans le champ"
+  ],
+  "日志": [
+    "日誌",
+    "Logs",
+    "ログ",
+    "로그",
+    "Логи",
+    "Registros",
+    "Journaux"
+  ],
+  "日志与缓存": [
+    "日誌與快取",
+    "Logs & Cache",
+    "ログとキャッシュ",
+    "로그 및 캐시",
+    "Логи и кэш",
+    "Registros y caché",
+    "Journaux et cache"
+  ],
+  "日语": [
+    "日語",
+    "Japanese",
+    "日本語",
+    "일본어",
+    "Японский",
+    "Japonés",
+    "Japonais"
+  ],
+  "日间配对主题": [
+    "日間配對主題",
+    "Daytime Theme",
+    "昼間ペアテーマ",
+    "주간 매칭 테마",
+    "Дневная тема",
+    "Tema diurno",
+    "Thème de jour"
+  ],
+  "日间默认：": [
+    "日間預設：",
+    "Day Default:",
+    "昼間の既定：",
+    "주간 기본값:",
+    "Днём по умолч.:",
+    "Predet. día:",
+    "Jour par défaut :"
+  ],
+  "时间": [
+    "時間",
+    "Time",
+    "日時",
+    "시간",
+    "Время",
+    "Hora",
+    "Heure"
+  ],
+  "明文凭据与结果导出": [
+    "明文憑證與結果匯出",
+    "Plaintext Credentials & Export",
+    "平文認証情報と結果のエクスポート",
+    "평문 자격 증명 및 결과 내보내기",
+    "Открытые учётные данные и экспорт",
+    "Credenciales en texto plano y exportación",
+    "Identifiants en clair et exportation"
+  ],
+  "明文显示中": [
+    "明文顯示中",
+    "Showing Plaintext",
+    "平文表示中",
+    "평문 표시 중",
+    "Показано открытым текстом",
+    "Mostrando texto plano",
+    "Affiché en clair"
+  ],
+  "明暗切换模式": [
+    "明暗切換模式",
+    "Appearance Mode",
+    "外観モード",
+    "화면 모드",
+    "Режим темы",
+    "Modo de apariencia",
+    "Mode d'apparence"
+  ],
+  "星云紫晶": [
+    "星雲紫晶",
+    "Nebula Amethyst",
+    "ネビュラアメジスト",
+    "네뷸라 자수정",
+    "Туманный аметист",
+    "Amatista nebulosa",
+    "Améthyste nébuleuse"
+  ],
+  "星标": [
+    "星號",
+    "Starred",
+    "スター",
+    "별표",
+    "Избранное",
+    "Destacados",
+    "Favoris"
+  ],
+  "星标收藏": [
+    "星號收藏",
+    "Starred",
+    "スター付き",
+    "별표 보관함",
+    "Помеченные звездой",
+    "Correos destacados",
+    "Messages suivis"
+  ],
+  "显示": [
+    "顯示",
+    "Show",
+    "表示",
+    "표시",
+    "Показать",
+    "Mostrar",
+    "Afficher"
+  ],
+  "显示凭据": [
+    "顯示憑證",
+    "Show Credentials",
+    "認証情報を表示",
+    "자격 증명 표시",
+    "Показать данные",
+    "Mostrar credenciales",
+    "Afficher les identifiants"
+  ],
+  "显示明文": [
+    "顯示明文",
+    "Show Plaintext",
+    "平文を表示",
+    "평문 표시",
+    "Показать текст",
+    "Mostrar texto plano",
+    "Afficher en clair"
+  ],
+  "智能粘贴批量导入": [
+    "智慧貼上批次匯入",
+    "Smart Paste Batch Import",
+    "スマート貼り付け一括インポート",
+    "스마트 붙여넣기 일괄 가져오기",
+    "Умная массовая вставка",
+    "Importación inteligente por pegado",
+    "Import groupé par collage intelligent"
+  ],
+  "智能粘贴批量导入账号": [
+    "智慧貼上批次匯入帳號",
+    "Smart Paste Account Import",
+    "スマート貼り付けでアカウントを一括インポート",
+    "스마트 붙여넣기로 계정 일괄 가져오기",
+    "Умный импорт аккаунтов из буфера",
+    "Importación masiva inteligente de cuentas",
+    "Import intelligent de comptes en lot"
+  ],
+  "智能粘贴批量导入邮箱": [
+    "智慧貼上批次匯入信箱",
+    "Smart Paste Mailbox Import",
+    "スマート貼り付けでメールを一括インポート",
+    "스마트 붙여넣기로 메일 계정 일괄 가져오기",
+    "Умный импорт почтовых ящиков",
+    "Importación masiva inteligente de buzones",
+    "Import intelligent de boîtes mail en lot"
+  ],
+  "暂无代理节点，可通过上方批量粘贴或动态 API 导入": [
+    "暫無代理節點，可透過上方批次貼上或動態 API 匯入",
+    "No proxy nodes yet; import via batch paste or dynamic API above",
+    "プロキシノードがありません。上の一括貼り付けまたは動的 API から追加してください",
+    "프록시 노드가 없습니다. 상단 일괄 붙여넣기 또는 동적 API로 가져오세요",
+    "Нет прокси-узлов; добавьте их через массовую вставку или динамический API выше",
+    "Sin nodos proxy; impórtalos mediante pegado masivo o API dinámica arriba",
+    "Aucun nœud proxy ; importez par collage groupé ou API dynamique ci-dessus"
+  ],
+  "暂无可导出的账号数据": [
+    "暫無可匯出的帳號資料",
+    "No account data available to export",
+    "エクスポート可能なアカウントデータがありません",
+    "내보낼 수 있는 계정 데이터가 없습니다",
+    "Нет данных аккаунтов для экспорта",
+    "No hay datos de cuentas para exportar",
+    "Aucune donnée de compte à exporter"
+  ],
+  "暂无可选项": [
+    "暫無可選項",
+    "No options available",
+    "選択肢がありません",
+    "선택 가능한 항목 없음",
+    "Нет доступных вариантов",
+    "Sin opciones disponibles",
+    "Aucune option disponible"
+  ],
+  "暂无星标收藏邮件": [
+    "暫無星號收藏郵件",
+    "No starred emails",
+    "スター付きメールはありません",
+    "별표 표시된 메일이 없습니다",
+    "Нет помеченных писем",
+    "No hay correos destacados",
+    "Aucun e-mail favori"
+  ],
+  "暂无本地邮件，点击上方“并发取件”开始同步": [
+    "暫無本機郵件，點擊上方「並行取件」開始同步",
+    "No local emails yet; click \"Batch Fetch\" above to sync",
+    "ローカルメールがありません。上の「一括受信」をクリックして同期を開始してください",
+    "로컬 메일이 없습니다. 상단의 '일괄 수신'을 클릭해 동기화를 시작하세요",
+    "Локальных писем пока нет; нажмите «Массовое получение» выше для синхронизации",
+    "Aún no hay correos locales; haz clic en «Recepción masiva» arriba para sincronizar",
+    "Aucun e-mail local ; cliquez sur « Réception groupée » ci-dessus pour synchroniser"
+  ],
+  "暂无标签": [
+    "暫無標籤",
+    "No tags",
+    "タグなし",
+    "태그 없음",
+    "Нет тегов",
+    "Sin etiquetas",
+    "Aucune étiquette"
+  ],
+  "暂无运行日志": [
+    "暫無執行日誌",
+    "No runtime logs yet",
+    "実行ログはありません",
+    "실행 로그가 없습니다",
+    "Журнал событий пуст",
+    "Sin registros de actividad",
+    "Aucun journal d'exécution"
+  ],
+  "暂无邮件记录": [
+    "暫無郵件記錄",
+    "No emails found",
+    "メール履歴がありません",
+    "메일 기록이 없습니다",
+    "Писем пока нет",
+    "No hay registros de correo",
+    "Aucun e-mail enregistré"
+  ],
+  "暂无邮箱账号": [
+    "暫無信箱帳號",
+    "No email accounts yet",
+    "メールアカウントがありません",
+    "등록된 이메일 계정이 없습니다",
+    "Нет почтовых аккаунтов",
+    "Aún no hay cuentas de correo",
+    "Aucun compte e-mail"
+  ],
+  "暖砂纸张": [
+    "暖砂紙張",
+    "Warm Sand Paper",
+    "ウォームサンドペーパー",
+    "웜 샌드 페이퍼",
+    "Тёплая бумага",
+    "Papel arena cálido",
+    "Papier sable chaud"
+  ],
+  "暗夜星云 · 霓虹紫罗兰": [
+    "暗夜星雲 · 霓虹紫羅蘭",
+    "Dark Nebula · Neon Violet",
+    "ダークネビュラ · ネオンバイオレット",
+    "다크 네뷸라 · 네온 바이올렛",
+    "Тёмная туманность · Неоновый фиолет",
+    "Nebulosa oscura · Violeta neón",
+    "Nébuleuse sombre · Violet néon"
+  ],
+  "曜石深空": [
+    "曜石深空",
+    "Obsidian Space",
+    "オブシディアンスペース",
+    "옵시디언 스페이스",
+    "Обсидиановый космос",
+    "Espacio obsidiana",
+    "Espace obsidienne"
+  ],
+  "更多诊断与维护": [
+    "更多診斷與維護",
+    "More Diagnostics & Maintenance",
+    "詳細な診断とメンテナンス",
+    "추가 진단 및 유지보수",
+    "Диагностика и обслуживание",
+    "Más diagnóstico y mantenimiento",
+    "Plus de diagnostics et maintenance"
+  ],
+  "更新包已在后台下载并完成 SHA-256 校验！点击下方按钮立即无感替换重启，或在退出软件时自动生效。": [
+    "更新包已在背景下載並完成 SHA-256 校驗！點擊下方按鈕立即無感替換重啟，或在結束軟體時自動生效。",
+    "Update downloaded and SHA-256 verified! Click below to restart and apply immediately, or it will apply automatically on exit.",
+    "更新パッケージのダウンロードと SHA-256 検証が完了しました！下のボタンで今すぐ再起動して適用するか、終了時に自動適用されます。",
+    "업데이트 패키지 다운로드 및 SHA-256 검증이 완료되었습니다! 아래 버튼을 눌러 즉시 재시작하거나 앱 종료 시 자동 적용됩니다.",
+    "Обновление скачано и проверено по SHA-256! Нажмите кнопку ниже для мгновенного перезапуска или оно применится при выходе.",
+    "¡Actualización descargada y verificada con SHA-256! Haz clic abajo para reiniciar ahora o se aplicará automáticamente al salir.",
+    "Mise à jour téléchargée et vérifiée par SHA-256 ! Cliquez ci-dessous pour redémarrer maintenant, ou elle s'appliquera à la fermeture."
+  ],
+  "更新包校验通过，正在免卸载自动静默替换并重启…": [
+    "更新包校驗通過，正在免解除安裝自動靜默替換並重啟…",
+    "Update verified; applying in-place update and restarting…",
+    "更新の検証に成功しました。アンインストール不要で自動適用し再起動しています…",
+    "업데이트 검증 통과, 재설치 없이 자동 교체 및 재시작 중…",
+    "Проверка пройдена; выполняется автоматическое обновление и перезапуск…",
+    "Actualización verificada; aplicando reemplazo silencioso y reiniciando…",
+    "Mise à jour vérifiée ; remplacement automatique en place et redémarrage…"
+  ],
+  "更新说明": [
+    "更新說明",
+    "Release Notes",
+    "リリースノート",
+    "릴리스 노트",
+    "Список изменений",
+    "Notas de la versión",
+    "Notes de version"
+  ],
+  "更新通道": [
+    "更新通道",
+    "Update Channel",
+    "更新チャネル",
+    "업데이트 채널",
+    "Канал обновлений",
+    "Canal de actualización",
+    "Canal de mise à jour"
+  ],
+  "最大化（悬停或右键打开 Win11 分屏布局）": [
+    "最大化（懸停或右鍵開啟 Win11 分割畫面配置）",
+    "Maximize (hover or right-click for Win11 Snap Layouts)",
+    "最大化（ホバーまたは右クリックで Win11 スナップレイアウト）",
+    "최대화 (마우스 오버 또는 우클릭으로 Win11 스냅 레이아웃 열기)",
+    "Развернуть (наведите или ПКМ для макетов прикрепления Win11)",
+    "Maximizar (pasa el cursor o clic derecho para diseños acoplados de Win11)",
+    "Agrandir (survol ou clic droit pour les dispositions d'ancrage Win11)"
+  ],
+  "最小化": [
+    "最小化",
+    "Minimize",
+    "最小化",
+    "최소화",
+    "Свернуть",
+    "Minimizar",
+    "Réduire"
+  ],
+  "最小化到托盘": [
+    "最小化到系統匣",
+    "Minimize to Tray",
+    "トレイに最小化",
+    "트레이로 최소화",
+    "Свернуть в трей",
+    "Minimizar a la bandeja",
+    "Réduire dans la zone de notification"
+  ],
+  "最小化到系统托盘": [
+    "最小化到系統匣",
+    "Minimize to System Tray",
+    "システムトレイに最小化",
+    "시스템 트레이로 최소화",
+    "Свернуть в системный трей",
+    "Minimizar a la bandeja del sistema",
+    "Réduire dans la barre d'état système"
+  ],
+  "最新令牌": [
+    "最新權杖",
+    "Latest Token",
+    "最新トークン",
+    "최신 토큰",
+    "Свежий токен",
+    "Último token",
+    "Dernier jeton"
+  ],
+  "最新到达邮件": [
+    "最新到達郵件",
+    "Latest Arrivals",
+    "最新の受信メール",
+    "최근 도착 메일",
+    "Последние письма",
+    "Últimos correos recibidos",
+    "Derniers e-mails reçus"
+  ],
+  "最近 1 天": [
+    "最近 1 天",
+    "Last 24 Hours",
+    "過去 1 日",
+    "최근 1일",
+    "За 1 день",
+    "Último día",
+    "Dernières 24 h"
+  ],
+  "最近 3 天": [
+    "最近 3 天",
+    "Last 3 Days",
+    "過去 3 日",
+    "최근 3일",
+    "За 3 дня",
+    "Últimos 3 días",
+    "3 derniers jours"
+  ],
+  "最近 30 天": [
+    "最近 30 天",
+    "Last 30 Days",
+    "過去 30 日",
+    "최근 30일",
+    "За 30 дней",
+    "Últimos 30 días",
+    "30 derniers jours"
+  ],
+  "最近 7 天": [
+    "最近 7 天",
+    "Last 7 Days",
+    "過去 7 日",
+    "최근 7일",
+    "За 7 дней",
+    "Últimos 7 días",
+    "7 derniers jours"
+  ],
+  "最近同步": [
+    "最近同步",
+    "Last Synced",
+    "最終同期",
+    "최근 동기화",
+    "Синхронизация",
+    "Última sinc.",
+    "Dernière synchro"
+  ],
+  "最近收件": [
+    "最近收件",
+    "Recent Mail",
+    "最近の受信",
+    "최근 수신",
+    "Недавние письма",
+    "Recientes",
+    "Récents"
+  ],
+  "服务商": [
+    "服務商",
+    "Provider",
+    "プロバイダー",
+    "제공업체",
+    "Провайдер",
+    "Proveedor",
+    "Fournisseur"
+  ],
+  "服务器": [
+    "伺服器",
+    "Server",
+    "サーバー",
+    "서버",
+    "Сервер",
+    "Servidor",
+    "Serveur"
+  ],
+  "服务拒绝": [
+    "服務拒絕",
+    "Service Rejected",
+    "サービス拒否",
+    "서비스 거부",
+    "Отказ сервера",
+    "Servicio rechazado",
+    "Service refusé"
+  ],
+  "服务监听与访问令牌": [
+    "服務監聽與存取權杖",
+    "Service Listener & Access Token",
+    "待受サーバーとアクセストークン",
+    "서비스 리스너 및 액세스 토큰",
+    "Порт прослушивания и токен доступа",
+    "Escucha del servicio y token de acceso",
+    "Écoute du service et jeton d'accès"
+  ],
+  "服务端直接过滤陈年旧信，大幅加快老号批量取件速度": [
+    "伺服器端直接過濾陳年舊信，大幅加快老號批次取件速度",
+    "Filter out old emails server-side to dramatically speed up batch fetching on aged accounts",
+    "古いメールをサーバー側で除外し、長期運用アカウントの一括受信を大幅に高速化",
+    "서버 측에서 오래된 메일을 바로 필터링하여 오래된 계정의 일괄 수신 속도 대폭 향상",
+    "Фильтрация старых писем на стороне сервера значительно ускоряет загрузку старых ящиков",
+    "Filtra correos antiguos en el servidor para acelerar la recepción masiva en cuentas antiguas",
+    "Filtre les anciens e-mails côté serveur pour accélérer la relève groupée des anciens comptes"
+  ],
+  "服务限流": [
+    "服務限流",
+    "Rate Limited",
+    "レート制限",
+    "속도 제한됨",
+    "Лимит запросов",
+    "Límite de tasa",
+    "Débit limité"
+  ],
+  "未分组": [
+    "未分組",
+    "Ungrouped",
+    "未分類",
+    "미분류",
+    "Без группы",
+    "Sin grupo",
+    "Non groupé"
+  ],
+  "未启用": [
+    "未啟用",
+    "Disabled",
+    "無効",
+    "비활성화됨",
+    "Отключено",
+    "Desactivado",
+    "Désactivé"
+  ],
+  "未开启": [
+    "未開啟",
+    "Off",
+    "オフ",
+    "꺼짐",
+    "Выкл.",
+    "Inactivo",
+    "Inactif"
+  ],
+  "未成功": [
+    "未成功",
+    "Unsuccessful",
+    "未成功",
+    "실패",
+    "Неудачно",
+    "Fallido",
+    "Échec"
+  ],
+  "未找到匹配的账号、邮件或命令": [
+    "找不到相符的帳號、郵件或命令",
+    "No matching accounts, emails, or commands found",
+    "一致するアカウント、メール、またはコマンドが見つかりません",
+    "일치하는 계정, 메일 또는 명령을 찾을 수 없습니다",
+    "Не найдено подходящих аккаунтов, писем или команд",
+    "No se encontraron cuentas, correos ni comandos coincidentes",
+    "Aucun compte, e-mail ou commande correspondant"
+  ],
+  "未知": [
+    "未知",
+    "Unknown",
+    "不明",
+    "알 수 없음",
+    "Неизвестно",
+    "Desconocido",
+    "Inconnu"
+  ],
+  "未知发件人": [
+    "未知寄件者",
+    "Unknown Sender",
+    "不明な差出人",
+    "알 수 없는 발신자",
+    "Неизвестный отправитель",
+    "Remitente desconocido",
+    "Expéditeur inconnu"
+  ],
+  "未知错误": [
+    "未知錯誤",
+    "Unknown Error",
+    "不明なエラー",
+    "알 수 없는 오류",
+    "Неизвестная ошибка",
+    "Error desconocido",
+    "Erreur inconnue"
+  ],
+  "未绑定专属代理的账号自动轮换可用节点；已绑定账号固定走专属代理": [
+    "未綁定專屬代理的帳號自動輪換可用節點；已綁定帳號固定走專屬代理",
+    "Unbound accounts rotate available pool proxies automatically; bound accounts always use their dedicated proxy",
+    "専用プロキシ未設定のアカウントは利用可能なノードを自動ローテーションし、設定済みアカウントは専用プロキシを使用します",
+    "전용 프록시 미지정 계정은 가용 노드를 자동 순환하며, 지정된 계정은 고정 프록시를 사용합니다",
+    "Аккаунты без привязки автоматически меняют доступные прокси; привязанные используют свой выделенный узел",
+    "Las cuentas sin proxy dedicado rotan nodos disponibles; las vinculadas usan siempre su proxy asignado",
+    "Les comptes non liés alternent sur les nœuds disponibles ; les comptes liés utilisent leur proxy dédié"
+  ],
+  "未读": [
+    "未讀",
+    "Unread",
+    "未読",
+    "안 읽음",
+    "Непрочит.",
+    "No leídos",
+    "Non lus"
+  ],
+  "未读邮件": [
+    "未讀郵件",
+    "Unread Mail",
+    "未読メール",
+    "읽지 않은 메일",
+    "Непрочитанные",
+    "Correos no leídos",
+    "E-mails non lus"
+  ],
+  "未连接": [
+    "未連線",
+    "Disconnected",
+    "未接続",
+    "연결 안 됨",
+    "Не подключено",
+    "Sin conexión",
+    "Non connecté"
+  ],
+  "未连接 / 待检": [
+    "未連線 / 待檢",
+    "Pending / Untested",
+    "未接続 / 未検証",
+    "미연결 / 대기 중",
+    "Не проверено",
+    "Sin conexión / Pendiente",
+    "Non connecté / En attente"
+  ],
+  "本地 API": [
+    "本機 API",
+    "Local API",
+    "ローカル API",
+    "로컬 API",
+    "Локальный API",
+    "API local",
+    "API locale"
+  ],
+  "本地 EML": [
+    "本機 EML",
+    "Local EML",
+    "ローカル EML",
+    "로컬 EML",
+    "Локальный EML",
+    "EML local",
+    "EML local"
+  ],
+  "本地 HTTP API": [
+    "本機 HTTP API",
+    "Local HTTP API",
+    "ローカル HTTP API",
+    "로컬 HTTP API",
+    "Локальный HTTP API",
+    "HTTP API local",
+    "API HTTP locale"
+  ],
+  "本地归档邮件": [
+    "本機封存郵件",
+    "Archived Emails",
+    "ローカル保存メール",
+    "로컬 보관 메일",
+    "Локальный архив писем",
+    "Correos archivados locales",
+    "E-mails archivés locaux"
+  ],
+  "本地数据占用与维护": [
+    "本機資料佔用與維護",
+    "Local Storage & Maintenance",
+    "ローカルデータ容量とメンテナンス",
+    "로컬 데이터 사용량 및 유지보수",
+    "Хранилище данных и обслуживание",
+    "Almacenamiento local y mantenimiento",
+    "Stockage local et maintenance"
+  ],
+  "本机成功": [
+    "本機成功",
+    "Local Success",
+    "ローカル成功",
+    "로컬 성공",
+    "Успешно локально",
+    "Éxito local",
+    "Succès local"
+  ],
+  "条激活链接": [
+    "條啟用連結",
+    "activation links",
+    "件の有効化リンク",
+    "개의 활성화 링크",
+    "ссылок активации",
+    "enlaces de activación",
+    "liens d'activation"
+  ],
+  "条结果（涉及": [
+    "筆結果（涉及",
+    "results (across",
+    "件の結果（対象:",
+    "개 결과 (관련:",
+    "результатов (затронуто",
+    "resultados (en",
+    "résultats (sur"
+  ],
+  "松开鼠标即可极速导入": [
+    "放開滑鼠即可極速匯入",
+    "Release mouse to import instantly",
+    "マウスを離すと即座にインポートします",
+    "마우스를 놓으면 즉시 가져옵니다",
+    "Отпустите кнопку мыши для быстрого импорта",
+    "Suelta el ratón para importar al instante",
+    "Relâchez la souris pour importer instantanément"
+  ],
+  "松开鼠标即可添加为邮件附件": [
+    "放開滑鼠即可新增為郵件附件",
+    "Release mouse to attach files",
+    "マウスを離して添付ファイルとして追加",
+    "마우스를 놓아 메일 첨부파일로 추가",
+    "Отпустите кнопку мыши, чтобы прикрепить файлы",
+    "Suelta el ratón para añadir como archivo adjunto",
+    "Relâchez la souris pour joindre à l'e-mail"
+  ],
+  "极光翡翠": [
+    "極光翡翠",
+    "Aurora Emerald",
+    "オーロラエメラルド",
+    "오로라 에메랄드",
+    "Изумрудная аврора",
+    "Esmeralda aurora",
+    "Émeraude aurore"
+  ],
+  "极简晨光": [
+    "極簡晨光",
+    "Minimal Dawn",
+    "ミニマルドーン",
+    "미니멀 모닝 라이트",
+    "Чистый рассвет",
+    "Amanecer minimalista",
+    "Aube minimaliste"
+  ],
+  "极速 0~1s": [
+    "極速 0~1s",
+    "Instant 0~1s",
+    "最速 0~1秒",
+    "초고속 0~1초",
+    "Мгновенно 0~1 с",
+    "Rápido 0~1 s",
+    "Rapide 0~1 s"
+  ],
+  "极速轻量收信（仅拉邮件头与摘要）": [
+    "極速輕量收信（僅拉郵件標頭與摘要）",
+    "Fast lightweight fetch (headers & snippets only)",
+    "高速軽量受信（ヘッダーと要約のみ取得）",
+    "초고속 경량 수신 (헤더 및 요약만 가져오기)",
+    "Быстрая лёгкая загрузка (только заголовки и превью)",
+    "Recepción ligera ultrarrápida (solo encabezados y resumen)",
+    "Réception rapide légère (en-têtes et extraits uniquement)"
+  ],
+  "柔雾粉白 · 樱花流光": [
+    "柔霧粉白 · 櫻花流光",
+    "Soft Mist Pink · Sakura Glow",
+    "ソフトミストピンク · 桜グロウ",
+    "소프트 미스트 핑크 · 사쿠라 글로우",
+    "Нежная дымка · Сияние сакуры",
+    "Rosa bruma · Brillo sakura",
+    "Rose brume · Éclat de sakura"
+  ],
+  "查看": [
+    "檢視",
+    "View",
+    "表示",
+    "보기",
+    "Просмотр",
+    "Ver",
+    "Voir"
+  ],
+  "查看、选择和管理全部邮箱账号": [
+    "檢視、選擇和管理全部信箱帳號",
+    "View, select, and manage all email accounts",
+    "すべてのメールアカウントを表示・選択・管理",
+    "모든 이메일 계정 보기, 선택 및 관리",
+    "Просмотр, выбор и управление всеми почтовыми аккаунтами",
+    "Ver, seleccionar y gestionar todas las cuentas de correo",
+    "Voir, sélectionner et gérer tous les comptes e-mail"
+  ],
+  "查看全部邮件": [
+    "檢視全部郵件",
+    "View All Mail",
+    "すべてのメールを表示",
+    "전체 메일 보기",
+    "Показать все письма",
+    "Ver todos los correos",
+    "Voir tous les e-mails"
+  ],
+  "查看明文预览": [
+    "檢視明文預覽",
+    "Preview Plaintext",
+    "平文プレビューを表示",
+    "평문 미리보기",
+    "Предпросмотр текста",
+    "Ver vista previa en texto plano",
+    "Aperçu en texte brut"
+  ],
+  "查看更新内容": [
+    "檢視更新內容",
+    "View Changelog",
+    "更新内容を確認",
+    "업데이트 내용 보기",
+    "Что нового",
+    "Ver novedades",
+    "Voir les nouveautés"
+  ],
+  "查看更新并升级": [
+    "檢視更新並升級",
+    "View Update & Upgrade",
+    "更新を確認してアップグレード",
+    "업데이트 확인 및 업그레이드",
+    "Просмотреть и обновить",
+    "Ver actualización y actualizar",
+    "Voir et installer la mise à jour"
+  ],
+  "查看译文": [
+    "檢視譯文",
+    "View Translation",
+    "翻訳を表示",
+    "번역 보기",
+    "Показать перевод",
+    "Ver traducción",
+    "Voir la traduction"
+  ],
+  "查看账号健康度分布与 24h 收件趋势": [
+    "檢視帳號健康度分佈與 24h 收件趨勢",
+    "View account health distribution & 24h mail trends",
+    "アカウント健全性分布と24時間受信トレンドを表示",
+    "계정 상태 분포 및 24시간 수신 추이 보기",
+    "Статистика состояния аккаунтов и входящих за 24 ч",
+    "Ver salud de cuentas y tendencia de recepción de 24 h",
+    "Voir l'état de santé des comptes et la tendance sur 24 h"
+  ],
+  "标准": [
+    "標準",
+    "Standard",
+    "標準",
+    "표준",
+    "Стандарт",
+    "Estándar",
+    "Standard"
+  ],
+  "标准无损全量串": [
+    "標準無損全量串",
+    "Full Lossless Credential String",
+    "標準フル認証文字列（欠損なし）",
+    "표준 무손실 전체 문자열",
+    "Полная строка данных без потерь",
+    "Cadena completa estándar sin pérdidas",
+    "Chaîne complète standard sans perte"
+  ],
+  "标准英文冒号分隔账号与密码": [
+    "標準英文冒號分隔帳號與密碼",
+    "Account & password separated by colon (:)",
+    "半角コロン(:)区切りのアカウントとパスワード",
+    "영문 콜론(:)으로 계정과 비밀번호 구분",
+    "Логин и пароль через двоеточие (:)",
+    "Cuenta y contraseña separadas por dos puntos (:)",
+    "Compte et mot de passe séparés par deux-points (:)"
+  ],
+  "标签": [
+    "標籤",
+    "Tags",
+    "タグ",
+    "태그",
+    "Теги",
+    "Etiquetas",
+    "Étiquettes"
+  ],
+  "标签池": [
+    "標籤池",
+    "Tag Pool",
+    "タグ一覧",
+    "태그 풀",
+    "Список тегов",
+    "Grupo de etiquetas",
+    "Liste d'étiquettes"
+  ],
+  "标记为已读": [
+    "標記為已讀",
+    "Mark as Read",
+    "既読にする",
+    "읽음으로 표시",
+    "Отметить прочитанным",
+    "Marcar como leído",
+    "Marquer comme lu"
+  ],
+  "标记为已读 (快捷键 U)": [
+    "標記為已讀 (快速鍵 U)",
+    "Mark as Read (Shortcut: U)",
+    "既読にする (ショートカット U)",
+    "읽음으로 표시 (단축키 U)",
+    "Отметить прочитанным (клавиша U)",
+    "Marcar como leído (Atajo: U)",
+    "Marquer comme lu (Raccourci : U)"
+  ],
+  "标记为未读": [
+    "標記為未讀",
+    "Mark as Unread",
+    "未読にする",
+    "읽지 않음으로 표시",
+    "Отметить непрочитанным",
+    "Marcar como no leído",
+    "Marquer comme non lu"
+  ],
+  "标记为未读 (快捷键 U)": [
+    "標記為未讀 (快速鍵 U)",
+    "Mark as Unread (Shortcut: U)",
+    "未読にする (ショートカット U)",
+    "읽지 않음으로 표시 (단축키 U)",
+    "Отметить непрочитанным (клавиша U)",
+    "Marcar como no leído (Atajo: U)",
+    "Marquer comme non lu (Raccourci : U)"
+  ],
+  "标记远端为已读": [
+    "標記遠端為已讀",
+    "Mark as Read on Server",
+    "サーバー側を既読にする",
+    "원격 서버에서 읽음 표시",
+    "Отметить прочитанным на сервере",
+    "Marcar como leído en servidor",
+    "Marquer comme lu sur le serveur"
+  ],
+  "校验通过": [
+    "校驗通過",
+    "Verified",
+    "検証完了",
+    "검증 통과",
+    "Проверено",
+    "Verificado",
+    "Vérifié"
+  ],
+  "检查新版本": [
+    "檢查新版本",
+    "Check for New Version",
+    "新しいバージョンを確認",
+    "새 버전 확인",
+    "Проверить новую версию",
+    "Buscar nueva versión",
+    "Rechercher une nouvelle version"
+  ],
+  "检查更新": [
+    "檢查更新",
+    "Check for Updates",
+    "アップデートを確認",
+    "업데이트 확인",
+    "Проверить обновления",
+    "Buscar actualizaciones",
+    "Vérifier les mises à jour"
+  ],
+  "概览": [
+    "概覽",
+    "Overview",
+    "概要",
+    "개요",
+    "Обзор",
+    "Resumen",
+    "Aperçu"
+  ],
+  "正则匹配": [
+    "正規比對",
+    "Regex Match",
+    "正規表現一致",
+    "정규식 일치",
+    "Регулярное выражение",
+    "Coincidencia regex",
+    "Correspondance regex"
+  ],
+  "正则表达式": [
+    "正規表示式",
+    "Regular Expression",
+    "正規表現",
+    "정규 표현식",
+    "Регулярное выражение",
+    "Expresión regular",
+    "Expression régulière"
+  ],
+  "正在下载并校验 Ed25519 / SHA-256，完成后可一键无感重启…": [
+    "正在下載並校驗 Ed25519 / SHA-256，完成後可一鍵無感重啟…",
+    "Downloading and verifying Ed25519 / SHA-256; one-click restart when ready…",
+    "Ed25519 / SHA-256 をダウンロードして検証中。完了後にワンクリックで再起動できます…",
+    "Ed25519 / SHA-256 다운로드 및 검증 중, 완료 후 원클릭 재시작 가능…",
+    "Загрузка и проверка Ed25519 / SHA-256; перезапуск в один клик по завершении…",
+    "Descargando y verificando Ed25519 / SHA-256; reinicio en un clic al terminar…",
+    "Téléchargement et vérification Ed25519 / SHA-256 ; redémarrage en un clic une fois prêt…"
+  ],
+  "正在停止…": [
+    "正在停止…",
+    "Stopping…",
+    "停止中…",
+    "중지 중…",
+    "Остановка…",
+    "Deteniendo…",
+    "Arrêt…"
+  ],
+  "正在删除…": [
+    "正在刪除…",
+    "Deleting…",
+    "削除中…",
+    "삭제 중…",
+    "Удаление…",
+    "Eliminando…",
+    "Suppression…"
+  ],
+  "正在刷新并获取最新 Access Token…": [
+    "正在重新整理並取得最新 Access Token…",
+    "Refreshing and fetching latest Access Token…",
+    "最新の Access Token を更新・取得中…",
+    "최신 Access Token 갱신 및 가져오는 중…",
+    "Обновление и получение свежего Access Token…",
+    "Actualizando y obteniendo el último Access Token…",
+    "Actualisation et récupération du dernier Access Token…"
+  ],
+  "正在只读检查 Microsoft Graph 收件箱转发 / 重定向 / 删除规则…": [
+    "正在唯讀檢查 Microsoft Graph 收件匣轉寄 / 重新導向 / 刪除規則…",
+    "Read-only checking Microsoft Graph inbox forward / redirect / delete rules…",
+    "Microsoft Graph の受信トレイ転送・リダイレクト・削除ルールを読み取り専用で確認中…",
+    "Microsoft Graph 받은편지함 전달 / 리디렉션 / 삭제 규칙 읽기 전용 검사 중…",
+    "Проверка правил пересылки / перенаправления / удаления Microsoft Graph (только чтение)…",
+    "Comprobando reglas de reenvío / redirección / borrado en Microsoft Graph (solo lectura)…",
+    "Vérification en lecture seule des règles de transfert / redirection / suppression Microsoft Graph…"
+  ],
+  "正在同步删除服务器邮件…": [
+    "正在同步刪除伺服器郵件…",
+    "Deleting emails from server…",
+    "サーバー上のメールを同期削除中…",
+    "서버 메일 동기화 삭제 중…",
+    "Удаление писем с сервера…",
+    "Eliminando correos del servidor…",
+    "Suppression synchronisée sur le serveur…"
+  ],
+  "正在后台并行加载外部远程图片…": [
+    "正在背景並行載入外部遠端圖片…",
+    "Loading external remote images in background…",
+    "外部リモート画像をバックグラウンドで並列読み込み中…",
+    "백그라운드에서 외부 원격 이미지 병렬 로드 중…",
+    "Фоновая загрузка внешних изображений…",
+    "Cargando imágenes remotas en segundo plano…",
+    "Chargement parallèle des images distantes en arrière-plan…"
+  ],
+  "正在向微软请求并刷新最新 OAuth Token…": [
+    "正在向微軟請求並重新整理最新 OAuth Token…",
+    "Requesting and refreshing latest OAuth Token from Microsoft…",
+    "Microsoft から最新の OAuth Token を取得・更新中…",
+    "Microsoft에 최신 OAuth Token 요청 및 갱신 중…",
+    "Запрос и обновление OAuth Token у Microsoft…",
+    "Solicitando y actualizando el último OAuth Token de Microsoft…",
+    "Demande et actualisation du dernier OAuth Token auprès de Microsoft…"
+  ],
+  "正在安全停止任务…": [
+    "正在安全停止任務…",
+    "Safely stopping task…",
+    "タスクを安全に停止中…",
+    "작업을 안전하게 중지하는 중…",
+    "Безопасная остановка задачи…",
+    "Deteniendo tarea de forma segura…",
+    "Arrêt sécurisé de la tâche…"
+  ],
+  "正在探测自定义域名 IMAP 服务器…": [
+    "正在探測自訂網域 IMAP 伺服器…",
+    "Detecting custom domain IMAP server…",
+    "独自ドメインの IMAP サーバーを検出中…",
+    "사용자 지정 도메인 IMAP 서버 탐색 중…",
+    "Определение IMAP-сервера пользовательского домена…",
+    "Detectando servidor IMAP del dominio personalizado…",
+    "Détection du serveur IMAP du domaine personnalisé…"
+  ],
+  "正在整理压缩…": [
+    "正在整理壓縮…",
+    "Compacting…",
+    "最適化・圧縮中…",
+    "정리 및 압축 중…",
+    "Сжатие и оптимизация…",
+    "Compactando…",
+    "Compactage…"
+  ],
+  "正在校验…": [
+    "正在校驗…",
+    "Verifying…",
+    "検証中…",
+    "검증 중…",
+    "Проверка…",
+    "Verificando…",
+    "Vérification…"
+  ],
+  "正在测试…": [
+    "正在測試…",
+    "Testing…",
+    "テスト中…",
+    "테스트 중…",
+    "Тестирование…",
+    "Probando…",
+    "Test en cours…"
+  ],
+  "正在生成格式化凭据…": [
+    "正在產生格式化憑證…",
+    "Generating formatted credentials…",
+    "フォーマット済み認証情報を生成中…",
+    "포맷된 자격 증명 생성 중…",
+    "Формирование учётных данных…",
+    "Generando credenciales formateadas…",
+    "Génération des identifiants formatés…"
+  ],
+  "正在轮换投递 (": [
+    "正在輪換投遞 (",
+    "Rotating delivery (",
+    "ローテーション送信中 (",
+    "순환 발송 중 (",
+    "Ротация отправки (",
+    "Entrega rotativa (",
+    "Envoi par rotation ("
+  ],
+  "正在连接": [
+    "正在連線",
+    "Connecting",
+    "接続中",
+    "연결 중",
+    "Подключение",
+    "Conectando",
+    "Connexion"
+  ],
+  "正在通过 MX 识别邮局…": [
+    "正在透過 MX 識別郵局…",
+    "Detecting mail provider via MX records…",
+    "MX レコードからメールサーバーを識別中…",
+    "MX 레코드를 통해 메일 서버 식별 중…",
+    "Определение почтового провайдера по MX-записям…",
+    "Identificando proveedor de correo mediante registros MX…",
+    "Identification du serveur mail via les enregistrements MX…"
+  ],
+  "正常": [
+    "正常",
+    "Healthy",
+    "正常",
+    "정상",
+    "Норма",
+    "Normal",
+    "Normal"
+  ],
+  "正文": [
+    "內文",
+    "Body",
+    "本文",
+    "본문",
+    "Текст",
+    "Cuerpo",
+    "Corps"
+  ],
+  "正文模板（支持变量宏）": [
+    "內文範本（支援變數巨集）",
+    "Body Template (Macros Supported)",
+    "本文テンプレート（変数マクロ対応）",
+    "본문 템플릿 (변수 매크로 지원)",
+    "Шаблон письма (поддержка макросов)",
+    "Plantilla del cuerpo (admite macros)",
+    "Modèle de corps (macros prises en charge)"
+  ],
+  "正文渲染与图像安全": [
+    "內文渲染與圖像安全",
+    "Body Rendering & Image Privacy",
+    "本文描画と画像のセキュリティ",
+    "본문 렌더링 및 이미지 보안",
+    "Отображение писем и безопасность изображений",
+    "Renderizado de correo y seguridad de imágenes",
+    "Rendu du message et sécurité des images"
+  ],
+  "每 12 小时": [
+    "每 12 小時",
+    "Every 12 Hours",
+    "12 時間ごと",
+    "12시간마다",
+    "Каждые 12 ч",
+    "Cada 12 horas",
+    "Toutes les 12 h"
+  ],
+  "每 15 天": [
+    "每 15 天",
+    "Every 15 Days",
+    "15 日ごと",
+    "15일마다",
+    "Каждые 15 дн.",
+    "Cada 15 días",
+    "Tous les 15 jours"
+  ],
+  "每 24 小时（推荐）": [
+    "每 24 小時（推薦）",
+    "Every 24 Hours (Recommended)",
+    "24 時間ごと（推奨）",
+    "24시간마다 (권장)",
+    "Каждые 24 ч (рекомендуется)",
+    "Cada 24 horas (recomendado)",
+    "Toutes les 24 h (recommandé)"
+  ],
+  "每 3 天": [
+    "每 3 天",
+    "Every 3 Days",
+    "3 日ごと",
+    "3일마다",
+    "Каждые 3 дн.",
+    "Cada 3 días",
+    "Tous les 3 jours"
+  ],
+  "每 6 小时": [
+    "每 6 小時",
+    "Every 6 Hours",
+    "6時間ごと",
+    "6시간마다",
+    "Каждые 6 ч",
+    "Cada 6 horas",
+    "Toutes les 6 h"
+  ],
+  "每 7 天": [
+    "每 7 天",
+    "Every 7 Days",
+    "7日ごと",
+    "7일마다",
+    "Каждые 7 дн.",
+    "Cada 7 días",
+    "Tous les 7 jours"
+  ],
+  "每次弹窗询问": [
+    "每次彈窗詢問",
+    "Ask Every Time",
+    "毎回確認する",
+    "매번 묻기",
+    "Спрашивать всегда",
+    "Preguntar siempre",
+    "Toujours demander"
+  ],
+  "每行一位收件人，支持逗号、Tab 或 ---- 分隔多列变量：\nemail,姓名,激活码\nalice@example.com,张经理,VIP-8821\nbob@example.com,李总监,VIP-9930": [
+    "每行一位收件人，支援逗號、Tab 或 ---- 分隔多欄變數：\nemail,姓名,啟用碼\nalice@example.com,張經理,VIP-8821\nbob@example.com,李總監,VIP-9930",
+    "One recipient per line; separate variables with comma, Tab, or ----:\nemail,Name,Code\nalice@example.com,Alex,VIP-8821\nbob@example.com,Bob,VIP-9930",
+    "1行に1名の宛先。カンマ、Tab、または ---- で複数列の変数を区切ります:\nemail,氏名,コード\nalice@example.com,佐藤,VIP-8821\nbob@example.com,鈴木,VIP-9930",
+    "줄당 수신자 1명, 쉼표·Tab 또는 ---- 로 다중 열 변수 구분:\nemail,이름,코드\nalice@example.com,김매니저,VIP-8821\nbob@example.com,이디렉터,VIP-9930",
+    "Один получатель в строке; разделители переменных — запятая, Tab или ----:\nemail,Имя,Код\nalice@example.com,Алексей,VIP-8821\nbob@example.com,Борис,VIP-9930",
+    "Un destinatario por línea; separe variables con coma, Tab o ----:\nemail,Nombre,Código\nalice@example.com,Ana,VIP-8821\nbob@example.com,Bruno,VIP-9930",
+    "Un destinataire par ligne ; séparez les variables par virgule, Tab ou ---- :\nemail,Nom,Code\nalice@example.com,Alice,VIP-8821\nbob@example.com,Bob,VIP-9930"
+  ],
+  "每行一条：支持": [
+    "每行一條：支援",
+    "One per line: supports",
+    "1行に1件：対応形式",
+    "줄당 1개: 지원 형식",
+    "По одному в строке: поддержка",
+    "Uno por línea: admite",
+    "Un par ligne : prend en charge"
+  ],
+  "沉浸式邮件阅读器": [
+    "沉浸式郵件閱讀器",
+    "Immersive Mail Reader",
+    "没入型メールリーダー",
+    "몰입형 메일 리더",
+    "Иммерсивное чтение писем",
+    "Lector de correo inmersivo",
+    "Lecteur d'e-mails immersif"
+  ],
+  "沙箱隔离渲染 · 无损原样式翻译 · 双击邮件可弹出独立阅读窗口": [
+    "沙箱隔離渲染 · 無損原樣式翻譯 · 雙擊郵件可彈出獨立閱讀視窗",
+    "Sandboxed rendering · Layout-preserving translation · Double-click to open in separate window",
+    "サンドボックス描画・レイアウト維持翻訳・ダブルクリックで別ウィンドウ表示",
+    "샌드박스 격리 렌더링 · 원본 스타일 유지 번역 · 더블 클릭하여 독립 창 열기",
+    "Изолированный рендеринг · Перевод без потери верстки · Двойной клик — отдельное окно",
+    "Renderizado aislado · Traducción sin perder formato · Doble clic para abrir en ventana aparte",
+    "Rendu isolé en bac à sable · Traduction fidèle · Double-clic pour ouvrir dans une fenêtre dédiée"
+  ],
+  "没有勾选可导入的有效账号": [
+    "沒有勾選可匯入的有效帳號",
+    "No valid accounts selected for import",
+    "インポート可能な有効アカウントが選択されていません",
+    "가져올 유효한 계정이 선택되지 않았습니다",
+    "Не выбраны действительные аккаунты для импорта",
+    "No se seleccionaron cuentas válidas para importar",
+    "Aucun compte valide sélectionné pour l'importation"
+  ],
+  "没有符合当前筛选条件的邮箱账号": [
+    "沒有符合目前篩選條件的信箱帳號",
+    "No accounts match current filters",
+    "現在のフィルター条件に一致するアカウントがありません",
+    "현재 필터 조건에 맞는 메일 계정이 없습니다",
+    "Нет аккаунтов, соответствующих текущим фильтрам",
+    "Ninguna cuenta coincide con los filtros actuales",
+    "Aucun compte ne correspond aux filtres actuels"
+  ],
+  "没有需要剔除的失效代理": [
+    "沒有需要剔除的失效代理",
+    "No dead proxies to remove",
+    "除外すべき無効なプロキシはありません",
+    "제거할 무효 프록시가 없습니다",
+    "Нет нерабочих прокси для удаления",
+    "No hay proxies inválidos para eliminar",
+    "Aucun proxy invalide à supprimer"
+  ],
+  "法语": [
+    "法語",
+    "French",
+    "フランス語",
+    "프랑스어",
+    "Французский",
+    "Francés",
+    "Français"
+  ],
+  "泛解析与 2FA": [
+    "泛解析與 2FA",
+    "Catch-All & 2FA",
+    "Catch-All & 2FA",
+    "Catch-All 및 2FA",
+    "Catch-All и 2FA",
+    "Catch-All y 2FA",
+    "Catch-All et 2FA"
+  ],
+  "泛解析子号定向过滤（Catch-All 子邮箱）": [
+    "泛解析子號定向過濾（Catch-All 子信箱）",
+    "Targeted Catch-All Sub-Address Filter",
+    "Catch-All サブアドレス指定フィルター",
+    "Catch-All 하위 주소 지정 필터",
+    "Точечный фильтр субадресов Catch-All",
+    "Filtro dirigido de subdirecciones Catch-All",
+    "Filtre ciblé de sous-adresses Catch-All"
+  ],
+  "泛解析子号纯文本取码、2FA 动态码与批量导号接口": [
+    "泛解析子號純文字取碼、2FA 動態碼與批次匯入介面",
+    "Catch-All plain-text OTP fetch, 2FA TOTP & bulk import APIs",
+    "Catch-All テキストコード取得・2FA 動的コード・一括取込 API",
+    "Catch-All 일반 텍스트 코드 추출, 2FA 동적 코드 및 일괄 가져오기 API",
+    "API получения текстовых кодов Catch-All, 2FA-кодов и массового импорта",
+    "API de códigos Catch-All en texto plano, códigos 2FA e importación masiva",
+    "API de récupération OTP texte Catch-All, codes 2FA et import en masse"
+  ],
+  "泰语": [
+    "泰語",
+    "Thai",
+    "タイ語",
+    "태국어",
+    "Тайский",
+    "Tailandés",
+    "Thaï"
+  ],
+  "浅色": [
+    "淺色",
+    "Light",
+    "ライト",
+    "라이트",
+    "Светлая",
+    "Claro",
+    "Clair"
+  ],
+  "浅色主题 · 4 款": [
+    "淺色主題 · 4 款",
+    "Light Themes · 4",
+    "ライトテーマ・4種",
+    "라이트 테마 · 4종",
+    "Светлые темы · 4",
+    "Temas claros · 4",
+    "Thèmes clairs · 4"
+  ],
+  "浅色模式": [
+    "淺色模式",
+    "Light Mode",
+    "ライトモード",
+    "라이트 모드",
+    "Светлый режим",
+    "Modo claro",
+    "Mode clair"
+  ],
+  "测活": [
+    "測活",
+    "Check",
+    "生存確認",
+    "활성 검사",
+    "Проверка",
+    "Verificar",
+    "Vérifier"
+  ],
+  "测活此分组账号": [
+    "測活此分組帳號",
+    "Check Accounts in Group",
+    "このグループのアカウントを確認",
+    "이 그룹 계정 활성 검사",
+    "Проверить аккаунты группы",
+    "Verificar cuentas del grupo",
+    "Vérifier les comptes du groupe"
+  ],
+  "测试": [
+    "測試",
+    "Test",
+    "テスト",
+    "테스트",
+    "Тест",
+    "Probar",
+    "Tester"
+  ],
+  "测试推送": [
+    "測試推送",
+    "Test Push",
+    "プッシュをテスト",
+    "푸시 테스트",
+    "Тест пуша",
+    "Probar envío",
+    "Tester l'envoi"
+  ],
+  "测试连接": [
+    "測試連線",
+    "Test Connection",
+    "接続テスト",
+    "연결 테스트",
+    "Тест соединения",
+    "Probar conexión",
+    "Tester la connexion"
+  ],
+  "测速中…": [
+    "測速中…",
+    "Testing…",
+    "測定中…",
+    "속도 측정 중…",
+    "Замер…",
+    "Midiendo…",
+    "Test en cours…"
+  ],
+  "浏览器批开": [
+    "瀏覽器批次開啟",
+    "Batch Open",
+    "一括で開く",
+    "일괄 열기",
+    "Открыть все",
+    "Abrir en lote",
+    "Ouvrir en lot"
+  ],
+  "浏览器批量打开链接": [
+    "瀏覽器批次開啟連結",
+    "Batch Open Links in Browser",
+    "ブラウザでリンクを一括で開く",
+    "브라우저에서 링크 일괄 열기",
+    "Массово открыть ссылки в браузере",
+    "Abrir enlaces en lote en el navegador",
+    "Ouvrir les liens en lot dans le navigateur"
+  ],
+  "浏览器登录一键添加": [
+    "瀏覽器登入一鍵新增",
+    "One-Click Browser Sign-In",
+    "ブラウザログインでワンクリック追加",
+    "브라우저 로그인으로 원클릭 추가",
+    "Быстрый вход через браузер",
+    "Añadir con inicio en navegador",
+    "Ajout rapide via connexion navigateur"
+  ],
+  "深色": [
+    "深色",
+    "Dark",
+    "ダーク",
+    "다크",
+    "Тёмная",
+    "Oscuro",
+    "Sombre"
+  ],
+  "深色主题 HTML 邮件智能护眼": [
+    "深色主題 HTML 郵件智慧護眼",
+    "Smart Dark Reader for HTML Mail",
+    "ダークテーマ HTML メールのスマート目の保護",
+    "다크 테마 HTML 메일 스마트 눈 보호",
+    "Умная адаптация HTML-писем в тёмной теме",
+    "Modo oscuro inteligente para correos HTML",
+    "Adaptation sombre intelligente des e-mails HTML"
+  ],
+  "深色主题 · 4 款": [
+    "深色主題 · 4 款",
+    "Dark Themes · 4",
+    "ダークテーマ・4種",
+    "다크 테마 · 4종",
+    "Тёмные темы · 4",
+    "Temas oscuros · 4",
+    "Thèmes sombres · 4"
+  ],
+  "深色模式": [
+    "深色模式",
+    "Dark Mode",
+    "ダークモード",
+    "다크 모드",
+    "Тёмный режим",
+    "Modo oscuro",
+    "Mode sombre"
+  ],
+  "深色模式下柔和反色白底 HTML 邮件，同时保持图片与徽标原色": [
+    "深色模式下柔和反色白底 HTML 郵件，同時保持圖片與標誌原色",
+    "Softly invert light HTML emails in dark mode while preserving images and logos",
+    "ダークモード時に白背景 HTML メールを柔らかく反転し、画像やロゴの色を維持",
+    "다크 모드에서 흰 배경 HTML 메일을 부드럽게 반전하고 이미지·로고 원본 색상 유지",
+    "Мягкая инверсия светлых HTML-писем в тёмной теме с сохранением цветов картинок и логотипов",
+    "Invierte suavemente correos HTML claros en modo oscuro conservando imágenes y logotipos",
+    "Inversion douce des e-mails HTML clairs en mode sombre tout en préservant images et logos"
+  ],
+  "添加": [
+    "新增",
+    "Add",
+    "追加",
+    "추가",
+    "Добавить",
+    "Añadir",
+    "Ajouter"
+  ],
+  "添加与获取代理节点": [
+    "新增與取得代理節點",
+    "Add & Fetch Proxy Nodes",
+    "プロキシノードの追加と取得",
+    "프록시 노드 추가 및 가져오기",
+    "Добавление и получение прокси-узлов",
+    "Añadir y obtener nodos proxy",
+    "Ajouter et récupérer des nœuds proxy"
+  ],
+  "添加或导入邮箱账号后自动生成可视化分布": [
+    "新增或匯入信箱帳號後自動產生視覺化分佈",
+    "Visual breakdown appears automatically after adding or importing accounts",
+    "アカウントの追加またはインポート後に分布チャートが自動生成されます",
+    "계정 추가 또는 가져오기 후 시각적 분포가 자동 생성됩니다",
+    "Диаграмма распределения появится после добавления или импорта аккаунтов",
+    "La distribución visual se genera al añadir o importar cuentas",
+    "La répartition visuelle s'affiche après l'ajout ou l'import de comptes"
+  ],
+  "添加新推送通道": [
+    "新增推送通道",
+    "Add Push Channel",
+    "新規プッシュチャネルを追加",
+    "새 푸시 채널 추가",
+    "Добавить канал уведомлений",
+    "Añadir canal de envío",
+    "Ajouter un canal de notification"
+  ],
+  "添加条件行": [
+    "新增條件列",
+    "Add Condition",
+    "条件行を追加",
+    "조건 행 추가",
+    "Добавить условие",
+    "Añadir condición",
+    "Ajouter une condition"
+  ],
+  "添加账号备注": [
+    "新增帳號備註",
+    "Add Account Note",
+    "アカウントメモを追加",
+    "계정 메모 추가",
+    "Добавить заметку к аккаунту",
+    "Añadir nota de cuenta",
+    "Ajouter une note au compte"
+  ],
+  "添加邮箱": [
+    "新增信箱",
+    "Add Account",
+    "メール追加",
+    "메일 추가",
+    "Добавить",
+    "Añadir correo",
+    "Ajouter un compte"
+  ],
+  "添加邮箱或打开批量导入": [
+    "新增信箱或開啟批次匯入",
+    "Add Account or Bulk Import",
+    "メール追加または一括インポートを開く",
+    "메일 추가 또는 일괄 가져오기 열기",
+    "Добавить аккаунт или открыть массовый импорт",
+    "Añadir cuenta o abrir importación masiva",
+    "Ajouter un compte ou ouvrir l'import en masse"
+  ],
+  "添加邮箱账号": [
+    "新增信箱帳號",
+    "Add Email Account",
+    "メールアカウントを追加",
+    "이메일 계정 추가",
+    "Добавить почтовый аккаунт",
+    "Añadir cuenta de correo",
+    "Ajouter un compte e-mail"
+  ],
+  "添加邮箱账号 / 浏览器 OAuth 登录": [
+    "新增信箱帳號 / 瀏覽器 OAuth 登入",
+    "Add Account / Browser OAuth Sign-In",
+    "アカウント追加 / ブラウザ OAuth ログイン",
+    "계정 추가 / 브라우저 OAuth 로그인",
+    "Добавить аккаунт / OAuth-вход в браузере",
+    "Añadir cuenta / Inicio OAuth en navegador",
+    "Ajouter un compte / Connexion OAuth navigateur"
+  ],
+  "添加附件": [
+    "新增附件",
+    "Attach File",
+    "ファイルを添付",
+    "첨부파일 추가",
+    "Прикрепить",
+    "Adjuntar",
+    "Joindre"
+  ],
+  "清晰": [
+    "清晰",
+    "Sharp",
+    "くっきり",
+    "선명",
+    "Чёткий",
+    "Nítido",
+    "Net"
+  ],
+  "清理失效号 (": [
+    "清理失效號 (",
+    "Clean Invalid (",
+    "無効を削除 (",
+    "무효 정리 (",
+    "Удалить недейств. (",
+    "Limpiar inválidas (",
+    "Nettoyer invalides ("
+  ],
+  "清理失效账号": [
+    "清理失效帳號",
+    "Clean Invalid Accounts",
+    "無効アカウントを整理",
+    "무효 계정 정리",
+    "Удалить недействительные",
+    "Limpiar cuentas inválidas",
+    "Nettoyer les comptes invalides"
+  ],
+  "清理运行日志": [
+    "清理執行日誌",
+    "Clear Runtime Logs",
+    "実行ログをクリア",
+    "실행 로그 정리",
+    "Очистить логи работы",
+    "Limpiar registros",
+    "Effacer les journaux"
+  ],
+  "清空": [
+    "清空",
+    "Clear",
+    "クリア",
+    "비우기",
+    "Очистить",
+    "Vaciar",
+    "Vider"
+  ],
+  "清空列表 (": [
+    "清空清單 (",
+    "Clear List (",
+    "リストをクリア (",
+    "목록 비우기 (",
+    "Очистить список (",
+    "Vaciar lista (",
+    "Vider la liste ("
+  ],
+  "清空当前列表 (": [
+    "清空目前清單 (",
+    "Clear Current (",
+    "現在のリストをクリア (",
+    "현재 목록 비우기 (",
+    "Очистить текущий (",
+    "Vaciar actual (",
+    "Vider la liste actuelle ("
+  ],
+  "清空所有检索词与分组/标签/状态过滤": [
+    "清空所有搜尋詞與分組/標籤/狀態過濾",
+    "Clear search query and all group/tag/status filters",
+    "検索語とグループ／タグ／状態フィルターをすべてクリア",
+    "모든 검색어 및 그룹/태그/상태 필터 초기화",
+    "Сбросить поиск и все фильтры групп/тегов/статусов",
+    "Limpiar búsqueda y filtros de grupo/etiqueta/estado",
+    "Effacer la recherche et tous les filtres groupe/tag/statut"
+  ],
+  "清空搜索": [
+    "清空搜尋",
+    "Clear Search",
+    "検索をクリア",
+    "검색 지우기",
+    "Очистить поиск",
+    "Limpiar búsqueda",
+    "Effacer la recherche"
+  ],
+  "清空本地垃圾箱邮件": [
+    "清空本機垃圾桶郵件",
+    "Empty Local Trash",
+    "ローカルのゴミ箱を空にする",
+    "로컬 휴지통 비우기",
+    "Очистить локальную корзину",
+    "Vaciar papelera local",
+    "Vider la corbeille locale"
+  ],
+  "清空本地邮件缓存": [
+    "清空本機郵件快取",
+    "Clear Local Mail Cache",
+    "ローカルのメールキャッシュを消去",
+    "로컬 메일 캐시 비우기",
+    "Очистить локальный кэш писем",
+    "Vaciar caché local de correo",
+    "Vider le cache local des e-mails"
+  ],
+  "清空检索关键词": [
+    "清空搜尋關鍵字",
+    "Clear Search Keywords",
+    "検索キーワードをクリア",
+    "검색 키워드 지우기",
+    "Очистить ключевые слова",
+    "Limpiar palabras clave",
+    "Effacer les mots-clés"
+  ],
+  "清空草稿": [
+    "清空草稿",
+    "Discard Draft",
+    "下書きをクリア",
+    "초안 비우기",
+    "Очистить черновик",
+    "Descartar borrador",
+    "Effacer le brouillon"
+  ],
+  "清空邮件搜索词": [
+    "清空郵件搜尋詞",
+    "Clear Mail Search",
+    "メール検索語をクリア",
+    "메일 검색어 지우기",
+    "Очистить поиск писем",
+    "Limpiar búsqueda de correo",
+    "Effacer la recherche d'e-mails"
+  ],
+  "清除全部筛选条件": [
+    "清除全部篩選條件",
+    "Clear All Filters",
+    "すべてのフィルターを解除",
+    "모든 필터 지우기",
+    "Сбросить все фильтры",
+    "Borrar todos los filtros",
+    "Effacer tous les filtres"
+  ],
+  "满足任一 (OR)": [
+    "滿足任一 (OR)",
+    "Match Any (OR)",
+    "いずれかに一致 (OR)",
+    "하나라도 일치 (OR)",
+    "Любое условие (OR)",
+    "Cumplir cualquiera (OR)",
+    "Au moins une (OR)"
+  ],
+  "满足全部 (AND)": [
+    "滿足全部 (AND)",
+    "Match All (AND)",
+    "すべてに一致 (AND)",
+    "모두 일치 (AND)",
+    "Все условия (AND)",
+    "Cumplir todas (AND)",
+    "Toutes les conditions (AND)"
+  ],
+  "点击一键复制": [
+    "點擊一鍵複製",
+    "Click to Copy",
+    "クリックでコピー",
+    "클릭하여 복사",
+    "Нажмите для копирования",
+    "Clic para copiar",
+    "Cliquer pour copier"
+  ],
+  "点击下方「一键复制全部」后，可直接打开 Excel 或飞书表格按 Ctrl+V 自动分列": [
+    "點擊下方「一鍵複製全部」後，可直接開啟 Excel 或試算表按 Ctrl+V 自動分欄",
+    "Click \"Copy All\" below, then press Ctrl+V in Excel or spreadsheets to paste into columns",
+    "下の「すべてコピー」をクリック後、Excel 等の表計算ソフトで Ctrl+V を押すと自動で列分割されます",
+    "아래 '전체 복사' 클릭 후 Excel이나 스프레드시트에서 Ctrl+V를 누르면 자동으로 열이 나뉩니다",
+    "Нажмите «Копировать всё» ниже и вставьте через Ctrl+V в Excel или таблицу с авторазбивкой по столбцам",
+    "Haga clic en «Copiar todo» abajo y pulse Ctrl+V en Excel o una hoja de cálculo para dividir en columnas",
+    "Cliquez sur « Tout copier » ci-dessous, puis faites Ctrl+V dans Excel ou un tableur pour répartir en colonnes"
+  ],
+  "点击为此邮箱添加备注说明": [
+    "點擊為此信箱新增備註說明",
+    "Click to add a note for this account",
+    "クリックしてこのメールにメモを追加",
+    "클릭하여 이 메일에 메모 추가",
+    "Нажмите, чтобы добавить заметку к аккаунту",
+    "Clic para añadir una nota a esta cuenta",
+    "Cliquer pour ajouter une note à ce compte"
+  ],
+  "点击免落盘内联预览图片或文本附件（其他格式自动提示另存为）": [
+    "點擊免寫入磁碟內嵌預覽圖片或文字附件（其他格式自動提示另存新檔）",
+    "Click to preview image/text attachments in-memory (other formats prompt Save As)",
+    "クリックで画像・テキスト添付をディスク保存せずプレビュー（他形式は名前を付けて保存）",
+    "클릭하여 디스크 저장 없이 이미지/텍스트 첨부 미리보기 (기타 형식은 다른 이름으로 저장 안내)",
+    "Нажмите для предпросмотра картинок/текста в памяти (остальные форматы предложат «Сохранить как»)",
+    "Clic para previsualizar adjuntos de imagen/texto en memoria (otros formatos pedirán Guardar como)",
+    "Cliquer pour prévisualiser images/textes en mémoire (les autres formats proposeront Enregistrer sous)"
+  ],
+  "点击全部展开明文（也可点单行小眼睛独立查看）": [
+    "點擊全部展開明碼（也可點單列小眼睛獨立檢視）",
+    "Click to reveal all in plain text (or use the row eye icon individually)",
+    "クリックですべて平文表示（各行の目アイコンで個別表示も可能）",
+    "클릭하여 전체 평문 표시 (행별 눈 아이콘으로 개별 확인 가능)",
+    "Показать все в открытом виде (или по одному через значок глаза в строке)",
+    "Clic para mostrar todo en texto plano (o use el icono de ojo por fila)",
+    "Cliquer pour tout afficher en clair (ou via l'icône œil sur chaque ligne)"
+  ],
+  "点击全部隐藏为掩码": [
+    "點擊全部隱藏為遮罩",
+    "Click to mask all",
+    "クリックですべてマスク表示",
+    "클릭하여 전체 마스킹 숨김",
+    "Нажмите, чтобы скрыть всё маской",
+    "Clic para ocultar todo con máscara",
+    "Cliquer pour tout masquer"
+  ],
+  "点击内联预览图片或文本附件（无法预览的二进制附件将提示另存为）": [
+    "點擊內嵌預覽圖片或文字附件（無法預覽的二進位附件將提示另存新檔）",
+    "Click to preview image or text attachments inline (binary files prompt Save As)",
+    "クリックで画像・テキスト添付をプレビュー（プレビュー不可のバイナリは保存を促します）",
+    "클릭하여 이미지/텍스트 첨부 인라인 미리보기 (바이너리 파일은 저장 창 표시)",
+    "Нажмите для предпросмотра картинок и текста (бинарные файлы предложат «Сохранить как»)",
+    "Clic para previsualizar imágenes o texto (los binarios pedirán Guardar como)",
+    "Cliquer pour prévisualiser images ou textes (les fichiers binaires proposeront Enregistrer sous)"
+  ],
+  "点击右上角「开始极速测活」批量检验账号存活状态": [
+    "點擊右上角「開始極速測活」批次檢驗帳號存活狀態",
+    "Click \"Start Fast Check\" at top-right to verify account health in bulk",
+    "右上の「高速生存確認を開始」をクリックしてアカウント状態を一括検証",
+    "우측 상단 '고속 활성 검사 시작'을 클릭하여 계정 상태를 일괄 확인하세요",
+    "Нажмите «Быстрая проверка» справа вверху для массовой проверки аккаунтов",
+    "Haga clic en «Iniciar verificación rápida» arriba a la derecha para comprobar cuentas en lote",
+    "Cliquez sur « Vérification rapide » en haut à droite pour tester les comptes en lot"
+  ],
+  "点击右上角关闭按钮的默认行为": [
+    "點擊右上角關閉按鈕的預設行為",
+    "Default action when clicking the close button",
+    "右上の閉じるボタンをクリックした際の既定動作",
+    "우측 상단 닫기 버튼 클릭 시 기본 동작",
+    "Действие по умолчанию при нажатии кнопки закрытия",
+    "Acción predeterminada al pulsar el botón cerrar",
+    "Action par défaut lors du clic sur le bouton fermer"
+  ],
+  "点击小眼睛查看明文": [
+    "點擊小眼睛檢視明碼",
+    "Click the eye icon to reveal",
+    "目アイコンをクリックして平文を表示",
+    "눈 아이콘을 클릭하여 평문 보기",
+    "Нажмите на значок глаза, чтобы показать текст",
+    "Pulse el icono del ojo para ver en texto plano",
+    "Cliquez sur l'œil pour afficher en clair"
+  ],
+  "点击小眼睛查看本行明文密码与 Token": [
+    "點擊小眼睛檢視本列明碼密碼與 Token",
+    "Click eye icon to reveal password & Token for this row",
+    "目アイコンでこの行のパスワードと Token を表示",
+    "눈 아이콘을 클릭해 이 행의 비밀번호와 Token 보기",
+    "Нажмите на глаз, чтобы показать пароль и Token этой строки",
+    "Pulse el ojo para ver la contraseña y el Token de esta fila",
+    "Cliquez sur l'œil pour afficher le mot de passe et le Token de cette ligne"
+  ],
+  "点击恢复隐藏全部密码与 Refresh Token（仍支持单行点击小眼睛独立查看）": [
+    "點擊恢復隱藏全部密碼與 Refresh Token（仍支援單列點擊小眼睛獨立檢視）",
+    "Click to re-mask all passwords & Refresh Tokens (row eye icons still work)",
+    "クリックですべてのパスワードと Refresh Token を再非表示（各行の個別表示は引き続き可能）",
+    "클릭하여 모든 비밀번호와 Refresh Token 다시 숨기기 (행별 눈 아이콘 개별 조회 가능)",
+    "Снова скрыть все пароли и Refresh Token (просмотр отдельных строк через глаз сохранится)",
+    "Clic para volver a ocultar contraseñas y Refresh Token (el ojo por fila sigue activo)",
+    "Cliquer pour remasquer tous les mots de passe et Refresh Token (l'œil par ligne reste actif)"
+  ],
+  "点击按最近同步时间排序": [
+    "點擊按最近同步時間排序",
+    "Click to sort by last sync time",
+    "クリックで最終同期日時順に並べ替え",
+    "클릭하여 최근 동기화 시간순 정렬",
+    "Нажмите для сортировки по времени синхронизации",
+    "Clic para ordenar por última sincronización",
+    "Cliquer pour trier par dernière synchronisation"
+  ],
+  "点击按连接状态排序（异常待处理账号优先置顶）": [
+    "點擊按連線狀態排序（異常待處理帳號優先置頂）",
+    "Click to sort by connection status (error accounts pinned first)",
+    "クリックで接続状態順に並べ替え（要対応アカウントを優先表示）",
+    "클릭하여 연결 상태순 정렬 (오류 계정 상단 우선 표시)",
+    "Сортировать по статусу подключения (проблемные аккаунты сверху)",
+    "Clic para ordenar por estado de conexión (cuentas con error primero)",
+    "Cliquer pour trier par état de connexion (comptes en erreur en tête)"
+  ],
+  "点击按邮箱字母排序 · 右侧竖线可按住拖拽调节列宽": [
+    "點擊按信箱字母排序 · 右側豎線可按住拖曳調整欄寬",
+    "Click to sort alphabetically · Drag right divider to resize column",
+    "クリックでアルファベット順ソート・右端の境界線をドラッグして列幅調整",
+    "클릭하여 알파벳순 정렬 · 우측 구분선을 드래그해 열 너비 조절",
+    "Клик — сортировка по алфавиту · Потяните правую границу для изменения ширины",
+    "Clic para ordenar alfabéticamente · Arrastre el borde derecho para ajustar el ancho",
+    "Cliquer pour trier par ordre alphabétique · Glisser la bordure droite pour redimensionner"
+  ],
+  "点击按邮箱服务商排序": [
+    "點擊按信箱服務商排序",
+    "Click to sort by mail provider",
+    "クリックでプロバイダー順に並べ替え",
+    "클릭하여 메일 서비스 제공자순 정렬",
+    "Нажмите для сортировки по почтовому провайдеру",
+    "Clic para ordenar por proveedor de correo",
+    "Cliquer pour trier par fournisseur mail"
+  ],
+  "点击插入变量宏到": [
+    "點擊插入變數巨集至",
+    "Click to insert variable macro into",
+    "クリックして変数マクロを挿入：",
+    "클릭하여 변수 매크로 삽입:",
+    "Нажмите для вставки макроса в",
+    "Clic para insertar macro en",
+    "Cliquer pour insérer la macro dans"
+  ],
+  "点击直接打开隔离阅读器": [
+    "點擊直接開啟隔離閱讀器",
+    "Click to open in sandboxed reader",
+    "クリックで隔離リーダーを直接開く",
+    "클릭하여 격리 리더 바로 열기",
+    "Нажмите, чтобы открыть изолированный просмотр",
+    "Clic para abrir directamente el lector aislado",
+    "Cliquer pour ouvrir directement le lecteur isolé"
+  ],
+  "点击直达查看全部未读邮件": [
+    "點擊直達檢視全部未讀郵件",
+    "Click to view all unread emails",
+    "クリックですべての未読メールを表示",
+    "클릭하여 모든 읽지 않은 메일 보기",
+    "Нажмите для просмотра всех непрочитанных писем",
+    "Clic para ver todos los correos no leídos",
+    "Cliquer pour voir tous les e-mails non lus"
+  ],
+  "点击直达查看垃圾箱归档邮件": [
+    "點擊直達檢視垃圾桶封存郵件",
+    "Click to view archived trash emails",
+    "クリックでゴミ箱のアーカイブメールを表示",
+    "클릭하여 휴지통 보관 메일 보기",
+    "Нажмите для просмотра писем в корзине",
+    "Clic para ver los correos archivados en papelera",
+    "Cliquer pour voir les e-mails archivés dans la corbeille"
+  ],
+  "点击直达查看星标收藏邮件": [
+    "點擊直達檢視星號收藏郵件",
+    "Click to view starred emails",
+    "クリックでスター付きメールを表示",
+    "클릭하여 별표 메일 보기",
+    "Нажмите для просмотра избранных писем",
+    "Clic para ver los correos destacados",
+    "Cliquer pour voir les e-mails suivis"
+  ],
+  "点击隐藏 Token": [
+    "點擊隱藏 Token",
+    "Click to hide Token",
+    "クリックで Token を隠す",
+    "클릭하여 Token 숨기기",
+    "Нажмите, чтобы скрыть Token",
+    "Clic para ocultar Token",
+    "Cliquer pour masquer le Token"
+  ],
+  "点击隐藏密码": [
+    "點擊隱藏密碼",
+    "Click to hide password",
+    "クリックでパスワードを隠す",
+    "클릭하여 비밀번호 숨기기",
+    "Нажмите, чтобы скрыть пароль",
+    "Clic para ocultar contraseña",
+    "Cliquer pour masquer le mot de passe"
+  ],
+  "点击隐藏密钥": [
+    "點擊隱藏金鑰",
+    "Click to hide secret",
+    "クリックでシークレットを隠す",
+    "클릭하여 비밀 키 숨기기",
+    "Нажмите, чтобы скрыть ключ",
+    "Clic para ocultar clave",
+    "Cliquer pour masquer la clé"
+  ],
+  "点击隐藏本行密码与 Token": [
+    "點擊隱藏本列密碼與 Token",
+    "Click to hide password & Token for this row",
+    "クリックでこの行のパスワードと Token を隠す",
+    "클릭하여 이 행의 비밀번호와 Token 숨기기",
+    "Скрыть пароль и Token этой строки",
+    "Clic para ocultar contraseña y Token de esta fila",
+    "Cliquer pour masquer le mot de passe et le Token de cette ligne"
+  ],
+  "点选卡片即时预览（上排 4 款浅色 · 下排 4 款深色）": [
+    "點選卡片即時預覽（上排 4 款淺色 · 下排 4 款深色）",
+    "Click a card for live preview (top 4 light · bottom 4 dark)",
+    "カードを選択して即時プレビュー（上段4種ライト・下段4種ダーク）",
+    "카드를 클릭해 즉시 미리보기 (상단 4종 라이트 · 하단 4종 다크)",
+    "Нажмите на карточку для предпросмотра (сверху 4 светлые · снизу 4 тёмные)",
+    "Seleccione una tarjeta para vista previa (fila sup. 4 claros · fila inf. 4 oscuros)",
+    "Cliquez sur une carte pour prévisualiser (4 clairs en haut · 4 sombres en bas)"
+  ],
+  "版本更新与签名保护": [
+    "版本更新與簽章保護",
+    "Updates & Signature Verification",
+    "アップデートと署名保護",
+    "버전 업데이트 및 서명 보호",
+    "Обновления и проверка подписи",
+    "Actualizaciones y protección de firma",
+    "Mises à jour et vérification de signature"
+  ],
+  "状态": [
+    "狀態",
+    "Status",
+    "状態",
+    "상태",
+    "Статус",
+    "Estado",
+    "État"
+  ],
+  "玉白微风 · 翠竹青绿": [
+    "玉白微風 · 翠竹青綠",
+    "Jade Breeze · Bamboo Green",
+    "ジェイドブリーズ・バンブーグリーン",
+    "제이드 브리즈 · 밤부 그린",
+    "Нефритовый бриз · Зелёный бамбук",
+    "Brisa de jade · Verde bambú",
+    "Brise de jade · Vert bambou"
+  ],
+  "生成一次性设备码，可在任意独立浏览器/指纹浏览器中登录授权": [
+    "產生一次性裝置碼，可在任意獨立瀏覽器/指紋瀏覽器中登入授權",
+    "Generate a one-time device code to authorize in any standalone or anti-detect browser",
+    "ワンタイムデバイスコードを生成し、任意の独立／アンチディテクトブラウザで認証可能",
+    "일회용 기기 코드를 생성하여 독립 브라우저나 지문 브라우저에서 로그인 인증 가능",
+    "Создать одноразовый код устройства для авторизации в любом отдельном или антидетект-браузере",
+    "Genera un código de dispositivo único para autorizar en cualquier navegador aislado o antihuella",
+    "Générer un code d'appareil à usage unique pour autoriser dans tout navigateur isolé ou anti-détection"
+  ],
+  "用于本地发件归档查阅与工作台发件统计": [
+    "用於本機寄件封存查閱與工作台寄件統計",
+    "Used for local sent-mail archiving and workspace send analytics",
+    "ローカル送信アーカイブ閲覧およびワークスペース送信統計に使用",
+    "로컬 보낸 메일 보관 조회 및 워크스페이스 발송 통계에 사용",
+    "Используется для локального архива отправленных и статистики рассылок",
+    "Usado para consulta de enviados locales y estadísticas de envío",
+    "Utilisé pour l'archivage local des envois et les statistiques d'expédition"
+  ],
+  "电脑后台挂机接码，验证码与激活链接实时秒推手机或群聊": [
+    "電腦背景掛機接碼，驗證碼與啟用連結即時秒推手機或群組",
+    "Receive OTPs in the background and push codes & activation links instantly to phone or chat",
+    "PCバックグラウンドで受信し、認証コードや有効化リンクをスマホやチャットへ即時転送",
+    "PC 백그라운드 대기로 인증번호와 활성화 링크를 모바일이나 단체방으로 즉시 푸시",
+    "Фоновый приём писем на ПК с мгновенной пересылкой кодов и ссылок на телефон или в чат",
+    "Reciba códigos en segundo plano y envíe OTP y enlaces al instante al móvil o chat grupal",
+    "Réception en arrière-plan sur PC avec transfert instantané des codes et liens vers mobile ou chat"
+  ],
+  "界面主题": [
+    "介面主題",
+    "Interface Theme",
+    "外観テーマ",
+    "인터페이스 테마",
+    "Тема интерфейса",
+    "Tema de interfaz",
+    "Thème de l'interface"
+  ],
+  "界面显示字体": [
+    "介面顯示字型",
+    "Interface Font",
+    "表示フォント",
+    "인터페이스 글꼴",
+    "Шрифт интерфейса",
+    "Fuente de interfaz",
+    "Police d'affichage"
+  ],
+  "监听中 127.0.0.1:": [
+    "監聽中 127.0.0.1:",
+    "Listening 127.0.0.1:",
+    "待受中 127.0.0.1:",
+    "수신 대기 중 127.0.0.1:",
+    "Слушает 127.0.0.1:",
+    "Escuchando 127.0.0.1:",
+    "Écoute 127.0.0.1:"
+  ],
+  "监听端口号": [
+    "監聽連接埠號",
+    "Listen Port",
+    "待受ポート番号",
+    "수신 포트 번호",
+    "Порт прослушивания",
+    "Puerto de escucha",
+    "Port d'écoute"
+  ],
+  "直接另存为到硬盘": [
+    "直接另存新檔至硬碟",
+    "Save Directly to Disk",
+    "ディスクに直接保存",
+    "디스크에 바로 저장",
+    "Сохранить сразу на диск",
+    "Guardar directamente en disco",
+    "Enregistrer directement sur le disque"
+  ],
+  "直接另存为文件": [
+    "直接另存為檔案",
+    "Save As File",
+    "ファイルとして保存",
+    "파일로 바로 저장",
+    "Сохранить как файл",
+    "Guardar como archivo",
+    "Enregistrer en tant que fichier"
+  ],
+  "直接退出程序": [
+    "直接結束程式",
+    "Quit Application",
+    "アプリを終了",
+    "프로그램 바로 종료",
+    "Выйти из программы",
+    "Salir de la aplicación",
+    "Quitter l'application"
+  ],
+  "相邻账号登录随机抖动间隔": [
+    "相鄰帳號登入隨機抖動間隔",
+    "Random Login Jitter Between Accounts",
+    "連続ログイン間のランダム待機時間",
+    "인접 계정 로그인 간 랜덤 지연 간격",
+    "Случайная задержка между входами в аккаунты",
+    "Intervalo aleatorio entre inicios de sesión",
+    "Délai aléatoire entre connexions de comptes"
+  ],
+  "确定": [
+    "確定",
+    "OK",
+    "OK",
+    "확인",
+    "ОК",
+    "Aceptar",
+    "OK"
+  ],
+  "确认": [
+    "確認",
+    "Confirm",
+    "確認",
+    "확인",
+    "Подтвердить",
+    "Confirmar",
+    "Confirmer"
+  ],
+  "确认修改": [
+    "確認修改",
+    "Save Changes",
+    "変更を確定",
+    "변경 확인",
+    "Сохранить изменения",
+    "Confirmar cambios",
+    "Confirmer les modifications"
+  ],
+  "确认允许执行远端修改": [
+    "確認允許執行遠端修改",
+    "Allow Remote Server Changes",
+    "リモート変更の実行を許可",
+    "원격 서버 변경 실행 허용",
+    "Разрешить изменения на удалённом сервере",
+    "Confirmar cambios en el servidor remoto",
+    "Autoriser les modifications sur le serveur distant"
+  ],
+  "确认删除": [
+    "確認刪除",
+    "Confirm Delete",
+    "削除の確認",
+    "삭제 확인",
+    "Удалить",
+    "Confirmar eliminación",
+    "Confirmer la suppression"
+  ],
+  "确认删除所选的": [
+    "確認刪除所選的",
+    "Confirm deleting selected",
+    "選択項目を削除しますか：",
+    "선택한 항목 삭제 확인:",
+    "Удалить выбранные",
+    "¿Eliminar seleccionados:",
+    "Confirmer la suppression de"
+  ],
+  "确认删除此封邮件吗？": [
+    "確認刪除此封郵件嗎？",
+    "Delete this email?",
+    "このメールを削除しますか？",
+    "이 메일을 삭제하시겠습니까?",
+    "Удалить это письмо?",
+    "¿Eliminar este correo?",
+    "Supprimer cet e-mail ?"
+  ],
+  "确认发送": [
+    "確認傳送",
+    "Confirm Send",
+    "送信を確認",
+    "발송 확인",
+    "Отправить",
+    "Confirmar envío",
+    "Confirmer l'envoi"
+  ],
+  "确认发送邮件": [
+    "確認傳送郵件",
+    "Confirm Sending Email",
+    "メール送信の確認",
+    "메일 발송 확인",
+    "Подтвердить отправку письма",
+    "Confirmar envío de correo",
+    "Confirmer l'envoi de l'e-mail"
+  ],
+  "确认启动轮换变量群发": [
+    "確認啟動輪替變數群發",
+    "Start Rotating Bulk Send",
+    "ローテーション変数一括送信を開始",
+    "순환 변수 대량 발송 시작 확인",
+    "Запустить массовую рассылку с ротацией",
+    "Confirmar envío masivo con rotación y variables",
+    "Lancer l'envoi groupé rotatif avec variables"
+  ],
+  "确认清空": [
+    "確認清空",
+    "Confirm Clear",
+    "クリアの確認",
+    "비우기 확인",
+    "Очистить",
+    "Confirmar vaciado",
+    "Confirmer le vidage"
+  ],
+  "确认清空缓存": [
+    "確認清空快取",
+    "Confirm Clear Cache",
+    "キャッシュ消去の確認",
+    "캐시 비우기 확인",
+    "Очистить кэш",
+    "Confirmar vaciado de caché",
+    "Confirmer le vidage du cache"
+  ],
+  "确认清空该邮箱在本地归档的全部历史邮件缓存并重置同步游标吗？（账号与密码 / Token 凭据将完整保留，远端服务器邮件不受影响）": [
+    "確認清空該信箱在本機封存的全部歷史郵件快取並重設同步游標嗎？（帳號與密碼 / Token 憑證將完整保留，遠端伺服器郵件不受影響）",
+    "Clear all locally cached emails and reset sync cursor for this account? (Credentials & Tokens are kept intact, and remote server emails are unaffected.)",
+    "このアカウントのローカル保存メールキャッシュをすべて消去し、同期カーソルをリセットしますか？（認証情報や Token は保持され、サーバー上のメールには影響しません）",
+    "이 계정의 로컬 보관 메일 캐시를 모두 비우고 동기화 커서를 초기화하시겠습니까? (계정 비밀번호/Token 자격 증명은 유지되며 원격 서버 메일은 영향을 받지 않습니다)",
+    "Очистить локальный кэш всех писем этого ящика и сбросить курсор синхронизации? (Учётные данные и Token сохранятся, письма на сервере не затронуты.)",
+    "¿Vaciar toda la caché local de correos de esta cuenta y reiniciar el cursor de sincronización? (Las credenciales y Token se conservan; el servidor remoto no se ve afectado.)",
+    "Vider tout le cache local d'e-mails de ce compte et réinitialiser le curseur de synchro ? (Les identifiants et Token sont conservés, le serveur distant reste intact.)"
+  ],
+  "离开电脑超过设定时间自动唤起锁屏": [
+    "離開電腦超過設定時間自動喚起鎖定畫面",
+    "Auto-lock workspace after configured idle timeout",
+    "設定時間以上離席すると自動的に画面ロックを起動",
+    "설정된 시간 동안 자리를 비우면 자동으로 잠금 화면 실행",
+    "Автоблокировка экрана при бездействии дольше заданного времени",
+    "Bloquear automáticamente tras el tiempo de inactividad configurado",
+    "Verrouiller automatiquement après le délai d'inactivité défini"
+  ],
+  "秒": [
+    "秒",
+    "s",
+    "秒",
+    "초",
+    "с",
+    "s",
+    "s"
+  ],
+  "秒级并发握手检测存活、筛出密码失效/风控号并一键归档或导出健康号": [
+    "秒級並行握手檢測存活、篩出密碼失效/風控號並一鍵封存或匯出健康號",
+    "Concurrent handshake check in seconds to detect dead/flagged accounts and archive or export healthy ones",
+    "並列ハンドシェイクで数秒で生存確認し、パスワード失効・制限アカウントを抽出、正常アカウントを一括保存／エクスポート",
+    "초고속 동시 핸드셰이크로 활성 상태를 검사하고 비밀번호 만료/위험 계정을 걸러내어 정상 계정을 원클릭 보관·내보내기",
+    "Быстрая параллельная проверка аккаунтов, отсев заблокированных/неверных паролей и экспорт рабочих в один клик",
+    "Verificación concurrente en segundos para filtrar cuentas caídas/bloqueadas y archivar o exportar las sanas",
+    "Vérification parallèle en quelques secondes pour filtrer les comptes expirés/bloqués et exporter les comptes sains"
+  ],
+  "秒级接码自动复制": [
+    "秒級接碼自動複製",
+    "Instant OTP Auto-Copy",
+    "即時コード受信＆自動コピー",
+    "초고속 인증번호 자동 복사",
+    "Мгновенное автокопирование кода",
+    "Autocopiado instantáneo de código",
+    "Copie auto instantanée du code"
+  ],
+  "秒级握手筛出失效或封禁账号": [
+    "秒級握手篩出失效或封鎖帳號",
+    "Fast handshake check to filter invalid or banned accounts",
+    "高速ハンドシェイクで無効・凍結アカウントを検出",
+    "초고속 핸드셰이크로 무효 또는 정지 계정 선별",
+    "Быстрая проверка подключения для отсева нерабочих и заблокированных аккаунтов",
+    "Comprobación rápida para detectar cuentas inválidas o bloqueadas",
+    "Test rapide de connexion pour filtrer les comptes invalides ou bannis"
+  ],
+  "移动至指定目录": [
+    "移動至指定目錄",
+    "Move to Folder",
+    "指定フォルダへ移動",
+    "지정 폴더로 이동",
+    "Переместить в папку",
+    "Mover a carpeta",
+    "Déplacer vers le dossier"
+  ],
+  "移回未分组": [
+    "移回未分組",
+    "Move to Ungrouped",
+    "未分類に戻す",
+    "미분류로 이동",
+    "Убрать из группы",
+    "Mover a sin grupo",
+    "Retirer du groupe"
+  ],
+  "移至分组…": [
+    "移至分組…",
+    "Move to Group…",
+    "グループへ移動…",
+    "그룹으로 이동…",
+    "В группу…",
+    "Mover al grupo…",
+    "Déplacer vers le groupe…"
+  ],
+  "稍后": [
+    "稍後",
+    "Later",
+    "後で",
+    "나중에",
+    "Позже",
+    "Más tarde",
+    "Plus tard"
+  ],
+  "稳健 2~5s": [
+    "穩健 2~5s",
+    "Safe 2~5s",
+    "安定 2~5s",
+    "안정 2~5s",
+    "Надёжно 2~5с",
+    "Seguro 2~5s",
+    "Sûr 2~5s"
+  ],
+  "空格|空格": [
+    "空格|空格",
+    "Space | Space",
+    "空白|空白",
+    "공백|공백",
+    "Пробел|Пробел",
+    "Espacio|Espacio",
+    "Espace|Espace"
+  ],
+  "立即为选中的账号批量收取邮件": [
+    "立即為選取的帳號批次收取郵件",
+    "Fetch Mail Now for Selected Accounts",
+    "選択したアカウントのメールを今すぐ一括受信",
+    "선택한 계정의 메일을 지금 일괄 수신",
+    "Получить почту для выбранных аккаунтов",
+    "Recibir correo ahora para las cuentas seleccionadas",
+    "Relever maintenant les comptes sélectionnés"
+  ],
+  "立即发送": [
+    "立即傳送",
+    "Send Now",
+    "今すぐ送信",
+    "지금 보내기",
+    "Отправить сейчас",
+    "Enviar ahora",
+    "Envoyer maintenant"
+  ],
+  "立即取件": [
+    "立即取件",
+    "Fetch Now",
+    "今すぐ受信",
+    "지금 수신",
+    "Получить",
+    "Recibir ahora",
+    "Relever"
+  ],
+  "立即向微软刷新获取最新 Refresh Token 并加密更新": [
+    "立即向微軟重新整理取得最新 Refresh Token 並加密更新",
+    "Refresh latest Refresh Token from Microsoft now and update encrypted store",
+    "Microsoft から最新の Refresh Token を今すぐ取得して暗号化保存を更新",
+    "지금 Microsoft에서 최신 Refresh Token을 갱신받아 암호화 업데이트",
+    "Обновить Refresh Token через Microsoft сейчас и сохранить с шифрованием",
+    "Renovar ahora el último Refresh Token con Microsoft y actualizar cifrado",
+    "Actualiser maintenant le Refresh Token auprès de Microsoft et chiffrer"
+  ],
+  "立即启用": [
+    "立即啟用",
+    "Enable Now",
+    "今すぐ有効化",
+    "지금 활성화",
+    "Включить",
+    "Activar ahora",
+    "Activer maintenant"
+  ],
+  "立即开始批量并发取件": [
+    "立即開始批次並行取件",
+    "Start Concurrent Bulk Fetch Now",
+    "一括並列受信を今すぐ開始",
+    "지금 일괄 동시 수신 시작",
+    "Начать параллельное получение писем",
+    "Iniciar recepción masiva concurrente ahora",
+    "Démarrer la relève groupée parallèle maintenant"
+  ],
+  "立即批量激活": [
+    "立即批次啟用",
+    "Batch Activate Now",
+    "今すぐ一括有効化",
+    "지금 일괄 활성화",
+    "Активировать массово",
+    "Activar en lote ahora",
+    "Activer en lot maintenant"
+  ],
+  "立即提取": [
+    "立即擷取",
+    "Extract Now",
+    "今すぐ抽出",
+    "지금 추출",
+    "Извлечь сейчас",
+    "Extraer ahora",
+    "Extraire maintenant"
+  ],
+  "立即无感替换并重启": [
+    "立即無感替換並重新啟動",
+    "Apply Update & Restart Now",
+    "今すぐ更新して再起動",
+    "지금 교체 및 재시작",
+    "Обновить и перезапустить",
+    "Actualizar y reiniciar ahora",
+    "Mettre à jour et redémarrer"
+  ],
+  "立即静默激活": [
+    "立即靜默啟用",
+    "Silent Activate Now",
+    "今すぐサイレント有効化",
+    "지금 자동 활성화",
+    "Тихая активация",
+    "Activar en silencio ahora",
+    "Activer silencieusement"
+  ],
+  "端口": [
+    "連接埠",
+    "Port",
+    "ポート",
+    "포트",
+    "Порт",
+    "Puerto",
+    "Port"
+  ],
+  "第1列 {{$1}}": [
+    "第1欄 {{$1}}",
+    "Col 1 {{$1}}",
+    "1列目 {{$1}}",
+    "1열 {{$1}}",
+    "Столб. 1 {{$1}}",
+    "Col. 1 {{$1}}",
+    "Col. 1 {{$1}}"
+  ],
+  "第2列 {{$2}}": [
+    "第2欄 {{$2}}",
+    "Col 2 {{$2}}",
+    "2列目 {{$2}}",
+    "2열 {{$2}}",
+    "Столб. 2 {{$2}}",
+    "Col. 2 {{$2}}",
+    "Col. 2 {{$2}}"
+  ],
+  "第3列 {{$3}}": [
+    "第3欄 {{$3}}",
+    "Col 3 {{$3}}",
+    "3列目 {{$3}}",
+    "3열 {{$3}}",
+    "Столб. 3 {{$3}}",
+    "Col. 3 {{$3}}",
+    "Col. 3 {{$3}}"
+  ],
+  "等于": [
+    "等於",
+    "Equals",
+    "次と等しい",
+    "같음",
+    "Равно",
+    "Igual a",
+    "Égal à"
+  ],
+  "等待浏览器完成 Microsoft 设备码授权…": [
+    "等待瀏覽器完成 Microsoft 裝置碼授權…",
+    "Waiting for Microsoft device code authorization in browser…",
+    "ブラウザでの Microsoft デバイスコード認証を待機中…",
+    "브라우저에서 Microsoft 기기 코드 인증 완료 대기 중…",
+    "Ожидание авторизации кода устройства Microsoft в браузере…",
+    "Esperando autorización de código de dispositivo Microsoft en el navegador…",
+    "En attente de l'autorisation du code d'appareil Microsoft dans le navigateur…"
+  ],
+  "等待浏览器授权…": [
+    "等待瀏覽器授權…",
+    "Waiting for browser authorization…",
+    "ブラウザ認証を待機中…",
+    "브라우저 인증 대기 중…",
+    "Ожидание авторизации в браузере…",
+    "Esperando autorización en el navegador…",
+    "En attente d'autorisation du navigateur…"
+  ],
+  "等待浏览器输入设备码：": [
+    "等待瀏覽器輸入裝置碼：",
+    "Waiting for device code entry in browser:",
+    "ブラウザでのデバイスコード入力を待機中：",
+    "브라우저 기기 코드 입력 대기 중:",
+    "Ожидание ввода кода устройства в браузере:",
+    "Esperando ingreso del código en el navegador:",
+    "En attente de saisie du code dans le navigateur :"
+  ],
+  "筛选": [
+    "篩選",
+    "Filter",
+    "絞り込み",
+    "필터",
+    "Фильтр",
+    "Filtrar",
+    "Filtrer"
+  ],
+  "筛选与导出": [
+    "篩選與匯出",
+    "Filter & Export",
+    "抽出・エクスポート",
+    "필터 및 내보내기",
+    "Фильтр и экспорт",
+    "Filtrar y exportar",
+    "Filtrer et exporter"
+  ],
+  "筛选中…": [
+    "篩選中…",
+    "Filtering…",
+    "抽出中…",
+    "필터링 중…",
+    "Фильтрация…",
+    "Filtrando…",
+    "Filtrage…"
+  ],
+  "筛选导出": [
+    "篩選匯出",
+    "Filter Export",
+    "抽出出力",
+    "필터 내보내기",
+    "Экспорт",
+    "Exportar",
+    "Exporter"
+  ],
+  "管理分组标签、阅读邮件与实时接码": [
+    "管理分組標籤、閱讀郵件與即時接碼",
+    "Manage groups & tags, read mail, and receive real-time OTPs",
+    "グループやタグの管理、メール閲覧、リアルタイム認証コード受信",
+    "그룹·태그 관리, 메일 읽기 및 실시간 인증번호 수신",
+    "Управление группами и тегами, чтение писем и приём кодов в реальном времени",
+    "Gestione grupos y etiquetas, lea correos y reciba códigos al instante",
+    "Gérez groupes et tags, lisez vos e-mails et recevez les codes en temps réel"
+  ],
+  "管理后台周期收信、Outlook 令牌静默保活与防风控登录节流": [
+    "管理背景週期收信、Outlook 權杖靜默保活與防風控登入節流",
+    "Manage background sync intervals, silent Outlook token keep-alive, and anti-ban login throttling",
+    "定期バックグラウンド受信、Outlook トークン自動維持、リスク回避ログイン制限を管理",
+    "백그라운드 주기적 수신, Outlook 토큰 자동 유지 및 위험 방지 로그인 스로틀링 관리",
+    "Фоновая синхронизация, автообновление токенов Outlook и защита от блокировок при входе",
+    "Gestione sincronización periódica, renovación silenciosa de tokens Outlook y límite de inicios",
+    "Gérez la relève périodique, le maintien silencieux des tokens Outlook et la limitation anti-blocage"
+  ],
+  "管理应用在线无感更新、本地加密数据库瘦身与日志维护": [
+    "管理應用線上無感更新、本機加密資料庫瘦身與日誌維護",
+    "Manage seamless app updates, encrypted local database compaction, and log maintenance",
+    "オンライン更新、暗号化ローカルDBの最適化、およびログ保守を管理",
+    "앱 온라인 업데이트, 로컬 암호화 DB 최적화 및 로그 유지보수 관리",
+    "Управление обновлениями, сжатием локальной зашифрованной БД и очисткой логов",
+    "Gestione actualizaciones en línea, compactación de base de datos cifrada y registros",
+    "Gérez les mises à jour fluides, l'optimisation de la base chiffrée locale et les journaux"
+  ],
+  "管理开机自启、托盘热键、隐私锁屏防窥与概览快捷入口": [
+    "管理開機自啟、系統匣快捷鍵、隱私鎖定防窺與總覽捷徑入口",
+    "Manage launch at login, tray hotkeys, privacy lock screen, and overview shortcuts",
+    "自動起動、トレイホットキー、プライバシー画面ロック、概要ショートカットを管理",
+    "시작 시 자동 실행, 트레이 단축키, 개인정보 잠금 화면 및 개요 바로가기 관리",
+    "Автозапуск, горячие клавиши трея, блокировка экрана и быстрые действия обзора",
+    "Gestione inicio automático, atajos de bandeja, bloqueo de privacidad y accesos rápidos",
+    "Gérez le démarrage auto, les raccourcis barre système, le verrouillage privé et les accès rapides"
+  ],
+  "管理邮件正文的深色护眼渲染、远程图片防护与一键翻译": [
+    "管理郵件內文的深色護眼渲染、遠端圖片防護與一鍵翻譯",
+    "Manage dark-mode email rendering, remote image privacy protection, and one-click translation",
+    "メール本文のダーク表示保護、外部画像のブロック保護、ワンクリック翻訳を管理",
+    "메일 본문 다크 눈 보호 렌더링, 원격 이미지 차단 보호 및 원클릭 번역 관리",
+    "Тёмный режим для писем, защита от внешних изображений и перевод в один клик",
+    "Gestione el modo oscuro en correos, protección de imágenes remotas y traducción en un clic",
+    "Gérez le rendu sombre des e-mails, la protection des images distantes et la traduction en un clic"
+  ],
+  "管理邮箱总数": [
+    "管理信箱總數",
+    "Total Managed Accounts",
+    "管理メール総数",
+    "관리 메일 총수",
+    "Всего аккаунтов",
+    "Total de cuentas gestionadas",
+    "Total des comptes gérés"
+  ],
+  "粘贴": [
+    "貼上",
+    "Paste",
+    "貼り付け",
+    "붙여넣기",
+    "Вставить",
+    "Pegar",
+    "Coller"
+  ],
+  "粘贴动态代理商 API 提取链接（支持按行 TXT 或 JSON）": [
+    "貼上動態代理商 API 擷取連結（支援按列 TXT 或 JSON）",
+    "Paste dynamic proxy provider API URL (supports line-by-line TXT or JSON)",
+    "動的プロキシ API 取得 URL を貼り付け（行単位 TXT または JSON 対応）",
+    "동적 프록시 제공자 API 추출 URL 붙여넣기 (줄 단위 TXT 또는 JSON 지원)",
+    "Вставьте API-ссылку провайдера динамических прокси (построчный TXT или JSON)",
+    "Pegue la URL de API del proveedor de proxy dinámico (admite TXT por línea o JSON)",
+    "Collez l'URL API du fournisseur de proxy dynamique (TXT par ligne ou JSON pris en charge)"
+  ],
+  "粘贴的截图超过 20 MB 单附件上限": [
+    "貼上的截圖超過 20 MB 單一附件上限",
+    "Pasted screenshot exceeds the 20 MB single-attachment limit",
+    "貼り付けたスクリーンショットが添付上限（1ファイル 20 MB）を超えています",
+    "붙여넣은 스크린샷이 단일 첨부 한도(20 MB)를 초과합니다",
+    "Вставленный скриншот превышает лимит 20 МБ на одно вложение",
+    "La captura pegada supera el límite de 20 MB por adjunto",
+    "La capture collée dépasse la limite de 20 Mo par pièce jointe"
+  ],
+  "精确包含": [
+    "精確包含",
+    "Contains Exact",
+    "完全一致で含む",
+    "정확히 포함",
+    "Точно содержит",
+    "Contiene exactamente",
+    "Contient exactement"
+  ],
+  "精简账密 (冒号)": [
+    "精簡帳密 (冒號)",
+    "Compact Login (Colon)",
+    "簡易ID:パス (コロン)",
+    "간편 계정:암호 (콜론)",
+    "Логин:пароль (двоеточие)",
+    "Usuario:clave (dos puntos)",
+    "Identifiant:mdp (deux-points)"
+  ],
+  "精简账密 (分隔符)": [
+    "精簡帳密 (分隔符)",
+    "Compact Login (Delimiter)",
+    "簡易ID・パス (区切り文字)",
+    "간편 계정·암호 (구분자)",
+    "Логин и пароль (разделитель)",
+    "Usuario y clave (delimitador)",
+    "Identifiant et mdp (séparateur)"
+  ],
+  "系统全局快捷键": [
+    "系統全域快捷鍵",
+    "Global Shortcuts",
+    "グローバルショートカット",
+    "시스템 전역 단축키",
+    "Глобальные горячие клавиши",
+    "Atajos globales del sistema",
+    "Raccourcis globaux du système"
+  ],
+  "系统推荐 (微软雅黑 UI)": [
+    "系統推薦 (微軟正黑 / 雅黑 UI)",
+    "System Default (UI Sans)",
+    "システム推奨 (標準 UI フォント)",
+    "시스템 권장 (기본 UI 글꼴)",
+    "Системный (по умолчанию)",
+    "Recomendada del sistema (UI)",
+    "Système recommandé (UI)"
+  ],
+  "系统维护": [
+    "系統維護",
+    "Maintenance",
+    "システム保守",
+    "시스템 유지보수",
+    "Обслуживание",
+    "Mantenimiento",
+    "Maintenance"
+  ],
+  "系统设置": [
+    "系統設定",
+    "Settings",
+    "システム設定",
+    "시스템 설정",
+    "Настройки",
+    "Configuración",
+    "Paramètres"
+  ],
+  "系统设置与主题偏好已保存": [
+    "系統設定與主題偏好已儲存",
+    "Settings and theme preferences saved",
+    "システム設定とテーマ設定を保存しました",
+    "시스템 설정 및 테마 환경설정이 저장되었습니다",
+    "Настройки системы и темы сохранены",
+    "Configuración y preferencias de tema guardadas",
+    "Paramètres système et préférences de thème enregistrés"
+  ],
+  "系统设置与企业策略": [
+    "系統設定與企業原則",
+    "System Settings & Policies",
+    "システム設定とポリシー",
+    "시스템 설정 및 엔터프라이즈 정책",
+    "Системные настройки и политики",
+    "Configuración y políticas empresariales",
+    "Paramètres système et stratégies"
+  ],
+  "纯 OAuth 令牌串": [
+    "純 OAuth 權杖字串",
+    "Raw OAuth Token String",
+    "OAuth トークン文字列のみ",
+    "순수 OAuth 토큰 문자열",
+    "Строка OAuth-токена",
+    "Cadena pura de token OAuth",
+    "Chaîne brute de jeton OAuth"
+  ],
+  "纯文本": [
+    "純文字",
+    "Plain Text",
+    "プレーンテキスト",
+    "일반 텍스트",
+    "Текст",
+    "Texto plano",
+    "Texte brut"
+  ],
+  "纯粹黑曜": [
+    "純粹黑曜",
+    "Pure Obsidian",
+    "ピュアオブシディアン",
+    "퓨어 옵시디언",
+    "Чистый обсидиан",
+    "Obsidiana pura",
+    "Obsidienne pure"
+  ],
+  "线程": [
+    "執行緒",
+    "Threads",
+    "スレッド",
+    "스레드",
+    "Потоки",
+    "Hilos",
+    "Threads"
+  ],
+  "组合条件 & 前后截取": [
+    "組合條件 & 前後擷取",
+    "Combined Rules & Substring Slice",
+    "複合条件 & 前後切り出し",
+    "조합 조건 & 앞뒤 추출",
+    "Условия и обрезка по краям",
+    "Condiciones combinadas y recorte",
+    "Règles combinées et découpage"
+  ],
+  "绑定代理…": [
+    "綁定代理…",
+    "Bind Proxy…",
+    "プロキシを紐付け…",
+    "프록시 바인딩…",
+    "Привязать прокси…",
+    "Vincular proxy…",
+    "Lier un proxy…"
+  ],
+  "编辑": [
+    "編輯",
+    "Edit",
+    "編集",
+    "편집",
+    "Изменить",
+    "Editar",
+    "Modifier"
+  ],
+  "编辑与查看邮箱凭据": [
+    "編輯與檢視信箱憑證",
+    "View & Edit Account Credentials",
+    "メール認証情報の表示と編集",
+    "메일 자격 증명 보기 및 편집",
+    "Просмотр и изменение учётных данных",
+    "Ver y editar credenciales de correo",
+    "Voir et modifier les identifiants du compte"
+  ],
+  "编辑推送通道": [
+    "編輯推送通道",
+    "Edit Push Channel",
+    "プッシュチャネルを編集",
+    "푸시 채널 편집",
+    "Изменить канал уведомлений",
+    "Editar canal de envío",
+    "Modifier le canal de notification"
+  ],
+  "编辑邮箱配置": [
+    "編輯信箱設定",
+    "Edit Account Config",
+    "メール設定を編集",
+    "메일 구성 편집",
+    "Настройки аккаунта",
+    "Editar configuración de cuenta",
+    "Modifier la configuration du compte"
+  ],
+  "缩小": [
+    "縮小",
+    "Zoom Out",
+    "縮小",
+    "축소",
+    "Уменьшить",
+    "Alejar",
+    "Réduire"
+  ],
+  "网易 126": [
+    "網易 126",
+    "NetEase 126",
+    "NetEase 126",
+    "NetEase 126",
+    "NetEase 126",
+    "NetEase 126",
+    "NetEase 126"
+  ],
+  "网易 163": [
+    "網易 163",
+    "NetEase 163",
+    "NetEase 163",
+    "NetEase 163",
+    "NetEase 163",
+    "NetEase 163",
+    "NetEase 163"
+  ],
+  "网易企业邮": [
+    "網易企業郵",
+    "NetEase Enterprise",
+    "NetEase 企業メール",
+    "NetEase 기업 메일",
+    "NetEase Enterprise",
+    "NetEase Empresarial",
+    "NetEase Entreprise"
+  ],
+  "网络错误": [
+    "網路錯誤",
+    "Network Error",
+    "ネットワークエラー",
+    "네트워크 오류",
+    "Ошибка сети",
+    "Error de red",
+    "Erreur réseau"
+  ],
+  "置信度": [
+    "信心水準",
+    "Confidence",
+    "信頼度",
+    "신뢰도",
+    "Точность",
+    "Confianza",
+    "Confiance"
+  ],
+  "翻译": [
+    "翻譯",
+    "Translate",
+    "翻訳",
+    "번역",
+    "Перевод",
+    "Traducir",
+    "Traduire"
+  ],
+  "翻译中…": [
+    "翻譯中…",
+    "Translating…",
+    "翻訳中…",
+    "번역 중…",
+    "Перевод…",
+    "Traduciendo…",
+    "Traduction…"
+  ],
+  "腾讯企业邮": [
+    "騰訊企業郵",
+    "Tencent Exmail",
+    "Tencent 企業メール",
+    "Tencent 기업 메일",
+    "Tencent Exmail",
+    "Tencent Empresarial",
+    "Tencent Entreprise"
+  ],
+  "自动刷新并保存最新 Refresh Token": [
+    "自動重新整理並儲存最新 Refresh Token",
+    "Auto-refresh and save latest Refresh Token",
+    "最新の Refresh Token を自動更新して保存",
+    "최신 Refresh Token 자동 갱신 및 저장",
+    "Автоматически обновлять и сохранять Refresh Token",
+    "Renovar y guardar automáticamente el último Refresh Token",
+    "Actualiser et enregistrer automatiquement le dernier Refresh Token"
+  ],
+  "自动化与接口": [
+    "自動化與介面",
+    "Automation & APIs",
+    "自動化と API",
+    "자동화 및 API",
+    "Автоматизация и API",
+    "Automatización y API",
+    "Automatisation et API"
+  ],
+  "自动化规则": [
+    "自動化規則",
+    "Automation Rules",
+    "自動化ルール",
+    "자동화 규칙",
+    "Правила автоматизации",
+    "Reglas de automatización",
+    "Règles d'automatisation"
+  ],
+  "自动化规则已保存": [
+    "自動化規則已儲存",
+    "Automation rule saved",
+    "自動化ルールを保存しました",
+    "자동화 규칙이 저장되었습니다",
+    "Правило автоматизации сохранено",
+    "Regla de automatización guardada",
+    "Règle d'automatisation enregistrée"
+  ],
+  "自动同步 Junk / Spam / Trash，防止验证码邮件漏收": [
+    "自動同步 Junk / Spam / Trash，防止驗證碼郵件漏收",
+    "Auto-sync Junk / Spam / Trash so verification emails are never missed",
+    "認証メールの見落としを防ぐため Junk / Spam / Trash を自動同期",
+    "인증번호 메일 누락 방지를 위해 Junk / Spam / Trash 자동 동기화",
+    "Автосинхронизация Junk / Spam / Trash, чтобы не пропускать письма с кодами",
+    "Sincronizar Junk / Spam / Trash automáticamente para no perder códigos",
+    "Synchroniser automatiquement Junk / Spam / Trash pour ne manquer aucun code"
+  ],
+  "自动向微软滚动换取最新 Refresh Token 并加密持久化保活": [
+    "自動向微軟滾動換取最新 Refresh Token 並加密持久化保活",
+    "Automatically rotate latest Microsoft Refresh Tokens and persist encrypted keep-alive",
+    "Microsoft から最新の Refresh Token を自動ローテーション取得し暗号化して維持",
+    "Microsoft에서 최신 Refresh Token을 자동 순환 갱신하여 암호화 영구 유지",
+    "Автоматическая ротация и зашифрованное хранение свежих Refresh Token Microsoft",
+    "Rotar automáticamente el último Refresh Token de Microsoft y guardarlo cifrado",
+    "Rotation automatique du Refresh Token Microsoft et conservation chiffrée"
+  ],
+  "自动安全加载远程图片": [
+    "自動安全載入遠端圖片",
+    "Auto-Load Remote Images Safely",
+    "外部画像を安全に自動読み込み",
+    "원격 이미지 안전 자동 로드",
+    "Безопасная автозагрузка внешних картинок",
+    "Cargar imágenes remotas de forma segura",
+    "Charger automatiquement les images distantes"
+  ],
+  "自动探测 IMAP 主机": [
+    "自動探測 IMAP 主機",
+    "Auto-Detect IMAP Host",
+    "IMAP ホストを自動検出",
+    "IMAP 호스트 자동 감지",
+    "Автоопределение IMAP-хоста",
+    "Autodetectar servidor IMAP",
+    "Détection auto de l'hôte IMAP"
+  ],
+  "自动推码": [
+    "自動推碼",
+    "Auto Push OTP",
+    "コード自動転送",
+    "코드 자동 푸시",
+    "Автопуш кодов",
+    "Autoenvío OTP",
+    "Push OTP auto"
+  ],
+  "自动收件间隔（分钟）": [
+    "自動收件間隔（分鐘）",
+    "Auto-Sync Interval (min)",
+    "自動受信間隔（分）",
+    "자동 수신 간격 (분)",
+    "Интервал автопроверки (мин)",
+    "Intervalo de recepción (min)",
+    "Intervalle de relève auto (min)"
+  ],
+  "自动激活链接": [
+    "自動啟用連結",
+    "Auto-Activate Links",
+    "リンク自動有効化",
+    "링크 자동 활성화",
+    "Автоактивация ссылок",
+    "Autoactivar enlaces",
+    "Activation auto des liens"
+  ],
+  "自动静默请求验证 / 激活链接": [
+    "自動靜默請求驗證 / 啟用連結",
+    "Silently visit verification / activation links automatically",
+    "認証／有効化リンクをバックグラウンドで自動リクエスト",
+    "인증 / 활성화 링크를 백그라운드에서 자동 요청",
+    "Автоматически тихо переходить по ссылкам подтверждения и активации",
+    "Solicitar enlaces de verificación / activación en segundo plano",
+    "Appeler silencieusement les liens de vérification / d'activation"
+  ],
+  "自定义": [
+    "自訂",
+    "Custom",
+    "カスタム",
+    "사용자 지정",
+    "Свой",
+    "Personalizado",
+    "Personnalisé"
+  ],
+  "自定义提取正则（可选，留空使用内置验证码与激活链接引擎）": [
+    "自訂擷取正規表示式（選填，留空使用內建驗證碼與啟用連結引擎）",
+    "Custom extraction regex (optional; leave blank to use built-in OTP & link engine)",
+    "カスタム抽出正規表現（任意・空欄で内蔵コード＆有効化リンクエンジンを使用）",
+    "사용자 지정 추출 정규식 (선택 사항, 비워두면 내장 인증번호·링크 엔진 사용)",
+    "Своё регулярное выражение (необязательно; пусто — встроенный движок кодов и ссылок)",
+    "Expresión regular personalizada (opcional; vacío usa el motor integrado de OTP y enlaces)",
+    "Expression régulière personnalisée (optionnel ; vide = moteur OTP et liens intégré)"
+  ],
+  "自定义格式导出与复制凭据": [
+    "自訂格式匯出與複製憑證",
+    "Custom Format Export & Copy Credentials",
+    "カスタム形式で認証情報をエクスポート・コピー",
+    "사용자 지정 형식으로 자격 증명 내보내기 및 복사",
+    "Экспорт и копирование данных в своём формате",
+    "Exportar y copiar credenciales con formato personalizado",
+    "Exporter et copier les identifiants au format personnalisé"
+  ],
+  "英语": [
+    "英語",
+    "English",
+    "英語",
+    "영어",
+    "Английский",
+    "Inglés",
+    "Anglais"
+  ],
+  "落盘保存原始 .eml 文件": [
+    "寫入磁碟儲存原始 .eml 檔案",
+    "Save Raw .eml File to Disk",
+    "元の .eml ファイルをディスクに保存",
+    "원본 .eml 파일을 디스크에 저장",
+    "Сохранить исходный файл .eml на диск",
+    "Guardar archivo .eml original en disco",
+    "Enregistrer le fichier .eml brut sur le disque"
+  ],
+  "葡萄牙语": [
+    "葡萄牙語",
+    "Portuguese",
+    "ポルトガル語",
+    "포르투갈어",
+    "Португальский",
+    "Portugués",
+    "Portugais"
+  ],
+  "薄荷清风": [
+    "薄荷清風",
+    "Mint Breeze",
+    "ミントブリーズ",
+    "민트 브리즈",
+    "Мятный бриз",
+    "Brisa de menta",
+    "Brise mentholée"
+  ],
+  "行": [
+    "列",
+    "rows",
+    "行",
+    "행",
+    "стр.",
+    "filas",
+    "lignes"
+  ],
+  "表格、侧栏与卡片布局随字号等比自适应": [
+    "表格、側邊欄與卡片版面隨字級等比自適應",
+    "Tables, sidebars, and cards scale proportionally with font size",
+    "テーブル・サイドバー・カードレイアウトが文字サイズに比例して自動調整されます",
+    "테이블, 사이드바 및 카드 레이아웃이 글자 크기에 비례해 자동 조절됩니다",
+    "Таблицы, боковая панель и карточки пропорционально масштабируются со шрифтом",
+    "Tablas, barra lateral y tarjetas se adaptan proporcionalmente al tamaño de letra",
+    "Tableaux, barre latérale et cartes s'adaptent proportionnellement à la taille de police"
+  ],
+  "西班牙语": [
+    "西班牙語",
+    "Spanish",
+    "スペイン語",
+    "스페인어",
+    "Испанский",
+    "Español",
+    "Espagnol"
+  ],
+  "规则名称（必填）": [
+    "規則名稱（必填）",
+    "Rule Name (Required)",
+    "ルール名（必須）",
+    "규칙 이름 (필수)",
+    "Название правила (обязательно)",
+    "Nombre de la regla (obligatorio)",
+    "Nom de la règle (obligatoire)"
+  ],
+  "解密并恢复": [
+    "解密並還原",
+    "Decrypt & Restore",
+    "復号して復元",
+    "복호화 및 복원",
+    "Расшифровать и восстановить",
+    "Descifrar y restaurar",
+    "Déchiffrer et restaurer"
+  ],
+  "解析预览": [
+    "解析預覽",
+    "Parse Preview",
+    "解析プレビュー",
+    "파싱 미리보기",
+    "Предпросмотр разбора",
+    "Vista previa de análisis",
+    "Aperçu de l'analyse"
+  ],
+  "解绑固定代理": [
+    "解除綁定固定代理",
+    "Unbind Dedicated Proxy",
+    "固定プロキシを解除",
+    "고정 프록시 연결 해제",
+    "Отвязать прокси",
+    "Desvincular proxy fijo",
+    "Délier le proxy fixe"
+  ],
+  "解锁工作台": [
+    "解鎖工作台",
+    "Unlock Workspace",
+    "ワークスペースのロック解除",
+    "워크스페이스 잠금 해제",
+    "Разблокировать",
+    "Desbloquear espacio",
+    "Déverrouiller l'espace"
+  ],
+  "认证密码（可选）": [
+    "驗證密碼（選填）",
+    "Auth Password (Optional)",
+    "認証パスワード（任意）",
+    "인증 비밀번호 (선택)",
+    "Пароль авторизации (опц.)",
+    "Contraseña de autenticación (opcional)",
+    "Mot de passe d'auth. (optionnel)"
+  ],
+  "认证方式": [
+    "驗證方式",
+    "Auth Method",
+    "認証方式",
+    "인증 방식",
+    "Метод авторизации",
+    "Método de autenticación",
+    "Méthode d'authentification"
+  ],
+  "认证账号（可选）": [
+    "驗證帳號（選填）",
+    "Auth Username (Optional)",
+    "認証ユーザー名（任意）",
+    "인증 계정 (선택)",
+    "Логин авторизации (опц.)",
+    "Usuario de autenticación (opcional)",
+    "Identifiant d'auth. (optionnel)"
+  ],
+  "记住我的选择，不再询问（可在系统设置中随时修改）": [
+    "記住我的選擇，不再詢問（可在系統設定中隨時修改）",
+    "Remember my choice and don't ask again (changeable anytime in Settings)",
+    "選択を記憶して次回から確認しない（システム設定でいつでも変更可能）",
+    "내 선택을 기억하고 다시 묻지 않음 (시스템 설정에서 언제든 변경 가능)",
+    "Запомнить выбор и больше не спрашивать (можно изменить в настройках)",
+    "Recordar mi elección y no volver a preguntar (modificable en Configuración)",
+    "Mémoriser mon choix et ne plus demander (modifiable dans les Paramètres)"
+  ],
+  "记录每一次版本更新的新增功能、流畅度打磨与安全升级详情": [
+    "記錄每一次版本更新的新增功能、流暢度打磨與安全升級詳情",
+    "Release notes covering new features, performance refinements, and security upgrades",
+    "各バージョンの新機能、パフォーマンス改善、セキュリティ強化の詳細履歴",
+    "매 버전 업데이트의 신규 기능, 성능 개선 및 보안 업그레이드 상세 기록",
+    "История новых функций, улучшений плавности и обновлений безопасности по версиям",
+    "Historial detallado de nuevas funciones, mejoras de fluidez y seguridad en cada versión",
+    "Historique détaillé des nouveautés, optimisations et correctifs de sécurité de chaque version"
+  ],
+  "设为星标 (S)": [
+    "設為星號 (S)",
+    "Star (S)",
+    "スターを付ける (S)",
+    "별표 표시 (S)",
+    "В избранное (S)",
+    "Destacar (S)",
+    "Suivre (S)"
+  ],
+  "设为星标收藏": [
+    "設為星號收藏",
+    "Add Star",
+    "スター付きに設定",
+    "별표 즐겨찾기 설정",
+    "Добавить звезду",
+    "Marcar como destacado",
+    "Ajouter aux suivis"
+  ],
+  "设为星标收藏 (快捷键 S)": [
+    "設為星號收藏 (快捷鍵 S)",
+    "Star Email (Shortcut: S)",
+    "スター付きにする (ショートカット S)",
+    "별표 표시 (단축키 S)",
+    "В избранное (клавиша S)",
+    "Marcar como destacado (atajo S)",
+    "Marquer d'une étoile (raccourci S)"
+  ],
+  "设为默认": [
+    "設為預設",
+    "Set as Default",
+    "既定に設定",
+    "기본값으로 설정",
+    "По умолчанию",
+    "Predeterminar",
+    "Définir par défaut"
+  ],
+  "设备码登录": [
+    "裝置碼登入",
+    "Device Code Sign-In",
+    "デバイスコードログイン",
+    "기기 코드 로그인",
+    "Вход по коду устройства",
+    "Acceso con código de dispositivo",
+    "Connexion par code d'appareil"
+  ],
+  "设备验证码：": [
+    "裝置驗證碼：",
+    "Device Code:",
+    "デバイス認証コード：",
+    "기기 인증 코드:",
+    "Код устройства:",
+    "Código de dispositivo:",
+    "Code d'appareil :"
+  ],
+  "设置": [
+    "設定",
+    "Settings",
+    "設定",
+    "설정",
+    "Настройки",
+    "Ajustes",
+    "Paramètres"
+  ],
+  "设置 PIN 锁": [
+    "設定 PIN 鎖",
+    "Set PIN Lock",
+    "PIN ロックを設定",
+    "PIN 잠금 설정",
+    "Установить PIN",
+    "Configurar PIN",
+    "Définir le code PIN"
+  ],
+  "设默认": [
+    "設預設",
+    "Default",
+    "既定に",
+    "기본 설정",
+    "По умолч.",
+    "Predet.",
+    "Par défaut"
+  ],
+  "译文": [
+    "譯文",
+    "Translation",
+    "訳文",
+    "번역문",
+    "Перевод",
+    "Traducción",
+    "Traduction"
+  ],
+  "请先填写主题或正文内容后再保存为模板": [
+    "請先填寫主旨或內文內容後再儲存為範本",
+    "Enter a subject or body before saving as a template",
+    "件名または本文を入力してからテンプレートとして保存してください",
+    "제목이나 본문 내용을 먼저 입력한 후 템플릿으로 저장하세요",
+    "Введите тему или текст письма перед сохранением шаблона",
+    "Escriba un asunto o cuerpo antes de guardar como plantilla",
+    "Veuillez saisir un objet ou un corps avant d'enregistrer comme modèle"
+  ],
+  "请先填写动态代理 API 提取链接": [
+    "請先填寫動態代理 API 擷取連結",
+    "Please enter the dynamic proxy API URL first",
+    "先に動的プロキシ API の取得 URL を入力してください",
+    "먼저 동적 프록시 API 추출 링크를 입력하세요",
+    "Сначала укажите API-ссылку для получения динамических прокси",
+    "Primero introduzca la URL de API del proxy dinámico",
+    "Veuillez d'abord saisir l'URL API du proxy dynamique"
+  ],
+  "请在打开的网页输入设备码完成授权：": [
+    "請在開啟的網頁輸入裝置碼完成授權：",
+    "Enter this device code on the opened web page to authorize:",
+    "開いたページでデバイスコードを入力して認証を完了してください：",
+    "열린 웹페이지에 기기 코드를 입력하여 인증을 완료하세요:",
+    "Введите этот код устройства на открывшейся странице для авторизации:",
+    "Introduzca el código de dispositivo en la página abierta para autorizar:",
+    "Saisissez le code d'appareil sur la page ouverte pour autoriser :"
+  ],
+  "请在浏览器打开": [
+    "請在瀏覽器開啟",
+    "Open in browser",
+    "ブラウザで開いてください",
+    "브라우저에서 열기",
+    "Откройте в браузере",
+    "Abra en el navegador",
+    "Ouvrez dans le navigateur"
+  ],
+  "请粘贴或导入至少一位有效收件人名单": [
+    "請貼上或匯入至少一位有效收件人名單",
+    "Paste or import at least one valid recipient",
+    "有効な宛先を少なくとも1件貼り付けるかインポートしてください",
+    "유효한 수신자를 최소 1명 이상 붙여넣거나 가져오세요",
+    "Вставьте или импортируйте хотя бы одного действительного получателя",
+    "Pegue o importe al menos un destinatario válido",
+    "Veuillez coller ou importer au moins un destinataire valide"
+  ],
+  "请至少填写一个收件人地址": [
+    "請至少填寫一個收件人地址",
+    "Please enter at least one recipient address",
+    "宛先アドレスを1件以上入力してください",
+    "수신자 주소를 최소 1개 이상 입력하세요",
+    "Укажите хотя бы один адрес получателя",
+    "Introduzca al menos una dirección de destinatario",
+    "Veuillez saisir au moins une adresse de destinataire"
+  ],
+  "请至少选择一个发件邮箱账号": [
+    "請至少選擇一個寄件信箱帳號",
+    "Please select at least one sender account",
+    "送信元アカウントを1つ以上選択してください",
+    "발신 메일 계정을 최소 1개 이상 선택하세요",
+    "Выберите хотя бы один аккаунт отправителя",
+    "Seleccione al menos una cuenta remitente",
+    "Veuillez sélectionner au moins un compte expéditeur"
+  ],
+  "请设置至少 6 位高强度主密码…": [
+    "請設定至少 6 位高強度主密碼…",
+    "Set a strong master password (at least 6 characters)…",
+    "6文字以上の強力なマスターパスワードを設定してください…",
+    "최소 6자 이상의 강력한 마스터 비밀번호를 설정하세요…",
+    "Задайте надёжный мастер-пароль (не менее 6 символов)…",
+    "Configure una contraseña maestra segura (mínimo 6 caracteres)…",
+    "Définissez un mot de passe principal robuste (6 caractères min.)…"
+  ],
+  "请输入名称…": [
+    "請輸入名稱…",
+    "Enter name…",
+    "名前を入力…",
+    "이름 입력…",
+    "Введите название…",
+    "Introduzca un nombre…",
+    "Saisir un nom…"
+  ],
+  "请输入导出时设置的主密码…": [
+    "請輸入匯出時設定的主密碼…",
+    "Enter the master password set during export…",
+    "エクスポート時に設定したマスターパスワードを入力…",
+    "내보내기 시 설정한 마스터 비밀번호를 입력하세요…",
+    "Введите мастер-пароль, заданный при экспорте…",
+    "Introduzca la contraseña maestra definida al exportar…",
+    "Saisissez le mot de passe principal défini lors de l'export…"
+  ],
+  "请输入群发邮件正文模板": [
+    "請輸入群發郵件內文範本",
+    "Please enter a bulk email body template",
+    "一括送信メールの本文テンプレートを入力してください",
+    "대량 발송 메일 본문 템플릿을 입력하세요",
+    "Введите шаблон текста массовой рассылки",
+    "Introduzca la plantilla del cuerpo para el envío masivo",
+    "Veuillez saisir le modèle de corps de l'envoi groupé"
+  ],
+  "请输入解锁 PIN 码…": [
+    "請輸入解鎖 PIN 碼…",
+    "Enter PIN to unlock…",
+    "ロック解除 PIN を入力…",
+    "잠금 해제 PIN 입력…",
+    "Введите PIN для разблокировки…",
+    "Introduzca el PIN para desbloquear…",
+    "Saisissez le code PIN…"
+  ],
+  "请选择…": [
+    "請選擇…",
+    "Select…",
+    "選択してください…",
+    "선택…",
+    "Выберите…",
+    "Seleccionar…",
+    "Sélectionner…"
+  ],
+  "读取中…": [
+    "讀取中…",
+    "Loading…",
+    "読み込み中…",
+    "불러오는 중…",
+    "Загрузка…",
+    "Cargando…",
+    "Chargement…"
+  ],
+  "读取数据失败": [
+    "讀取資料失敗",
+    "Failed to read data",
+    "データの読み込みに失敗しました",
+    "데이터 읽기 실패",
+    "Ошибка чтения данных",
+    "Error al leer los datos",
+    "Échec de lecture des données"
+  ],
+  "调用翻译接口前弹窗确认": [
+    "呼叫翻譯介面前彈窗確認",
+    "Confirm Before Calling Translation API",
+    "翻訳 API 呼び出し前に確認ダイアログを表示",
+    "번역 API 호출 전 팝업으로 확인",
+    "Спрашивать подтверждение перед вызовом API перевода",
+    "Confirmar antes de llamar a la API de traducción",
+    "Demander confirmation avant d'appeler l'API de traduction"
+  ],
+  "调节界面整体文字粗细与对比度": [
+    "調整介面整體文字粗細與對比度",
+    "Adjust overall UI font weight and contrast",
+    "画面全体の文字の太さとコントラストを調整",
+    "인터페이스 전체 글자 굵기 및 대비 조절",
+    "Настройка толщины и контрастности шрифта интерфейса",
+    "Ajustar grosor y contraste general del texto de la interfaz",
+    "Ajuster la graisse et le contraste global du texte de l'interface"
+  ],
+  "账号": [
+    "帳號",
+    "Account",
+    "アカウント",
+    "계정",
+    "Аккаунт",
+    "Cuenta",
+    "Compte"
+  ],
+  "账号凭据文本 (.txt)": [
+    "帳號憑證文字 (.txt)",
+    "Account Credentials (.txt)",
+    "アカウント認証情報テキスト (.txt)",
+    "계정 자격 증명 텍스트 (.txt)",
+    "Учётные данные (.txt)",
+    "Texto de credenciales (.txt)",
+    "Texte d'identifiants (.txt)"
+  ],
+  "账号分组已更新": [
+    "帳號分組已更新",
+    "Account group updated",
+    "アカウントグループを更新しました",
+    "계정 그룹이 업데이트되었습니다",
+    "Группа аккаунта обновлена",
+    "Grupo de cuentas actualizado",
+    "Groupe de comptes mis à jour"
+  ],
+  "账号总计": [
+    "帳號總計",
+    "Total Accounts",
+    "アカウント合計",
+    "계정 합계",
+    "Всего аккаунтов",
+    "Total de cuentas",
+    "Total des comptes"
+  ],
+  "账号文件": [
+    "帳號檔案",
+    "Account File",
+    "アカウントファイル",
+    "계정 파일",
+    "Файл аккаунтов",
+    "Archivo de cuentas",
+    "Fichier de comptes"
+  ],
+  "账号目录": [
+    "帳號目錄",
+    "Accounts",
+    "アカウント一覧",
+    "계정 디렉터리",
+    "Каталог аккаунтов",
+    "Directorio de cuentas",
+    "Répertoire des comptes"
+  ],
+  "账号管理": [
+    "帳號管理",
+    "Account Manager",
+    "アカウント管理",
+    "계정 관리",
+    "Управление аккаунтами",
+    "Gestión de cuentas",
+    "Gestion des comptes"
+  ],
+  "账号表格 (.csv)": [
+    "帳號表格 (.csv)",
+    "Account Spreadsheet (.csv)",
+    "アカウント表 (.csv)",
+    "계정 표 (.csv)",
+    "Таблица аккаунтов (.csv)",
+    "Tabla de cuentas (.csv)",
+    "Tableau de comptes (.csv)"
+  ],
+  "账号连接状态分布": [
+    "帳號連線狀態分佈",
+    "Account Connection Status",
+    "アカウント接続状態の分布",
+    "계정 연결 상태 분포",
+    "Статусы подключения аккаунтов",
+    "Distribución de estado de cuentas",
+    "Répartition de l'état des comptes"
+  ],
+  "超时": [
+    "逾時",
+    "Timeout",
+    "タイムアウト",
+    "시간 초과",
+    "Таймаут",
+    "Tiempo agotado",
+    "Délai dépassé"
+  ],
+  "越南语": [
+    "越南語",
+    "Vietnamese",
+    "ベトナム語",
+    "베트남어",
+    "Вьетнамский",
+    "Vietnamita",
+    "Vietnamien"
+  ],
+  "跟随系统": [
+    "跟隨系統",
+    "Follow System",
+    "システムに従う",
+    "시스템 설정 따름",
+    "Системный",
+    "Seguir sistema",
+    "Suivre le système"
+  ],
+  "跟随系统自动切换": [
+    "跟隨系統自動切換",
+    "Sync with System Theme",
+    "システム設定に合わせて自動切替",
+    "시스템 설정에 따라 자동 전환",
+    "Автопереключение по системе",
+    "Cambiar automáticamente con el sistema",
+    "Basculer automatiquement selon le système"
+  ],
+  "跨设备全量加密迁移": [
+    "跨裝置全量加密遷移",
+    "Encrypted Cross-Device Migration",
+    "デバイス間の完全暗号化移行",
+    "기기 간 전체 암호화 마이그레이션",
+    "Полный зашифрованный перенос между устройствами",
+    "Migración cifrada completa entre dispositivos",
+    "Migration complète chiffrée entre appareils"
+  ],
+  "跳过大正文与附件下载，显著节省动态代理流量": [
+    "略過大內文與附件下載，顯著節省動態代理流量",
+    "Skip large bodies and attachments to save dynamic proxy bandwidth",
+    "大きな本文と添付ファイルの取得をスキップし、動的プロキシ通信量を大幅節約",
+    "대용량 본문 및 첨부파일 다운로드를 건너뛰어 동적 프록시 트래픽 대폭 절약",
+    "Пропускать большие письма и вложения для экономии трафика динамических прокси",
+    "Omitir cuerpos grandes y adjuntos para ahorrar tráfico de proxy dinámico",
+    "Ignorer les gros messages et pièces jointes pour économiser le trafic proxy"
+  ],
+  "跳过此版本": [
+    "略過此版本",
+    "Skip This Version",
+    "このバージョンをスキップ",
+    "이 버전 건너뛰기",
+    "Пропустить версию",
+    "Omitir esta versión",
+    "Ignorer cette version"
+  ],
+  "转发": [
+    "轉寄",
+    "Forward",
+    "転送",
+    "전달",
+    "Переслать",
+    "Reenviar",
+    "Transférer"
+  ],
+  "转发此邮件 (快捷键 F)": [
+    "轉寄此郵件 (快捷鍵 F)",
+    "Forward Email (Shortcut: F)",
+    "このメールを転送 (ショートカット F)",
+    "이 메일 전달 (단축키 F)",
+    "Переслать письмо (клавиша F)",
+    "Reenviar este correo (atajo F)",
+    "Transférer cet e-mail (raccourci F)"
+  ],
+  "转发邮件": [
+    "轉寄郵件",
+    "Forward Email",
+    "メールを転送",
+    "메일 전달",
+    "Переслать письмо",
+    "Reenviar correo",
+    "Transférer l'e-mail"
+  ],
+  "轮换群发 · 变量宏": [
+    "輪替群發 · 變數巨集",
+    "Rotating Bulk Send · Macros",
+    "ローテーション一括送信・変数マクロ",
+    "순환 대량 발송 · 변수 매크로",
+    "Ротация рассылки · Макросы",
+    "Envío masivo rotativo · Macros",
+    "Envoi groupé rotatif · Macros"
+  ],
+  "轮询策略": [
+    "輪詢策略",
+    "Rotation Strategy",
+    "ローテーション戦略",
+    "순환 전략",
+    "Стратегия ротации",
+    "Estrategia de rotación",
+    "Stratégie de rotation"
+  ],
+  "输入 PIN 码 (4-12 位)": [
+    "輸入 PIN 碼 (4-12 位)",
+    "Enter PIN (4–12 digits)",
+    "PIN コードを入力 (4〜12桁)",
+    "PIN 코드 입력 (4~12자리)",
+    "Введите PIN (4–12 символов)",
+    "Introduzca el PIN (4-12 dígitos)",
+    "Saisir le code PIN (4 à 12 caractères)"
+  ],
+  "输入主密码解密并用本机 DPAPI 重新封装入库（兼容 macOS 备份包）": [
+    "輸入主密碼解密並用本機 DPAPI 重新封裝入庫（相容 macOS 備份套件）",
+    "Decrypt with master password and re-seal into local DPAPI store (compatible with macOS backups)",
+    "マスターパスワードで復号し、ローカル DPAPI で再保護して保存（macOS バックアップ互換）",
+    "마스터 비밀번호로 복호화 후 로컬 DPAPI로 재암호화 저장 (macOS 백업 호환)",
+    "Расшифровать мастер-паролем и переупаковать через локальный DPAPI (совместимо с резервными копиями macOS)",
+    "Descifrar con contraseña maestra y proteger con DPAPI local (compatible con copias de macOS)",
+    "Déchiffrer avec le mot de passe principal et rechiffrer via DPAPI local (compatible sauvegardes macOS)"
+  ],
+  "输入主密码解密并用本机 macOS 钥匙串重新封装入库（兼容 Windows 备份包）": [
+    "輸入主密碼解密並用本機 macOS 鑰匙圈重新封裝入庫（相容 Windows 備份套件）",
+    "Decrypt with master password and re-seal with macOS Keychain (compatible with Windows backups)",
+    "マスターパスワードで復号し、macOS Keychain で再保護して保存（Windows バックアップ互換）",
+    "마스터 비밀번호로 복호화 후 로컬 macOS Keychain으로 재암호화 저장 (Windows 백업 호환)",
+    "Расшифровать мастер-паролем и переупаковать в macOS Keychain (совместимо с резервными копиями Windows)",
+    "Descifrar con contraseña maestra y proteger en Keychain de macOS (compatible con copias de Windows)",
+    "Déchiffrer avec le mot de passe principal et rechiffrer via Keychain macOS (compatible sauvegardes Windows)"
+  ],
+  "输入便于识别的模板名称…": [
+    "輸入便於識別的範本名稱…",
+    "Enter a descriptive template name…",
+    "分かりやすいテンプレート名を入力…",
+    "식별하기 쉬운 템플릿 이름 입력…",
+    "Введите понятное название шаблона…",
+    "Introduzca un nombre descriptivo para la plantilla…",
+    "Saisissez un nom de modèle explicite…"
+  ],
+  "输入关键词、前后特征词或组合条件后点击“开始筛选”": [
+    "輸入關鍵字、前後特徵詞或組合條件後點擊「開始篩選」",
+    "Enter keywords, surrounding anchors, or combined rules, then click \"Start Filter\"",
+    "キーワード、前後アンカー語、または複合条件を入力して「抽出開始」をクリック",
+    "키워드, 앞뒤 특징어 또는 조합 조건을 입력한 후 '필터 시작'을 클릭하세요",
+    "Введите ключевые слова, маркеры границ или условия и нажмите «Начать фильтр»",
+    "Introduzca palabras clave, delimitadores o condiciones y pulse «Iniciar filtro»",
+    "Saisissez des mots-clés, délimiteurs ou règles combinées puis cliquez sur « Lancer le filtre »"
+  ],
+  "输入关键词、域名/URL（自动提取完整链接）或正则表达式（也可留空仅按下方组合条件截取）…": [
+    "輸入關鍵字、網域/URL（自動擷取完整連結）或正規表示式（也可留空僅按下方組合條件擷取）…",
+    "Enter keywords, domain/URL (auto-extracts full links), or regex (or leave blank to slice by rules below)…",
+    "キーワード、ドメイン/URL（完全リンクを自動抽出）、または正規表現を入力（空欄で下の条件のみ適用可）…",
+    "키워드, 도메인/URL(전체 링크 자동 추출) 또는 정규식 입력 (비워두고 아래 조합 조건만 사용 가능)…",
+    "Введите ключевые слова, домен/URL (автоизвлечение ссылок) или regex (либо оставьте пустым для условий ниже)…",
+    "Introduzca palabras clave, dominio/URL (extrae enlaces completos) o regex (o déjelo vacío para usar las reglas de abajo)…",
+    "Saisissez mots-clés, domaine/URL (extrait les liens complets) ou regex (ou laissez vide pour filtrer selon les règles ci-dessous)…"
+  ],
+  "输入正文查找词，自动在邮件内高亮并平滑定位…": [
+    "輸入內文尋找詞，自動在郵件內醒目提示並平滑定位…",
+    "Find in email body with instant highlight and smooth jump…",
+    "本文内の検索語を入力すると自動でハイライト＆スムーズ移動…",
+    "본문 검색어를 입력하면 메일 내 자동 강조 및 부드러운 위치 이동…",
+    "Поиск по тексту письма с подсветкой и плавным переходом…",
+    "Buscar en el cuerpo del correo con resaltado y desplazamiento suave…",
+    "Rechercher dans le corps de l'e-mail avec surlignage et défilement fluide…"
+  ],
+  "输入该字段匹配值…": [
+    "輸入該欄位符合值…",
+    "Enter value to match…",
+    "この項目の検索値を入力…",
+    "해당 필드 일치 값 입력…",
+    "Введите значение для совпадения…",
+    "Introduzca el valor a coincidir…",
+    "Saisir la valeur correspondante…"
+  ],
+  "输入邮件主题": [
+    "輸入郵件主旨",
+    "Enter email subject",
+    "メールの件名を入力",
+    "메일 제목 입력",
+    "Введите тему письма",
+    "Introduzca el asunto del correo",
+    "Saisir l'objet de l'e-mail"
+  ],
+  "输入邮件正文…": [
+    "輸入郵件內文…",
+    "Write email body…",
+    "メール本文を入力…",
+    "메일 본문 입력…",
+    "Введите текст письма…",
+    "Escriba el cuerpo del correo…",
+    "Rédigez le message…"
+  ],
+  "输入邮箱、验证码、订单号、任意历史邮件正文词句或“主题”秒切…": [
+    "輸入信箱、驗證碼、訂單號、任意歷史郵件內文詞句或「主旨」秒切…",
+    "Search email, OTP, order ID, body text, or \"subject\"…",
+    "メール、認証コード、注文番号、本文や「件名」で瞬時に検索…",
+    "이메일, 인증번호, 주문번호, 본문 문구 또는 \"제목\"으로 즉시 검색…",
+    "Поиск по почте, коду, заказу, тексту письма или «теме»…",
+    "Buscar correo, código, pedido, texto del mensaje o \"asunto\"…",
+    "Rechercher e-mail, code, commande, texte ou « objet »…"
+  ],
+  "运行中": [
+    "執行中",
+    "Running",
+    "実行中",
+    "실행 중",
+    "Работает",
+    "Activo",
+    "Actif"
+  ],
+  "运行日志": [
+    "執行日誌",
+    "Runtime Logs",
+    "実行ログ",
+    "실행 로그",
+    "Журнал работы",
+    "Registros",
+    "Journaux"
+  ],
+  "返回编辑": [
+    "返回編輯",
+    "Back to Edit",
+    "編集に戻る",
+    "편집으로 돌아가기",
+    "К редактированию",
+    "Volver a editar",
+    "Retour à l'édition"
+  ],
+  "返回重新编辑文本": [
+    "返回重新編輯文字",
+    "Back to Edit Text",
+    "テキストの再編集に戻る",
+    "텍스트 다시 편집하기",
+    "Вернуться к правке текста",
+    "Volver a editar el texto",
+    "Revenir modifier le texte"
+  ],
+  "进入批量勾选管理": [
+    "進入批次勾選管理",
+    "Bulk Select Mode",
+    "一括選択モードに入る",
+    "일괄 선택 관리 시작",
+    "Массовый выбор",
+    "Modo selección múltiple",
+    "Mode sélection multiple"
+  ],
+  "远端服务器后处理": [
+    "遠端伺服器後處理",
+    "Remote Server Post-Processing",
+    "リモートサーバー後処理",
+    "원격 서버 후처리",
+    "Постобработка на сервере",
+    "Postprocesado en servidor remoto",
+    "Post-traitement serveur distant"
+  ],
+  "远端目标目录名称": [
+    "遠端目標目錄名稱",
+    "Remote Target Folder Name",
+    "リモート対象フォルダ名",
+    "원격 대상 폴더 이름",
+    "Имя удалённой папки",
+    "Carpeta remota de destino",
+    "Nom du dossier distant"
+  ],
+  "连接中": [
+    "連線中",
+    "Connecting",
+    "接続中",
+    "연결 중",
+    "Подключение",
+    "Conectando",
+    "Connexion"
+  ],
+  "连接加密": [
+    "連線加密",
+    "Encryption",
+    "接続の暗号化",
+    "연결 암호화",
+    "Шифрование",
+    "Cifrado",
+    "Chiffrement"
+  ],
+  "连接正常": [
+    "連線正常",
+    "Connected",
+    "接続正常",
+    "연결 정상",
+    "Подключено",
+    "Conectado",
+    "Connecté"
+  ],
+  "连接状态": [
+    "連線狀態",
+    "Connection Status",
+    "接続状態",
+    "연결 상태",
+    "Статус подключения",
+    "Estado de conexión",
+    "État de connexion"
+  ],
+  "连接超时": [
+    "連線逾時",
+    "Connection Timeout",
+    "接続タイムアウト",
+    "연결 시간 초과",
+    "Тайм-аут соединения",
+    "Tiempo agotado",
+    "Délai dépassé"
+  ],
+  "退出应用": [
+    "結束應用程式",
+    "Quit App",
+    "アプリを終了",
+    "앱 종료",
+    "Выйти",
+    "Salir",
+    "Quitter"
+  ],
+  "退出批量": [
+    "結束批次",
+    "Done",
+    "選択終了",
+    "선택 종료",
+    "Готово",
+    "Listo",
+    "Terminer"
+  ],
+  "退出批量勾选模式": [
+    "結束批次勾選模式",
+    "Exit Bulk Select Mode",
+    "一括選択モードを終了",
+    "일괄 선택 모드 종료",
+    "Выйти из массового выбора",
+    "Salir de selección múltiple",
+    "Quitter la sélection multiple"
+  ],
+  "退出时自动生效": [
+    "結束時自動生效",
+    "Applies automatically on exit",
+    "終了時に自動適用",
+    "종료 시 자동 적용",
+    "Применится при выходе",
+    "Se aplica al salir",
+    "S'applique à la fermeture"
+  ],
+  "选择一封邮件查看完整内容": [
+    "選擇一封郵件檢視完整內容",
+    "Select an email to view full content",
+    "メールを選択して全文を表示",
+    "전체 내용을 보려면 메일을 선택하세요",
+    "Выберите письмо для просмотра",
+    "Selecciona un correo para ver su contenido",
+    "Sélectionnez un e-mail pour voir son contenu"
+  ],
+  "选择一封邮件阅读正文": [
+    "選擇一封郵件閱讀內文",
+    "Select an email to read",
+    "メールを選択して本文を読む",
+    "본문을 읽을 메일을 선택하세요",
+    "Выберите письмо для чтения",
+    "Selecciona un correo para leerlo",
+    "Sélectionnez un e-mail à lire"
+  ],
+  "选择命中邮件附件批量导出文件夹": [
+    "選擇符合郵件附件批次匯出資料夾",
+    "Select Folder to Export Matched Attachments",
+    "一致メールの添付ファイル書き出し先を選択",
+    "일치 메일 첨부파일 일괄 내보내기 폴더 선택",
+    "Выберите папку экспорта вложений",
+    "Seleccionar carpeta para exportar adjuntos",
+    "Choisir le dossier d'export des pièces jointes"
+  ],
+  "选择标签…": [
+    "選擇標籤…",
+    "Select tag…",
+    "タグを選択…",
+    "태그 선택…",
+    "Выбрать тег…",
+    "Elegir etiqueta…",
+    "Choisir un tag…"
+  ],
+  "选择标签颜色": [
+    "選擇標籤顏色",
+    "Select Tag Color",
+    "タグの色を選択",
+    "태그 색상 선택",
+    "Цвет тега",
+    "Color de etiqueta",
+    "Couleur du tag"
+  ],
+  "选择模板一键填充…": [
+    "選擇範本一鍵填入…",
+    "Choose template to autofill…",
+    "テンプレートを選択して自動入力…",
+    "템플릿 선택하여 자동 입력…",
+    "Выбрать шаблон для заполнения…",
+    "Elegir plantilla para rellenar…",
+    "Choisir un modèle à remplir…"
+  ],
+  "通用 JSON": [
+    "通用 JSON",
+    "Generic JSON",
+    "汎用 JSON",
+    "범용 JSON",
+    "Общий JSON",
+    "JSON genérico",
+    "JSON générique"
+  ],
+  "通知与资料投递模板": [
+    "通知與資料投遞範本",
+    "Notification & Document Delivery Template",
+    "通知・資料送付テンプレート",
+    "알림 및 자료 전달 템플릿",
+    "Шаблон уведомления и материалов",
+    "Plantilla de aviso y envío de documentos",
+    "Modèle de notification et d'envoi"
+  ],
+  "通过 Ed25519 公钥与 SHA-256 验签后，在退出或重启时原位升级（不影响 MailDesk Data 数据）": [
+    "透過 Ed25519 公鑰與 SHA-256 驗簽後，於結束或重啟時原位升級（不影響 MailDesk Data 資料）",
+    "Verified via Ed25519 & SHA-256; updates in-place on exit or restart (MailDesk Data untouched)",
+    "Ed25519 公開鍵と SHA-256 署名検証後、終了・再起動時にインプレース更新（MailDesk Data は保持）",
+    "Ed25519 공개키 및 SHA-256 서명 검증 후 종료·재시작 시 제자리 업데이트 (MailDesk Data 유지)",
+    "Проверка Ed25519 и SHA-256; обновление при выходе или перезапуске (данные MailDesk Data сохраняются)",
+    "Verificado con Ed25519 y SHA-256; actualiza al salir o reiniciar (sin afectar MailDesk Data)",
+    "Vérifié via Ed25519 et SHA-256 ; mise à jour à la fermeture ou au redémarrage (MailDesk Data intact)"
+  ],
+  "通过 Microsoft 设备码重新授权": [
+    "透過 Microsoft 裝置碼重新授權",
+    "Re-authorize via Microsoft Device Code",
+    "Microsoft デバイスコードで再認証",
+    "Microsoft 기기 코드로 재인증",
+    "Повторная авторизация по коду Microsoft",
+    "Reautorizar con código de dispositivo Microsoft",
+    "Réautoriser via code d'appareil Microsoft"
+  ],
+  "通过文件魔数签名与公网 IP 安全校验后渲染外部图片": [
+    "透過檔案魔數簽章與公網 IP 安全校驗後算繪外部圖片",
+    "Render external images after magic-byte signature & public IP safety checks",
+    "マジックバイト署名と公開 IP の安全検証後に外部画像を表示",
+    "매직 바이트 서명 및 공인 IP 보안 검증 후 외부 이미지 렌더링",
+    "Загружать внешние изображения после проверки сигнатуры файла и публичного IP",
+    "Mostrar imágenes externas tras validar firma mágica e IP pública",
+    "Afficher les images externes après vérification de signature et d'IP publique"
+  ],
+  "通过该账号绑定的代理 IP 自动发起安全 GET 完成激活": [
+    "透過該帳號綁定的代理 IP 自動發起安全 GET 完成啟用",
+    "Send a secure GET via the account's bound proxy IP to activate",
+    "アカウントに紐付いたプロキシ IP 経由で安全な GET を送信して有効化",
+    "계정에 바인딩된 프록시 IP로 안전한 GET 요청을 보내 활성화",
+    "Безопасный GET-запрос через привязанный прокси IP для активации",
+    "Enviar GET seguro mediante el proxy IP vinculado para activar",
+    "Envoyer un GET sécurisé via l'IP proxy liée au compte pour activer"
+  ],
+  "通道备注名称": [
+    "通道備註名稱",
+    "Channel Alias",
+    "チャネル備考名",
+    "채널 메모 이름",
+    "Название канала",
+    "Nombre del canal",
+    "Nom du canal"
+  ],
+  "通配符 (* / ?)": [
+    "萬用字元 (* / ?)",
+    "Wildcard (* / ?)",
+    "ワイルドカード (* / ?)",
+    "와일드카드 (* / ?)",
+    "Подстановка (* / ?)",
+    "Comodín (* / ?)",
+    "Jokers (* / ?)"
+  ],
+  "遵循各账号绑定的代理与并发节流规则": [
+    "遵循各帳號綁定的代理與並行節流規則",
+    "Follows per-account proxy bindings and concurrency throttling rules",
+    "各アカウントのプロキシ設定と同時接続制限ルールに従う",
+    "각 계정에 바인딩된 프록시 및 동시성 제한 규칙 준수",
+    "Соблюдает привязанные прокси и лимиты потоков аккаунтов",
+    "Respeta el proxy vinculado y límites de concurrencia de cada cuenta",
+    "Respecte le proxy lié et les limites de concurrence de chaque compte"
+  ],
+  "邮件": [
+    "郵件",
+    "Mail",
+    "メール",
+    "메일",
+    "Почта",
+    "Correo",
+    "Courrier"
+  ],
+  "邮件与验证码": [
+    "郵件與驗證碼",
+    "Mail & OTP",
+    "メールと認証コード",
+    "메일 및 인증번호",
+    "Почта и коды",
+    "Correo y códigos",
+    "Courrier et codes"
+  ],
+  "邮件主题": [
+    "郵件主旨",
+    "Subject",
+    "件名",
+    "메일 제목",
+    "Тема письма",
+    "Asunto",
+    "Objet"
+  ],
+  "邮件主题（支持变量宏）": [
+    "郵件主旨（支援變數巨集）",
+    "Subject (supports variable macros)",
+    "件名（変数マクロ対応）",
+    "메일 제목 (변수 매크로 지원)",
+    "Тема письма (поддержка макросов)",
+    "Asunto (admite macros de variables)",
+    "Objet (macros de variables prises en charge)"
+  ],
+  "邮件原件阅读，或拖入": [
+    "郵件原件閱讀，或拖入",
+    "Read raw email, or drop",
+    "元メール閲覧、またはドロップ：",
+    "원본 메일 읽기 또는 끌어놓기:",
+    "Чтение оригинала или перетащите",
+    "Leer original o arrastrar",
+    "Lire l'original ou glisser"
+  ],
+  "邮件正文": [
+    "郵件內文",
+    "Email Body",
+    "メール本文",
+    "메일 본문",
+    "Текст письма",
+    "Cuerpo del correo",
+    "Corps de l'e-mail"
+  ],
+  "邮箱": [
+    "信箱",
+    "Accounts",
+    "受信箱",
+    "메일함",
+    "Ящики",
+    "Buzones",
+    "Boîtes"
+  ],
+  "邮箱----ClientID----RefreshToken": [
+    "信箱----ClientID----RefreshToken",
+    "Email----ClientID----RefreshToken",
+    "メール----ClientID----RefreshToken",
+    "이메일----ClientID----RefreshToken",
+    "Почта----ClientID----RefreshToken",
+    "Correo----ClientID----RefreshToken",
+    "Email----ClientID----RefreshToken"
+  ],
+  "邮箱----密码": [
+    "信箱----密碼",
+    "Email----Password",
+    "メール----パスワード",
+    "이메일----비밀번호",
+    "Почта----Пароль",
+    "Correo----Contraseña",
+    "Email----MotDePasse"
+  ],
+  "邮箱----密码----2FA----Token----备注": [
+    "信箱----密碼----2FA----Token----備註",
+    "Email----Password----2FA----Token----Note",
+    "メール----パスワード----2FA----Token----備考",
+    "이메일----비밀번호----2FA----Token----메모",
+    "Почта----Пароль----2FA----Token----Заметка",
+    "Correo----Contraseña----2FA----Token----Nota",
+    "Email----MotDePasse----2FA----Token----Note"
+  ],
+  "邮箱----密码----ClientID----RefreshToken": [
+    "信箱----密碼----ClientID----RefreshToken",
+    "Email----Password----ClientID----RefreshToken",
+    "メール----パスワード----ClientID----RefreshToken",
+    "이메일----비밀번호----ClientID----RefreshToken",
+    "Почта----Пароль----ClientID----RefreshToken",
+    "Correo----Contraseña----ClientID----RefreshToken",
+    "Email----MotDePasse----ClientID----RefreshToken"
+  ],
+  "邮箱----密码----服务器----端口": [
+    "信箱----密碼----伺服器----連接埠",
+    "Email----Password----Server----Port",
+    "メール----パスワード----サーバー----ポート",
+    "이메일----비밀번호----서버----포트",
+    "Почта----Пароль----Сервер----Порт",
+    "Correo----Contraseña----Servidor----Puerto",
+    "Email----MotDePasse----Serveur----Port"
+  ],
+  "邮箱----密码/授权码": [
+    "信箱----密碼/授權碼",
+    "Email----Password/AppPassword",
+    "メール----パスワード/アプリパスワード",
+    "이메일----비밀번호/앱비밀번호",
+    "Почта----Пароль/КодДоступа",
+    "Correo----Contraseña/ClaveApp",
+    "Email----MotDePasse/CodeApp"
+  ],
+  "邮箱:密码": [
+    "信箱:密碼",
+    "Email:Password",
+    "メール:パスワード",
+    "이메일:비밀번호",
+    "Почта:Пароль",
+    "Correo:Contraseña",
+    "Email:MotDePasse"
+  ],
+  "邮箱列表": [
+    "信箱清單",
+    "Account List",
+    "アカウント一覧",
+    "계정 목록",
+    "Список ящиков",
+    "Lista de cuentas",
+    "Liste des comptes"
+  ],
+  "邮箱地址": [
+    "電子郵件地址",
+    "Email Address",
+    "メールアドレス",
+    "이메일 주소",
+    "Адрес почты",
+    "Dirección de correo",
+    "Adresse e-mail"
+  ],
+  "邮箱工作区": [
+    "信箱工作區",
+    "Mail Workspace",
+    "メールワークスペース",
+    "메일 워크스페이스",
+    "Почтовая среда",
+    "Espacio de correo",
+    "Espace messagerie"
+  ],
+  "邮箱登录密码": [
+    "信箱登入密碼",
+    "Login Password",
+    "ログインパスワード",
+    "로그인 비밀번호",
+    "Пароль входа",
+    "Contraseña de acceso",
+    "Mot de passe"
+  ],
+  "邮箱登录密码 / 备用密码（可选，随四件套自动保存与导出）": [
+    "信箱登入密碼 / 備用密碼（選填，隨四件套自動儲存與匯出）",
+    "Login / Backup Password (optional, saved & exported with full credential set)",
+    "ログイン / 予備パスワード（任意、4点セットと共に自動保存・書き出し）",
+    "로그인 / 백업 비밀번호 (선택, 4종 세트와 함께 자동 저장 및 내보내기)",
+    "Пароль входа / резервный (опционально, сохраняется и экспортируется в полном наборе)",
+    "Contraseña / respaldo (opcional, se guarda y exporta con el paquete completo)",
+    "Mot de passe / secours (optionnel, enregistré et exporté avec le jeu complet)"
+  ],
+  "邮箱类型": [
+    "信箱類型",
+    "Provider Type",
+    "メール種別",
+    "메일 유형",
+    "Тип почты",
+    "Tipo de cuenta",
+    "Type de compte"
+  ],
+  "邮箱账号": [
+    "信箱帳號",
+    "Email Account",
+    "メールアカウント",
+    "이메일 계정",
+    "Почтовый аккаунт",
+    "Cuenta de correo",
+    "Compte e-mail"
+  ],
+  "邮箱账号\t泛解析子号\t文件夹\t邮件主题\t发件人\t匹配内容\t收件时间": [
+    "信箱帳號\t泛解析子號\t資料夾\t郵件主旨\t寄件者\t符合內容\t收件時間",
+    "Account\tCatch-All Alias\tFolder\tSubject\tSender\tMatched Content\tReceived Time",
+    "アカウント\tCatch-Allサブ\tフォルダ\t件名\t差出人\t一致内容\t受信日時",
+    "계정\tCatch-All 서브\t폴더\t제목\t보낸 사람\t일치 내용\t수신 시간",
+    "Аккаунт\tCatch-All алиас\tПапка\tТема\tОтправитель\tСовпадение\tВремя получения",
+    "Cuenta\tAlias Catch-All\tCarpeta\tAsunto\tRemitente\tCoincidencia\tFecha recibida",
+    "Compte\tAlias Catch-All\tDossier\tObjet\tExpéditeur\tCorrespondance\tDate de réception"
+  ],
+  "邮箱账号 / 子号": [
+    "信箱帳號 / 子號",
+    "Account / Alias",
+    "アカウント / サブアドレス",
+    "계정 / 서브 주소",
+    "Аккаунт / алиас",
+    "Cuenta / alias",
+    "Compte / alias"
+  ],
+  "邮箱账号已安全加密保存": [
+    "信箱帳號已安全加密儲存",
+    "Account encrypted and saved securely",
+    "アカウントを暗号化して安全に保存しました",
+    "계정이 안전하게 암호화되어 저장되었습니다",
+    "Аккаунт зашифрован и сохранён",
+    "Cuenta cifrada y guardada de forma segura",
+    "Compte chiffré et enregistré en sécurité"
+  ],
+  "配对": [
+    "配對",
+    "Paired",
+    "ペア",
+    "페어링",
+    "Пара",
+    "Par",
+    "Paire"
+  ],
+  "配置代理测速、开机自启、Webhook 与翻译": [
+    "設定代理測速、開機自啟、Webhook 與翻譯",
+    "Configure proxy speed tests, launch at login, Webhooks & translation",
+    "プロキシ速度測定、自動起動、Webhook、翻訳を設定",
+    "프록시 속도 측정, 시작 시 실행, Webhook 및 번역 설정",
+    "Настройка проверки прокси, автозапуска, Webhook и перевода",
+    "Configurar test de proxy, inicio automático, Webhook y traducción",
+    "Configurer test proxy, démarrage auto, Webhook et traduction"
+  ],
+  "配置全局代理轮询、单 IP 带载上限与节点并发测速": [
+    "設定全域代理輪詢、單 IP 負載上限與節點並行測速",
+    "Configure global proxy rotation, max accounts per IP & concurrent speed tests",
+    "グローバルプロキシ巡回、単一 IP 上限、ノード並列速度測定を設定",
+    "전역 프록시 순환, 단일 IP당 최대 계정 수 및 노드 병렬 속도 측정 설정",
+    "Ротация прокси, лимит аккаунтов на IP и параллельный тест скорости",
+    "Configurar rotación global de proxy, límite por IP y test de velocidad",
+    "Configurer rotation proxy globale, limite par IP et test de débit"
+  ],
+  "配置后可右键一键复制 6 位动态码（30 秒自动清剪贴板）": [
+    "設定後可右鍵一鍵複製 6 位動態碼（30 秒自動清空剪貼簿）",
+    "Right-click to copy 6-digit TOTP code once set (auto-clears clipboard in 30s)",
+    "設定後は右クリックで6桁コードをコピー可能（30秒後にクリップボード自動消去）",
+    "설정 후 우클릭으로 6자리 동적 코드 복사 가능 (30초 후 클립보드 자동 비움)",
+    "После настройки копируйте 6-значный код ПКМ (автоочистка буфера через 30 с)",
+    "Clic derecho para copiar el código de 6 dígitos (limpia el portapapeles en 30 s)",
+    "Clic droit pour copier le code à 6 chiffres (presse-papiers vidé après 30 s)"
+  ],
+  "配置邮件同步目录、极速省流策略、验证码提取与远端后处理": [
+    "設定郵件同步目錄、極速省流策略、驗證碼擷取與遠端後處理",
+    "Configure sync folders, low-bandwidth mode, OTP extraction & remote post-processing",
+    "同期フォルダ、省データ高速同期、認証コード抽出、リモート後処理を設定",
+    "동기화 폴더, 데이터 절약 전략, 인증번호 추출 및 원격 후처리 설정",
+    "Папки синхронизации, экономия трафика, извлечение кодов и постобработка",
+    "Configurar carpetas, ahorro de datos, extracción de códigos y postprocesado",
+    "Configurer dossiers synchronisés, mode éco, extraction OTP et post-traitement"
+  ],
+  "配置错误": [
+    "設定錯誤",
+    "Config Error",
+    "設定エラー",
+    "설정 오류",
+    "Ошибка настроек",
+    "Error de config.",
+    "Erreur de config."
+  ],
+  "重命名": [
+    "重新命名",
+    "Rename",
+    "名前変更",
+    "이름 바꾸기",
+    "Переименовать",
+    "Renombrar",
+    "Renommer"
+  ],
+  "重命名分组": [
+    "重新命名分組",
+    "Rename Group",
+    "グループ名を変更",
+    "그룹 이름 바꾸기",
+    "Переименовать группу",
+    "Renombrar grupo",
+    "Renommer le groupe"
+  ],
+  "重新下载": [
+    "重新下載",
+    "Redownload",
+    "再ダウンロード",
+    "다시 다운로드",
+    "Скачать заново",
+    "Volver a descargar",
+    "Retélécharger"
+  ],
+  "重置": [
+    "重設",
+    "Reset",
+    "リセット",
+    "초기화",
+    "Сброс",
+    "Restablecer",
+    "Réinitialiser"
+  ],
+  "重置 100% 比例": [
+    "重設 100% 比例",
+    "Reset to 100%",
+    "100% にリセット",
+    "100% 배율로 초기화",
+    "Масштаб 100%",
+    "Restablecer al 100%",
+    "Réinitialiser à 100 %"
+  ],
+  "重置筛选": [
+    "重設篩選",
+    "Reset Filters",
+    "フィルタ解除",
+    "필터 초기화",
+    "Сбросить фильтр",
+    "Limpiar filtros",
+    "Réinitialiser filtres"
+  ],
+  "重要通知与附件资料查收": [
+    "重要通知與附件資料查收",
+    "Important Notice & Attached Documents",
+    "重要なお知らせおよび添付資料のご確認",
+    "중요 알림 및 첨부 자료 안내",
+    "Важное уведомление и вложенные материалы",
+    "Aviso importante y documentación adjunta",
+    "Notification importante et documents joints"
+  ],
+  "重试": [
+    "重試",
+    "Retry",
+    "再試行",
+    "재시도",
+    "Повтор",
+    "Reintentar",
+    "Réessayer"
+  ],
+  "重试异常 (": [
+    "重試異常 (",
+    "Retry Errors (",
+    "エラー再試行 (",
+    "오류 재시도 (",
+    "Повтор ошибок (",
+    "Reintentar errores (",
+    "Réessayer erreurs ("
+  ],
+  "鉴权 / 超时 / 限流": [
+    "驗證 / 逾時 / 限流",
+    "Auth / Timeout / Rate Limit",
+    "認証 / タイムアウト / 制限",
+    "인증 / 시간 초과 / 속도 제한",
+    "Авторизация / Тайм-аут / Лимит",
+    "Auth / Tiempo / Límite",
+    "Auth / Délai / Limite"
+  ],
+  "鉴权 Token（支持 Bearer 请求头或 ?token= 参数）": [
+    "驗證 Token（支援 Bearer 標頭或 ?token= 參數）",
+    "Auth Token (supports Bearer header or ?token= param)",
+    "認証 Token（Bearer ヘッダーまたは ?token= パラメータ対応）",
+    "인증 Token (Bearer 헤더 또는 ?token= 파라미터 지원)",
+    "Токен доступа (заголовок Bearer или параметр ?token=)",
+    "Token de acceso (admite cabecera Bearer o ?token=)",
+    "Token d'accès (en-tête Bearer ou paramètre ?token=)"
+  ],
+  "鉴权失效（密码错误/Token 过期）": [
+    "驗證失效（密碼錯誤/Token 過期）",
+    "Auth Failed (Wrong Password / Expired Token)",
+    "認証失効（パスワード誤り / Token 期限切れ）",
+    "인증 만료 (비밀번호 오류 / Token 만료)",
+    "Ошибка входа (неверный пароль / Token истёк)",
+    "Error de acceso (contraseña errónea / Token caducado)",
+    "Échec d'auth. (mot de passe erroné / Token expiré)"
+  ],
+  "鉴权失败": [
+    "驗證失敗",
+    "Auth Failed",
+    "認証失敗",
+    "인증 실패",
+    "Ошибка входа",
+    "Error de auth",
+    "Échec d'auth."
+  ],
+  "鉴权未通过": [
+    "驗證未通過",
+    "Unauthorized",
+    "認証エラー",
+    "인증 거부됨",
+    "Не авторизован",
+    "No autorizado",
+    "Non autorisé"
+  ],
+  "钉钉": [
+    "釘釘",
+    "DingTalk",
+    "DingTalk",
+    "DingTalk",
+    "DingTalk",
+    "DingTalk",
+    "DingTalk"
+  ],
+  "闲置 1 分钟": [
+    "閒置 1 分鐘",
+    "After 1 min idle",
+    "アイドル 1 分",
+    "1분 유휴 시",
+    "Через 1 мин простоя",
+    "Tras 1 min inactivo",
+    "Après 1 min d'inactivité"
+  ],
+  "闲置 15 分钟": [
+    "閒置 15 分鐘",
+    "After 15 min idle",
+    "アイドル 15 分",
+    "15분 유휴 시",
+    "Через 15 мин простоя",
+    "Tras 15 min inactivo",
+    "Après 15 min d'inactivité"
+  ],
+  "闲置 30 分钟": [
+    "閒置 30 分鐘",
+    "After 30 min idle",
+    "アイドル 30 分",
+    "30분 유휴 시",
+    "Через 30 мин простоя",
+    "Tras 30 min inactivo",
+    "Après 30 min d'inactivité"
+  ],
+  "闲置 5 分钟（推荐）": [
+    "閒置 5 分鐘（推薦）",
+    "After 5 min idle (Recommended)",
+    "アイドル 5 分（推奨）",
+    "5분 유휴 시 (권장)",
+    "Через 5 мин простоя (реком.)",
+    "Tras 5 min inactivo (recom.)",
+    "Après 5 min d'inactivité (recom.)"
+  ],
+  "闲置 60 分钟": [
+    "閒置 60 分鐘",
+    "After 60 min idle",
+    "アイドル 60 分",
+    "60분 유휴 시",
+    "Через 60 мин простоя",
+    "Tras 60 min inactivo",
+    "Après 60 min d'inactivité"
+  ],
+  "闲置无操作自动上锁": [
+    "閒置無操作自動上鎖",
+    "Auto-Lock When Idle",
+    "無操作時に自動ロック",
+    "유휴 시 자동 잠금",
+    "Автоблокировка при простое",
+    "Bloqueo automático por inactividad",
+    "Verrouillage auto en cas d'inactivité"
+  ],
+  "阅读与翻译": [
+    "閱讀與翻譯",
+    "Reading & Translation",
+    "閲覧と翻訳",
+    "읽기 및 번역",
+    "Чтение и перевод",
+    "Lectura y traducción",
+    "Lecture et traduction"
+  ],
+  "阅读器内点击“翻译”按钮时的输出语种": [
+    "閱讀器內點擊「翻譯」按鈕時的輸出語言",
+    "Target language when clicking \"Translate\" in the reader",
+    "リーダー内で「翻訳」をクリックした際の出力言語",
+    "리더에서 \"번역\" 버튼을 클릭할 때 출력할 언어",
+    "Язык перевода при нажатии «Перевести» в письме",
+    "Idioma de salida al pulsar \"Traducir\" en el lector",
+    "Langue cible lors du clic sur « Traduire » dans le lecteur"
+  ],
+  "防截屏与录屏隐私护盾": [
+    "防截圖與錄影隱私護盾",
+    "Screen Capture & Recording Privacy Shield",
+    "スクショ・画面録画防止プライバシー保護",
+    "화면 캡처 및 녹화 방지 프라이버시 보호",
+    "Защита от скриншотов и записи экрана",
+    "Escudo contra capturas y grabación de pantalla",
+    "Protection contre les captures et l'enregistrement d'écran"
+  ],
+  "防止包含敏感验证码或私密内容的邮件被误发送至翻译服务": [
+    "防止包含敏感驗證碼或私密內容的郵件被誤傳送至翻譯服務",
+    "Prevents emails with sensitive OTPs or private data from being sent to translation services",
+    "機密コードや私的情報を含むメールが誤って翻訳サービスへ送信されるのを防止",
+    "민감한 인증번호나 개인정보가 포함된 메일이 번역 서비스로 전송되는 것을 방지",
+    "Предотвращает отправку писем с кодами и личными данными в сервисы перевода",
+    "Evita enviar correos con códigos sensibles o datos privados a servicios de traducción",
+    "Empêche l'envoi accidentel d'e-mails contenant des codes sensibles aux services de traduction"
+  ],
+  "防风控并发与登录节流": [
+    "防風控並行與登入節流",
+    "Anti-Ban Concurrency & Login Throttling",
+    "凍結防止の並列制御・ログイン制限",
+    "계정 보호 동시성 및 로그인 속도 제한",
+    "Лимиты потоков и защита от блокировок",
+    "Control de concurrencia y límite de inicios",
+    "Limitation de concurrence et anti-blocage"
+  ],
+  "防风控随机投递间隔（秒）": [
+    "防風控隨機投遞間隔（秒）",
+    "Anti-Spam Random Send Delay (sec)",
+    "規制回避ランダム送信間隔（秒）",
+    "스팸 방지 무작위 발송 간격 (초)",
+    "Случайная задержка отправки (сек)",
+    "Intervalo aleatorio de envío (s)",
+    "Délai aléatoire d'envoi (s)"
+  ],
+  "阿拉伯语": [
+    "阿拉伯文",
+    "Arabic",
+    "アラビア語",
+    "아랍어",
+    "Арабский",
+    "Árabe",
+    "Arabe"
+  ],
+  "阿里云": [
+    "阿里雲",
+    "Alibaba Cloud",
+    "Alibaba Cloud",
+    "Alibaba Cloud",
+    "Alibaba Cloud",
+    "Alibaba Cloud",
+    "Alibaba Cloud"
+  ],
+  "阿里企业邮": [
+    "阿里企業郵",
+    "Aliyun Enterprise Mail",
+    "Aliyun 企業メール",
+    "Aliyun 기업 메일",
+    "Корп. почта Aliyun",
+    "Correo empresarial Aliyun",
+    "Aliyun Enterprise Mail"
+  ],
+  "附件 (": [
+    "附件 (",
+    "Attachments (",
+    "添付ファイル (",
+    "첨부파일 (",
+    "Вложения (",
+    "Adjuntos (",
+    "Pièces jointes ("
+  ],
+  "附件文本内容已复制到剪贴板": [
+    "附件文字內容已複製到剪貼簿",
+    "Attachment text copied to clipboard",
+    "添付ファイルのテキストをコピーしました",
+    "첨부파일 텍스트가 클립보드에 복사되었습니다",
+    "Текст вложения скопирован в буфер",
+    "Texto del adjunto copiado al portapapeles",
+    "Texte de la pièce jointe copié dans le presse-papiers"
+  ],
+  "随 Windows 系统浅色 / 深色模式自动在已配对的日夜主题之间实时切换": [
+    "隨 Windows 系統淺色 / 深色模式自動於已配對的日夜主題之間即時切換",
+    "Automatically switch between paired light & dark themes with Windows appearance",
+    "Windows のライト / ダークモード連動でペアテーマをリアルタイム切替",
+    "Windows 라이트 / 다크 모드에 맞춰 페어링된 주간·야간 테마 자동 전환",
+    "Автопереключение парных светлой и тёмной тем вместе с режимом Windows",
+    "Cambiar automáticamente entre temas claro y oscuro según el modo de Windows",
+    "Basculer automatiquement entre les thèmes clair et sombre selon le mode Windows"
+  ],
+  "随机6位码 {{rand6}}": [
+    "隨機 6 位碼 {{rand6}}",
+    "Random 6-digit {{rand6}}",
+    "ランダム6桁 {{rand6}}",
+    "무작위 6자리 {{rand6}}",
+    "Случайные 6 цифр {{rand6}}",
+    "6 dígitos aleatorios {{rand6}}",
+    "6 chiffres aléatoires {{rand6}}"
+  ],
+  "随机8位串 {{rand_str}}": [
+    "隨機 8 位字串 {{rand_str}}",
+    "Random 8-char {{rand_str}}",
+    "ランダム8文字 {{rand_str}}",
+    "무작위 8자 {{rand_str}}",
+    "Случайные 8 симв. {{rand_str}}",
+    "8 caract. aleatorios {{rand_str}}",
+    "8 caract. aléatoires {{rand_str}}"
+  ],
+  "隐私防窥与剪贴板保护": [
+    "隱私防窺與剪貼簿保護",
+    "Privacy Shield & Clipboard Protection",
+    "覗き見防止とクリップボード保護",
+    "프라이버시 보호 및 클립보드 보안",
+    "Приватность и защита буфера обмена",
+    "Privacidad y protección del portapapeles",
+    "Confidentialité et protection du presse-papiers"
+  ],
+  "隐藏": [
+    "隱藏",
+    "Hide",
+    "非表示",
+    "숨기기",
+    "Скрыть",
+    "Ocultar",
+    "Masquer"
+  ],
+  "隐藏凭据": [
+    "隱藏憑證",
+    "Hide Credentials",
+    "認証情報を隠す",
+    "자격 증명 숨기기",
+    "Скрыть данные",
+    "Ocultar credenciales",
+    "Masquer les identifiants"
+  ],
+  "隐藏至托盘超过 25 秒自动修剪进程工作集内存": [
+    "隱藏至系統匣超過 25 秒自動精簡處理程序工作集記憶體",
+    "Automatically trim working-set memory after 25s minimized to tray",
+    "トレイ格納から25秒経過でプロセスのメモリ使用量を自動最適化",
+    "트레이로 숨긴 지 25초 경과 시 프로세스 작업 집합 메모리 자동 정리",
+    "Автоочистка рабочей памяти процесса через 25 с после сворачивания в трей",
+    "Reducir memoria activa automáticamente tras 25 s minimizado en bandeja",
+    "Optimiser la mémoire vive automatiquement après 25 s réduit dans la barre"
+  ],
+  "隐藏预览掩码": [
+    "隱藏預覽遮罩",
+    "Mask Preview",
+    "プレビューマスク",
+    "미리보기 마스킹",
+    "Маска предпросмотра",
+    "Ocultar vista previa",
+    "Masquer l'aperçu"
+  ],
+  "隔离邮件正文": [
+    "隔離郵件內文",
+    "Sandboxed Email Body",
+    "メール本文を隔離表示",
+    "격리된 메일 본문",
+    "Изолированное письмо",
+    "Cuerpo aislado",
+    "Corps d'e-mail isolé"
+  ],
+  "零杂光纯黑 · 钛银冰蓝": [
+    "零雜光純黑 · 鈦銀冰藍",
+    "Pure OLED Black · Titanium Ice Blue",
+    "ピュアブラック・チタンアイスブルー",
+    "퓨어 블랙 · 티타늄 아이스 블루",
+    "Чистый чёрный · Титановый лёд",
+    "Negro puro · Azul hielo titanio",
+    "Noir pur · Bleu glace titane"
+  ],
+  "零正则前特征词（截取该词之后的内容）": [
+    "免正規前特徵詞（擷取該詞之後的內容）",
+    "Prefix Anchor Word (extract text after this phrase)",
+    "前方キーワード（この語句より後ろを抽出・正規表現不要）",
+    "앞 기준 단어 (이 단어 뒤의 내용을 추출)",
+    "Слово-маркер ДО (извлекать текст после него)",
+    "Texto previo (extraer contenido después de esta frase)",
+    "Mot-clé avant (extraire le texte après ce terme)"
+  ],
+  "零正则后特征词（截取到该词之前结束）": [
+    "免正規後特徵詞（擷取到該詞之前結束）",
+    "Suffix Anchor Word (extract text before this phrase)",
+    "後方キーワード（この語句の手前まで抽出・正規表現不要）",
+    "뒤 기준 단어 (이 단어 앞까지 추출)",
+    "Слово-маркер ПОСЛЕ (извлекать текст до него)",
+    "Texto posterior (extraer hasta antes de esta frase)",
+    "Mot-clé après (extraire jusqu'avant ce terme)"
+  ],
+  "雾樱微光": [
+    "霧櫻微光",
+    "Misty Sakura Glow",
+    "霧桜グロウ",
+    "미스티 사쿠라 글로우",
+    "Туманная сакура",
+    "Brillo cerezo bruma",
+    "Lueur sakura brumeux"
+  ],
+  "需同时开启「允许远端修改与自动转发」方可自动发送转发邮件": [
+    "需同時開啟「允許遠端修改與自動轉寄」方可自動傳送轉寄郵件",
+    "Enable \"Allow Remote Changes & Auto-Forwarding\" first to send auto-forwarded emails",
+    "自動転送するには「リモート変更と自動転送を許可」も有効にしてください",
+    "자동 전달 메일을 발송하려면 「원격 수정 및 자동 전달 허용」을 함께 켜야 합니다",
+    "Для автопересылки также включите «Разрешить удалённые изменения и автопересылку»",
+    "Activa también «Permitir cambios remotos y reenvío automático» para reenviar correos",
+    "Activez aussi « Autoriser les modifications distantes et le transfert auto » pour transférer"
+  ],
+  "需已存在于远端 IMAP / Graph 邮箱中": [
+    "需已存在於遠端 IMAP / Graph 信箱中",
+    "Must already exist in the remote IMAP / Graph mailbox",
+    "リモート IMAP / Graph メールボックス上に既存である必要があります",
+    "원격 IMAP / Graph 메일함에 이미 존재하는 폴더여야 합니다",
+    "Папка должна уже существовать на сервере IMAP / Graph",
+    "Debe existir previamente en el buzón remoto IMAP / Graph",
+    "Doit déjà exister dans la boîte distante IMAP / Graph"
+  ],
+  "静默刷票保活周期": [
+    "背景刷票保活週期",
+    "Silent Token Keep-Alive Interval",
+    "サイレント Token 更新周期",
+    "무음 토큰 갱신 주기",
+    "Интервал фонового обновления Token",
+    "Intervalo de renovación silenciosa de Token",
+    "Intervalle de renouvellement silencieux du Token"
+  ],
+  "静默激活中…": [
+    "背景啟用中…",
+    "Silently activating…",
+    "サイレント有効化中…",
+    "백그라운드 활성화 중…",
+    "Фоновая активация…",
+    "Activando en segundo plano…",
+    "Activation silencieuse…"
+  ],
+  "静默请求激活此链接": [
+    "背景請求啟用此連結",
+    "Silently Activate This Link",
+    "このリンクをサイレント有効化",
+    "이 링크를 백그라운드로 활성화",
+    "Активировать ссылку в фоне",
+    "Activar este enlace en segundo plano",
+    "Activer ce lien silencieusement"
+  ],
+  "韩语": [
+    "韓文",
+    "Korean",
+    "韓国語",
+    "한국어",
+    "Корейский",
+    "Coreano",
+    "Coréen"
+  ],
+  "预览": [
+    "預覽",
+    "Preview",
+    "プレビュー",
+    "미리보기",
+    "Просмотр",
+    "Vista previa",
+    "Aperçu"
+  ],
+  "飞书": [
+    "飛書",
+    "Feishu / Lark",
+    "Feishu / Lark",
+    "Feishu / Lark",
+    "Feishu / Lark",
+    "Feishu / Lark",
+    "Feishu / Lark"
+  ],
+  "飞书邮箱": [
+    "飛書信箱",
+    "Feishu Mail",
+    "Feishu メール",
+    "Feishu 메일",
+    "Почта Feishu",
+    "Correo Feishu",
+    "Feishu Mail"
+  ],
+  "验证 / 激活链接": [
+    "驗證 / 啟用連結",
+    "Verify / Activation Link",
+    "認証 / 有効化リンク",
+    "인증 / 활성화 링크",
+    "Ссылка подтверждения",
+    "Enlace de verificación",
+    "Lien d'activation"
+  ],
+  "验证 / 激活链接已复制": [
+    "驗證 / 啟用連結已複製",
+    "Verification / activation link copied",
+    "認証 / 有効化リンクをコピーしました",
+    "인증 / 활성화 링크가 복사되었습니다",
+    "Ссылка подтверждения скопирована",
+    "Enlace de verificación copiado",
+    "Lien d'activation copié"
+  ],
+  "验证码": [
+    "驗證碼",
+    "OTP",
+    "認証コード",
+    "인증번호",
+    "Коды",
+    "Códigos",
+    "Codes"
+  ],
+  "验证码提取与归档": [
+    "驗證碼擷取與封存",
+    "OTP Extraction & Archiving",
+    "認証コード抽出とアーカイブ",
+    "인증번호 추출 및 보관",
+    "Извлечение и архивация кодов",
+    "Extracción y archivo de códigos",
+    "Extraction et archivage des codes"
+  ],
+  "验证链接": [
+    "驗證連結",
+    "Verify Link",
+    "認証リンク",
+    "인증 링크",
+    "Ссылка",
+    "Enlace",
+    "Lien"
+  ],
+  "验证链接已复制": [
+    "驗證連結已複製",
+    "Verification link copied",
+    "認証リンクをコピーしました",
+    "인증 링크가 복사되었습니다",
+    "Ссылка подтверждения скопирована",
+    "Enlace de verificación copiado",
+    "Lien de vérification copié"
+  ],
+  "高": [
+    "高",
+    "High",
+    "高",
+    "높음",
+    "Выс.",
+    "Alta",
+    "Haute"
+  ],
+  "高级提取关键词与自定义正则": [
+    "進階擷取關鍵字與自訂正規表示式",
+    "Advanced Extraction Keywords & Custom Regex",
+    "高度な抽出キーワードとカスタム正規表現",
+    "고급 추출 키워드 및 사용자 정의 정규식",
+    "Ключевые слова и свои регулярные выражения",
+    "Palabras clave avanzadas y Regex personalizado",
+    "Mots-clés avancés et Regex personnalisée"
+  ],
+  "高级：自建 HTTPS 域名安全白名单（官方平台已内置免填）": [
+    "進階：自建 HTTPS 網域安全白名單（官方平台已內建免填）",
+    "Advanced: Custom HTTPS Domain Allowlist (official platforms built-in)",
+    "詳細：独自 HTTPS ドメイン許可リスト（公式サービスは内蔵済み）",
+    "고급: 자체 구축 HTTPS 도메인 허용 목록 (공식 플랫폼은 기본 내장됨)",
+    "Дополнительно: белый список своих HTTPS-доменов (официальные уже встроены)",
+    "Avanzado: lista blanca de dominios HTTPS propios (plataformas oficiales incluidas)",
+    "Avancé : liste blanche de domaines HTTPS privés (plateformes officielles incluses)"
+  ],
+  "默认": [
+    "預設",
+    "Default",
+    "既定",
+    "기본값",
+    "По умолч.",
+    "Por defecto",
+    "Par défaut"
+  ],
+  "默认 17880（有效范围 1024–65534）": [
+    "預設 17880（有效範圍 1024–65534）",
+    "Default 17880 (valid range 1024–65534)",
+    "既定 17880（有効範囲 1024–65534）",
+    "기본값 17880 (유효 범위 1024–65534)",
+    "По умолчанию 17880 (диапазон 1024–65534)",
+    "Por defecto 17880 (rango 1024–65534)",
+    "Par défaut 17880 (plage 1024–65534)"
+  ],
+  "默认关闭：仅删除本机缓存并记录防重拉标记（后续刷新取件不会重复拉回，服务器原件安全保留）": [
+    "預設關閉：僅刪除本機快取並記錄防重拉標記（後續重新整理取件不會重複拉回，伺服器原件安全保留）",
+    "Off by default: deletes local cache only and marks to skip re-fetch (server copy stays safe)",
+    "既定オフ：ローカルキャッシュのみ削除し再取得防止を記録（サーバー上の元メールは安全に保持）",
+    "기본 꺼짐: 로컬 캐시만 삭제하고 재수신 방지 표시 (이후 새로고침 시 다시 가져오지 않으며 서버 원본 유지)",
+    "По умолч. выкл.: удаляет только локальный кэш без повторной загрузки (оригинал на сервере сохраняется)",
+    "Desactivado por defecto: borra solo caché local sin volver a descargar (el original sigue en el servidor)",
+    "Désactivé par défaut : supprime le cache local sans re-télécharger (l'original reste sur le serveur)"
+  ],
+  "默认内置智能引擎": [
+    "預設內建智慧引擎",
+    "Built-in Smart Engine (Default)",
+    "既定の内蔵スマートエンジン",
+    "기본 내장 스마트 엔진",
+    "Встроенный умный движок",
+    "Motor inteligente integrado",
+    "Moteur intelligent intégré"
+  ],
+  "默认只读安全模式，不改动服务器原邮件状态": [
+    "預設唯讀安全模式，不更動伺服器原郵件狀態",
+    "Read-only safe mode by default; leaves server email state untouched",
+    "既定は読み取り専用セーフモード（サーバー上のメール状態を変更しません）",
+    "기본 읽기 전용 안전 모드 (서버 원본 메일 상태를 변경하지 않음)",
+    "Безопасный режим «только чтение» по умолчанию, без изменений на сервере",
+    "Modo seguro de solo lectura por defecto; no altera el estado en el servidor",
+    "Mode lecture seule par défaut ; ne modifie pas l'état sur le serveur"
+  ],
+  "默认翻译目标语言": [
+    "預設翻譯目標語言",
+    "Default Translation Language",
+    "既定の翻訳先言語",
+    "기본 번역 대상 언어",
+    "Язык перевода по умолчанию",
+    "Idioma de traducción por defecto",
+    "Langue de traduction par défaut"
+  ],
+  "默认隐藏保护中；点击展开全部明文凭据（也可点击每行小眼睛单独查看）": [
+    "預設隱藏保護中；點擊展開全部明文憑證（也可點擊每列小眼睛單獨檢視）",
+    "Hidden for protection; click to reveal all credentials (or click the eye icon per row)",
+    "保護のため非表示中。クリックで全認証情報を表示（各行の目のアイコンで個別表示も可）",
+    "보호를 위해 숨김 상태입니다. 클릭하여 전체 평문 자격 증명 펼치기 (각 행의 눈 아이콘으로 개별 확인 가능)",
+    "Скрыто для защиты; нажмите, чтобы показать все данные (или на значок глаза в строке)",
+    "Oculto por seguridad; haz clic para mostrar todo (o usa el icono del ojo en cada fila)",
+    "Masqué par sécurité ; cliquez pour tout afficher (ou sur l'œil de chaque ligne)"
+  ],
+  "📝 本次更新内容（v": [
+    "📝 本次更新內容（v",
+    "📝 What's New (v",
+    "📝 更新内容（v",
+    "📝 업데이트 내용 (v",
+    "📝 Что нового (v",
+    "📝 Novedades (v",
+    "📝 Nouveautés (v"
+  ],
+  "🔗 已复制取码 API 直链（提示：请先在「设置 → 本地 API」开启服务开关）": [
+    "🔗 已複製取碼 API 直連（提示：請先於「設定 → 本機 API」開啟服務開關）",
+    "🔗 Copied OTP API URL (Tip: enable the service in Settings → Local API first)",
+    "🔗 コード取得 API リンクをコピーしました（「設定 → ローカル API」で有効にしてください）",
+    "🔗 코드 조회 API 링크 복사됨 (팁: 먼저 「설정 → 로컬 API」에서 서비스를 켜세요)",
+    "🔗 Ссылка API получения кода скопирована (включите службу в «Настройки → Локальный API»)",
+    "🔗 URL de API copiada (Consejo: activa antes el servicio en «Ajustes → API local»)",
+    "🔗 Lien API OTP copié (Astuce : activez d'abord le service dans « Paramètres → API locale »)"
+  ],
+  "🔗 已复制验证 / 激活链接": [
+    "🔗 已複製驗證 / 啟用連結",
+    "🔗 Verification / activation link copied",
+    "🔗 認証 / 有効化リンクをコピーしました",
+    "🔗 인증 / 활성화 링크 복사됨",
+    "🔗 Ссылка подтверждения скопирована",
+    "🔗 Enlace de verificación copiado",
+    "🔗 Lien d'activation copié"
+  ],
+  "（为防卡死单次最多打开前 15 条，超过数量建议使用“静默激活”）": [
+    "（為防卡頓單次最多開啟前 15 筆，超過數量建議使用「背景啟用」）",
+    " (Opens up to 15 links at once to avoid freezing; use Silent Activate for more)",
+    "（フリーズ防止のため一度に最大15件まで開きます。それ以上は「サイレント有効化」を推奨）",
+    " (멈춤 방지를 위해 한 번에 최대 15개만 열며, 초과 시 \"백그라운드 활성화\" 권장)",
+    " (Открывается не более 15 ссылок за раз; для большего числа используйте фоновую активацию)",
+    " (Abre máximo 15 enlaces a la vez para evitar bloqueos; usa Activación silenciosa para más)",
+    " (Limité à 15 liens à la fois pour éviter les blocages ; utilisez l'activation silencieuse au-delà)"
+  ],
+  "（共": [
+    "（共",
+    " (Total ",
+    "（計",
+    " (총 ",
+    " (всего ",
+    " (total ",
+    " (total "
+  ],
+  "（大文件仅预览前 256 KB）": [
+    "（大型檔案僅預覽前 256 KB）",
+    "(Large file: previewing first 256 KB only)",
+    "（大容量ファイルは先頭 256 KB のみプレビュー）",
+    "(대용량 파일은 처음 256 KB만 미리보기)",
+    "(Большой файл: показаны первые 256 KB)",
+    "(Archivo grande: vista previa de los primeros 256 KB)",
+    "(Fichier volumineux : aperçu des premiers 256 KB)"
+  ],
+  "（当前已开启）": [
+    "（目前已開啟）",
+    " (Currently On)",
+    "（現在オン）",
+    " (현재 켜짐)",
+    " (сейчас вкл.)",
+    " (activado)",
+    " (activé)"
+  ],
+  "（当前跟随系统）": [
+    "（目前跟隨系統）",
+    " (Following System)",
+    "（現在システム連動）",
+    " (현재 시스템 설정 따름)",
+    " (системная)",
+    " (según el sistema)",
+    " (suit le système)"
+  ],
+  "（当前）": [
+    "（目前）",
+    " (Current)",
+    "（現在）",
+    " (현재)",
+    " (текущая)",
+    " (actual)",
+    " (actuel)"
+  ],
+  "（无主题）": [
+    "（無主旨）",
+    "(No Subject)",
+    "（件名なし）",
+    "(제목 없음)",
+    "(Без темы)",
+    "(Sin asunto)",
+    "(Sans objet)"
+  ],
+  "（未读": [
+    "（未讀",
+    " (Unread ",
+    "（未読",
+    " (안 읽음 ",
+    " (непрочит. ",
+    " (no leídos ",
+    " (non lus "
+  ],
+  "（跟随系统）": [
+    "（跟隨系統）",
+    " (System)",
+    "（システム連動）",
+    " (시스템 따름)",
+    " (Системная)",
+    " (Sistema)",
+    " (Système)"
+  ],
+  "（验证码已自动复制）": [
+    "（驗證碼已自動複製）",
+    " (OTP auto-copied)",
+    "（認証コードを自動コピー済み）",
+    " (인증번호 자동 복사됨)",
+    " (код скопирован автоматически)",
+    " (código copiado automáticamente)",
+    " (code copié automatiquement)"
+  ],
+  "，已同步保存新 Refresh Token": [
+    "，已同步儲存新 Refresh Token",
+    ", new Refresh Token saved",
+    "、新しい Refresh Token を保存済み",
+    ", 새 Refresh Token 저장됨",
+    ", новый Refresh Token сохранён",
+    ", nuevo Refresh Token guardado",
+    ", nouveau Refresh Token enregistré"
+  ],
+  "邮件备注已保存": [
+    "郵件備註已儲存",
+    "Email note saved",
+    "メールメモを保存しました",
+    "메일 메모가 저장되었습니다",
+    "Заметка к письму сохранена",
+    "Nota del correo guardada",
+    "Note de l'e-mail enregistrée"
+  ],
+  "邮件备注已清除": [
+    "郵件備註已清除",
+    "Email note cleared",
+    "メールメモを削除しました",
+    "메일 메모가 삭제되었습니다",
+    "Заметка к письму удалена",
+    "Nota del correo eliminada",
+    "Note de l'e-mail effacée"
+  ],
+  "选择邮件 HTML 网页归档导出目录": [
+    "選擇郵件 HTML 網頁歸檔匯出目錄",
+    "Select folder to export HTML email archives",
+    "HTMLメールアーカイブの出力先フォルダを選択",
+    "HTML 메일 아카이브 내보내기 폴더 선택",
+    "Выберите папку для экспорта HTML-архива писем",
+    "Seleccionar carpeta para exportar archivos HTML",
+    "Choisir le dossier d'export des archives HTML"
+  ],
+  "邮箱----密码----代理IP:端口:账号:密码": [
+    "信箱----密碼----代理IP:連接埠:帳號:密碼",
+    "email----password----proxyIP:port:user:pass",
+    "メール----パスワード----プロキシIP:ポート:ユーザー:パス",
+    "이메일----비밀번호----프록시IP:포트:계정:암호",
+    "email----пароль----проксиIP:порт:логин:пароль",
+    "correo----contraseña----proxyIP:puerto:usuario:clave",
+    "email----motdepasse----proxyIP:port:user:pass"
+  ],
+  "（自动绑定专属代理）或自由文本：": [
+    "（自動綁定專屬代理）或自由文字：",
+    " (auto-binds dedicated proxy) or freeform lines:",
+    "（専用プロキシ自動紐付け）または自由形式：",
+    " (전용 프록시 자동 연결) 또는 자유 텍스트:",
+    " (автопривязка прокси) или свободный текст:",
+    " (vincula proxy dedicado) o texto libre:",
+    " (lie le proxy dédié) ou texte libre :"
+  ],
+  "请至少开启一项需要批量修改的配置开关": [
+    "請至少開啟一項需要批次修改的設定開關",
+    "Please enable at least one field to batch-modify",
+    "一括変更する項目を少なくとも1つオンにしてください",
+    "일괄 수정할 항목 스위치를 최소 하나 이상 켜주세요",
+    "Включите хотя бы один параметр для пакетного изменения",
+    "Active al menos una opción para modificar en lote",
+    "Veuillez activer au moins une option à modifier en lot"
+  ],
+  "修改收件服务器时，请填写收件主机地址": [
+    "修改收件伺服器時，請填寫收件主機位址",
+    "Please enter the incoming server host",
+    "受信サーバーを変更する場合はホスト名を入力してください",
+    "수신 서버 수정 시 호스트 주소를 입력해주세요",
+    "Укажите адрес входящего сервера",
+    "Ingrese el host del servidor entrante",
+    "Veuillez saisir l'hôte du serveur entrant"
+  ],
+  "批量修改邮箱配置（已选": [
+    "批次修改信箱設定（已選",
+    "Batch Edit Account Config (",
+    "アカウント設定の一括変更（",
+    "계정 설정 일괄 수정 (",
+    "Пакетное изменение настроек (",
+    "Edición masiva de cuentas (",
+    "Modification en lot ("
+  ],
+  "个账号）": [
+    "個帳號）",
+    " accounts)",
+    "件選択）",
+    "개 계정)",
+    " акк.)",
+    " cuentas)",
+    " comptes)"
+  ],
+  "仅开启开关的项目会被批量覆盖，未开启的项目保持各账号原值不变": [
+    "僅開啟開關的項目會被批次覆蓋，未開啟的項目保持各帳號原值不變",
+    "Only toggled sections will be overwritten; untouched fields keep their existing values",
+    "オンにした項目のみ一括上書きされ、オフの項目は元の値を維持します",
+    "스위치를 켠 항목만 일괄 덮어쓰며, 꺼진 항목은 기존 값을 유지합니다",
+    "Изменяются только включённые разделы; остальные сохраняют текущие значения",
+    "Solo se sobrescribirán las secciones activadas; el resto se mantiene igual",
+    "Seules les sections activées seront remplacées ; les autres restent inchangées"
+  ],
+  "批量修改收件协议与服务器": [
+    "批次修改收件協定與伺服器",
+    "Batch Update Incoming Protocol & Server",
+    "受信プロトコルとサーバーを一括変更",
+    "수신 프로토콜 및 서버 일괄 수정",
+    "Изменить входящий протокол и сервер",
+    "Cambiar protocolo y servidor entrante en lote",
+    "Modifier le protocole et serveur entrant en lot"
+  ],
+  "适用于企业自建邮局迁移域名、切换 IMAP / POP3 / Graph 协议与端口": [
+    "適用於企業自建郵局遷移網域、切換 IMAP / POP3 / Graph 協定與連接埠",
+    "Ideal for migrating custom domain hosts or switching IMAP / POP3 / Graph ports",
+    "独自ドメイン移行や IMAP / POP3 / Graph プロトコル・ポート切替に最適",
+    "기업 도메인 이전 및 IMAP / POP3 / Graph 프로토콜·포트 전환에 적합",
+    "Для миграции корпоративных доменов и смены IMAP / POP3 / Graph портов",
+    "Ideal para migrar servidores propios o cambiar puertos IMAP / POP3 / Graph",
+    "Idéal pour migrer un serveur dédié ou changer les ports IMAP / POP3 / Graph"
+  ],
+  "明文": [
+    "明文",
+    "Plain",
+    "平文",
+    "평문",
+    "Без шифр.",
+    "Plano",
+    "Clair"
+  ],
+  "批量修改 SMTP 发件服务器": [
+    "批次修改 SMTP 發件伺服器",
+    "Batch Update Outgoing SMTP Server",
+    "SMTP送信サーバーを一括変更",
+    "SMTP 발신 서버 일괄 수정",
+    "Изменить исходящий SMTP-сервер",
+    "Cambiar servidor SMTP saliente en lote",
+    "Modifier le serveur SMTP sortant en lot"
+  ],
+  "统一调整发信主机地址、端口（465 / 587）与加密方式": [
+    "統一調整發信主機位址、連接埠（465 / 587）與加密方式",
+    "Set unified outgoing SMTP host, port (465 / 587), and TLS mode",
+    "送信ホスト名、ポート（465 / 587）、暗号化方式を一括設定",
+    "발신 호스트, 포트(465 / 587) 및 암호화 방식을 일괄 조정",
+    "Единый SMTP-хост, порт (465 / 587) и режим шифрования",
+    "Unificar host SMTP, puerto (465 / 587) y cifrado",
+    "Unifier l'hôte SMTP, le port (465 / 587) et le chiffrement"
+  ],
+  "明文 (25)": [
+    "明文 (25)",
+    "Plain (25)",
+    "平文 (25)",
+    "평문 (25)",
+    "Без шифр. (25)",
+    "Plano (25)",
+    "Clair (25)"
+  ],
+  "统一覆盖密码 / 应用授权码": [
+    "統一覆蓋密碼 / 應用程式授權碼",
+    "Set Unified Password / App Password",
+    "パスワード / アプリ専用パスを一括上書き",
+    "비밀번호 / 앱 암호 일괄 덮어쓰기",
+    "Установить единый пароль / пароль приложения",
+    "Sobrescribir contraseña / clave de aplicación",
+    "Remplacer le mot de passe / mot de passe d'application"
+  ],
+  "适合同批次相同初始密码的企业号或子号批量改密": [
+    "適合同批次相同初始密碼的企業號或子號批次改密",
+    "Useful for accounts sharing a batch password",
+    "同一初期パスワードの法人アカウント一括更新に便利",
+    "동일 초기 비밀번호를 사용하는 배치 계정 비밀번호 변경에 적합",
+    "Удобно для аккаунтов одной партии с общим паролем",
+    "Útil para lotes de cuentas con la misma contraseña",
+    "Utile pour un lot de comptes partageant le même mot de passe"
+  ],
+  "输入新的统一密码（留空保存将清空密码）": [
+    "輸入新的統一密碼（留空儲存將清空密碼）",
+    "Enter new shared password (leave empty to clear)",
+    "新しい共通パスワードを入力（空欄で保存すると消去）",
+    "새 공통 비밀번호 입력 (비워두고 저장 시 초기화)",
+    "Введите новый пароль (оставьте пустым для очистки)",
+    "Ingrese la nueva contraseña (vacío para borrar)",
+    "Nouveau mot de passe (laisser vide pour effacer)"
+  ],
+  "批量设置账号备注": [
+    "批次設定帳號備註",
+    "Batch Set Account Note",
+    "アカウントメモを一括設定",
+    "계정 메모 일괄 설정",
+    "Установить общую заметку аккаунтам",
+    "Establecer nota de cuenta en lote",
+    "Définir la note des comptes en lot"
+  ],
+  "为所选账号打上统一批次说明（留空保存可批量清空备注）": [
+    "為所選帳號打上統一批次說明（留空儲存可批次清空備註）",
+    "Apply a batch tag/remark to selected accounts (leave empty to clear)",
+    "選択したアカウントに共通メモを付与（空欄で一括消去）",
+    "선택한 계정에 공통 메모 지정 (비워두면 일괄 삭제)",
+    "Задать общую пометку выбранным аккаунтам (пусто — очистить)",
+    "Asignar nota común a las cuentas (vacío para limpiar)",
+    "Appliquer une note commune aux comptes (vide pour effacer)"
+  ],
+  "例如：2026-12 采购批次 / 已绑定业务": [
+    "例如：2026-12 採購批次 / 已綁定業務",
+    "e.g. 2026-12 Batch / Bound to service",
+    "例：2026-12 バッチ / 業務紐付け済み",
+    "예: 2026-12 배치 / 서비스 연동됨",
+    "Напр.: Партия 2026-12 / Привязан",
+    "Ej.: Lote 2026-12 / Vinculado",
+    "Ex. : Lot 2026-12 / Lié au service"
+  ],
+  "清空已绑定的 OAuth2 令牌（切回纯密码鉴权）": [
+    "清空已綁定的 OAuth2 權杖（切回純密碼驗證）",
+    "Clear Bound OAuth2 Tokens (fallback to password auth)",
+    "OAuth2トークンを消去（パスワード認証へ戻す）",
+    "연결된 OAuth2 토큰 초기화 (비밀번호 인증으로 전환)",
+    "Очистить OAuth2-токены (вернуться к паролю)",
+    "Borrar tokens OAuth2 vinculados (volver a contraseña)",
+    "Effacer les jetons OAuth2 liés (retour au mot de passe)"
+  ],
+  "清除 Refresh Token 与 Client ID，若协议为 Graph 将自动切回 IMAP": [
+    "清除 Refresh Token 與 Client ID，若協定為 Graph 將自動切回 IMAP",
+    "Removes Refresh Token & Client ID; Graph accounts auto-switch back to IMAP",
+    "Refresh TokenとClient IDを削除し、Graphの場合は自動的にIMAPへ戻します",
+    "Refresh Token 및 Client ID를 지우고 Graph 프로토콜은 IMAP으로 자동 전환합니다",
+    "Удаляет Refresh Token и Client ID; Graph автоматически переключается на IMAP",
+    "Elimina Refresh Token y Client ID; Graph vuelve automáticamente a IMAP",
+    "Supprime Refresh Token et Client ID ; Graph repasse automatiquement en IMAP"
+  ],
+  "清空已绑定的 2FA TOTP 动态码密钥": [
+    "清空已綁定的 2FA TOTP 動態碼金鑰",
+    "Clear Bound 2FA TOTP Secrets",
+    "2FA TOTPシークレットキーを消去",
+    "연결된 2FA TOTP 시크릿 초기화",
+    "Очистить ключи 2FA TOTP",
+    "Borrar secretos 2FA TOTP vinculados",
+    "Effacer les clés secrètes 2FA TOTP"
+  ],
+  "批量移除所选账号本地存储的二步验证密钥": [
+    "批次移除所選帳號本機儲存的兩步驟驗證金鑰",
+    "Remove locally stored 2FA TOTP keys from selected accounts",
+    "選択アカウントに保存された2段階認証キーを一括削除します",
+    "선택한 계정에 저장된 2단계 인증 키를 일괄 제거합니다",
+    "Удалить локальные ключи двухфакторной аутентификации",
+    "Eliminar las claves 2FA locales de las cuentas seleccionadas",
+    "Supprimer les clés 2FA locales des comptes sélectionnés"
+  ],
+  "正在批量应用…": [
+    "正在批次套用…",
+    "Applying batch changes…",
+    "一括適用中…",
+    "일괄 적용 중…",
+    "Применение…",
+    "Aplicando cambios…",
+    "Application en cours…"
+  ],
+  "高级发信头（Reply-To / 优先级）": [
+    "進階發信標頭（Reply-To / 優先順序）",
+    "Advanced Headers (Reply-To / Priority)",
+    "詳細ヘッダー（Reply-To / 重要度）",
+    "고급 발신 헤더 (Reply-To / 중요도)",
+    "Заголовки (Reply-To / Важность)",
+    "Cabeceras avanzadas (Reply-To / Prioridad)",
+    "En-têtes avancés (Reply-To / Priorité)"
+  ],
+  "指定回复地址 (Reply-To，可选)": [
+    "指定回覆位址 (Reply-To，選填)",
+    "Custom Reply-To Address (optional)",
+    "返信先アドレス (Reply-To・任意)",
+    "회신 받을 주소 (Reply-To, 선택)",
+    "Адрес для ответа (Reply-To, опц.)",
+    "Dirección de respuesta (Reply-To, opcional)",
+    "Adresse de réponse (Reply-To, optionnel)"
+  ],
+  "收件人点击回复时自动投递至该邮箱，留空默认原发件箱": [
+    "收件人點擊回覆時自動投遞至該信箱，留空預設原發件匣",
+    "Replies go to this address; leave empty to use sender address",
+    "返信時にこのアドレスへ届きます（空欄時は送信元アドレス）",
+    "수신자가 답장 시 이 주소로 전달됩니다 (비워두면 발신 주소 사용)",
+    "Ответы получателя будут приходить на этот адрес",
+    "Las respuestas irán a este correo; vacío usa el remitente",
+    "Les réponses seront envoyées à cette adresse (vide = expéditeur)"
+  ],
+  "邮件紧急优先级": [
+    "郵件緊急優先順序",
+    "Message Priority",
+    "メールの重要度",
+    "메일 중요도",
+    "Важность письма",
+    "Prioridad del mensaje",
+    "Priorité du message"
+  ],
+  "普通优先级": [
+    "普通優先順序",
+    "Normal Priority",
+    "通常",
+    "보통",
+    "Обычная",
+    "Prioridad normal",
+    "Priorité normale"
+  ],
+  "高优先级（紧急）": [
+    "高優先順序（緊急）",
+    "High Priority (Urgent)",
+    "高重要度（緊急）",
+    "높음 (긴급)",
+    "Высокая (Срочно)",
+    "Prioridad alta (Urgente)",
+    "Haute priorité (Urgent)"
+  ],
+  "低优先级": [
+    "低優先順序",
+    "Low Priority",
+    "低重要度",
+    "낮음",
+    "Низкая",
+    "Prioridad baja",
+    "Basse priorité"
+  ],
+  "泛解析子号": [
+    "泛解析子號",
+    "Catch-All Sub-Address",
+    "キャッチオール副アドレス",
+    "캐치올 서브 주소",
+    "Catch-All подадрес",
+    "Subdirección Catch-All",
+    "Sous-adresse Catch-All"
+  ],
+  "匹配内容": [
+    "符合內容",
+    "Matched Value",
+    "一致内容",
+    "일치 내용",
+    "Совпадение",
+    "Contenido coincidente",
+    "Contenu extrait"
+  ],
+  "邮件备注": [
+    "郵件備註",
+    "Email Note",
+    "メールメモ",
+    "메일 메모",
+    "Заметка письма",
+    "Nota del correo",
+    "Note de l'e-mail"
+  ],
+  "收件时间": [
+    "收件時間",
+    "Received Time",
+    "受信日時",
+    "수신 시간",
+    "Время получения",
+    "Fecha de recepción",
+    "Date de réception"
+  ],
+  "零正则前特征词（支持 || 分隔多列同时截取）": [
+    "免正規前特徵詞（支援 || 分隔多欄同時擷取）",
+    "Before Delimiter (use || to extract multiple columns)",
+    "前区切り語（|| 区切りで複数列の同時抽出に対応）",
+    "앞 구분어 (|| 로 구분해 여러 열 동시 추출 지원)",
+    "Текст ДО (разделяйте || для извлечения нескольких колонок)",
+    "Texto previo (use || para extraer varias columnas)",
+    "Délimiteur avant (utilisez || pour extraire plusieurs colonnes)"
+  ],
+  "例如：订单号：||金额： 或 code is": [
+    "例如：訂單號：||金額： 或 code is",
+    "e.g. Order:||Amount: or code is",
+    "例：注文番号：||金額： または code is",
+    "예: 주문번호:||금액: 또는 code is",
+    "Напр.: Order:||Amount: или code is",
+    "Ej.: Pedido:||Monto: o code is",
+    "Ex. : Commande:||Montant: ou code is"
+  ],
+  "零正则后特征词（支持 || 分隔对应每列结束词）": [
+    "免正規後特徵詞（支援 || 分隔對應每欄結束詞）",
+    "After Delimiter (use || matching each column end)",
+    "後区切り語（|| 区切りで各列の終了語を指定）",
+    "뒤 구분어 (|| 로 각 열의 끝 구분어 지정)",
+    "Текст ПОСЛЕ (разделяйте || для конца каждой колонки)",
+    "Texto posterior (use || para cada fin de columna)",
+    "Délimiteur après (utilisez || pour la fin de chaque colonne)"
+  ],
+  "例如：，||元 或 .": [
+    "例如：，||元 或 .",
+    "e.g. ,||USD or .",
+    "例：、||円 または .",
+    "예: ,||원 또는 .",
+    "Напр.: ,||USD или .",
+    "Ej.: ,||EUR o .",
+    "Ex. : ,||EUR ou ."
+  ],
+  "导出 HTML 归档 (": [
+    "匯出 HTML 歸檔 (",
+    "Export HTML (",
+    "HTML出力 (",
+    "HTML 내보내기 (",
+    "Экспорт HTML (",
+    "Exportar HTML (",
+    "Exporter HTML ("
+  ],
+  "输入邮件备注（留空保存可清除）": [
+    "輸入郵件備註（留空儲存可清除）",
+    "Enter email note (leave empty to clear)",
+    "メールメモを入力（空欄で保存すると消去）",
+    "메일 메모 입력 (비워두고 저장 시 삭제)",
+    "Введите заметку (оставьте пустым для удаления)",
+    "Escriba una nota (vacío para borrar)",
+    "Saisissez une note (laisser vide pour effacer)"
+  ],
+  "打印 / PDF": [
+    "列印 / PDF",
+    "Print / PDF",
+    "印刷 / PDF",
+    "인쇄 / PDF",
+    "Печать / PDF",
+    "Imprimir / PDF",
+    "Imprimer / PDF"
+  ],
+  "定制应用界面语言、明暗联动、主题色彩与全局排版比例": [
+    "自訂應用程式介面語言、明暗聯動、主題色彩與全域排版比例",
+    "Customize interface language, day/night sync, theme palette, and UI scaling",
+    "表示言語、明暗連動、テーマカラー、UIスケーリングをカスタマイズ",
+    "인터페이스 언어, 라이트/다크 연동, 테마 색상 및 배율 맞춤 설정",
+    "Настройка языка интерфейса, дневной/ночной темы, палитры и масштаба",
+    "Personaliza el idioma, modo claro/oscuro, paleta de temas y escala",
+    "Personnalisez la langue, le mode clair/sombre, les thèmes et l'échelle"
+  ],
+  "语言与明暗联动": [
+    "語言與明暗聯動",
+    "Language & Appearance Mode",
+    "言語と外観モード",
+    "언어 및 화면 모드",
+    "Язык и режим оформления",
+    "Idioma y modo de apariencia",
+    "Langue et mode d'apparence"
+  ],
+  "界面显示语言": [
+    "介面顯示語言",
+    "Interface Language",
+    "表示言語",
+    "인터페이스 언어",
+    "Язык интерфейса",
+    "Idioma de la interfaz",
+    "Langue de l'interface"
+  ],
+  "首次启动自动跟随系统语言，切换后免重启即时生效": [
+    "首次啟動自動跟隨系統語言，切換後免重啟即時生效",
+    "Follows system language on first launch; switches instantly without restart",
+    "初回起動時はシステム言語に従い、再起動なしで即座に反映されます",
+    "첫 실행 시 시스템 언어를 따르며 재시작 없이 즉시 적용됩니다",
+    "По умолчанию язык системы; переключается мгновенно без перезапуска",
+    "Sigue el idioma del sistema al iniciar; cambia al instante sin reiniciar",
+    "Suit la langue système au premier lancement ; s'applique instantanément"
+  ],
+  "启用前置中转代理（二级代理链）": [
+    "啟用前置中轉代理（二級代理鏈）",
+    "Enable Upstream Transit Proxy (2-Hop Proxy Chain)",
+    "前段中継プロキシを有効化（2段プロキシチェーン）",
+    "전단 중계 프록시 사용 (2단 프록시 체인)",
+    "Включить транзитный прокси (цепочка из 2 прокси)",
+    "Activar proxy de tránsito previo (cadena de 2 saltos)",
+    "Activer le proxy de transit amont (chaîne à 2 sauts)"
+  ],
+  "本机先经前置代理（如 Clash / V2Ray）出境，再握手海外落地代理访问邮局": [
+    "本機先經前置代理（如 Clash / V2Ray）出境，再交握海外落地代理存取郵局",
+    "Routes local traffic via an upstream proxy (e.g. Clash/V2Ray) before chaining through overseas landing proxies",
+    "ローカル通信を前段プロキシ（Clash/V2Ray等）経由で海外着地プロキシへ連結してメールサーバーに接続します",
+    "로컬 트래픽을 전단 프록시(Clash/V2Ray 등)를 거쳐 해외 착지 프록시와 체인으로 연결합니다",
+    "Трафик идёт через локальный прокси (Clash/V2Ray), затем через зарубежный прокси к почтовому серверу",
+    "Enruta primero por un proxy local (Clash/V2Ray) y luego encadena con el proxy final hacia el servidor",
+    "Achemine d'abord via un proxy local (Clash/V2Ray) avant d'enchaîner vers le proxy final"
+  ],
+  "前置中转代理地址": [
+    "前置中轉代理位址",
+    "Upstream Transit Proxy URL",
+    "前段中継プロキシのアドレス",
+    "전단 중계 프록시 주소",
+    "Адрес транзитного прокси",
+    "Dirección del proxy previo",
+    "Adresse du proxy amont"
+  ],
+  "支持 socks5://127.0.0.1:7890、http://127.0.0.1:7890 或 IP:端口:账号:密码": [
+    "支援 socks5://127.0.0.1:7890、http://127.0.0.1:7890 或 IP:連接埠:帳號:密碼",
+    "Supports socks5://127.0.0.1:7890, http://127.0.0.1:7890, or IP:Port:User:Pass",
+    "socks5://127.0.0.1:7890、http://127.0.0.1:7890、IP:Port:User:Pass に対応",
+    "socks5://127.0.0.1:7890, http://127.0.0.1:7890 또는 IP:포트:계정:암호 지원",
+    "Поддерживается socks5://127.0.0.1:7890, http://127.0.0.1:7890 или IP:Port:User:Pass",
+    "Admite socks5://127.0.0.1:7890, http://127.0.0.1:7890 o IP:Puerto:Usuario:Clave",
+    "Accepte socks5://127.0.0.1:7890, http://127.0.0.1:7890 ou IP:Port:User:Pass"
+  ],
+  "备注:": [
+    "備註:",
+    "Note:",
+    "メモ:",
+    "메모:",
+    "Заметка:",
+    "Nota:",
+    "Note :"
+  ],
+  "命中后自动打邮件备注（可选，如：高优账单）": [
+    "命中後自動打郵件備註（選填，如：高優帳單）",
+    "Auto-stamp email note on match (optional, e.g. Priority Invoice)",
+    "一致時にメールメモを自動付与（任意・例：重要請求書）",
+    "규칙 일치 시 메일 메모 자동 지정 (선택, 예: 중요 청구서)",
+    "Автозаметка к письму при совпадении (опц., напр.: Важный счёт)",
+    "Añadir nota automática al coincidir (opcional, ej.: Factura)",
+    "Ajouter une note auto en cas de correspondance (optionnel)"
+  ],
+  "清空全库邮件（保留账号与配置）": [
+    "清空全庫郵件（保留帳號與設定）",
+    "Clear All Archived Emails (Keep Accounts & Settings)",
+    "全アーカイブメールを消去（アカウントと設定を保持）",
+    "전체 보관 메일 비우기 (계정 및 설정 유지)",
+    "Очистить все письма (сохранить аккаунты и настройки)",
+    "Vaciar todos los correos (conservar cuentas y ajustes)",
+    "Vider tous les e-mails (conserver comptes et réglages)"
+  ],
+  "确定一键清空本地全部已接收邮件并重置收件游标吗？\n\n您的全部邮箱账号、密码/OAuth 令牌、分组、代理池与系统设置均会 100% 完整保留，下次取件可重新拉取邮件。": [
+    "確定一鍵清空本機全部已接收郵件並重設收件游標嗎？\n\n您的全部信箱帳號、密碼/OAuth 權杖、分組、代理池與系統設定均會 100% 完整保留，下次取件可重新拉取郵件。",
+    "Clear all locally stored emails and reset sync cursors?\n\nAll of your email accounts, passwords/OAuth tokens, groups, proxies, and system settings will remain 100% intact, and emails can be fetched again.",
+    "ローカルの受信済み全メールを消去し、同期カーソルをリセットしますか？\n\n登録済みアカウント、パスワード/OAuthトークン、グループ、プロキシ、設定は100%保持され、次回再受信できます。",
+    "로컬에 저장된 모든 메일을 비우고 동기화 커서를 초기화할까요?\n\n모든 이메일 계정, 비밀번호/OAuth 토큰, 그룹, 프록시 및 설정은 100% 그대로 유지되며 다음 수신 시 다시 가져올 수 있습니다.",
+    "Очистить все локальные письма и сбросить курсоры синхронизации?\n\nВсе аккаунты, пароли/OAuth-токены, группы, прокси и настройки будут сохранены на 100%.",
+    "¿Vaciar todos los correos locales y reiniciar los cursores?\n\nTodas sus cuentas, contraseñas/tokens OAuth, grupos, proxies y ajustes se conservarán al 100%.",
+    "Vider tous les e-mails locaux et réinitialiser les curseurs ?\n\nTous vos comptes, mots de passe/jetons OAuth, groupes, proxys et paramètres seront conservés à 100 %."
+  ],
+  "清空全库邮件": [
+    "清空全庫郵件",
+    "Clear All Emails",
+    "全メールを消去",
+    "전체 메일 비우기",
+    "Очистить все письма",
+    "Vaciar correos",
+    "Vider tous les e-mails"
+  ],
+  "清空全库邮件（保留账号）": [
+    "清空全庫郵件（保留帳號）",
+    "Clear All Emails (Keep Accounts)",
+    "全メールを消去（アカウント保持）",
+    "전체 메일 비우기 (계정 유지)",
+    "Очистить все письма (сохранить акк.)",
+    "Vaciar correos (conservar cuentas)",
+    "Vider les e-mails (garder comptes)"
+  ],
+  "运行日志自动保留天数": [
+    "執行日誌自動保留天數",
+    "Auto Log Retention Period",
+    "実行ログの自動保持日数",
+    "실행 로그 자동 보관 일수",
+    "Срок хранения рабочих логов",
+    "Días de retención automática de registros",
+    "Durée de conservation automatique des journaux"
+  ],
+  "启动与保存设置时自动清理超期历史日志，避免长期挂机膨胀": [
+    "啟動與儲存設定時自動清理超期歷史日誌，避免長期掛機膨脹",
+    "Automatically prunes expired log files to prevent disk bloat during 24/7 operation",
+    "期限切れの古いログを自動削除し、長時間稼働時のディスク肥大化を防ぎます",
+    "오래된 로그를 자동으로 정리하여 장시간 실행 시 디스크 용량 증가를 방지합니다",
+    "Автоматически удаляет устаревшие логи при длительной фоновой работе",
+    "Limpia automáticamente registros antiguos para evitar uso excesivo de disco",
+    "Nettoie automatiquement les anciens journaux pour éviter toute inflation disque"
+  ],
+  "保留最近 3 天": [
+    "保留最近 3 天",
+    "Keep last 3 days",
+    "直近 3 日間保持",
+    "최근 3일 보관",
+    "Последние 3 дня",
+    "Últimos 3 días",
+    "3 derniers jours"
+  ],
+  "保留最近 7 天（推荐）": [
+    "保留最近 7 天（推薦）",
+    "Keep last 7 days (Recommended)",
+    "直近 7 日間保持（推奨）",
+    "최근 7일 보관 (권장)",
+    "Последние 7 дней (рек.)",
+    "Últimos 7 días (rec.)",
+    "7 derniers jours (recommandé)"
+  ],
+  "保留最近 15 天": [
+    "保留最近 15 天",
+    "Keep last 15 days",
+    "直近 15 日間保持",
+    "최근 15일 보관",
+    "Последние 15 дней",
+    "Últimos 15 días",
+    "15 derniers jours"
+  ],
+  "保留最近 30 天": [
+    "保留最近 30 天",
+    "Keep last 30 days",
+    "直近 30 日間保持",
+    "최근 30일 보관",
+    "Последние 30 дней",
+    "Últimos 30 días",
+    "30 derniers jours"
+  ],
+  "永久保留": [
+    "永久保留",
+    "Keep forever",
+    "無期限で保持",
+    "영구 보관",
+    "Хранить бессрочно",
+    "Conservar siempre",
+    "Conserver indéfiniment"
+  ],
+  "从本地删除以便重新接收": [
+    "從本機刪除以便重新接收",
+    "Delete Locally to Re-Receive Next Fetch",
+    "再受信できるようローカルから削除",
+    "다시 수신할 수 있도록 로컬에서 삭제",
+    "Удалить локально для повторного получения",
+    "Eliminar localmente para volver a recibir",
+    "Supprimer localement pour re-recevoir"
+  ],
+  "已开启：清除本地防重拉记录并重置目录同步游标，下次取件会从邮局重新拉取此邮件": [
+    "已開啟：清除本機防重拉記錄並重設目錄同步游標，下次取件會從郵局重新拉取此郵件",
+    "Enabled: Clears anti-refetch tombstone and resets folder sync cursor so the next fetch pulls this email again",
+    "オン：重複防止記録を消去し同期カーソルをリセットするため、次回取得時にサーバーから再取得されます",
+    "켜짐: 중복 방지 기록을 지우고 폴더 커서를 초기화하여 다음 수신 시 서버에서 다시 가져옵니다",
+    "Включено: сбрасывает метку и курсор папки, чтобы получить письмо заново при следующей проверке",
+    "Activado: borra la marca local y reinicia el cursor para descargar de nuevo este correo",
+    "Activé : efface le marqueur local et réinitialise le curseur pour récupérer à nouveau cet e-mail"
+  ],
+  "开启后不记录防重拉墓碑，方便重新测试提取规则或修复残缺邮件": [
+    "開啟後不記錄防重拉墓碑，方便重新測試擷取規則或修復殘缺郵件",
+    "Skips tombstone marker so you can re-fetch and re-test extraction rules",
+    "重複防止マーカーを残さず削除し、抽出ルールの再テストや再取得を可能にします",
+    "중복 방지 마커를 남기지 않아 추출 규칙 재테스트 및 재수신이 가능합니다",
+    "Удаляет без метки блокировки для повторной загрузки и проверки правил",
+    "No guarda marca de exclusión para permitir re-descargar y probar reglas",
+    "N'enregistre pas de marqueur afin de permettre une nouvelle récupération"
+  ],
+  "输入备注标记（例如：已核验 / 高优订单，留空保存可清除）": [
+    "輸入備註標記（例如：已核驗 / 高優訂單，留空儲存可清除）",
+    "Enter note tag (e.g. Verified / VIP Order; leave empty to clear)",
+    "メモを入力（例：確認済み / 重要注文、空欄で消去）",
+    "메모 입력 (예: 확인됨 / 중요 주문, 비워두면 삭제)",
+    "Введите заметку (напр.: Проверено / Важный заказ; пусто — очистить)",
+    "Ingrese nota (ej.: Verificado / Pedido VIP; vacío para borrar)",
+    "Saisir une note (ex. : Vérifié / Commande VIP ; vide pour effacer)"
+  ],
+  "正常在线": [
+    "正常在線",
+    "Online & Healthy",
+    "正常オンライン",
+    "정상 온라인",
+    "В сети (ОК)",
+    "En línea",
+    "En ligne"
+  ],
+  "密码/令牌失效": [
+    "密碼/權杖失效",
+    "Auth / Token Failed",
+    "認証・トークン失効",
+    "비밀번호/토큰 만료",
+    "Ошибка входа / токена",
+    "Clave / Token inválido",
+    "Échec auth / jeton"
+  ],
+  "风控 / 限流": [
+    "風控 / 限流",
+    "Blocked / Rate Limited",
+    "制限・レート規制",
+    "차단 / 속도 제한",
+    "Блокировка / Лимит",
+    "Bloqueado / Limitado",
+    "Bloqué / Limité"
+  ],
+  "超时 / 网络异常": [
+    "逾時 / 網路異常",
+    "Timeout / Network Error",
+    "タイムアウト・通信エラー",
+    "시간 초과 / 네트워크 오류",
+    "Тайм-аут / Сеть",
+    "Tiempo agotado / Red",
+    "Délai / Erreur réseau"
+  ],
+  "未检测": [
+    "未檢測",
+    "Unchecked",
+    "未チェック",
+    "미확인",
+    "Не проверено",
+    "Sin comprobar",
+    "Non vérifié"
+  ],
+  "按连接状态": [
+    "按連線狀態",
+    "By Connection Status",
+    "接続ステータス別",
+    "연결 상태별",
+    "По статусу связи",
+    "Por estado de conexión",
+    "Par état de connexion"
+  ],
+  "批量修改所选账号的收发服务器端口、统一密码/备注或清空失效令牌": [
+    "批次修改所選帳號的收發伺服器連接埠、統一密碼/備註或清空失效權杖",
+    "Batch-modify IMAP/SMTP servers, shared password/note, or clear expired tokens",
+    "選択アカウントの送受信サーバー・共通パスワード・メモの一括変更やトークン消去",
+    "선택한 계정의 송수신 서버, 공통 암호/메모 일괄 변경 또는 만료 토큰 초기화",
+    "Пакетное изменение IMAP/SMTP серверов, пароля, заметок или сброс токенов",
+    "Modificar en lote servidores IMAP/SMTP, contraseña/nota o borrar tokens",
+    "Modifier en lot les serveurs IMAP/SMTP, mot de passe/note ou effacer les jetons"
+  ],
+  "批量改配置": [
+    "批次改設定",
+    "Batch Config",
+    "一括設定変更",
+    "설정 일괄 수정",
+    "Пакетно изм.",
+    "Config. en lote",
+    "Config. en lot"
+  ],
+  "批量将所选邮件导出为独立可打印 .html 归档文件": [
+    "批次將所選郵件匯出為獨立可列印 .html 歸檔檔案",
+    "Batch-export selected emails as standalone printable .html files",
+    "選択メールを印刷可能な単独 .html ファイルとして一括出力",
+    "선택한 메일을 인쇄 가능한 독립 .html 파일로 일괄 내보내기",
+    "Пакетный экспорт выбранных писем в отдельные .html файлы",
+    "Exportar correos seleccionados como archivos .html independientes",
+    "Exporter les e-mails sélectionnés en fichiers .html autonomes"
+  ],
+  "导出HTML": [
+    "匯出HTML",
+    "Export HTML",
+    "HTML出力",
+    "HTML 내보내기",
+    "Экспорт HTML",
+    "Exportar HTML",
+    "Exporter HTML"
+  ],
+  "为当前邮件添加备注标记": [
+    "為目前郵件新增備註標記",
+    "Add note / tag to this email",
+    "このメールにメモを追加",
+    "현재 메일에 메모 추가",
+    "Добавить заметку к этому письму",
+    "Añadir nota a este correo",
+    "Ajouter une note à cet e-mail"
+  ],
+  "打印此邮件或通过 Microsoft Print to PDF 导出为 PDF": [
+    "列印此郵件或透過 Microsoft Print to PDF 匯出為 PDF",
+    "Print this email or save as PDF via Microsoft Print to PDF",
+    "このメールを印刷または Microsoft Print to PDF でPDF保存",
+    "이 메일을 인쇄하거나 Microsoft Print to PDF로 PDF 저장",
+    "Распечатать письмо или сохранить в PDF",
+    "Imprimir este correo o guardar como PDF",
+    "Imprimer cet e-mail ou enregistrer en PDF"
+  ],
+  "批量修改此组配置": [
+    "批次修改此組設定",
+    "Batch Edit Config for Group",
+    "このグループの設定を一括変更",
+    "이 그룹 설정 일괄 수정",
+    "Пакетно изменить настройки группы",
+    "Editar configuración del grupo en lote",
+    "Modifier la configuration du groupe en lot"
+  ],
+  "修改邮件备注": [
+    "修改郵件備註",
+    "Edit Email Note",
+    "メールメモを編集",
+    "메일 메모 수정",
+    "Изменить заметку письма",
+    "Editar nota del correo",
+    "Modifier la note de l'e-mail"
+  ],
+  "设置邮件备注": [
+    "設定郵件備註",
+    "Set Email Note",
+    "メールメモを設定",
+    "메일 메모 설정",
+    "Добавить заметку к письму",
+    "Añadir nota al correo",
+    "Définir une note d'e-mail"
+  ],
+  "打印 / 导出为 PDF": [
+    "列印 / 匯出為 PDF",
+    "Print / Save as PDF",
+    "印刷 / PDFとして保存",
+    "인쇄 / PDF로 저장",
+    "Печать / Сохранить как PDF",
+    "Imprimir / Guardar como PDF",
+    "Imprimer / Enregistrer en PDF"
+  ],
+  "导出为 HTML 网页归档": [
+    "匯出為 HTML 網頁歸檔",
+    "Export as Standalone HTML",
+    "HTMLアーカイブとして出力",
+    "HTML 웹 아카이브로 내보내기",
+    "Экспортировать в HTML-архив",
+    "Exportar como archivo HTML",
+    "Exporter en archive HTML"
+  ],
+  "从本地移除以便重收": [
+    "從本機移除以便重收",
+    "Remove Locally to Re-Receive",
+    "再受信のためローカル削除",
+    "재수신을 위해 로컬에서 제거",
+    "Удалить локально для переприёма",
+    "Quitar localmente para re-recibir",
+    "Retirer localement pour re-recevoir"
+  ],
+  "昨天": [
+    "昨天",
+    "Yesterday",
+    "昨日",
+    "어제",
+    "Вчера",
+    "Ayer",
+    "Hier"
+  ],
+  "Outlook 专属养护与云端规则中心": [
+    "Outlook 專屬養護與雲端規則中心",
+    "Outlook Exclusive Maintenance & Cloud Rules",
+    "Outlook専用メンテナンス＆クラウドルールセンター",
+    "Outlook 전용 관리 및 클라우드 규칙 센터",
+    "Центр обслуживания и облачных правил Outlook",
+    "Centro de mantenimiento y reglas en la nube de Outlook",
+    "Centre de maintenance et règles cloud Outlook"
+  ],
+  "隔离代理登录转 Token、垃圾箱自动捞信、云端规则/自动转发、别名管理、批量改密、2FA 与辅助解锁": [
+    "隔離代理登入轉 Token、垃圾箱自動撈信、雲端規則/自動轉寄、別名管理、批次改密、2FA 與輔助解鎖",
+    "Isolated proxy login to Token, Junk rescue, cloud rules/auto-forward, alias, batch password change, 2FA & unlock",
+    "隔離プロキシOAuth・迷惑メール救出・クラウドルール/転送・エイリアス・一括パスワード変更・2FA・ロック解除",
+    "격리 프록시 토큰 발급, 스팸함 복구, 클라우드 규칙/전달, 별칭, 비밀번호 변경, 2FA 및 잠금 해제",
+    "Изолированный вход за токеном, спасение из спама, облачные правила, псевдонимы, смена пароля, 2FA и разблокировка",
+    "Inicio aislado con proxy para Token, rescate de spam, reglas/reenvío en la nube, alias, contraseñas, 2FA y desbloqueo",
+    "Connexion proxy isolée pour Token, récupération spam, règles/transfert cloud, alias, mot de passe, 2FA et déblocage"
+  ],
+  "outlook hotmail token junk rule alias password 2fa unlock 养护 垃圾箱 捞信 转发 别名 改密 解锁": [
+    "outlook hotmail token junk rule alias password 2fa unlock 養護 垃圾箱 撈信 轉寄 別名 改密 解鎖",
+    "outlook hotmail token junk rule alias password 2fa unlock rescue forward",
+    "outlook hotmail token junk rule alias password 2fa unlock メンテナンス 迷惑メール 転送 エイリアス",
+    "outlook hotmail token junk rule alias password 2fa unlock 관리 스팸 전달 별칭 비밀번호",
+    "outlook hotmail token junk rule alias password 2fa unlock спам правила псевдоним пароль",
+    "outlook hotmail token junk rule alias password 2fa unlock spam reglas alias contraseña",
+    "outlook hotmail token junk rule alias password 2fa unlock spam règles alias mot de passe"
+  ],
+  "启动独立无痕 Cookie + 遵循代理路由的内嵌浏览器登录，防串号、防直连泄露本机 IP": [
+    "啟動獨立無痕 Cookie + 遵循代理路由的內嵌瀏覽器登入，防串號、防直連洩露本機 IP",
+    "Launch embedded browser with isolated cookies & proxy routing to prevent cross-account tracking or IP leaks",
+    "独立Cookie＋プロキシ経由の内蔵ブラウザでログインし、アカウント混同とローカルIP漏洩を防止",
+    "독립 쿠키 및 프록시 라우팅 내장 브라우저로 로그인하여 계정 혼선과 로컬 IP 노출 방지",
+    "Встроенный браузер с изолированными cookie и прокси для защиты от пересечения аккаунтов и утечки IP",
+    "Navegador integrado con cookies aisladas y proxy para evitar cruce de cuentas y fugas de IP",
+    "Navigateur intégré avec cookies isolés et routage proxy contre le croisement de comptes et les fuites d'IP"
+  ],
+  "等待授权…": [
+    "等待授權…",
+    "Waiting for auth…",
+    "認証待機中…",
+    "인증 대기 중…",
+    "Ожидание авторизации…",
+    "Esperando autorización…",
+    "En attente d'autorisation…"
+  ],
+  "隔离代理内嵌登录": [
+    "隔離代理內嵌登入",
+    "Isolated Proxy Login",
+    "隔離プロキシ内蔵ログイン",
+    "격리 프록시 내장 로그인",
+    "Изолированный вход с прокси",
+    "Inicio aislado con proxy",
+    "Connexion proxy isolée"
+  ],
+  "系统浏览器登录": [
+    "系統瀏覽器登入",
+    "System Browser Login",
+    "システムブラウザでログイン",
+    "시스템 브라우저 로그인",
+    "Вход через системный браузер",
+    "Navegador del sistema",
+    "Navigateur système"
+  ],
+  "系统浏览器": [
+    "系統瀏覽器",
+    "System Browser",
+    "システムブラウザ",
+    "시스템 브라우저",
+    "Системный браузер",
+    "Navegador del sistema",
+    "Navigateur système"
+  ],
+  "Google 隔离登录": [
+    "Google 隔離登入",
+    "Google Isolated Login",
+    "Google 隔離ログイン",
+    "Google 격리 로그인",
+    "Изолированный вход Google",
+    "Inicio aislado de Google",
+    "Connexion isolée Google"
+  ],
+  "已开启：每次收信自动将垃圾箱邮件捞回收件箱": [
+    "已開啟：每次收信自動將垃圾箱郵件撈回收件匣",
+    "Enabled: Automatically rescue Junk emails back to Inbox on fetch",
+    "有効化：受信時に迷惑メールを自動で受信トレイへ救出します",
+    "활성화됨: 메일 수신 시 스팸함 메일을 받은편지함으로 자동 복구합니다",
+    "Включено: автоматический перенос писем из «Нежелательной почты» во «Входящие»",
+    "Activado: rescatar automáticamente correos de Spam a Bandeja de entrada al sincronizar",
+    "Activé : déplacement automatique des courriers indésirables vers la boîte de réception"
+  ],
+  "已关闭收信自动垃圾箱转移": [
+    "已關閉收信自動垃圾箱轉移",
+    "Disabled automatic Junk-to-Inbox rescue",
+    "自動迷惑メール救出をオフにしました",
+    "스팸함 자동 복구를 해제했습니다",
+    "Автоперенос из спама отключён",
+    "Rescate automático de spam desactivado",
+    "Récupération automatique des spams désactivée"
+  ],
+  "已关闭隔离授权窗口": [
+    "已關閉隔離授權視窗",
+    "Isolated auth window closed",
+    "隔離認証ウィンドウが閉じられました",
+    "격리 인증 창이 닫혔습니다",
+    "Окно изолированной авторизации закрыто",
+    "Ventana de autorización aislada cerrada",
+    "Fenêtre d'autorisation isolée fermée"
+  ],
+  "MailDesk 云端自动汇总转发": [
+    "MailDesk 雲端自動彙總轉寄",
+    "MailDesk Cloud Auto-Forward",
+    "MailDesk クラウド自動転送",
+    "MailDesk 클라우드 자동 전달",
+    "Облачная автопересылка MailDesk",
+    "Reenvío automático en la nube MailDesk",
+    "Transfert automatique cloud MailDesk"
+  ],
+  "一键清除全部高危转发 / 静默删信规则": [
+    "一鍵清除全部高危轉寄 / 靜默刪信規則",
+    "Purge All High-Risk Forwarding & Silent-Delete Rules",
+    "高リスクな転送・自動削除ルールを一括削除",
+    "고위험 전달 / 자동 삭제 규칙 일괄 제거",
+    "Удалить все опасные правила пересылки и скрытого удаления",
+    "Eliminar todas las reglas peligrosas de reenvío y borrado silencioso",
+    "Supprimer toutes les règles à haut risque de transfert et suppression silencieuse"
+  ],
+  "立即清除高危规则": [
+    "立即清除高危規則",
+    "Purge Risky Rules",
+    "高リスクルールを削除",
+    "위험 규칙 즉시 제거",
+    "Удалить опасные правила",
+    "Eliminar reglas peligrosas",
+    "Supprimer les règles à risque"
+  ],
+  "请至少填写转发目标邮箱，或开启标为已读 / 移入收件箱动作": [
+    "請至少填寫轉寄目標信箱，或開啟標為已讀 / 移入收件匣動作",
+    "Please specify a forward/redirect address or enable Mark as Read / Move to Inbox",
+    "転送先メールアドレスを入力するか、「既読にする」「受信トレイへ移動」を有効にしてください",
+    "전달할 이메일을 입력하거나 읽음 표시 / 받은편지함 이동 동작을 켜주세요",
+    "Укажите адрес пересылки или включите «Отметить прочитанным» / «Во Входящие»",
+    "Indique un correo de reenvío o active Marcar como leído / Mover a Entrada",
+    "Veuillez saisir une adresse de transfert ou activer Marquer comme lu / Déplacer vers Réception"
+  ],
+  "批量下发微软云端收件箱规则": [
+    "批次下發微軟雲端收件匣規則",
+    "Batch Deploy Microsoft Cloud Inbox Rule",
+    "Microsoftクラウド受信トレイルールを一括配信",
+    "Microsoft 클라우드 받은편지함 규칙 일괄 배포",
+    "Пакетная установка облачного правила Outlook",
+    "Implementar regla en la nube de Outlook por lotes",
+    "Déployer la règle cloud Outlook par lot"
+  ],
+  "立即批量下发": [
+    "立即批次下發",
+    "Deploy to All",
+    "今すぐ一括配信",
+    "즉시 일괄 배포",
+    "Развернуть пакетно",
+    "Implementar ahora",
+    "Déployer maintenant"
+  ],
+  "隔离授权 & 垃圾箱捞信": [
+    "隔離授權 & 垃圾箱撈信",
+    "Isolated Auth & Junk Rescue",
+    "隔離認証＆迷惑メール救出",
+    "격리 인증 및 스팸함 복구",
+    "Изолированный вход и спам",
+    "Auth aislada y rescate Spam",
+    "Auth isolée & récupération Spam"
+  ],
+  "云端规则 & 自动转发": [
+    "雲端規則 & 自動轉寄",
+    "Cloud Rules & Auto-Forward",
+    "クラウドルール＆自動転送",
+    "클라우드 규칙 및 자동 전달",
+    "Облачные правила и пересылка",
+    "Reglas nube y auto-reenvío",
+    "Règles cloud & transfert auto"
+  ],
+  "别名 & 改密回写": [
+    "別名 & 改密回寫",
+    "Aliases & Password Sync",
+    "エイリアス＆パスワード変更",
+    "별칭 및 비밀번호 변경 동기화",
+    "Псевдонимы и смена пароля",
+    "Alias y cambio de contraseña",
+    "Alias & synchro mot de passe"
+  ],
+  "辅助邮箱 · 2FA · 解锁": [
+    "輔助信箱 · 2FA · 解鎖",
+    "Recovery · 2FA · Unlock",
+    "補助メール・2FA・ロック解除",
+    "복구 이메일 · 2FA · 잠금 해제",
+    "Резерв. почта · 2FA · Разблок.",
+    "Recuperación · 2FA · Desbloqueo",
+    "Récupération · 2FA · Déblocage"
+  ],
+  "已选": [
+    "已選",
+    "Selected",
+    "選択中",
+    "선택됨",
+    "Выбрано",
+    "Seleccionadas",
+    "Sélectionnés"
+  ],
+  "请先添加或选择一个 Outlook / Hotmail / Microsoft 邮箱账号": [
+    "請先新增或選擇一個 Outlook / Hotmail / Microsoft 信箱帳號",
+    "Please add or select an Outlook / Hotmail / Microsoft email account first",
+    "先に Outlook / Hotmail / Microsoft アカウントを追加または選択してください",
+    "먼저 Outlook / Hotmail / Microsoft 계정을 추가하거나 선택하세요",
+    "Сначала добавьте или выберите аккаунт Outlook / Hotmail / Microsoft",
+    "Primero agregue o seleccione una cuenta Outlook / Hotmail / Microsoft",
+    "Veuillez d'abord ajouter ou sélectionner un compte Outlook / Hotmail / Microsoft"
+  ],
+  "走专属代理 · 独立无痕内嵌浏览器一键拿完整 Token": [
+    "走專屬代理 · 獨立無痕內嵌瀏覽器一鍵拿完整 Token",
+    "Dedicated Proxy · Isolated Embedded Browser 1-Click Full Token",
+    "専用プロキシ＋独立シークレット内蔵ブラウザで完全トークン取得",
+    "전용 프록시 · 독립 시크릿 내장 브라우저로 전체 토큰 원클릭 발급",
+    "Выделенный прокси · изолированный браузер для получения полного токена",
+    "Proxy dedicado · navegador integrado aislado para obtener Token completo",
+    "Proxy dédié · navigateur intégré isolé pour obtenir un Token complet"
+  ],
+  "每个窗口均分配独立临时 Cookie 目录并通过账号绑定的 HTTP / SOCKS5 / 二级链式代理通信，彻底防串号、防直连暴露本机 IP。窗口顶部自带悬浮助手栏（一键填号密、填 2FA、跨号秒查微软安全验证码），授权成功后自动把纯密码号或只读旧令牌升级为完整 Graph 读写令牌。": [
+    "每個視窗均分配獨立臨時 Cookie 目錄並透過帳號綁定的 HTTP / SOCKS5 / 二級鏈式代理通訊，徹底防串號、防直連暴露本機 IP。視窗頂部自帶懸浮助手欄（一鍵填號密、填 2FA、跨號秒查微軟安全驗證碼），授權成功後自動把純密碼號或唯讀舊權杖升級為完整 Graph 讀寫權杖。",
+    "Each window uses a fresh isolated cookie profile routed strictly through the account's HTTP/SOCKS5/2-hop proxy chain to prevent cross-account tracking or home IP leaks. Includes a floating helper bar (1-click login, 2FA, cross-mailbox Microsoft OTP lookup) and upgrades accounts to full Graph read/write OAuth2 tokens.",
+    "各ウィンドウに独立した一時Cookieプロファイルを割り当て、バインドされたHTTP/SOCKS5/2段プロキシ経由で通信するため、アカウント混同やローカルIP漏洩を防ぎます。上部のフローティングバーからログイン自動入力・2FA・認証コード自動取得が可能で、完全なGraph読み書きトークンへ自動アップグレードします。",
+    "각 창마다 독립 임시 쿠키 프로필을 할당하고 계정에 바인딩된 HTTP/SOCKS5/2단 체인 프록시를 통해 통신하여 계정 혼선과 로컬 IP 노출을 완벽히 차단합니다. 상단 플로팅 바(원클릭 로그인/2FA/보안코드 자동 조회)를 제공하며 인증 후 전체 Graph 읽기/쓰기 토큰으로 자동 업그레이드합니다.",
+    "Каждое окно получает изолированный профиль cookie и работает строго через привязанный HTTP/SOCKS5/цепочечный прокси без утечки вашего IP. Верхняя панель помощника позволяет в 1 клик вводить логин/пароль, 2FA и код безопасности Microsoft, автоматически обновляя аккаунт до полного токена Graph.",
+    "Cada ventana usa un perfil temporal aislado de cookies a través del proxy HTTP/SOCKS5/cadena asignado, evitando cruce de cuentas o fugas de IP. Incluye barra flotante (autocompletado, 2FA y búsqueda instantánea de códigos Microsoft) y actualiza la cuenta a token Graph completo.",
+    "Chaque fenêtre utilise un profil de cookies isolé via le proxy HTTP/SOCKS5/chaîne lié au compte, évitant tout croisement ou fuite d'IP. Inclut une barre d'aide flottante (saisie 1-clic, 2FA, récupération instantanée du code Microsoft) et met à niveau vers un jeton Graph complet."
+  ],
+  "正在等待隔离窗口登录…": [
+    "正在等待隔離視窗登入…",
+    "Waiting for login in isolated window…",
+    "隔離ウィンドウでのログイン待機中…",
+    "격리 창 로그인 대기 중…",
+    "Ожидание входа в изолированном окне…",
+    "Esperando inicio de sesión en ventana aislada…",
+    "En attente de connexion dans la fenêtre isolée…"
+  ],
+  "收信时自动将「垃圾箱邮件转移回收件箱」（防误判捞信）": [
+    "收信時自動將「垃圾箱郵件轉移回收件匣」（防誤判撈信）",
+    "Auto-Rescue Junk Emails Back to Inbox on Fetch",
+    "受信時に「迷惑メールを受信トレイへ自動救出」",
+    "수신 시 스팸함 메일을 받은편지함으로 자동 복구",
+    "Автоматически переносить письма из «Спама» во «Входящие» при проверке",
+    "Mover automáticamente correos de Spam a Bandeja de entrada al recibir",
+    "Déplacer automatiquement les spams vers la boîte de réception lors de la relève"
+  ],
+  "开启后，每次同步垃圾箱 (Junk Email) 发现误拦邮件时，自动调用微软服务端接口移回主收件箱 (Inbox)，解除垃圾箱内超链接与验证码屏蔽并养护发件信誉。": [
+    "開啟後，每次同步垃圾箱 (Junk Email) 發現誤攔郵件時，自動呼叫微軟伺服器端介面移回主收件匣 (Inbox)，解除垃圾箱內超連結與驗證碼屏蔽並養護發件信譽。",
+    "When enabled, emails found in Junk Email during sync are automatically moved back to Inbox on the server, unblocking links and improving mailbox reputation.",
+    "有効にすると、同期時に迷惑メールフォルダ内のメールをサーバー側で自動的に受信トレイへ戻し、リンク制限を解除してアカウント評価を保護します。",
+    "활성화하면 동기화 중 스팸함에서 발견된 메일을 서버 API를 통해 받은편지함으로 자동 이동시켜 링크 차단을 해제하고 계정 평판을 보호합니다.",
+    "При включении найденные в папке «Нежелательная почта» письма автоматически переносятся во «Входящие» на сервере, разблокируя ссылки и повышая репутацию ящика.",
+    "Al activarse, los correos detectados en Spam durante la sincronización se mueven automáticamente a la Bandeja de entrada en el servidor, habilitando enlaces.",
+    "Une fois activé, les e-mails trouvés dans les courriers indésirables sont automatiquement replacés dans la boîte de réception sur le serveur."
+  ],
+  "立即将当前账号服务端垃圾箱捞回收件箱": [
+    "立即將目前帳號伺服器端垃圾箱撈回收件匣",
+    "Rescue Current Account Junk to Inbox Now",
+    "現在のアカウントの迷惑メールを今すぐ受信トレイへ救出",
+    "현재 계정의 서버 스팸함 메일 즉시 복구",
+    "Перенести весь спам текущего аккаунта во «Входящие»",
+    "Rescatar Spam de la cuenta actual a Entrada ahora",
+    "Récupérer maintenant les spams du compte vers Réception"
+  ],
+  "批量捞回已选": [
+    "批次撈回已選",
+    "Batch rescue",
+    "一括救出：",
+    "일괄 복구:",
+    "Пакетный перенос:",
+    "Rescate por lotes:",
+    "Récupération lot :"
+  ],
+  "个账号的垃圾箱邮件": [
+    "個帳號的垃圾箱郵件",
+    "accounts' Junk emails",
+    "アカウントの迷惑メール",
+    "개 계정의 스팸 메일",
+    "аккаунтов (из спама)",
+    "cuentas (Spam)",
+    "comptes (spams)"
+  ],
+  "微软云端收件箱规则列表": [
+    "微軟雲端收件匣規則清單",
+    "Microsoft Cloud Inbox Rules",
+    "Microsoftクラウド受信トレイルール一覧",
+    "Microsoft 클라우드 받은편지함 규칙 목록",
+    "Облачные правила входящих Microsoft",
+    "Reglas de bandeja de entrada en la nube de Microsoft",
+    "Règles de boîte de réception cloud Microsoft"
+  ],
+  "发现": [
+    "發現",
+    "Found",
+    "検出",
+    "발견",
+    "Найдено",
+    "Detectadas",
+    "Détecté"
+  ],
+  "条高危规则": [
+    "條高危規則",
+    "high-risk rules",
+    "件の高リスクルール",
+    "개 고위험 규칙",
+    "опасных правил",
+    "reglas peligrosas",
+    "règles à risque"
+  ],
+  "正在清除…": [
+    "正在清除…",
+    "Purging…",
+    "削除中…",
+    "제거 중…",
+    "Очистка…",
+    "Eliminando…",
+    "Suppression…"
+  ],
+  "一键清除全部高危规则": [
+    "一鍵清除全部高危規則",
+    "Purge All Risky Rules",
+    "高リスクルールを一括削除",
+    "고위험 규칙 일괄 제거",
+    "Удалить все опасные правила",
+    "Eliminar reglas peligrosas",
+    "Supprimer les règles à risque"
+  ],
+  "刷新规则": [
+    "重新整理規則",
+    "Refresh Rules",
+    "ルール更新",
+    "규칙 새로고침",
+    "Обновить",
+    "Actualizar reglas",
+    "Actualiser"
+  ],
+  "正在从 Microsoft Graph 读取云端收件箱规则…": [
+    "正在從 Microsoft Graph 讀取雲端收件匣規則…",
+    "Loading cloud inbox rules from Microsoft Graph…",
+    "Microsoft Graph から受信トレイルールを読み込み中…",
+    "Microsoft Graph에서 클라우드 규칙을 불러오는 중…",
+    "Загрузка облачных правил из Microsoft Graph…",
+    "Cargando reglas en la nube desde Microsoft Graph…",
+    "Chargement des règles cloud depuis Microsoft Graph…"
+  ],
+  "🛡️ 隔离内嵌登录升级规则读写权限": [
+    "🛡️ 隔離內嵌登入升級規則讀寫權限",
+    "🛡️ Upgrade Rule Read/Write Scope via Isolated Login",
+    "🛡️ 隔離ログインでルール読み書き権限へアップグレード",
+    "🛡️ 격리 로그인으로 규칙 읽기/쓰기 권한 업그레이드",
+    "🛡️ Обновить права на правила через изолированный вход",
+    "🛡️ Actualizar permisos de reglas con inicio aislado",
+    "🛡️ Mettre à niveau les droits de règles via connexion isolée"
+  ],
+  "当前收件箱干干净净，没有任何云端转发或隐藏规则。": [
+    "目前收件匣乾乾淨淨，沒有任何雲端轉寄或隱藏規則。",
+    "Inbox is clean — no cloud forwarding or hidden rules configured.",
+    "受信トレイはクリーンです。クラウド転送や隠しルールはありません。",
+    "받은편지함이 깨끗합니다. 설정된 클라우드 전달 또는 숨김 규칙이 없습니다.",
+    "Входящие чисты — нет облачных правил пересылки или скрытого удаления.",
+    "La bandeja está limpia: no hay reglas de reenvío ni reglas ocultas.",
+    "La boîte de réception est propre — aucune règle de transfert ou cachée."
+  ],
+  "已停用": [
+    "已停用",
+    "Disabled",
+    "無効",
+    "비활성화됨",
+    "Отключено",
+    "Desactivada",
+    "Désactivée"
+  ],
+  "高危：": [
+    "高危：",
+    "Risk: ",
+    "高リスク：",
+    "위험: ",
+    "Риск: ",
+    "Riesgo: ",
+    "Risque : "
+  ],
+  "条件：": [
+    "條件：",
+    "Condition: ",
+    "条件：",
+    "조건: ",
+    "Условие: ",
+    "Condición: ",
+    "Condition : "
+  ],
+  "→ 动作：": [
+    "→ 動作：",
+    "→ Action: ",
+    "→ 動作：",
+    "→ 동작: ",
+    "→ Действие: ",
+    "→ Acción: ",
+    "→ Action : "
+  ],
+  "删除中…": [
+    "刪除中…",
+    "Deleting…",
+    "削除中…",
+    "삭제 중…",
+    "Удаление…",
+    "Eliminando…",
+    "Suppression…"
+  ],
+  "新建云端 24h 自动转发 / 发件人白名单规则": [
+    "新建雲端 24h 自動轉寄 / 寄件者白名單規則",
+    "New 24/7 Cloud Auto-Forward / Sender Whitelist Rule",
+    "クラウド24時間自動転送／送信者ホワイトリストルール作成",
+    "클라우드 24시간 자동 전달 / 발신자 화이트리스트 규칙 생성",
+    "Новое облачное правило 24/7 автопересылки / белого списка",
+    "Nueva regla en la nube 24/7 de auto-reenvío / lista blanca",
+    "Nouvelle règle cloud 24h/24 de transfert auto / liste blanche"
+  ],
+  "直接写入微软服务器，关闭 MailDesk 后依然全天候生效": [
+    "直接寫入微軟伺服器，關閉 MailDesk 後依然全天候生效",
+    "Saved directly on Microsoft servers — runs 24/7 even when MailDesk is closed",
+    "Microsoftサーバーへ直接保存され、アプリ終了後も24時間稼働します",
+    "Microsoft 서버에 직접 저장되어 앱을 닫아도 24시간 작동합니다",
+    "Хранится на сервере Microsoft и работает 24/7 даже при закрытом приложении",
+    "Guardada en servidores de Microsoft: activa 24/7 aunque cierre MailDesk",
+    "Enregistrée sur les serveurs Microsoft — active 24h/24 même l'application fermée"
+  ],
+  "规则名称": [
+    "規則名稱",
+    "Rule Name",
+    "ルール名",
+    "규칙 이름",
+    "Название правила",
+    "Nombre de la regla",
+    "Nom de la règle"
+  ],
+  "例如：自动汇总到主收件箱": [
+    "例如：自動彙總到主收件匣",
+    "e.g. Forward all to master inbox",
+    "例：メイン受信トレイへ自動集約",
+    "예: 마스터 메일함으로 자동 전달",
+    "Напр.: Пересылка на главный ящик",
+    "Ej.: Reenviar todo al buzón principal",
+    "Ex. : Transférer vers la boîte principale"
+  ],
+  "发件人包含（留空=所有来信）": [
+    "寄件者包含（留空=所有來信）",
+    "Sender Contains (blank = all incoming mail)",
+    "送信者に含む（空欄＝すべての受信メール）",
+    "발신자 포함 (비워두면 모든 수신 메일)",
+    "Отправитель содержит (пусто = все письма)",
+    "Remitente contiene (vacío = todos los correos)",
+    "L'expéditeur contient (vide = tous les e-mails)"
+  ],
+  "逗号分隔，如 openai.com, steam": [
+    "逗號分隔，如 openai.com, steam",
+    "Comma-separated, e.g. openai.com, steam",
+    "カンマ区切り（例: openai.com, steam）",
+    "쉼표로 구분 (예: openai.com, steam)",
+    "Через запятую, напр. openai.com, steam",
+    "Separados por comas, ej. openai.com, steam",
+    "Séparés par des virgules, ex. openai.com, steam"
+  ],
+  "逗号分隔，如 验证码, code": [
+    "逗號分隔，如 驗證碼, code",
+    "Comma-separated, e.g. verification, code",
+    "カンマ区切り（例: 認証コード, code）",
+    "쉼표로 구분 (예: 인증코드, code)",
+    "Через запятую, напр. код, code",
+    "Separados por comas, ej. código, code",
+    "Séparés par des virgules, ex. code, vérification"
+  ],
+  "云端自动转发至邮箱 (ForwardTo，可选)": [
+    "雲端自動轉寄至信箱 (ForwardTo，可選)",
+    "Cloud Forward To (ForwardTo, optional)",
+    "クラウド自動転送先 (ForwardTo・任意)",
+    "클라우드 자동 전달 대상 (ForwardTo, 선택)",
+    "Автопересылка на адрес (ForwardTo, опц.)",
+    "Reenviar en la nube a (ForwardTo, opcional)",
+    "Transférer dans le cloud vers (ForwardTo, optionnel)"
+  ],
+  "输入汇总主邮箱，多个用逗号分隔": [
+    "輸入彙總主信箱，多個用逗號分隔",
+    "Master email address(es), comma-separated",
+    "集約先メールアドレス（複数可・カンマ区切り）",
+    "수집할 마스터 이메일 입력 (쉼표 구분)",
+    "Главный email для сбора (через запятую)",
+    "Correo(s) principal(es) separados por comas",
+    "Adresse(s) principale(s) séparées par des virgules"
+  ],
+  "云端原样重定向至邮箱 (RedirectTo，保留原发件人头，可选)": [
+    "雲端原樣重新導向至信箱 (RedirectTo，保留原寄件者標頭，可選)",
+    "Cloud Redirect To (RedirectTo, preserves original sender, optional)",
+    "クラウドそのままリダイレクト先 (RedirectTo・元の送信者維持・任意)",
+    "클라우드 원본 리디렉션 (RedirectTo, 원 발신자 유지, 선택)",
+    "Перенаправить как есть (RedirectTo, сохраняет отправителя)",
+    "Redirigir intacto a (RedirectTo, conserva remitente, opcional)",
+    "Rediriger tel quel vers (RedirectTo, conserve l'expéditeur)"
+  ],
+  "保留原始发件人重定向至总号": [
+    "保留原始寄件者重新導向至總號",
+    "Redirect to master mailbox keeping original From header",
+    "元の送信者ヘッダーを保持してメイン口座へ転送",
+    "원래 발신자를 유지한 채 마스터 계정으로 리디렉션",
+    "Перенаправление на главный ящик с сохранением From",
+    "Redirigir al buzón maestro conservando el remitente",
+    "Rediriger vers la boîte maître en conservant l'expéditeur"
+  ],
+  "强制留存收件箱": [
+    "強制留存收件匣",
+    "Keep in Inbox",
+    "受信トレイへ強制移動",
+    "받은편지함에 유지",
+    "Оставлять во Входящих",
+    "Mantener en Entrada",
+    "Garder dans Réception"
+  ],
+  "自动标为已读": [
+    "自動標為已讀",
+    "Mark as Read",
+    "自動で既読にする",
+    "자동 읽음 표시",
+    "Отмечать прочитанным",
+    "Marcar como leído",
+    "Marquer comme lu"
+  ],
+  "命中后停止后续规则": [
+    "命中後停止後續規則",
+    "Stop processing more rules",
+    "一致後に後続ルールを停止",
+    "일치 시 후속 규칙 중지",
+    "Остановить следующие правила",
+    "Detener reglas posteriores",
+    "Arrêter les règles suivantes"
+  ],
+  "部署到当前账号": [
+    "部署到目前帳號",
+    "Deploy to Current Account",
+    "現在のアカウントに適用",
+    "현재 계정에 배포",
+    "Применить к текущему аккаунту",
+    "Implementar en cuenta actual",
+    "Déployer sur le compte actuel"
+  ],
+  "批量下发到已选": [
+    "批次下發到已選",
+    "Batch deploy to",
+    "選択中の",
+    "선택된",
+    "Развернуть на",
+    "Implementar en",
+    "Déployer sur"
+  ],
+  "Outlook 别名（Alias）新增、切换主别名与回写本地库": [
+    "Outlook 別名（Alias）新增、切換主別名與回寫本機資料庫",
+    "Outlook Alias Management & Primary Email Writeback",
+    "Outlookエイリアス追加・プライマリ切替＆ローカルDB同期",
+    "Outlook 별칭(Alias) 추가, 주 별칭 전환 및 로컬 DB 반영",
+    "Управление псевдонимами Outlook и синхронизация основного адреса",
+    "Gestión de alias de Outlook y sincronización del correo principal",
+    "Gestion des alias Outlook et synchronisation de l'adresse principale"
+  ],
+  "通过账号专属代理打开独立无痕养护窗直达微软别名页（account.live.com/names/manage）。顶部悬浮栏支持一键填号密、随机生成全新 @outlook.com 别名并填入，设置新主别名后点击悬浮栏「同步新主邮箱回库」即可自动更新 MailDesk 账号并把旧邮箱保留在备注中。": [
+    "透過帳號專屬代理開啟獨立無痕養護視窗直達微軟別名頁（account.live.com/names/manage）。頂部懸浮欄支援一鍵填號密、隨機產生全新 @outlook.com 別名並填入，設定新主別名後點擊懸浮欄「同步新主信箱回庫」即可自動更新 MailDesk 帳號並把舊信箱保留在備註中。",
+    "Opens Microsoft's alias page (account.live.com/names/manage) in an isolated proxy window. Use the floating helper bar to auto-fill credentials, generate a random @outlook.com alias, and sync the new primary alias back to MailDesk (archiving the old email in notes).",
+    "専用プロキシ＋独立シークレット画面でMicrosoftエイリアス管理ページを開きます。上部バーから自動ログインやランダムな @outlook.com エイリアス生成・入力が可能で、新しいプライマリ設定後にワンクリックでMailDeskへ同期（旧アドレスはメモへ保存）できます。",
+    "계정 전용 프록시가 적용된 격리 창에서 Microsoft 별칭 페이지(account.live.com/names/manage)를 엽니다. 상단 플로팅 바로 자동 로그인 및 랜덤 @outlook.com 별칭 생성이 가능하며, 새 주 별칭 설정 후 클릭 한 번으로 MailDesk DB에 동기화(기존 주소는 메모에 보관)합니다.",
+    "Открывает страницу псевдонимов Microsoft в изолированном окне через прокси аккаунта. Верхняя панель позволяет в 1 клик ввести пароль, сгенерировать новый @outlook.com псевдоним и синхронизировать новый основной адрес обратно в базу MailDesk.",
+    "Abre la página de alias de Microsoft en una ventana aislada con proxy. La barra flotante permite autocompletar credenciales, generar un alias @outlook.com aleatorio y sincronizar el nuevo correo principal en MailDesk.",
+    "Ouvre la page d'alias Microsoft dans une fenêtre isolée sous proxy. La barre flottante permet la saisie 1-clic, la génération d'un alias @outlook.com aléatoire et la synchronisation du nouvel e-mail principal dans MailDesk."
+  ],
+  "可选：预设想要添加的新别名前缀（留空自动随机生成）": [
+    "可選：預設想要新增的新別名前綴（留空自動隨機產生）",
+    "Optional: preset alias prefix (leave blank for random generator)",
+    "任意：追加したい新エイリアスのプレフィックス（空欄で自動ランダム生成）",
+    "선택: 추가할 새 별칭 접두사 (비워두면 자동 랜덤 생성)",
+    "Опционально: префикс нового псевдонима (пусто = случайный)",
+    "Opcional: prefijo del nuevo alias (vacío = aleatorio)",
+    "Optionnel : préfixe du nouvel alias (vide = aléatoire)"
+  ],
+  "打开隔离别名管理窗口": [
+    "開啟隔離別名管理視窗",
+    "Open Isolated Alias Manager",
+    "隔離エイリアス管理画面を開く",
+    "격리 별칭 관리 창 열기",
+    "Открыть окно псевдонимов",
+    "Abrir gestor aislado de alias",
+    "Ouvrir le gestionnaire d'alias isolé"
+  ],
+  "修改微软密码并一键 DPAPI 加密回写本地数据库": [
+    "修改微軟密碼並一鍵 DPAPI 加密回寫本機資料庫",
+    "Change Microsoft Password & Encrypt-Sync Back to Local DB",
+    "Microsoftパスワード変更＆ローカル暗号化DBへワンクリック同期",
+    "Microsoft 비밀번호 변경 및 로컬 DPAPI 암호화 DB 즉시 동기화",
+    "Смена пароля Microsoft с зашифрованной записью в локальную БД",
+    "Cambiar contraseña de Microsoft y guardar cifrada en la BD local",
+    "Changer le mot de passe Microsoft et synchroniser chiffré en base locale"
+  ],
+  "买来的批量号一键洗密防找回：隔离窗口悬浮栏自动携带当前旧密码与随机高强度新密码（或下方预设统一新密码），点击「填旧密+新密」瞬间填满改密表单，改密完成后点一下「加密回写新密码」即刻同步至 MailDesk 本地加密库。": [
+    "買來的批次號一鍵洗密防找回：隔離視窗懸浮欄自動攜帶目前舊密碼與隨機高強度新密碼（或下方預設統一新密碼），點擊「填舊密+新密」瞬間填滿改密表單，改密完成後點一下「加密回寫新密碼」即刻同步至 MailDesk 本機加密庫。",
+    "Rotate passwords cleanly in an isolated proxy window: the floating helper bar carries the current password plus a random strong password (or your preset below), fills the change-password form in 1 click, and encrypt-saves the new password straight back into MailDesk.",
+    "隔離ウィンドウのフローティングバーが現在のパスワードと強力な新パスワード（または下の指定パスワード）を保持し、ワンクリックで変更フォームへ自動入力します。変更後に「新パスワードを暗号化保存」を押すだけでMailDeskの暗号化DBに即座に反映されます。",
+    "격리 창 상단 바가 기존 비밀번호와 강력한 새 비밀번호(또는 아래 지정 비밀번호)를 자동으로 준비하여 클릭 한 번으로 변경 양식을 채우고, 변경 완료 후 클릭 한 번으로 MailDesk 로컬 암호화 DB에 즉시 저장합니다.",
+    "Панель в изолированном окне автоматически подставляет старый и новый надёжный пароль в форму смены пароля Microsoft, а затем в один клик шифрует и сохраняет новый пароль в базу MailDesk.",
+    "La barra flotante en la ventana aislada rellena la contraseña actual y la nueva contraseña segura en 1 clic, y tras cambiarla la guarda cifrada directamente en MailDesk.",
+    "La barre flottante dans la fenêtre isolée remplit l'ancien et le nouveau mot de passe fort en 1 clic, puis enregistre le nouveau mot de passe chiffré dans MailDesk."
+  ],
+  "可选：预设新密码（留空则每号随机强密）": [
+    "可選：預設新密碼（留空則每號隨機強密）",
+    "Optional: preset new password (blank = random strong password)",
+    "任意：共通の新パスワード（空欄でランダムな強固パスワード生成）",
+    "선택: 새 비밀번호 지정 (비워두면 계정별 랜덤 강력 비밀번호)",
+    "Опционально: задать пароль (пусто = случайный надёжный)",
+    "Opcional: nueva contraseña fija (vacío = aleatoria segura)",
+    "Optionnel : nouveau mot de passe (vide = aléatoire fort)"
+  ],
+  "生成随机强密": [
+    "產生隨機強密",
+    "Generate Strong Password",
+    "ランダム強固パスワード",
+    "랜덤 강력 비밀번호 생성",
+    "Сгенерировать пароль",
+    "Generar contraseña fuerte",
+    "Générer un mot de passe fort"
+  ],
+  "打开隔离改密养护窗口": [
+    "開啟隔離改密養護視窗",
+    "Open Isolated Password Changer",
+    "隔離パスワード変更画面を開く",
+    "격리 비밀번호 변경 창 열기",
+    "Открыть окно смены пароля",
+    "Abrir ventana aislada de contraseña",
+    "Ouvrir la fenêtre isolée de mot de passe"
+  ],
+  "批量顺序排队改密进度：第": [
+    "批次順序排隊改密進度：第",
+    "Batch password queue: #",
+    "一括変更キュー：",
+    "일괄 변경 대기열: ",
+    "Очередь смены пароля: №",
+    "Cola de contraseñas: #",
+    "File mots de passe : n°"
+  ],
+  "个（": [
+    "個（",
+    " (",
+    "件目（",
+    "번째 (",
+    " (",
+    " (",
+    " ("
+  ],
+  "打开当前并推进下一个 →": [
+    "開啟目前並推進下一個 →",
+    "Open Current & Advance Next →",
+    "現在の画面を開いて次へ進める →",
+    "현재 계정 열고 다음으로 이동 →",
+    "Открыть текущий и перейти к следующему →",
+    "Abrir actual y avanzar al siguiente →",
+    "Ouvrir l'actuel et passer au suivant →"
+  ],
+  "绑定安全辅助邮箱 & 开启微软 2FA 双重验证（自动嗅探密钥/25位恢复码）": [
+    "綁定安全輔助信箱 & 開啟微軟 2FA 雙重驗證（自動嗅探金鑰/25位復原碼）",
+    "Bind Recovery Email & Enable Microsoft 2FA (Auto-Extract TOTP & 25-Char Recovery Code)",
+    "補助メール登録＆Microsoft 2FA有効化（TOTP秘密鍵・25桁回復コード自動抽出）",
+    "복구 이메일 연결 및 Microsoft 2FA 활성화 (TOTP 시크릿 / 25자리 복구 코드 자동 추출)",
+    "Привязка резервной почты и 2FA Microsoft (автоизвлечение TOTP и 25-значного кода)",
+    "Vincular correo de recuperación y 2FA de Microsoft (extracción auto de TOTP y código de 25 dígitos)",
+    "Lier un e-mail de secours & activer la 2FA Microsoft (extraction auto TOTP & code 25 caractères)"
+  ],
+  "可指定库内任意接码邮箱作为新辅助邮箱：悬浮栏支持「一键填辅助邮箱」与「秒查微软安全码」（自动从 MailDesk 库内收信提取 6/7 位微软安全码并填入页面）；在开启身份验证器或生成恢复码页面，点击「提取页面 2FA 密钥/恢复码并回写」即可自动抓取 Base32 密钥与 25 位恢复码，实时算出 6 位动态码完成激活并加密存入本地库！": [
+    "可指定庫內任意接碼信箱作為新輔助信箱：懸浮欄支援「一鍵填輔助信箱」與「秒查微軟安全碼」（自動從 MailDesk 庫內收信提取 6/7 位微軟安全碼並填入頁面）；在開啟身份驗證器或產生復原碼頁面，點擊「提取頁面 2FA 金鑰/復原碼並回寫」即可自動抓取 Base32 金鑰與 25 位復原碼，即時算出 6 位動態碼完成啟用並加密存入本機資料庫！",
+    "Pick any MailDesk mailbox as your recovery email: the floating bar fills the recovery address and fetches incoming 6/7-digit Microsoft security codes across mailboxes in 1 click. When enabling Authenticator or viewing recovery codes, 1 click extracts the Base32 TOTP secret & 25-character recovery code, fills the live 6-digit verification code, and encrypt-saves everything to MailDesk!",
+    "MailDesk内の任意のメールボックスを補助メールに指定可能：フローティングバーから補助メール入力やMicrosoftセキュリティコードの自動受信・自動入力がワンクリックで行えます。2FA設定画面ではBase32秘密鍵と25桁回復コードを自動抽出し、6桁コードを入力して暗号化DBへ自動保存します。",
+    "MailDesk 내 다른 메일함을 복구 이메일로 지정할 수 있습니다. 상단 바에서 복구 이메일 자동 입력과 Microsoft 보안 코드 즉시 수신/입력을 지원하며, 2FA 설정 페이지에서 Base32 시크릿 키와 25자리 복구 코드를 자동 추출해 실시간 6자리 코드로 인증을 완료하고 로컬 DB에 암호화 저장합니다.",
+    "Выберите любой ящик из MailDesk как резервный: панель помощника в 1 клик введёт адрес и автоматически получит из него код безопасности Microsoft. На странице настройки 2FA она сама извлечёт Base32-ключ и 25-значный код восстановления, введёт текущий 6-значный TOTP и зашифрует их в базе!",
+    "Elija cualquier buzón de MailDesk como correo de recuperación: la barra flotante rellena el correo y obtiene al instante el código de seguridad de Microsoft. Al activar 2FA, extrae la clave Base32 y el código de 25 caracteres, calcula el código TOTP y los guarda cifrados.",
+    "Choisissez n'importe quelle boîte MailDesk comme e-mail de secours : la barre flottante saisit l'adresse et récupère instantanément le code de sécurité Microsoft. Lors de l'activation 2FA, elle extrait la clé Base32 et le code de récupération de 25 caractères, remplit le code à 6 chiffres et chiffre le tout dans MailDesk."
+  ],
+  "从 MailDesk 库内选择辅助接码邮箱（推荐，可跨号自动秒收安全码）": [
+    "從 MailDesk 庫內選擇輔助接碼信箱（推薦，可跨號自動秒收安全碼）",
+    "Pick Recovery Mailbox from MailDesk (recommended for auto OTP pickup)",
+    "MailDesk内から補助メールを選択（推奨・認証コードを自動受信）",
+    "MailDesk 내 복구 메일함 선택 (권장, 보안 코드 자동 수신)",
+    "Выбрать резервный ящик из MailDesk (автополучение кодов)",
+    "Elegir buzón de recuperación de MailDesk (recomendado)",
+    "Choisir une boîte de secours dans MailDesk (recommandé)"
+  ],
+  "手动输入或暂不指定": [
+    "手動輸入或暫不指定",
+    "Type manually or leave unset",
+    "手動入力または未指定",
+    "직접 입력 또는 지정 안 함",
+    "Ввести вручную или не указывать",
+    "Escribir manualmente o dejar vacío",
+    "Saisir manuellement ou ne pas définir"
+  ],
+  "或自定义辅助邮箱地址": [
+    "或自訂輔助信箱地址",
+    "Or Custom Recovery Email Address",
+    "または任意の補助メールアドレス",
+    "또는 사용자 지정 복구 이메일 주소",
+    "Или свой резервный email",
+    "O dirección de recuperación personalizada",
+    "Ou adresse de récupération personnalisée"
+  ],
+  "例如 recovery_master@gmail.com": [
+    "例如 recovery_master@gmail.com",
+    "e.g. recovery_master@gmail.com",
+    "例: recovery_master@gmail.com",
+    "예: recovery_master@gmail.com",
+    "Напр. recovery_master@gmail.com",
+    "Ej. recovery_master@gmail.com",
+    "Ex. recovery_master@gmail.com"
+  ],
+  "打开辅助邮箱 & 2FA 隔离配置窗口": [
+    "開啟輔助信箱 & 2FA 隔離設定視窗",
+    "Open Isolated Recovery & 2FA Setup",
+    "補助メール＆2FA隔離設定画面を開く",
+    "복구 이메일 및 2FA 격리 설정 창 열기",
+    "Открыть окно резервной почты и 2FA",
+    "Abrir configuración aislada de recuperación y 2FA",
+    "Ouvrir la configuration isolée de secours & 2FA"
+  ],
+  "被封锁 / 异地风控锁定账号 · 独立代理辅助解锁窗": [
+    "被封鎖 / 異地風控鎖定帳號 · 獨立代理輔助解鎖視窗",
+    "Locked / Risk-Flagged Account · Isolated Proxy Assisted Unlock",
+    "ロック・風控制限アカウント用・独立プロキシ解除支援ウィンドウ",
+    "잠김 / 위험 감지 계정 · 독립 프록시 보조 잠금 해제 창",
+    "Заблокированный аккаунт · окно разблокировки через выделенный прокси",
+    "Cuenta bloqueada · ventana aislada de desbloqueo con proxy",
+    "Compte verrouillé · fenêtre isolée d'aide au déblocage sous proxy"
+  ],
+  "针对触发“帐户已暂时锁定 / 检测到异常活动”的 Outlook 账号，使用该号绑定的独立代理与无痕隔离环境打开微软解锁页。悬浮栏自动帮您填入账号密码，您在可见窗口内完成微软人机校验或手机接码解锁后，点击悬浮栏「已完成人工解锁 · 重测恢复在线」即可一键刷新账号在线状态。": [
+    "針對觸發「帳戶已暫時鎖定 / 偵測到異常活動」的 Outlook 帳號，使用該號綁定的獨立代理與無痕隔離環境開啟微軟解鎖頁。懸浮欄自動幫您填入帳號密碼，您在可見視窗內完成微軟人機校驗或手機接碼解鎖後，點擊懸浮欄「已完成人工解鎖 · 重測恢復在線」即可一鍵重新整理帳號在線狀態。",
+    "For Outlook accounts flagged as temporarily locked or unusual activity, opens Microsoft's unlock flow through the account's dedicated proxy in an isolated profile. Complete Microsoft's verification in the visible window, then click 'Unlocked · Re-test Online' on the helper bar to restore healthy status.",
+    "「アカウントが一時的にロックされました」等の制限を受けたOutlookアカウントに対し、専用プロキシ＋独立環境で解除ページを開きます。画面上で認証やSMS解除を完了した後、上部バーの「解除完了・再テスト」を押すとオンライン状態へ即時復帰します。",
+    "'계정이 일시적으로 잠겼습니다 / 비정상적인 활동 감지' 상태인 Outlook 계정을 전용 프록시 및 격리 환경에서 엽니다. 창에서 본인 확인 또는 SMS 인증을 마친 뒤 상단 바의 '잠금 해제 완료 · 온라인 재테스트'를 누르면 정상 상태로 즉시 복구됩니다.",
+    "Для временно заблокированных аккаунтов Outlook открывает страницу Microsoft через привязанный прокси в изолированном профиле. После прохождения проверки или SMS вручную нажмите на панели «Разблокировано · Проверить сеть» для восстановления статуса.",
+    "Para cuentas Outlook bloqueadas temporalmente, abre Microsoft mediante el proxy asignado en un entorno aislado. Tras completar la verificación manual o por SMS en la ventana, pulse 'Desbloqueado · Probar conexión' en la barra superior.",
+    "Pour les comptes Outlook temporairement verrouillés, ouvre Microsoft via le proxy dédié dans un profil isolé. Après avoir effectué la vérification ou le SMS dans la fenêtre visible, cliquez sur « Débloqué · Retester en ligne »."
+  ],
+  "打开独立代理辅助解锁窗口": [
+    "開啟獨立代理輔助解鎖視窗",
+    "Open Isolated Proxy Unlock Window",
+    "独立プロキシ解除支援画面を開く",
+    "독립 프록시 잠금 해제 창 열기",
+    "Открыть окно разблокировки с прокси",
+    "Abrir ventana aislada de desbloqueo",
+    "Ouvrir la fenêtre isolée de déblocage"
+  ],
+  "收信时自动将垃圾箱邮件移回收件箱": [
+    "收信時自動將垃圾箱郵件移回收件匣",
+    "Auto-Move Junk Emails Back to Inbox on Fetch",
+    "受信時に迷惑メールを自動で受信トレイへ戻す",
+    "수신 시 스팸함 메일을 받은편지함으로 자동 이동",
+    "Автоперенос писем из «Спама» во «Входящие» при получении",
+    "Mover correos de Spam a Bandeja de entrada al sincronizar",
+    "Replacer automatiquement les spams dans la boîte de réception"
+  ],
+  "防误判捞信": [
+    "防誤判撈信",
+    "Junk Rescue",
+    "誤判定救出",
+    "스팸 자동복구",
+    "Анти-спам",
+    "Rescate Spam",
+    "Anti-faux-spam"
+  ],
+  "发现垃圾箱 (Junk) 内有邮件时自动调用服务端接口移回主收件箱 (Inbox)，解除超链接与验证码屏蔽": [
+    "發現垃圾箱 (Junk) 內有郵件時自動呼叫伺服器端介面移回主收件匣 (Inbox)，解除超連結與驗證碼屏蔽",
+    "Automatically moves emails from Junk back to Inbox on the server during sync, unblocking links and verification codes",
+    "迷惑メールフォルダ内のメールをサーバー側で自動的に受信トレイへ移動し、リンク制限を解除します",
+    "동기화 중 스팸함 메일을 서버 측에서 받은편지함으로 자동 이동시켜 링크 및 인증 코드 차단을 해제합니다",
+    "Автоматически перемещает письма из папки «Нежелательная почта» во «Входящие» на сервере, разблокируя ссылки",
+    "Mueve automáticamente correos de Spam a Entrada en el servidor al sincronizar, desbloqueando enlaces",
+    "Déplace automatiquement les courriers indésirables vers la boîte de réception sur le serveur pour débloquer les liens"
+  ],
+  "Outlook 专属养护": [
+    "Outlook 專屬養護",
+    "Outlook Suite",
+    "Outlook専用管理",
+    "Outlook 전용 관리",
+    "Outlook-центр",
+    "Suite Outlook",
+    "Suite Outlook"
+  ],
+  "Outlook 专属养护中心：隔离代理登录转 Token、垃圾箱自动捞信、云端规则/自动转发、别名管理、改密回写、2FA 与辅助解锁": [
+    "Outlook 專屬養護中心：隔離代理登入轉 Token、垃圾箱自動撈信、雲端規則/自動轉寄、別名管理、改密回寫、2FA 與輔助解鎖",
+    "Outlook Exclusive Suite: Isolated proxy login to Token, Junk rescue, cloud rules/auto-forward, alias, password sync, 2FA & unlock",
+    "Outlook専用センター：隔離プロキシログイン・迷惑メール救出・クラウドルール・エイリアス・パスワード変更・2FA・ロック解除",
+    "Outlook 전용 센터: 격리 프록시 토큰 발급, 스팸 복구, 클라우드 규칙/전달, 별칭, 비밀번호 변경, 2FA 및 잠금 해제",
+    "Центр Outlook: изолированный вход за токеном, анти-спам, облачные правила, псевдонимы, смена пароля, 2FA и разблокировка",
+    "Centro exclusivo Outlook: inicio aislado con proxy, rescate de spam, reglas/reenvío en la nube, alias, contraseñas, 2FA y desbloqueo",
+    "Suite exclusive Outlook : connexion proxy isolée, récupération spam, règles cloud, alias, mot de passe, 2FA et déblocage"
+  ],
+  "Outlook 批量养护": [
+    "Outlook 批次養護",
+    "Outlook Batch Suite",
+    "Outlook一括管理",
+    "Outlook 일괄 관리",
+    "Пакетный Outlook",
+    "Outlook por lotes",
+    "Outlook par lot"
+  ],
+  "Outlook 专属养护与云端规则": [
+    "Outlook 專屬養護與雲端規則",
+    "Outlook Suite & Cloud Rules",
+    "Outlook専用管理＆クラウドルール",
+    "Outlook 전용 관리 및 클라우드 규칙",
+    "Обслуживание и облачные правила Outlook",
+    "Mantenimiento y reglas nube Outlook",
+    "Maintenance & règles cloud Outlook"
+  ],
+  "最大登录间隔不能小于最小登录间隔": [
+    "最大登入間隔不能小於最小登入間隔",
+    "Max login delay cannot be less than min login delay",
+    "最大ログイン間隔は最小間隔以上に設定してください",
+    "최대 로그인 간격은 최소 간격보다 작을 수 없습니다",
+    "Макс. интервал входа не может быть меньше минимального",
+    "El intervalo máximo no puede ser menor que el mínimo",
+    "L'intervalle maximal ne peut pas être inférieur au minimal"
+  ],
+  "邮件后处理选择“移动到文件夹”时必须填写目标文件夹": [
+    "郵件後處理選擇「移動到資料夾」時必須填寫目標資料夾",
+    "Target folder is required when post-action is set to Move",
+    "「フォルダへ移動」を選択した場合は移動先フォルダを入力してください",
+    "'폴더로 이동' 선택 시 대상 폴더를 입력해야 합니다",
+    "Укажите целевую папку для действия «Переместить»",
+    "Debe especificar la carpeta de destino al elegir Mover",
+    "Le dossier cible est requis pour l'action Déplacer"
+  ],
+  "启用邮件修改/删除后处理时，必须勾选风险确认项": [
+    "啟用郵件修改/刪除後處理時，必須開啟確認允許修改選項",
+    "Please enable 'Confirm remote modifications' before modifying remote mail",
+    "リモート変更・削除を有効にするには確認スイッチをオンにしてください",
+    "원격 메일 수정/삭제를 사용하려면 확인 스위치를 켜야 합니다",
+    "Включите подтверждение удалённых изменений для модификации почты",
+    "Active la confirmación antes de permitir modificaciones remotas",
+    "Veuillez activer la confirmation des modifications distantes"
+  ]
+};
+
+export const TEMPLATE_DICT: Record<string, LocaleTuple7> = {
+  "例如：CODE-[0-9]{6}": [
+    "例如：CODE-[0-9]{6}",
+    "e.g. CODE-[0-9]{6}",
+    "例：CODE-[0-9]{6}",
+    "예: CODE-[0-9]{6}",
+    "Напр.: CODE-[0-9]{6}",
+    "Ej.: CODE-[0-9]{6}",
+    "Ex. : CODE-[0-9]{6}"
+  ],
+  "正则（可选，如 \\b\\d{6}\\b）": [
+    "正規（可選，如 \\b\\d{6}\\b）",
+    "Regex (optional, e.g. \\b\\d{6}\\b)",
+    "正規表現（任意、例: \\b\\d{6}\\b）",
+    "정규식 (선택, 예: \\b\\d{6}\\b)",
+    "Регулярное выр. (опц., напр. \\b\\d{6}\\b)",
+    "Regex (opcional, p. ej. \\b\\d{6}\\b)",
+    "Regex (optionnel, ex. \\b\\d{6}\\b)"
+  ],
+  "--- 原始邮件 ---\n发件人: {0}\n时间: {1}\n主题: {2}\n\n{3}": [
+    "--- 原始郵件 ---\n寄件者: {0}\n時間: {1}\n主旨: {2}\n\n{3}",
+    "--- Original Message ---\nFrom: {0}\nDate: {1}\nSubject: {2}\n\n{3}",
+    "--- 元のメッセージ ---\n差出人: {0}\n日時: {1}\n件名: {2}\n\n{3}",
+    "--- 원본 메일 ---\n보낸 사람: {0}\n시간: {1}\n제목: {2}\n\n{3}",
+    "--- Исходное письмо ---\nОт: {0}\nДата: {1}\nТема: {2}\n\n{3}",
+    "--- Mensaje original ---\nDe: {0}\nFecha: {1}\nAsunto: {2}\n\n{3}",
+    "--- Message original ---\nDe : {0}\nDate : {1}\nObjet : {2}\n\n{3}"
+  ],
+  "---------- 转发的邮件 ----------\n发件人: {0}\n时间: {1}\n主题: {2}\n收件人: {3}\n\n{4}": [
+    "---------- 轉寄的郵件 ----------\n寄件者: {0}\n時間: {1}\n主旨: {2}\n收件者: {3}\n\n{4}",
+    "---------- Forwarded Message ----------\nFrom: {0}\nDate: {1}\nSubject: {2}\nTo: {3}\n\n{4}",
+    "---------- 転送メッセージ ----------\n差出人: {0}\n日時: {1}\n件名: {2}\n宛先: {3}\n\n{4}",
+    "---------- 전달된 메일 ----------\n보낸 사람: {0}\n시간: {1}\n제목: {2}\n받는 사람: {3}\n\n{4}",
+    "---------- Пересланное письмо ----------\nОт: {0}\nДата: {1}\nТема: {2}\nКому: {3}\n\n{4}",
+    "---------- Mensaje reenviado ----------\nDe: {0}\nFecha: {1}\nAsunto: {2}\nPara: {3}\n\n{4}",
+    "---------- Message transféré ----------\nDe : {0}\nDate : {1}\nObjet : {2}\nÀ : {3}\n\n{4}"
+  ],
+  "2FA 动态验证码（剩余 {0} 秒刷新）· 单击复制": [
+    "2FA 動態驗證碼（剩餘 {0} 秒更新）· 點擊複製",
+    "2FA TOTP Code (refreshes in {0}s) · Click to copy",
+    "2FA ワンタイムコード（残り {0} 秒で更新）· クリックでコピー",
+    "2FA 동적 인증코드 ({0}초 후 갱신) · 클릭하여 복사",
+    "Код 2FA (обновление через {0} с) · Нажмите для копирования",
+    "Código 2FA (se renueva en {0} s) · Clic para copiar",
+    "Code 2FA (actualisation dans {0} s) · Cliquer pour copier"
+  ],
+  "EML 原件 ({0})": [
+    "EML 原件 ({0})",
+    "Raw EML ({0})",
+    "EML 元ファイル ({0})",
+    "EML 원본 ({0})",
+    "Оригинал EML ({0})",
+    "EML original ({0})",
+    "EML original ({0})"
+  ],
+  "EML 已导出：{0}": [
+    "EML 已匯出：{0}",
+    "EML exported: {0}",
+    "EML を書き出しました：{0}",
+    "EML 내보내기 완료: {0}",
+    "EML экспортирован: {0}",
+    "EML exportado: {0}",
+    "EML exporté : {0}"
+  ],
+  "IDLE 秒级接码 ({0})": [
+    "IDLE 秒級接碼 ({0})",
+    "IDLE Instant OTP ({0})",
+    "IDLE 即時受信 ({0})",
+    "IDLE 실시간 수신 ({0})",
+    "Мгновенный IDLE ({0})",
+    "IDLE instantáneo ({0})",
+    "IDLE instantané ({0})"
+  ],
+  "MX 识别：{0}": [
+    "MX 識別：{0}",
+    "MX Detected: {0}",
+    "MX 判定：{0}",
+    "MX 식별: {0}",
+    "MX определён: {0}",
+    "MX detectado: {0}",
+    "MX détecté : {0}"
+  ],
+  "OAuth2 授权成功：已自动填入 {0}": [
+    "OAuth2 授權成功：已自動填入 {0}",
+    "OAuth2 authorized: autofilled {0}",
+    "OAuth2 認証成功：{0} を自動入力しました",
+    "OAuth2 인증 성공: {0} 자동 입력됨",
+    "OAuth2 авторизован: {0} заполнено",
+    "OAuth2 autorizado: {0} autocompletado",
+    "OAuth2 autorisé : {0} rempli automatiquement"
+  ],
+  "Outlook Token 刷新完成：成功 {0}/{1}（获取最新 RT {2} 个）": [
+    "Outlook Token 更新完成：成功 {0}/{1}（取得最新 RT {2} 個）",
+    "Outlook Token refresh done: {0}/{1} succeeded ({2} new RTs)",
+    "Outlook Token 更新完了：成功 {0}/{1}（新規 RT {2} 件取得）",
+    "Outlook Token 갱신 완료: 성공 {0}/{1} (최신 RT {2}개 획득)",
+    "Обновление Outlook Token: {0}/{1} успешно (новых RT: {2})",
+    "Token de Outlook actualizado: {0}/{1} con éxito ({2} nuevos RT)",
+    "Actualisation Token Outlook : {0}/{1} réussis ({2} nouveaux RT)"
+  ],
+  "Outlook 收件规则只读安全检查 · {0}": [
+    "Outlook 收件規則唯讀安全檢查 · {0}",
+    "Outlook Inbox Rules Read-Only Audit · {0}",
+    "Outlook 受信ルール読み取り専用セキュリティ診断 · {0}",
+    "Outlook 수신 규칙 읽기 전용 보안 점검 · {0}",
+    "Проверка правил входящих Outlook (только чтение) · {0}",
+    "Auditoría de reglas de Outlook (solo lectura) · {0}",
+    "Audit des règles Outlook (lecture seule) · {0}"
+  ],
+  "SMTP 自检：{0}": [
+    "SMTP 自檢：{0}",
+    "SMTP Check: {0}",
+    "SMTP 診断：{0}",
+    "SMTP 자가 점검: {0}",
+    "Проверка SMTP: {0}",
+    "Comprobación SMTP: {0}",
+    "Vérification SMTP : {0}"
+  ],
+  "Token 刷新完成：成功 {0}/{1}（更新新 RT {2} 个{3}）": [
+    "Token 更新完成：成功 {0}/{1}（更新新 RT {2} 個{3}）",
+    "Token refresh done: {0}/{1} succeeded ({2} new RTs{3})",
+    "Token 更新完了：成功 {0}/{1}（新規 RT {2} 件更新{3}）",
+    "Token 갱신 완료: 성공 {0}/{1} (새 RT {2}개 업데이트{3})",
+    "Обновление Token: {0}/{1} успешно (обновлено RT: {2}{3})",
+    "Token actualizado: {0}/{1} con éxito ({2} nuevos RT{3})",
+    "Token actualisé : {0}/{1} réussis ({2} nouveaux RT{3})"
+  ],
+  "theme 主题 换肤 {0} {1} {2} {3}": [
+    "theme 主題 換膚 外觀 {0} {1} {2} {3}",
+    "theme appearance skin color {0} {1} {2} {3}",
+    "theme テーマ 外観 スキン {0} {1} {2} {3}",
+    "theme 테마 스킨 외관 {0} {1} {2} {3}",
+    "theme тема оформление скин {0} {1} {2} {3}",
+    "theme tema apariencia aspecto {0} {1} {2} {3}",
+    "theme thème apparence habillage {0} {1} {2} {3}"
+  ],
+  "{0}\n…（其余 {1} 行将在复制或保存时完整输出）": [
+    "{0}\n…（其餘 {1} 行將於複製或儲存時完整輸出）",
+    "{0}\n… ({1} more lines will be included in full when copied or saved)",
+    "{0}\n…（残り {1} 行はコピーまたは保存時にすべて出力されます）",
+    "{0}\n… (나머지 {1}줄은 복사 또는 저장 시 전체 출력됩니다)",
+    "{0}\n… (остальные {1} стр. будут полностью включены при копировании или сохранении)",
+    "{0}\n… (las {1} líneas restantes se incluirán completas al copiar o guardar)",
+    "{0}\n… (les {1} lignes restantes seront incluses intégralement à la copie ou l'enregistrement)"
+  ],
+  "{0} · {1} 封": [
+    "{0} · {1} 封",
+    "{0} · {1} msgs",
+    "{0} · {1} 通",
+    "{0} · {1}통",
+    "{0} · {1} писем",
+    "{0} · {1} correos",
+    "{0} · {1} e-mails"
+  ],
+  "{0} · 支持密码、授权码与一键 OAuth2": [
+    "{0} · 支援密碼、授權碼與一鍵 OAuth2",
+    "{0} · Supports password, app password & 1-click OAuth2",
+    "{0} · パスワード、アプリパスワード、ワンクリック OAuth2 対応",
+    "{0} · 비밀번호, 앱 비밀번호 및 원클릭 OAuth2 지원",
+    "{0} · Пароль, пароль приложения и OAuth2 в один клик",
+    "{0} · Admite contraseña, clave de aplicación y OAuth2 en 1 clic",
+    "{0} · Mot de passe, code d'application et OAuth2 en 1 clic"
+  ],
+  "{0} · 收取全部邮箱新邮件": [
+    "{0} · 收取全部信箱新郵件",
+    "{0} · Fetch new mail across all accounts",
+    "{0} · 全アカウントの新着メールを受信",
+    "{0} · 모든 메일함의 새 메일 가져오기",
+    "{0} · Проверить почту во всех ящиках",
+    "{0} · Recibir correos nuevos de todas las cuentas",
+    "{0} · Relever les nouveaux e-mails de tous les comptes"
+  ],
+  "{0} · 来自 {1}": [
+    "{0} · 來自 {1}",
+    "{0} · From {1}",
+    "{0} · {1} より",
+    "{0} · {1} 발송",
+    "{0} · от {1}",
+    "{0} · de {1}",
+    "{0} · de {1}"
+  ],
+  "{0} · 查看实时网络与协议诊断记录": [
+    "{0} · 檢視即時網路與通訊協定診斷記錄",
+    "{0} · View live network & protocol diagnostic logs",
+    "{0} · リアルタイム通信・プロトコル診断ログを表示",
+    "{0} · 실시간 네트워크 및 프로토콜 진단 로그 보기",
+    "{0} · Живой журнал сети и диагностики протоколов",
+    "{0} · Ver registros de red y diagnóstico de protocolos en vivo",
+    "{0} · Voir les journaux réseau et diagnostics protocole en direct"
+  ],
+  "{0} · 自动识别分隔符与 Token": [
+    "{0} · 自動識別分隔符號與 Token",
+    "{0} · Auto-detects delimiters & Tokens",
+    "{0} · 区切り文字と Token を自動認識",
+    "{0} · 구분자 및 Token 자동 인식",
+    "{0} · Автоопределение разделителей и Token",
+    "{0} · Detección automática de delimitadores y Token",
+    "{0} · Détection auto des séparateurs et Token"
+  ],
+  "{0} 启动与驻留行为": [
+    "{0} 啟動與常駐行為",
+    "{0} Startup & Tray Behavior",
+    "{0} の起動と常駐動作",
+    "{0} 시작 및 트레이 상주 동작",
+    "Запуск и работа {0} в фоне",
+    "Inicio y comportamiento en segundo plano de {0}",
+    "Démarrage et comportement en arrière-plan de {0}"
+  ],
+  "{0} 推送": [
+    "{0} 推播",
+    "{0} Push",
+    "{0} 通知",
+    "{0} 푸시",
+    "Уведомления {0}",
+    "Push {0}",
+    "Push {0}"
+  ],
+  "{0}{1}内容{2}": [
+    "{0}{1}內容{2}",
+    "{0} {1} content {2}",
+    "{0}{1}内容{2}",
+    "{0} {1} 내용 {2}",
+    "{0} {1} содержимое {2}",
+    "{0} {1} contenido {2}",
+    "{0} {1} contenu {2}"
+  ],
+  "{0}分": [
+    "{0}分",
+    "{0}m",
+    "{0}分",
+    "{0}분",
+    "{0} мин",
+    "{0} min",
+    "{0} min"
+  ],
+  "{0}已复制": [
+    "{0}已複製",
+    "{0} copied",
+    "{0}をコピーしました",
+    "{0} 복사됨",
+    "{0} скопировано",
+    "{0} copiado",
+    "{0} copié"
+  ],
+  "{0}已复制到剪贴板": [
+    "{0}已複製到剪貼簿",
+    "{0} copied to clipboard",
+    "{0}をクリップボードにコピーしました",
+    "{0} 클립보드에 복사됨",
+    "{0} скопировано в буфер",
+    "{0} copiado al portapapeles",
+    "{0} copié dans le presse-papiers"
+  ],
+  "{0}已复制（{1}s 后自动清空剪贴板）": [
+    "{0}已複製（{1}s 後自動清空剪貼簿）",
+    "{0} copied (auto-clears clipboard in {1}s)",
+    "{0}をコピーしました（{1}秒後に自動消去）",
+    "{0} 복사됨 ({1}초 후 클립보드 자동 비움)",
+    "{0} скопировано (очистка буфера через {1} с)",
+    "{0} copiado (se limpiará en {1} s)",
+    "{0} copié (vidage auto dans {1} s)"
+  ],
+  "· 共 {0} 行": [
+    "· 共 {0} 列",
+    "· {0} lines",
+    "· 計 {0} 行",
+    "· 총 {0}줄",
+    "· всего {0} стр.",
+    "· {0} líneas",
+    "· {0} lignes"
+  ],
+  "· 均耗时 {0}ms": [
+    "· 均耗時 {0}ms",
+    "· Avg {0}ms",
+    "· 平均 {0}ms",
+    "· 평균 {0}ms",
+    "· средн. {0}ms",
+    "· media {0}ms",
+    "· moy. {0}ms"
+  ],
+  "· 投递目标 {0}": [
+    "· 投遞目標 {0}",
+    "· Target {0}",
+    "· 送信先 {0}",
+    "· 발송 대상 {0}",
+    "· Получателей: {0}",
+    "· Destino {0}",
+    "· Cible {0}"
+  ],
+  "· 验证码 {0}": [
+    "· 驗證碼 {0}",
+    "· OTP {0}",
+    "· コード {0}",
+    "· 인증번호 {0}",
+    "· Код {0}",
+    "· Código {0}",
+    "· Code {0}"
+  ],
+  "● 正在监听剪贴板：请在浏览器复制新生成的{0}{1}授权码，切回本窗口即可自动填入…": [
+    "● 正在監聽剪貼簿：請於瀏覽器複製新產生的{0}{1}授權碼，切回本視窗即可自動填入…",
+    "● Watching clipboard: copy the newly generated {0}{1} app password in your browser and switch back to autofill…",
+    "● クリップボード監視中：ブラウザで発行した{0}{1}アプリパスワードをコピーして戻ると自動入力されます…",
+    "● 클립보드 감지 중: 브라우저에서 새로 발급한 {0}{1} 앱 비밀번호를 복사한 뒤 이 창으로 돌아오면 자동 입력됩니다…",
+    "● Ожидание буфера обмена: скопируйте пароль приложения {0}{1} в браузере и вернитесь в окно для автоподстановки…",
+    "● Escuchando portapapeles: copia la clave de aplicación {0}{1} en el navegador y vuelve a esta ventana para autocompletar…",
+    "● Écoute du presse-papiers : copiez le mot de passe d'application {0}{1} dans le navigateur puis revenez ici pour remplir…"
+  ],
+  "⚡ {0} 新收 {1} 封邮件{2}": [
+    "⚡ {0} 新收 {1} 封郵件{2}",
+    "⚡ {0} received {1} new mail(s){2}",
+    "⚡ {0} に新着メール {1} 通{2}",
+    "⚡ {0} 새 메일 {1}통 수신{2}",
+    "⚡ {0}: новых писем — {1}{2}",
+    "⚡ {0} recibió {1} correo(s) nuevo(s){2}",
+    "⚡ {0} a reçu {1} nouvel(aux) e-mail(s){2}"
+  ],
+  "⚡ 原地极速刷新该账号新邮件 ({0})": [
+    "⚡ 原地極速重新整理該帳號新郵件 ({0})",
+    "⚡ Instant Refresh Account ({0})",
+    "⚡ このアカウントを高速更新 ({0})",
+    "⚡ 이 계정 새 메일 즉시 새로고침 ({0})",
+    "⚡ Быстрое обновление ящика ({0})",
+    "⚡ Actualizar cuenta al instante ({0})",
+    "⚡ Actualisation rapide du compte ({0})"
+  ],
+  "⚡ 实时新邮件 [{0}]：{1}": [
+    "⚡ 即時新郵件 [{0}]：{1}",
+    "⚡ Live New Mail [{0}]: {1}",
+    "⚡ リアルタイム新着 [{0}]：{1}",
+    "⚡ 실시간 새 메일 [{0}]: {1}",
+    "⚡ Новое письмо [{0}]: {1}",
+    "⚡ Nuevo correo en vivo [{0}]: {1}",
+    "⚡ Nouvel e-mail en direct [{0}] : {1}"
+  ],
+  "⚡ 已为 {0} 个 IMAP 账号开启实时接码监听": [
+    "⚡ 已為 {0} 個 IMAP 帳號開啟即時接碼監聽",
+    "⚡ Live OTP listening enabled for {0} IMAP account(s)",
+    "⚡ {0} 件の IMAP アカウントでリアルタイム受信を開始しました",
+    "⚡ IMAP 계정 {0}개에 실시간 코드 수신 감지를 켰습니다",
+    "⚡ Мгновенный приём кодов включён для {0} IMAP-аккаунтов",
+    "⚡ Escucha instantánea activada para {0} cuenta(s) IMAP",
+    "⚡ Écoute OTP en direct activée pour {0} compte(s) IMAP"
+  ],
+  "⚡ 已复制验证码 {0}": [
+    "⚡ 已複製驗證碼 {0}",
+    "⚡ Copied OTP {0}",
+    "⚡ 認証コード {0} をコピーしました",
+    "⚡ 인증번호 {0} 복사됨",
+    "⚡ Код {0} скопирован",
+    "⚡ Código {0} copiado",
+    "⚡ Code {0} copié"
+  ],
+  "⚡ 批量静默激活完成：成功 {0} / {1}{2}": [
+    "⚡ 批次背景啟用完成：成功 {0} / {1}{2}",
+    "⚡ Batch silent activation done: {0} / {1} succeeded{2}",
+    "⚡ 一括サイレント有効化完了：成功 {0} / {1}{2}",
+    "⚡ 일괄 백그라운드 활성화 완료: 성공 {0} / {1}{2}",
+    "⚡ Пакетная активация завершена: {0} / {1}{2}",
+    "⚡ Activación silenciosa por lotes: {0} / {1} con éxito{2}",
+    "⚡ Activation silencieuse groupée : {0} / {1} réussis{2}"
+  ],
+  "⚡ 秒级接码 [{0}]{1}": [
+    "⚡ 秒級接碼 [{0}]{1}",
+    "⚡ Instant OTP [{0}]{1}",
+    "⚡ 即時コード受信 [{0}]{1}",
+    "⚡ 초고속 코드 수신 [{0}]{1}",
+    "⚡ Мгновенный код [{0}]{1}",
+    "⚡ Código al instante [{0}]{1}",
+    "⚡ Code instantané [{0}]{1}"
+  ],
+  "✅ {0} OAuth Token 刷新校验有效": [
+    "✅ {0} OAuth Token 更新校驗有效",
+    "✅ {0} OAuth Token refreshed & verified",
+    "✅ {0} の OAuth Token 更新・検証が正常です",
+    "✅ {0} OAuth Token 갱신 및 검증 유효",
+    "✅ OAuth Token для {0} успешно обновлён и проверен",
+    "✅ OAuth Token de {0} actualizado y verificado",
+    "✅ OAuth Token de {0} actualisé et valide"
+  ],
+  "✅ {0} 已是最新（暂无新邮件）": [
+    "✅ {0} 已是最新（暫無新郵件）",
+    "✅ {0} is up to date (no new mail)",
+    "✅ {0} は最新です（新着メールなし）",
+    "✅ {0} 최신 상태입니다 (새 메일 없음)",
+    "✅ {0}: новых писем нет",
+    "✅ {0} está al día (sin correos nuevos)",
+    "✅ {0} est à jour (aucun nouvel e-mail)"
+  ],
+  "✅ 已复制 {0} 的最新 Access Token（有效期 {1} 分钟{2}）": [
+    "✅ 已複製 {0} 的最新 Access Token（有效期限 {1} 分鐘{2}）",
+    "✅ Copied latest Access Token for {0} (valid for {1} min{2})",
+    "✅ {0} の最新 Access Token をコピーしました（有効期限 {1} 分{2}）",
+    "✅ {0}의 최신 Access Token 복사됨 (유효시간 {1}분{2})",
+    "✅ Скопирован свежий Access Token для {0} (действует {1} мин{2})",
+    "✅ Copiado último Access Token de {0} (válido {1} min{2})",
+    "✅ Dernier Access Token de {0} copié (valide {1} min{2})"
+  ],
+  "✅ 静默激活成功（HTTP {0}）": [
+    "✅ 背景啟用成功（HTTP {0}）",
+    "✅ Silent activation succeeded (HTTP {0})",
+    "✅ サイレント有効化に成功しました（HTTP {0}）",
+    "✅ 백그라운드 활성화 성공 (HTTP {0})",
+    "✅ Фоновая активация успешна (HTTP {0})",
+    "✅ Activación silenciosa exitosa (HTTP {0})",
+    "✅ Activation silencieuse réussie (HTTP {0})"
+  ],
+  "✨ {0} 已自动刷新并更新最新 Refresh Token": [
+    "✨ {0} 已自動重新整理並更新最新 Refresh Token",
+    "✨ {0} auto-refreshed & updated with new Refresh Token",
+    "✨ {0} の最新 Refresh Token を自動更新しました",
+    "✨ {0} 최신 Refresh Token 자동 갱신 및 저장됨",
+    "✨ {0}: Refresh Token автоматически обновлён",
+    "✨ {0} actualizó automáticamente su Refresh Token",
+    "✨ {0} a actualisé automatiquement son Refresh Token"
+  ],
+  "✨ 已自动登录并添加 {0}（Refresh Token 已加密保存，支持随时查看与导出）": [
+    "✨ 已自動登入並新增 {0}（Refresh Token 已加密儲存，支援隨時檢視與匯出）",
+    "✨ Signed in & added {0} (Refresh Token encrypted; view or export anytime)",
+    "✨ {0} に自動ログインして追加しました（Refresh Token は暗号化保存され、いつでも表示・書き出し可能）",
+    "✨ {0} 자동 로그인 및 추가 완료 (Refresh Token 암호화 저장됨, 언제든 조회·내보내기 가능)",
+    "✨ Вход выполнен, {0} добавлен (Refresh Token зашифрован, доступен для просмотра и экспорта)",
+    "✨ Sesión iniciada y {0} añadido (Refresh Token cifrado; disponible para ver o exportar)",
+    "✨ Connecté et {0} ajouté (Refresh Token chiffré, consultable et exportable à tout moment)"
+  ],
+  "✨ 已自动识别并填入刚复制的{0}授权码": [
+    "✨ 已自動識別並填入剛複製的{0}授權碼",
+    "✨ Auto-detected & filled copied {0} app password",
+    "✨ コピーされた{0}アプリパスワードを自動認識して入力しました",
+    "✨ 방금 복사한 {0} 앱 비밀번호를 자동 인식하여 입력했습니다",
+    "✨ Автоматически распознан и вставлен пароль приложения {0}",
+    "✨ Clave de aplicación {0} detectada y rellenada automáticamente",
+    "✨ Code d'application {0} détecté et rempli automatiquement"
+  ],
+  "✨ 新版本 v{0} 已在后台准备就绪（附完整更新说明）": [
+    "✨ 新版本 v{0} 已在背景準備就緒（附完整更新說明）",
+    "✨ Update v{0} is ready in the background (with full release notes)",
+    "✨ 新バージョン v{0} の準備が完了しました（更新内容あり）",
+    "✨ 새 버전 v{0}이(가) 백그라운드에 준비되었습니다 (전체 변경 내역 포함)",
+    "✨ Новая версия v{0} готова к установке (с полным списком изменений)",
+    "✨ La nueva versión v{0} está lista en segundo plano (con notas completas)",
+    "✨ La nouvelle version v{0} est prête en arrière-plan (avec notes complètes)"
+  ],
+  "一键后台静默激活当前列表提取的 {0} 条验证链接（支持代理池轮换）": [
+    "一鍵背景啟用目前清單擷取的 {0} 筆驗證連結（支援代理池輪換）",
+    "Silently activate all {0} extracted verification links in background (supports proxy rotation)",
+    "一覧から抽出した {0} 件の認証リンクを一括サイレント有効化（プロキシ巡回対応）",
+    "현재 목록에서 추출된 인증 링크 {0}개를 원클릭 백그라운드 활성화 (프록시 풀 순환 지원)",
+    "Фоновая активация {0} извлечённых ссылок в один клик (с ротацией прокси)",
+    "Activar en segundo plano los {0} enlaces extraídos (admite rotación de proxy)",
+    "Activer silencieusement les {0} liens extraits en arrière-plan (rotation proxy prise en charge)"
+  ],
+  "一键清空垃圾箱 ({0} 封)": [
+    "一鍵清空垃圾桶 ({0} 封)",
+    "Empty Trash ({0})",
+    "ゴミ箱を空にする ({0} 通)",
+    "휴지통 비우기 ({0}통)",
+    "Очистить корзину ({0})",
+    "Vaciar papelera ({0})",
+    "Vider la corbeille ({0})"
+  ],
+  "主题: {0}": [
+    "主旨: {0}",
+    "Subject: {0}",
+    "件名: {0}",
+    "제목: {0}",
+    "Тема: {0}",
+    "Asunto: {0}",
+    "Objet : {0}"
+  ],
+  "仅已勾选 ({0})": [
+    "僅已勾選 ({0})",
+    "Selected Only ({0})",
+    "選択中のみ ({0})",
+    "선택 항목만 ({0})",
+    "Выбранные ({0})",
+    "Solo seleccionados ({0})",
+    "Sélectionnés ({0})"
+  ],
+  "保存备注失败：{0}": [
+    "儲存備註失敗：{0}",
+    "Failed to save note: {0}",
+    "メモの保存に失敗しました：{0}",
+    "메모 저장 실패: {0}",
+    "Ошибка сохранения заметки: {0}",
+    "Error al guardar la nota: {0}",
+    "Échec de l'enregistrement de la note : {0}"
+  ],
+  "保存失败：{0}": [
+    "儲存失敗：{0}",
+    "Save failed: {0}",
+    "保存に失敗しました：{0}",
+    "저장 실패: {0}",
+    "Ошибка сохранения: {0}",
+    "Error al guardar: {0}",
+    "Échec de l'enregistrement : {0}"
+  ],
+  "保存设置失败：{0}": [
+    "儲存設定失敗：{0}",
+    "Failed to save settings: {0}",
+    "設定の保存に失敗しました：{0}",
+    "설정 저장 실패: {0}",
+    "Ошибка сохранения настроек: {0}",
+    "Error al guardar ajustes: {0}",
+    "Échec de l'enregistrement des paramètres : {0}"
+  ],
+  "保存附件失败：{0}": [
+    "儲存附件失敗：{0}",
+    "Failed to save attachment: {0}",
+    "添付ファイルの保存に失敗しました：{0}",
+    "첨부파일 저장 실패: {0}",
+    "Ошибка сохранения вложения: {0}",
+    "Error al guardar adjunto: {0}",
+    "Échec de l'enregistrement de la pièce jointe : {0}"
+  ],
+  "健康在线 {0}个": [
+    "健康上線 {0} 個",
+    "{0} Healthy Online",
+    "正常オンライン {0} 件",
+    "정상 온라인 {0}개",
+    "В сети: {0}",
+    "{0} activos",
+    "{0} en ligne"
+  ],
+  "全局轮询：{0}": [
+    "全域輪詢：{0}",
+    "Global Polling: {0}",
+    "全体巡回：{0}",
+    "전역 폴링: {0}",
+    "Общий опрос: {0}",
+    "Sondeo global: {0}",
+    "Relève globale : {0}"
+  ],
+  "全选 ({0})": [
+    "全選 ({0})",
+    "Select All ({0})",
+    "すべて選択 ({0})",
+    "전체 선택 ({0})",
+    "Выбрать все ({0})",
+    "Seleccionar todo ({0})",
+    "Tout sélectionner ({0})"
+  ],
+  "全部 {0} 个账号": [
+    "全部 {0} 個帳號",
+    "All {0} Accounts",
+    "全 {0} アカウント",
+    "전체 {0}개 계정",
+    "Все аккаунты ({0})",
+    "Las {0} cuentas",
+    "Les {0} comptes"
+  ],
+  "全部健康邮箱 ({0})": [
+    "全部健康信箱 ({0})",
+    "All Healthy Accounts ({0})",
+    "全正常アカウント ({0})",
+    "모든 정상 메일함 ({0})",
+    "Все рабочие ящики ({0})",
+    "Todas las cuentas sanas ({0})",
+    "Tous les comptes sains ({0})"
+  ],
+  "全部标为已读（当前 {0} 封未读）": [
+    "全部標為已讀（目前 {0} 封未讀）",
+    "Mark All as Read ({0} unread)",
+    "すべて既読にする（未読 {0} 通）",
+    "모두 읽음으로 표시 (현재 {0}통 안 읽음)",
+    "Отметить все прочитанными (непрочит.: {0})",
+    "Marcar todo como leído ({0} sin leer)",
+    "Tout marquer comme lu ({0} non lus)"
+  ],
+  "全部账号 ({0})": [
+    "全部帳號 ({0})",
+    "All Accounts ({0})",
+    "全アカウント ({0})",
+    "전체 계정 ({0})",
+    "Все аккаунты ({0})",
+    "Todas las cuentas ({0})",
+    "Tous les comptes ({0})"
+  ],
+  "全部邮箱 ({0})": [
+    "全部信箱 ({0})",
+    "All Mailboxes ({0})",
+    "すべての受信箱 ({0})",
+    "전체 메일함 ({0})",
+    "Все ящики ({0})",
+    "Todos los buzones ({0})",
+    "Toutes les boîtes ({0})"
+  ],
+  "关闭 PIN 锁失败：{0}": [
+    "關閉 PIN 鎖失敗：{0}",
+    "Failed to disable PIN lock: {0}",
+    "PIN ロックの解除に失敗しました：{0}",
+    "PIN 잠금 해제 실패: {0}",
+    "Не удалось отключить PIN-код: {0}",
+    "Error al desactivar bloqueo PIN: {0}",
+    "Échec de la désactivation du code PIN : {0}"
+  ],
+  "写邮件 · {0}": [
+    "撰寫郵件 · {0}",
+    "Compose · {0}",
+    "メール作成 · {0}",
+    "메일 쓰기 · {0}",
+    "Новое письмо · {0}",
+    "Redactar · {0}",
+    "Nouveau message · {0}"
+  ],
+  "分组「{0}」": [
+    "分組「{0}」",
+    "Group \"{0}\"",
+    "グループ「{0}」",
+    "그룹 「{0}」",
+    "Группа «{0}»",
+    "Grupo «{0}»",
+    "Groupe « {0} »"
+  ],
+  "切换主题：{0}{1}": [
+    "切換主題：{0}{1}",
+    "Switch Theme: {0}{1}",
+    "テーマ切替：{0}{1}",
+    "테마 전환: {0}{1}",
+    "Сменить тему: {0}{1}",
+    "Cambiar tema: {0}{1}",
+    "Changer de thème : {0}{1}"
+  ],
+  "切换外观模式：跟随系统明暗自动切换{0}": [
+    "切換外觀模式：跟隨系統明暗自動切換{0}",
+    "Appearance Mode: Sync with System Light/Dark{0}",
+    "外観モード：システムの明暗に自動連動{0}",
+    "외관 모드: 시스템 라이트/다크 자동 전환{0}",
+    "Режим оформления: автопереключение с системой{0}",
+    "Modo de apariencia: sincronizar con el sistema{0}",
+    "Mode d'apparence : suivre le mode clair/sombre système{0}"
+  ],
+  "切换至配对浅色主题：{0}{1}": [
+    "切換至配對淺色主題：{0}{1}",
+    "Switch to Paired Light Theme: {0}{1}",
+    "ペアのライトテーマへ切替：{0}{1}",
+    "페어링된 라이트 테마로 전환: {0}{1}",
+    "Переключить на парную светлую тему: {0}{1}",
+    "Cambiar al tema claro emparejado: {0}{1}",
+    "Passer au thème clair associé : {0}{1}"
+  ],
+  "切换至配对深色主题：{0}{1}": [
+    "切換至配對深色主題：{0}{1}",
+    "Switch to Paired Dark Theme: {0}{1}",
+    "ペアのダークテーマへ切替：{0}{1}",
+    "페어링된 다크 테마로 전환: {0}{1}",
+    "Переключить на парную тёмную тему: {0}{1}",
+    "Cambiar al tema oscuro emparejado: {0}{1}",
+    "Passer au thème sombre associé : {0}{1}"
+  ],
+  "删除命中邮件失败：{0}": [
+    "刪除符合郵件失敗：{0}",
+    "Failed to delete matched emails: {0}",
+    "一致メールの削除に失敗しました：{0}",
+    "일치 메일 삭제 실패: {0}",
+    "Ошибка удаления найденных писем: {0}",
+    "Error al eliminar correos coincidentes: {0}",
+    "Échec de la suppression des e-mails trouvés : {0}"
+  ],
+  "删除邮件失败：{0}": [
+    "刪除郵件失敗：{0}",
+    "Failed to delete email: {0}",
+    "メールの削除に失敗しました：{0}",
+    "메일 삭제 실패: {0}",
+    "Ошибка удаления письма: {0}",
+    "Error al eliminar correo: {0}",
+    "Échec de la suppression de l'e-mail : {0}"
+  ],
+  "刷新 Outlook Token 失败：{0}": [
+    "更新 Outlook Token 失敗：{0}",
+    "Failed to refresh Outlook Token: {0}",
+    "Outlook Token の更新に失敗しました：{0}",
+    "Outlook Token 갱신 실패: {0}",
+    "Ошибка обновления Outlook Token: {0}",
+    "Error al actualizar Token de Outlook: {0}",
+    "Échec de l'actualisation du Token Outlook : {0}"
+  ],
+  "刷新 Token 失败 ({0})：{1}": [
+    "更新 Token 失敗 ({0})：{1}",
+    "Token refresh failed ({0}): {1}",
+    "Token 更新失敗 ({0})：{1}",
+    "Token 갱신 실패 ({0}): {1}",
+    "Ошибка обновления Token ({0}): {1}",
+    "Error al actualizar Token ({0}): {1}",
+    "Échec de l'actualisation du Token ({0}) : {1}"
+  ],
+  "刷新 Token 失败：{0}": [
+    "更新 Token 失敗：{0}",
+    "Failed to refresh Token: {0}",
+    "Token の更新に失敗しました：{0}",
+    "Token 갱신 실패: {0}",
+    "Ошибка обновления Token: {0}",
+    "Error al actualizar Token: {0}",
+    "Échec de l'actualisation du Token : {0}"
+  ],
+  "刷新失败 ({0})：{1}": [
+    "重新整理失敗 ({0})：{1}",
+    "Refresh failed ({0}): {1}",
+    "更新失敗 ({0})：{1}",
+    "새로고침 실패 ({0}): {1}",
+    "Ошибка обновления ({0}): {1}",
+    "Error al actualizar ({0}): {1}",
+    "Échec de l'actualisation ({0}) : {1}"
+  ],
+  "前往 {0} 安全中心开启 IMAP 并生成客户端专用密码": [
+    "前往 {0} 安全中心開啟 IMAP 並產生用戶端專用密碼",
+    "Open {0} Security Center to enable IMAP & generate an app password",
+    "{0} セキュリティセンターで IMAP を有効化し、アプリ専用パスワードを発行",
+    "{0} 보안 센터에서 IMAP을 켜고 앱 전용 비밀번호 생성하기",
+    "Откройте центр безопасности {0}, включите IMAP и создайте пароль приложения",
+    "Ir al centro de seguridad de {0} para activar IMAP y generar una clave de aplicación",
+    "Ouvrir le centre de sécurité {0} pour activer IMAP et créer un mot de passe d'application"
+  ],
+  "加密备份导出失败：{0}": [
+    "加密備份匯出失敗：{0}",
+    "Encrypted backup export failed: {0}",
+    "暗号化バックアップの書き出しに失敗しました：{0}",
+    "암호화 백업 내보내기 실패: {0}",
+    "Ошибка экспорта зашифрованной копии: {0}",
+    "Error al exportar copia cifrada: {0}",
+    "Échec de l'export de la sauvegarde chiffrée : {0}"
+  ],
+  "动态代理提取失败：{0}": [
+    "動態代理擷取失敗：{0}",
+    "Dynamic proxy fetch failed: {0}",
+    "動的プロキシの取得に失敗しました：{0}",
+    "동적 프록시 추출 실패: {0}",
+    "Ошибка загрузки динамических прокси: {0}",
+    "Error al obtener proxies dinámicos: {0}",
+    "Échec de la récupération des proxys dynamiques : {0}"
+  ],
+  "动态代理提取成功：已载入 {0} 条最新代理节点": [
+    "動態代理擷取成功：已載入 {0} 筆最新代理節點",
+    "Dynamic proxies loaded: {0} latest proxy nodes imported",
+    "動的プロキシ取得成功：最新ノード {0} 件を読み込みました",
+    "동적 프록시 추출 성공: 최신 프록시 노드 {0}개 로드됨",
+    "Динамические прокси загружены: добавлено узлов — {0}",
+    "Proxies dinámicos cargados: {0} nodos importados",
+    "Proxys dynamiques chargés : {0} nœuds importés"
+  ],
+  "单击复制密码/应用授权码：{0}": [
+    "點擊複製密碼/應用程式授權碼：{0}",
+    "Click to copy password / app password: {0}",
+    "クリックしてパスワード / アプリパスワードをコピー：{0}",
+    "클릭하여 비밀번호 / 앱 비밀번호 복사: {0}",
+    "Нажмите, чтобы скопировать пароль / код доступа: {0}",
+    "Clic para copiar contraseña / clave de app: {0}",
+    "Cliquer pour copier le mot de passe / code d'app : {0}"
+  ],
+  "单击复制最新完整 Refresh Token：\n{0}…": [
+    "點擊複製最新完整 Refresh Token：\n{0}…",
+    "Click to copy full latest Refresh Token:\n{0}…",
+    "クリックして最新の完全な Refresh Token をコピー：\n{0}…",
+    "클릭하여 최신 전체 Refresh Token 복사:\n{0}…",
+    "Нажмите, чтобы скопировать полный Refresh Token:\n{0}…",
+    "Clic para copiar el Refresh Token completo:\n{0}…",
+    "Cliquer pour copier le Refresh Token complet :\n{0}…"
+  ],
+  "即将使用 {0} 个发件箱轮流轮换，向 {1} 位收件人一对一渲染变量并投递（随机间隔 {2}~{3} 秒，附件 {4} 个）。是否立即开始？": [
+    "即將使用 {0} 個寄件信箱輪流輪換，向 {1} 位收件者一對一算繪變數並投遞（隨機間隔 {2}~{3} 秒，附件 {4} 個）。是否立即開始？",
+    "Send 1-to-1 personalized emails to {1} recipient(s) rotating across {0} sender account(s) (random delay {2}–{3}s, {4} attachment(s))? Start now?",
+    "{0} 件の送信アカウントを巡回し、{1} 名の宛先へ個別に変数を展開して送信します（ランダム間隔 {2}〜{3} 秒、添付 {4} 件）。開始しますか？",
+    "{0}개 발신 계정을 순환하여 {1}명의 수신자에게 1:1 변수를 적용해 발송합니다 (무작위 간격 {2}~{3}초, 첨부파일 {4}개). 지금 시작하시겠습니까?",
+    "Отправить персональные письма {1} получателям с ротацией {0} ящиков (задержка {2}–{3} с, вложений: {4})? Начать сейчас?",
+    "¿Enviar correos personalizados 1 a 1 a {1} destinatario(s) rotando {0} cuenta(s) (intervalo {2}~{3} s, {4} adjunto(s))? ¿Iniciar ahora?",
+    "Envoyer individuellement à {1} destinataire(s) en alternant {0} boîte(s) d'envoi (délai {2}–{3} s, {4} pièce(s) jointe(s)) ? Démarrer ?"
+  ],
+  "即将使用 {0} 个发件邮箱，向 {1} 个收件地址发送此邮件（附件 {2} 个）。是否立即发送？": [
+    "即將使用 {0} 個寄件信箱，向 {1} 個收件地址傳送此郵件（附件 {2} 個）。是否立即傳送？",
+    "Send this email using {0} sender account(s) to {1} recipient address(es) ({2} attachment(s))?",
+    "{0} 件の送信アカウントから {1} 件の宛先へこのメールを送信します（添付 {2} 件）。今すぐ送信しますか？",
+    "{0}개 발신 계정으로 {1}개 수신 주소에 이 메일을 보냅니다 (첨부파일 {2}개). 지금 발송하시겠습니까?",
+    "Отправить это письмо с {0} ящиков на {1} адресов (вложений: {2})? Отправить сейчас?",
+    "¿Enviar este correo usando {0} cuenta(s) a {1} dirección(es) ({2} adjunto(s))?",
+    "Envoyer cet e-mail via {0} compte(s) vers {1} adresse(s) ({2} pièce(s) jointe(s)) ?"
+  ],
+  "即将在系统默认浏览器中批量打开 {0} 条提取链接{1}。是否继续？": [
+    "即將於系統預設瀏覽器中批次開啟 {0} 筆擷取連結{1}。是否繼續？",
+    "Open {0} extracted link(s) in your default browser{1}? Continue?",
+    "抽出した {0} 件のリンクを既定のブラウザで一括表示します{1}。続行しますか？",
+    "추출된 링크 {0}개를 시스템 기본 브라우저에서 일괄로 엽니다{1}. 계속하시겠습니까?",
+    "Открыть {0} извлечённых ссылок в браузере по умолчанию{1}? Продолжить?",
+    "Se abrirán {0} enlaces extraídos en el navegador predeterminado{1}. ¿Continuar?",
+    "Ouvrir {0} liens extraits dans le navigateur par défaut{1} ? Continuer ?"
+  ],
+  "即将对当前邮件列表提取到的 {0} 条验证/激活链接执行后台静默 HTTP GET 请求（已开启代理池时自动轮换代理 IP，并自动拦截私网地址）。是否立即执行？": [
+    "即將對目前郵件清單擷取到的 {0} 筆驗證/啟用連結執行背景 HTTP GET 請求（已開啟代理池時自動輪換代理 IP，並自動攔截私網位址）。是否立即執行？",
+    "Send silent background HTTP GET requests to {0} extracted verification/activation link(s) (rotates proxy IPs when proxy pool is on & blocks private IPs)? Run now?",
+    "現在のリストから抽出した {0} 件の認証/有効化リンクにバックグラウンドで HTTP GET を送信します（プロキシプール有効時は IP を自動巡回し、ローカル IP は遮断）。実行しますか？",
+    "현재 메일 목록에서 추출된 인증/활성화 링크 {0}개에 백그라운드 HTTP GET 요청을 실행합니다 (프록시 풀 사용 시 IP 자동 순환 및 사설 IP 차단). 지금 실행하시겠습니까?",
+    "Выполнить фоновые HTTP GET-запросы для {0} ссылок активации (с авторотацией прокси-пула и блокировкой локальных IP)? Запустить?",
+    "¿Ejecutar peticiones HTTP GET silenciosas para los {0} enlaces de verificación extraídos (rota IP si el pool de proxy está activo y bloquea IPs privadas)?",
+    "Exécuter des requêtes HTTP GET silencieuses sur les {0} liens d'activation extraits (rotation proxy auto si activée et blocage des IP privées) ?"
+  ],
+  "即将通过本地安全网络引擎（已开启代理池时自动轮换代理 IP）静默请求提取到的 {0} 条 HTTP/HTTPS 链接，自动拦截内网地址。是否继续？": [
+    "即將透過本機安全網路引擎（已開啟代理池時自動輪換代理 IP）背景請求擷取到的 {0} 筆 HTTP/HTTPS 連結，自動攔截內網位址。是否繼續？",
+    "Silently request {0} extracted HTTP/HTTPS link(s) via the secure network engine (auto-rotates proxy IPs if enabled & blocks private IPs)? Continue?",
+    "ローカル安全通信エンジン（プロキシ有効時は IP 自動巡回、内部 IP 自動遮断）で抽出済み HTTP/HTTPS リンク {0} 件へサイレントリクエストを送信します。続行しますか？",
+    "로컬 보안 네트워크 엔진(프록시 풀 활성화 시 IP 자동 순환, 내부망 주소 자동 차단)을 통해 추출된 HTTP/HTTPS 링크 {0}개를 무음 요청합니다. 계속하시겠습니까?",
+    "Отправить фоновые запросы к {0} ссылкам HTTP/HTTPS через защищённый сетевой движок (ротация прокси и блокировка локальных сетей)? Продолжить?",
+    "Se solicitarán en segundo plano {0} enlaces HTTP/HTTPS mediante el motor de red seguro (rotando proxy si está activo y bloqueando IPs internas). ¿Continuar?",
+    "Envoyer des requêtes silencieuses vers {0} liens HTTP/HTTPS via le moteur réseau sécurisé (rotation proxy auto et blocage des IP internes) ? Continuer ?"
+  ],
+  "压缩整理失败：{0}": [
+    "壓縮整理失敗：{0}",
+    "Database vacuum failed: {0}",
+    "データベース最適化に失敗しました：{0}",
+    "압축 정리 실패: {0}",
+    "Ошибка сжатия базы: {0}",
+    "Error al compactar: {0}",
+    "Échec de la compaction : {0}"
+  ],
+  "发件人: {0}": [
+    "寄件者: {0}",
+    "From: {0}",
+    "差出人: {0}",
+    "보낸 사람: {0}",
+    "От: {0}",
+    "De: {0}",
+    "De : {0}"
+  ],
+  "发件人：{0}· 文件：{1}": [
+    "寄件者：{0}· 檔案：{1}",
+    "From: {0} · File: {1}",
+    "差出人：{0} · ファイル：{1}",
+    "보낸 사람: {0} · 파일: {1}",
+    "От: {0} · Файл: {1}",
+    "De: {0} · Archivo: {1}",
+    "De : {0} · Fichier : {1}"
+  ],
+  "发件人：{0}·{1}{2}": [
+    "寄件者：{0}·{1}{2}",
+    "From: {0} · {1}{2}",
+    "差出人：{0} · {1}{2}",
+    "보낸 사람: {0} · {1}{2}",
+    "От: {0} · {1}{2}",
+    "De: {0} · {1}{2}",
+    "De : {0} · {1}{2}"
+  ],
+  "发件完成：成功 {0} / {1}{2}": [
+    "寄件完成：成功 {0} / {1}{2}",
+    "Sending complete: {0} / {1} succeeded{2}",
+    "送信完了：成功 {0} / {1}{2}",
+    "발송 완료: 성공 {0} / {1}{2}",
+    "Отправка завершена: {0} / {1}{2}",
+    "Envío completado: {0} / {1} con éxito{2}",
+    "Envoi terminé : {0} / {1} réussis{2}"
+  ],
+  "发件异常：{0}": [
+    "寄件異常：{0}",
+    "Send error: {0}",
+    "送信エラー：{0}",
+    "발송 오류: {0}",
+    "Ошибка отправки: {0}",
+    "Error de envío: {0}",
+    "Erreur d'envoi : {0}"
+  ],
+  "发往：{0}": [
+    "寄往：{0}",
+    "To: {0}",
+    "宛先：{0}",
+    "받는 사람: {0}",
+    "Кому: {0}",
+    "Para: {0}",
+    "À : {0}"
+  ],
+  "发现新版本 v{0}": [
+    "發現新版本 v{0}",
+    "New version v{0} available",
+    "新バージョン v{0} があります",
+    "새 버전 v{0} 발견",
+    "Доступна версия v{0}",
+    "Nueva versión v{0} disponible",
+    "Nouvelle version v{0} disponible"
+  ],
+  "发现新版本 v{0}，点击一键自动升级": [
+    "發現新版本 v{0}，點擊一鍵自動升級",
+    "New version v{0} available — click to auto-update",
+    "新バージョン v{0} が利用可能です。クリックで自動更新",
+    "새 버전 v{0} 발견 — 클릭하여 자동 업데이트",
+    "Доступна версия v{0} — нажмите для автообновления",
+    "Nueva versión v{0} disponible — clic para actualizar",
+    "Nouvelle version v{0} disponible — cliquer pour mettre à jour"
+  ],
+  "后台更新 {0}%": [
+    "背景更新 {0}%",
+    "Updating {0}%",
+    "更新中 {0}%",
+    "업데이트 중 {0}%",
+    "Обновление {0}%",
+    "Actualizando {0}%",
+    "Mise à jour {0}%"
+  ],
+  "含 {0}个附件": [
+    "含 {0} 個附件",
+    "{0} attachment(s)",
+    "添付 {0} 件",
+    "첨부파일 {0}개 포함",
+    "Вложений: {0}",
+    "{0} adjunto(s)",
+    "{0} pièce(s) jointe(s)"
+  ],
+  "含 {0}条激活链接": [
+    "含 {0} 筆啟用連結",
+    "{0} activation link(s)",
+    "有効化リンク {0} 件",
+    "활성화 링크 {0}개 포함",
+    "Ссылок активации: {0}",
+    "{0} enlace(s) de activación",
+    "{0} lien(s) d'activation"
+  ],
+  "在外部浏览器直接打开\n{0}": [
+    "於外部瀏覽器直接開啟\n{0}",
+    "Open in external browser\n{0}",
+    "外部ブラウザで直接開く\n{0}",
+    "외부 브라우저에서 바로 열기\n{0}",
+    "Открыть во внешнем браузере\n{0}",
+    "Abrir en navegador externo\n{0}",
+    "Ouvrir dans le navigateur externe\n{0}"
+  ],
+  "在系统默认浏览器打开：{0}": [
+    "於系統預設瀏覽器開啟：{0}",
+    "Open in default browser: {0}",
+    "既定のブラウザで開く：{0}",
+    "기본 브라우저에서 열기: {0}",
+    "Открыть в браузере: {0}",
+    "Abrir en navegador predeterminado: {0}",
+    "Ouvrir dans le navigateur par défaut : {0}"
+  ],
+  "地区后缀：{0}": [
+    "地區後綴：{0}",
+    "Region Suffix: {0}",
+    "地域サフィックス：{0}",
+    "지역 접미사: {0}",
+    "Регион: {0}",
+    "Sufijo regional: {0}",
+    "Suffixe régional : {0}"
+  ],
+  "增量包 {0}": [
+    "增量套件 {0}",
+    "Delta {0}",
+    "差分パック {0}",
+    "증분 패키지 {0}",
+    "Дельта-пакет {0}",
+    "Paquete delta {0}",
+    "Paquet delta {0}"
+  ],
+  "备注：{0}（点击修改）": [
+    "備註：{0}（點擊修改）",
+    "Note: {0} (click to edit)",
+    "メモ：{0}（クリックで編集）",
+    "메모: {0} (클릭하여 수정)",
+    "Заметка: {0} (нажмите для правки)",
+    "Nota: {0} (clic para editar)",
+    "Note : {0} (cliquer pour modifier)"
+  ],
+  "复制子号取码直链 ({0})": [
+    "複製子號取碼直連 ({0})",
+    "Copy Alias OTP API URL ({0})",
+    "サブアドレスの API リンクをコピー ({0})",
+    "서브 주소 코드 조회 API 링크 복사 ({0})",
+    "Скопировать API-ссылку алиаса ({0})",
+    "Copiar URL API del alias ({0})",
+    "Copier le lien API de l'alias ({0})"
+  ],
+  "复制子邮箱 [{0}] 的专属取码 API 直链": [
+    "複製子信箱 [{0}] 的專屬取碼 API 直連",
+    "Copy dedicated OTP API URL for alias [{0}]",
+    "サブメール [{0}] 専用のコード取得 API リンクをコピー",
+    "서브 메일 [{0}] 전용 코드 조회 API 링크 복사",
+    "Скопировать прямую API-ссылку получения кода для [{0}]",
+    "Copiar enlace directo de API de códigos para [{0}]",
+    "Copier le lien direct API OTP dédié à [{0}]"
+  ],
+  "复制邮箱地址：{0}": [
+    "複製信箱地址：{0}",
+    "Copy email address: {0}",
+    "メールアドレスをコピー：{0}",
+    "이메일 주소 복사: {0}",
+    "Скопировать адрес: {0}",
+    "Copiar dirección de correo: {0}",
+    "Copier l'adresse e-mail : {0}"
+  ],
+  "复制验证码 ({0})": [
+    "複製驗證碼 ({0})",
+    "Copy OTP ({0})",
+    "コードをコピー ({0})",
+    "인증번호 복사 ({0})",
+    "Копировать код ({0})",
+    "Copiar código ({0})",
+    "Copier le code ({0})"
+  ],
+  "多发件箱轮换群发 · 变量宏 ({0} 发件箱)": [
+    "多寄件信箱輪換群發 · 變數巨集 ({0} 寄件信箱)",
+    "Multi-Sender Rotation · Variable Macros ({0} senders)",
+    "複数送信元ローテーション一括送信・変数マクロ ({0} アカウント)",
+    "다중 발신함 순환 발송 · 변수 매크로 (발신함 {0}개)",
+    "Рассылка с ротацией · Макросы ({0} отправителей)",
+    "Envío masivo rotativo · Macros ({0} remitentes)",
+    "Envoi groupé rotatif · Macros ({0} expéditeurs)"
+  ],
+  "夜间默认：{0}": [
+    "夜間預設：{0}",
+    "Dark Default: {0}",
+    "ダーク既定：{0}",
+    "야간 기본값: {0}",
+    "Тёмная тема: {0}",
+    "Oscuro por defecto: {0}",
+    "Thème sombre : {0}"
+  ],
+  "子号 {0}": [
+    "子號 {0}",
+    "Alias {0}",
+    "サブ {0}",
+    "서브 {0}",
+    "Алиас {0}",
+    "Alias {0}",
+    "Alias {0}"
+  ],
+  "导入失败：{0}": [
+    "匯入失敗：{0}",
+    "Import failed: {0}",
+    "インポートに失敗しました：{0}",
+    "가져오기 실패: {0}",
+    "Ошибка импорта: {0}",
+    "Error al importar: {0}",
+    "Échec de l'importation : {0}"
+  ],
+  "导入成功：新增 {0}，更新 {1}，重复跳过 {2}": [
+    "匯入成功：新增 {0}，更新 {1}，重複略過 {2}",
+    "Import complete: {0} added, {1} updated, {2} duplicates skipped",
+    "インポート完了：追加 {0}、更新 {1}、重複スキップ {2}",
+    "가져오기 완료: 추가 {0}, 업데이트 {1}, 중복 건너뜀 {2}",
+    "Импорт завершён: добавлено {0}, обновлено {1}, пропущено дублей {2}",
+    "Importación exitosa: {0} añadidos, {1} actualizados, {2} omitidos",
+    "Import réussi : {0} ajoutés, {1} mis à jour, {2} doublons ignorés"
+  ],
+  "导入文件解析失败：{0}": [
+    "匯入檔案解析失敗：{0}",
+    "Failed to parse import file: {0}",
+    "インポートファイルの解析に失敗しました：{0}",
+    "가져오기 파일 구문 분석 실패: {0}",
+    "Ошибка разбора файла импорта: {0}",
+    "Error al analizar el archivo importado: {0}",
+    "Échec de l'analyse du fichier importé : {0}"
+  ],
+  "导入映射预览（共 {0} 行）": [
+    "匯入對應預覽（共 {0} 列）",
+    "Import Mapping Preview ({0} rows)",
+    "インポート割り当てプレビュー（全 {0} 行）",
+    "가져오기 매핑 미리보기 (총 {0}행)",
+    "Предпросмотр полей импорта (строк: {0})",
+    "Vista previa de mapeo ({0} filas)",
+    "Aperçu du mappage d'import ({0} lignes)"
+  ],
+  "导出 EML 失败：{0}": [
+    "匯出 EML 失敗：{0}",
+    "Failed to export EML: {0}",
+    "EML の書き出しに失敗しました：{0}",
+    "EML 내보내기 실패: {0}",
+    "Ошибка экспорта EML: {0}",
+    "Error al exportar EML: {0}",
+    "Échec de l'export EML : {0}"
+  ],
+  "导出失败：{0}": [
+    "匯出失敗：{0}",
+    "Export failed: {0}",
+    "書き出しに失敗しました：{0}",
+    "내보내기 실패: {0}",
+    "Ошибка экспорта: {0}",
+    "Error al exportar: {0}",
+    "Échec de l'exportation : {0}"
+  ],
+  "将在系统默认浏览器中打开以下外部网址：\n{0}": [
+    "將於系統預設瀏覽器中開啟以下外部網址：\n{0}",
+    "The following external URL will open in your default browser:\n{0}",
+    "以下の外部 URL を既定のブラウザで開きます：\n{0}",
+    "시스템 기본 브라우저에서 다음 외부 URL을 엽니다:\n{0}",
+    "Следующий внешний адрес будет открыт в браузере по умолчанию:\n{0}",
+    "Se abrirá la siguiente URL externa en tu navegador predeterminado:\n{0}",
+    "L'URL externe suivante s'ouvrira dans votre navigateur par défaut :\n{0}"
+  ],
+  "峰值：{0} 封/小时": [
+    "峰值：{0} 封/小時",
+    "Peak: {0}/hr",
+    "ピーク：{0} 通/時",
+    "최고치: {0}통/시간",
+    "Пик: {0} писем/ч",
+    "Pico: {0}/h",
+    "Pic : {0}/h"
+  ],
+  "已为 {0} 封邮件标上星标": [
+    "已為 {0} 封郵件加上星號",
+    "Starred {0} email(s)",
+    "{0} 通のメールにスターを付けました",
+    "메일 {0}통에 별표 표시함",
+    "Помечено звездой писем: {0}",
+    "{0} correo(s) destacado(s)",
+    "{0} e-mail(s) suivi(s)"
+  ],
+  "已保存发件模板「{0}」": [
+    "已儲存寄件範本「{0}」",
+    "Saved template \"{0}\"",
+    "送信テンプレート「{0}」を保存しました",
+    "발신 템플릿 「{0}」 저장됨",
+    "Шаблон «{0}» сохранён",
+    "Plantilla «{0}» guardada",
+    "Modèle « {0} » enregistré"
+  ],
+  "已关闭 {0} 个账号的实时接码监听": [
+    "已關閉 {0} 個帳號的即時接碼監聽",
+    "Stopped live OTP listening for {0} account(s)",
+    "{0} 件のアカウントのリアルタイム受信を停止しました",
+    "계정 {0}개의 실시간 코드 수신 감지를 껐습니다",
+    "Фоновый приём кодов остановлен для {0} аккаунтов",
+    "Escucha en vivo desactivada para {0} cuenta(s)",
+    "Écoute OTP en direct arrêtée pour {0} compte(s)"
+  ],
+  "已删除 {0} 封命中邮件（远端同步删除 {1} 封）": [
+    "已刪除 {0} 封符合郵件（遠端同步刪除 {1} 封）",
+    "Deleted {0} matched email(s) ({1} also deleted remotely)",
+    "一致メール {0} 通を削除しました（リモート同期削除 {1} 通）",
+    "일치 메일 {0}통 삭제됨 (원격 동기화 삭제 {1}통)",
+    "Удалено найденных писем: {0} (на сервере: {1})",
+    "Eliminados {0} correos coincidentes ({1} borrados en remoto)",
+    "{0} e-mails trouvés supprimés ({1} supprimés à distance)"
+  ],
+  "已删除 {0} 封邮件": [
+    "已刪除 {0} 封郵件",
+    "Deleted {0} email(s)",
+    "{0} 通のメールを削除しました",
+    "메일 {0}통 삭제됨",
+    "Удалено писем: {0}",
+    "{0} correo(s) eliminado(s)",
+    "{0} e-mail(s) supprimé(s)"
+  ],
+  "已删除 {0} 封邮件（远端同步删除 {1} 封）": [
+    "已刪除 {0} 封郵件（遠端同步刪除 {1} 封）",
+    "Deleted {0} email(s) ({1} also deleted remotely)",
+    "{0} 通のメールを削除しました（リモート同期削除 {1} 通）",
+    "메일 {0}통 삭제됨 (원격 동기화 삭제 {1}통)",
+    "Удалено писем: {0} (на сервере: {1})",
+    "Eliminados {0} correos ({1} borrados en remoto)",
+    "{0} e-mails supprimés ({1} supprimés à distance)"
+  ],
+  "已删除 {0} 封邮件（远端服务器同步删除 {1} 封）": [
+    "已刪除 {0} 封郵件（遠端伺服器同步刪除 {1} 封）",
+    "Deleted {0} email(s) ({1} deleted on remote server)",
+    "{0} 通のメールを削除しました（リモートサーバー同期削除 {1} 通）",
+    "메일 {0}통 삭제됨 (원격 서버 동기화 삭제 {1}통)",
+    "Удалено писем: {0} (на удалённом сервере: {1})",
+    "Eliminados {0} correos ({1} borrados en el servidor remoto)",
+    "{0} e-mails supprimés ({1} supprimés sur le serveur distant)"
+  ],
+  "已删除模板「{0}」": [
+    "已刪除範本「{0}」",
+    "Deleted template \"{0}\"",
+    "テンプレート「{0}」を削除しました",
+    "템플릿 「{0}」 삭제됨",
+    "Шаблон «{0}» удалён",
+    "Plantilla «{0}» eliminada",
+    "Modèle « {0} » supprimé"
+  ],
+  "已勾选的 {0} 封邮件": [
+    "已勾選的 {0} 封郵件",
+    "{0} selected emails",
+    "選択中の {0} 通のメール",
+    "선택된 메일 {0}통",
+    "Выбрано писем: {0}",
+    "{0} correos seleccionados",
+    "{0} e-mails sélectionnés"
+  ],
+  "已匹配：{0}": [
+    "已符合：{0}",
+    "Matched: {0}",
+    "一致: {0}",
+    "일치함: {0}",
+    "Совпадение: {0}",
+    "Coincidencia: {0}",
+    "Correspondance : {0}"
+  ],
+  "已取消 {0} 封邮件的星标": [
+    "已取消 {0} 封郵件的星號",
+    "Unstarred {0} emails",
+    "{0} 通のスターを外しました",
+    "메일 {0}통의 별표 해제됨",
+    "Снята пометка с {0} писем",
+    "Se quitó la estrella a {0} correos",
+    "Étoile retirée de {0} e-mails"
+  ],
+  "已在主列表勾选 {0} 个存活账号": [
+    "已在主清單勾選 {0} 個存活帳號",
+    "Selected {0} active accounts in main list",
+    "メインリストで有効なアカウント {0} 件を選択しました",
+    "메인 목록에서 정상 계정 {0}개 선택됨",
+    "В списке выбрано активных аккаунтов: {0}",
+    "Seleccionadas {0} cuentas activas en la lista",
+    "{0} comptes actifs sélectionnés dans la liste"
+  ],
+  "已在主列表勾选 {0} 个异常账号": [
+    "已在主清單勾選 {0} 個異常帳號",
+    "Selected {0} abnormal accounts in main list",
+    "メインリストで異常アカウント {0} 件を選択しました",
+    "메인 목록에서 오류 계정 {0}개 선택됨",
+    "В списке выбрано проблемных аккаунтов: {0}",
+    "Seleccionadas {0} cuentas con error en la lista",
+    "{0} comptes en erreur sélectionnés dans la liste"
+  ],
+  "已在浏览器打开 {0} 条链接": [
+    "已在瀏覽器開啟 {0} 條連結",
+    "Opened {0} links in browser",
+    "ブラウザで {0} 件のリンクを開きました",
+    "브라우저에서 링크 {0}개 열림",
+    "Открыто ссылок в браузере: {0}",
+    "Se abrieron {0} enlaces en el navegador",
+    "{0} liens ouverts dans le navigateur"
+  ],
+  "已复制 {0}": [
+    "已複製 {0}",
+    "Copied {0}",
+    "{0} をコピーしました",
+    "{0} 복사됨",
+    "Скопировано: {0}",
+    "Copiado {0}",
+    "{0} copié"
+  ],
+  "已复制全部 ({0})": [
+    "已複製全部 ({0})",
+    "Copied all ({0})",
+    "すべてコピーしました ({0})",
+    "전체 복사됨 ({0})",
+    "Скопировано всё ({0})",
+    "Todo copiado ({0})",
+    "Tout copié ({0})"
+  ],
+  "已复制全部 {0} 条结果": [
+    "已複製全部 {0} 筆結果",
+    "Copied all {0} results",
+    "全 {0} 件の結果をコピーしました",
+    "결과 {0}건 전체 복사됨",
+    "Скопированы все результаты ({0})",
+    "Se copiaron los {0} resultados",
+    "Les {0} résultats ont été copiés"
+  ],
+  "已复制提取码 {0}": [
+    "已複製提取碼 {0}",
+    "Copied access code {0}",
+    "抽出コード {0} をコピーしました",
+    "추출 코드 {0} 복사됨",
+    "Код доступа {0} скопирован",
+    "Código de extracción {0} copiado",
+    "Code d'accès {0} copié"
+  ],
+  "已复制最新验证码：{0}（{1}）": [
+    "已複製最新驗證碼：{0}（{1}）",
+    "Copied latest code: {0} ({1})",
+    "最新の認証コードをコピー: {0} ({1})",
+    "최신 인증 코드 복사됨: {0} ({1})",
+    "Скопирован последний код: {0} ({1})",
+    "Último código copiado: {0} ({1})",
+    "Dernier code copié : {0} ({1})"
+  ],
+  "已复制设备码 {0}": [
+    "已複製裝置碼 {0}",
+    "Copied device code {0}",
+    "デバイスコード {0} をコピーしました",
+    "기기 코드 {0} 복사됨",
+    "Код устройства {0} скопирован",
+    "Código de dispositivo {0} copiado",
+    "Code d'appareil {0} copié"
+  ],
+  "已复制验证码 {0}": [
+    "已複製驗證碼 {0}",
+    "Copied verification code {0}",
+    "認証コード {0} をコピーしました",
+    "인증 코드 {0} 복사됨",
+    "Код подтверждения {0} скопирован",
+    "Código de verificación {0} copiado",
+    "Code de vérification {0} copié"
+  ],
+  "已复制验证码：{0}": [
+    "已複製驗證碼：{0}",
+    "Copied code: {0}",
+    "認証コードをコピー: {0}",
+    "인증 코드 복사됨: {0}",
+    "Код скопирован: {0}",
+    "Código copiado: {0}",
+    "Code copié : {0}"
+  ],
+  "已复制：{0}": [
+    "已複製：{0}",
+    "Copied: {0}",
+    "コピー済み: {0}",
+    "복사됨: {0}",
+    "Скопировано: {0}",
+    "Copiado: {0}",
+    "Copié : {0}"
+  ],
+  "已套用模板「{0}」": [
+    "已套用範本「{0}」",
+    "Applied template \"{0}\"",
+    "テンプレート「{0}」を適用しました",
+    "템플릿 '{0}' 적용됨",
+    "Применён шаблон «{0}»",
+    "Plantilla «{0}» aplicada",
+    "Modèle « {0} » appliqué"
+  ],
+  "已完成数据库碎片压缩与内存释放，节省 {0}": [
+    "已完成資料庫碎片壓縮與記憶體釋放，節省 {0}",
+    "Database compacted and memory freed, saved {0}",
+    "DB最適化とメモリ解放が完了しました（{0} 削減）",
+    "DB 압축 및 메모리 해제 완료 ({0} 절약)",
+    "БД сжата, память освобождена (сэкономлено {0})",
+    "Base de datos compactada y memoria liberada (ahorrado {0})",
+    "Base compactée et mémoire libérée ({0} économisés)"
+  ],
+  "已导入名单「{0}」：识别 {1} 位有效收件人{2}": [
+    "已匯入名單「{0}」：識別 {1} 位有效收件人{2}",
+    "Imported list \"{0}\": {1} valid recipients{2}",
+    "リスト「{0}」をインポート: 有効な宛先 {1} 件{2}",
+    "목록 '{0}' 가져옴: 유효 수신자 {1}명{2}",
+    "Импортирован список «{0}»: получателей — {1}{2}",
+    "Lista «{0}» importada: {1} destinatarios válidos{2}",
+    "Liste « {0} » importée : {1} destinataires valides{2}"
+  ],
+  "已导出 {0} 个健康存活账号至 {1}": [
+    "已匯出 {0} 個健康存活帳號至 {1}",
+    "Exported {0} healthy accounts to {1}",
+    "正常なアカウント {0} 件を {1} にエクスポートしました",
+    "정상 계정 {0}개를 {1}(으)로 내보냄",
+    "Экспортировано здоровых аккаунтов ({0}) в {1}",
+    "Exportadas {0} cuentas activas a {1}",
+    "{0} comptes sains exportés vers {1}"
+  ],
+  "已导出 {0} 个账号凭据至 {1}": [
+    "已匯出 {0} 個帳號憑證至 {1}",
+    "Exported {0} account credentials to {1}",
+    "アカウント認証情報 {0} 件を {1} にエクスポートしました",
+    "계정 자격 증명 {0}개를 {1}(으)로 내보냄",
+    "Экспортировано учётных данных ({0}) в {1}",
+    "Exportadas {0} credenciales a {1}",
+    "{0} identifiants exportés vers {1}"
+  ],
+  "已导出到 {0}": [
+    "已匯出到 {0}",
+    "Exported to {0}",
+    "{0} にエクスポートしました",
+    "{0}(으)로 내보냄",
+    "Экспортировано в {0}",
+    "Exportado a {0}",
+    "Exporté vers {0}"
+  ],
+  "已导出至 {0}": [
+    "已匯出至 {0}",
+    "Exported to {0}",
+    "{0} にエクスポートしました",
+    "{0}(으)로 내보냄",
+    "Экспортировано в {0}",
+    "Exportado a {0}",
+    "Exporté vers {0}"
+  ],
+  "已将 {0} 个异常账号一键归入「{1}」分组": [
+    "已將 {0} 個異常帳號一鍵歸入「{1}」分組",
+    "Moved {0} abnormal accounts to group \"{1}\"",
+    "異常アカウント {0} 件をグループ「{1}」に移動しました",
+    "오류 계정 {0}개를 '{1}' 그룹으로 이동함",
+    "Проблемные аккаунты ({0}) перемещены в группу «{1}»",
+    "Se movieron {0} cuentas con error al grupo «{1}»",
+    "{0} comptes en erreur déplacés dans le groupe « {1} »"
+  ],
+  "已将 {0} 个账号凭据复制到剪贴板": [
+    "已將 {0} 個帳號憑證複製到剪貼簿",
+    "Copied {0} account credentials to clipboard",
+    "{0} 件のアカウント認証情報をクリップボードにコピーしました",
+    "계정 자격 증명 {0}개를 클립보드에 복사함",
+    "Учётные данные ({0}) скопированы в буфер обмена",
+    "Copiadas {0} credenciales al portapapeles",
+    "{0} identifiants copiés dans le presse-papiers"
+  ],
+  "已将 {0} 封未读邮件标记为已读": [
+    "已將 {0} 封未讀郵件標記為已讀",
+    "Marked {0} unread emails as read",
+    "未読メール {0} 通を既読にしました",
+    "안 읽은 메일 {0}통을 읽음으로 표시함",
+    "Отмечено прочитанными писем: {0}",
+    "Se marcaron {0} correos como leídos",
+    "{0} e-mails non lus marqués comme lus"
+  ],
+  "已将 {0} 封邮件标为{1}": [
+    "已將 {0} 封郵件標為{1}",
+    "Marked {0} emails as {1}",
+    "メール {0} 通を{1}にしました",
+    "메일 {0}통을 {1}(으)로 표시함",
+    "Письма ({0}) отмечены как {1}",
+    "Se marcaron {0} correos como {1}",
+    "{0} e-mails marqués comme {1}"
+  ],
+  "已开启跟随系统切换（日间：{0} ⇄ 夜间：{1}）": [
+    "已開啟跟隨系統切換（日間：{0} ⇄ 夜間：{1}）",
+    "System theme sync enabled (Day: {0} ⇄ Night: {1})",
+    "システム連動を有効化（昼: {0} ⇄ 夜: {1}）",
+    "시스템 테마 연동 켜짐 (주간: {0} ⇄ 야간: {1})",
+    "Автосмена темы включена (День: {0} ⇄ Ночь: {1})",
+    "Sincronización con el sistema activada (Día: {0} ⇄ Noche: {1})",
+    "Suivi du thème système activé (Jour : {0} ⇄ Nuit : {1})"
+  ],
+  "已打开 {0} 授权码专页：在网页生成并复制后切回本窗口即可自动填入": [
+    "已開啟 {0} 授權碼專頁：在網頁產生並複製後切回本視窗即可自動填入",
+    "Opened {0} app password page: generate & copy it, then return here to auto-fill",
+    "{0} のアプリパスワード画面を開きました。生成・コピーして戻ると自動入力されます",
+    "{0} 앱 비밀번호 페이지를 열었습니다. 생성 및 복사 후 창으로 돌아오면 자동 입력됩니다",
+    "Открыта страница пароля приложения {0}: создайте и скопируйте его, затем вернитесь для автозаполнения",
+    "Página de contraseña de aplicación de {0} abierta: genérela, cópiela y vuelva aquí para autocompletar",
+    "Page du mot de passe d'application {0} ouverte : générez-le, copiez-le puis revenez ici pour le remplir"
+  ],
+  "已批量删除 {0} 封命中邮件": [
+    "已批次刪除 {0} 封符合郵件",
+    "Deleted {0} matched emails",
+    "一致したメール {0} 通を一括削除しました",
+    "일치하는 메일 {0}통 일괄 삭제됨",
+    "Удалено найденных писем: {0}",
+    "Eliminados {0} correos coincidentes",
+    "{0} e-mails correspondants supprimés"
+  ],
+  "已清理移除 {0} 个失效账号": [
+    "已清理移除 {0} 個失效帳號",
+    "Removed {0} invalid accounts",
+    "無効なアカウント {0} 件を削除しました",
+    "만료된 계정 {0}개 정리됨",
+    "Удалено недействительных аккаунтов: {0}",
+    "Eliminadas {0} cuentas inválidas",
+    "{0} comptes invalides supprimés"
+  ],
+  "已清空 {0} 封本地垃圾箱邮件": [
+    "已清空 {0} 封本機垃圾桶郵件",
+    "Purged {0} local trash emails",
+    "ローカルゴミ箱のメール {0} 通を空にしました",
+    "로컬 휴지통 메일 {0}통 비움",
+    "Удалено писем из локальной корзины: {0}",
+    "Se vaciaron {0} correos de la papelera local",
+    "{0} e-mails supprimés de la corbeille locale"
+  ],
+  "已清空该邮箱的 {0} 封本地邮件缓存（账号与凭据已保留）": [
+    "已清空該信箱的 {0} 封本機郵件快取（帳號與憑證已保留）",
+    "Cleared {0} cached emails for this account (credentials kept)",
+    "このアカウントのローカルキャッシュ {0} 通を消去しました（認証情報は保持）",
+    "이 계정의 로컬 메일 캐시 {0}통 비움 (계정 정보 유지됨)",
+    "Очищен локальный кэш ({0} писем, учётные данные сохранены)",
+    "Caché local de {0} correos vaciada (credenciales conservadas)",
+    "{0} e-mails en cache effacés pour ce compte (identifiants conservés)"
+  ],
+  "已生成 AES-256-GCM 全量加密迁移包（含 {0} 个邮箱账号）": [
+    "已產生 AES-256-GCM 全量加密遷移包（含 {0} 個信箱帳號）",
+    "Generated AES-256-GCM encrypted backup ({0} accounts)",
+    "AES-256-GCM 暗号化移行パッケージを生成しました（{0} アカウント）",
+    "AES-256-GCM 전체 암호화 백업 생성됨 (계정 {0}개 포함)",
+    "Создан зашифрованный пакет миграции AES-256-GCM (аккаунтов: {0})",
+    "Paquete de migración cifrado AES-256-GCM generado ({0} cuentas)",
+    "Archive de migration chiffrée AES-256-GCM générée ({0} comptes)"
+  ],
+  "已自动复制验证码 {0}（{1}）": [
+    "已自動複製驗證碼 {0}（{1}）",
+    "Auto-copied code {0} ({1})",
+    "認証コード {0} を自動コピーしました ({1})",
+    "인증 코드 {0} 자동 복사됨 ({1})",
+    "Автокопирование кода {0} ({1})",
+    "Código {0} copiado automáticamente ({1})",
+    "Code {0} copié automatiquement ({1})"
+  ],
+  "已自动禁用 {0} 条失效代理": [
+    "已自動停用 {0} 條失效代理",
+    "Auto-disabled {0} dead proxies",
+    "無効なプロキシ {0} 件を自動無効化しました",
+    "실패한 프록시 {0}개 자동 비활성화됨",
+    "Автоматически отключено нерабочих прокси: {0}",
+    "Se desactivaron automáticamente {0} proxies inactivos",
+    "{0} proxys inactifs désactivés automatiquement"
+  ],
+  "已获取令牌，请点击保存完成入库：{0}": [
+    "已取得權杖，請點擊儲存完成入庫：{0}",
+    "Token acquired. Click Save to store: {0}",
+    "トークンを取得しました。「保存」を押して登録してください: {0}",
+    "토큰 획득 완료. 저장을 눌러 등록하세요: {0}",
+    "Токен получен. Нажмите «Сохранить» для добавления: {0}",
+    "Token obtenido. Haga clic en Guardar para registrar: {0}",
+    "Jeton obtenu. Cliquez sur Enregistrer pour sauvegarder : {0}"
+  ],
+  "已识别 {0}人": [
+    "已識別 {0} 人",
+    "{0} identified",
+    "{0} 名を認識",
+    "{0}명 인식됨",
+    "Распознано: {0}",
+    "{0} identificados",
+    "{0} identifiés"
+  ],
+  "已跳过版本 v{0}": [
+    "已略過版本 v{0}",
+    "Skipped version v{0}",
+    "バージョン v{0} をスキップしました",
+    "버전 v{0} 건너뜀",
+    "Версия v{0} пропущена",
+    "Versión v{0} omitida",
+    "Version v{0} ignorée"
+  ],
+  "已选 {0} 个账号": [
+    "已選 {0} 個帳號",
+    "{0} accounts selected",
+    "{0} 件のアカウントを選択中",
+    "계정 {0}개 선택됨",
+    "Выбрано аккаунтов: {0}",
+    "{0} cuentas seleccionadas",
+    "{0} comptes sélectionnés"
+  ],
+  "已选 {0}/{1}": [
+    "已選 {0}/{1}",
+    "Selected {0}/{1}",
+    "選択 {0}/{1}",
+    "선택 {0}/{1}",
+    "Выбрано {0}/{1}",
+    "Seleccionados {0}/{1}",
+    "Sélection {0}/{1}"
+  ],
+  "已配置推送通道 ({0})": [
+    "已設定推播通道 ({0})",
+    "Configured Channels ({0})",
+    "設定済み通知チャネル ({0})",
+    "설정된 푸시 채널 ({0})",
+    "Настроенные каналы ({0})",
+    "Canales configurados ({0})",
+    "Canaux configurés ({0})"
+  ],
+  "并发测速完成：连通 {0} / {1} 条代理": [
+    "並行測速完成：連通 {0} / {1} 條代理",
+    "Speed test done: {0}/{1} proxies reachable",
+    "速度テスト完了: {0} / {1} 件のプロキシが接続可能",
+    "속도 테스트 완료: 프록시 {0} / {1}개 연결됨",
+    "Тест завершён: доступно {0} из {1} прокси",
+    "Prueba completada: {0}/{1} proxies conectados",
+    "Test terminé : {0}/{1} proxys joignables"
+  ],
+  "开始轮换群发 ({0} 人)": [
+    "開始輪替群發 ({0} 人)",
+    "Start Rotating Send ({0})",
+    "ローテーション配信を開始 ({0} 名)",
+    "순환 대량 발송 시작 ({0}명)",
+    "Начать рассылку ({0} получ.)",
+    "Iniciar envío rotativo ({0})",
+    "Démarrer l'envoi rotatif ({0})"
+  ],
+  "归属收件邮箱：{0}": [
+    "歸屬收件信箱：{0}",
+    "Recipient Mailbox: {0}",
+    "受信メールボックス: {0}",
+    "수신 메일함: {0}",
+    "Ящик получателя: {0}",
+    "Buzón receptor: {0}",
+    "Boîte de réception : {0}"
+  ],
+  "当前 · {0}": [
+    "目前 · {0}",
+    "Current · {0}",
+    "現在 · {0}",
+    "현재 · {0}",
+    "Текущий · {0}",
+    "Actual · {0}",
+    "Actuel · {0}"
+  ],
+  "当前主题：{0}（{1}）": [
+    "目前主題：{0}（{1}）",
+    "Current theme: {0} ({1})",
+    "現在のテーマ: {0} ({1})",
+    "현재 테마: {0} ({1})",
+    "Текущая тема: {0} ({1})",
+    "Tema actual: {0} ({1})",
+    "Thème actuel : {0} ({1})"
+  ],
+  "当前列表中的全部 {0} 封邮件": [
+    "目前清單中的全部 {0} 封郵件",
+    "All {0} emails in current list",
+    "現在のリスト内の全 {0} 通のメール",
+    "현재 목록의 모든 메일 {0}통",
+    "Все письма в текущем списке ({0})",
+    "Todos los {0} correos de la lista actual",
+    "Les {0} e-mails de la liste actuelle"
+  ],
+  "当前列表全部 {0} 封邮件": [
+    "目前清單全部 {0} 封郵件",
+    "All {0} emails in list",
+    "リスト内の全 {0} 通のメール",
+    "목록의 전체 메일 {0}통",
+    "Все письма в списке ({0})",
+    "Los {0} correos de la lista",
+    "Tous les {0} e-mails de la liste"
+  ],
+  "当前已是最新版本 (v{0})": [
+    "目前已是最新版本 (v{0})",
+    "Up to date (v{0})",
+    "最新バージョンです (v{0})",
+    "최신 버전입니다 (v{0})",
+    "Установлена последняя версия (v{0})",
+    "Ya tienes la última versión (v{0})",
+    "Vous êtes à jour (v{0})"
+  ],
+  "当前所选 ({0})": [
+    "目前所選 ({0})",
+    "Selected ({0})",
+    "選択中 ({0})",
+    "선택됨 ({0})",
+    "Выбрано ({0})",
+    "Seleccionados ({0})",
+    "Sélection ({0})"
+  ],
+  "当前日夜配对：{0} ⇄ {1}": [
+    "目前日夜配對：{0} ⇄ {1}",
+    "Day/Night pair: {0} ⇄ {1}",
+    "昼夜ペア: {0} ⇄ {1}",
+    "주야간 조합: {0} ⇄ {1}",
+    "Пара день/ночь: {0} ⇄ {1}",
+    "Par día/noche: {0} ⇄ {1}",
+    "Paire jour/nuit : {0} ⇄ {1}"
+  ],
+  "当前版本 v{0}（点击查看版本更新说明与检查新版本）": [
+    "目前版本 v{0}（點擊查看版本更新說明與檢查新版本）",
+    "Version v{0} (Click for release notes & updates)",
+    "現在のバージョン v{0}（クリックして更新履歴とアップデートを確認）",
+    "현재 버전 v{0} (클릭하여 릴리스 노트 및 업데이트 확인)",
+    "Версия v{0} (нажмите для просмотра изменений и проверки обновлений)",
+    "Versión actual v{0} (clic para ver notas y buscar actualizaciones)",
+    "Version actuelle v{0} (cliquez pour les notes et mises à jour)"
+  ],
+  "当前筛选列表 ({0})": [
+    "目前篩選清單 ({0})",
+    "Filtered List ({0})",
+    "現在の絞り込みリスト ({0})",
+    "현재 필터 목록 ({0})",
+    "Отфильтрованный список ({0})",
+    "Lista filtrada ({0})",
+    "Liste filtrée ({0})"
+  ],
+  "当前范围：{0}（共 {1}个账号，包含已自动刷新的最新 Refresh Token）": [
+    "目前範圍：{0}（共 {1} 個帳號，包含已自動重新整理的最新 Refresh Token）",
+    "Scope: {0} ({1} accounts, including latest auto-refreshed Refresh Tokens)",
+    "対象範囲: {0}（計 {1} アカウント、自動更新済みの最新 Refresh Token を含む）",
+    "현재 범위: {0} (총 {1}개 계정, 자동 갱신된 최신 Refresh Token 포함)",
+    "Диапазон: {0} (всего аккаунтов: {1}, включая обновлённые Refresh Token)",
+    "Alcance: {0} ({1} cuentas en total, incluye los últimos Refresh Token renovados)",
+    "Portée : {0} ({1} comptes au total, incluant les derniers Refresh Token actualisés)"
+  ],
+  "当前运行 v{0}": [
+    "目前執行 v{0}",
+    "Running v{0}",
+    "実行中 v{0}",
+    "실행 중 v{0}",
+    "Запущена v{0}",
+    "Ejecutando v{0}",
+    "Version active v{0}"
+  ],
+  "快捷槽位 {0}": [
+    "快捷槽位 {0}",
+    "Quick Slot {0}",
+    "クイックスロット {0}",
+    "빠른 슬롯 {0}",
+    "Быстрый слот {0}",
+    "Ranura rápida {0}",
+    "Emplacement rapide {0}"
+  ],
+  "快捷键：{0}命令 · J/K 翻信 · C 复制码 · S 星标 · R 回复": [
+    "快捷鍵：{0}命令 · J/K 翻信 · C 複製碼 · S 星號 · R 回覆",
+    "Shortcuts: {0}Cmd · J/K Nav · C Copy OTP · S Star · R Reply",
+    "ショートカット: {0}コマンド · J/K 移動 · C コードコピー · S スター · R 返信",
+    "단축키: {0}명령 · J/K 이동 · C 코드 복사 · S 별표 · R 답장",
+    "Клавиши: {0}Команды · J/K Навиг. · C Код · S Избр. · R Ответ",
+    "Atajos: {0}Comandos · J/K Nav. · C Copiar cód. · S Estrella · R Resp.",
+    "Raccourcis : {0}Cmd · J/K Nav. · C Copier code · S Étoile · R Rép."
+  ],
+  "恢复失败：{0}": [
+    "還原失敗：{0}",
+    "Restore failed: {0}",
+    "復元に失敗しました: {0}",
+    "복원 실패: {0}",
+    "Ошибка восстановления: {0}",
+    "Error al restaurar: {0}",
+    "Échec de la restauration : {0}"
+  ],
+  "恢复成功：导入 {0} 个账号、{1} 个分组、{2} 个代理": [
+    "還原成功：匯入 {0} 個帳號、{1} 個分組、{2} 個代理",
+    "Restored: {0} accounts, {1} groups, {2} proxies",
+    "復元完了: {0} アカウント、{1} グループ、{2} プロキシをインポート",
+    "복원 완료: 계정 {0}개, 그룹 {1}개, 프록시 {2}개 가져옴",
+    "Восстановлено: аккаунтов — {0}, групп — {1}, прокси — {2}",
+    "Restaurado: {0} cuentas, {1} grupos, {2} proxies",
+    "Restauration réussie : {0} comptes, {1} groupes, {2} proxys"
+  ],
+  "成功 {0}· 失败 {1}": [
+    "成功 {0} · 失敗 {1}",
+    "OK {0} · Failed {1}",
+    "成功 {0} · 失敗 {1}",
+    "성공 {0} · 실패 {1}",
+    "Успешно {0} · Ошибок {1}",
+    "Éxito {0} · Fallo {1}",
+    "Réussi {0} · Échec {1}"
+  ],
+  "成功批量导入 {0} 条代理": [
+    "成功批次匯入 {0} 條代理",
+    "Imported {0} proxies",
+    "{0} 件のプロキシを一括インポートしました",
+    "프록시 {0}개 일괄 가져오기 완료",
+    "Импортировано прокси: {0}",
+    "Se importaron {0} proxies con éxito",
+    "{0} proxys importés avec succès"
+  ],
+  "我确认使用所选 {0}个邮箱分别发送这封邮件": [
+    "我確認使用所選 {0} 個信箱分別傳送這封郵件",
+    "I confirm sending this email separately from {0} selected accounts",
+    "選択した {0} 件のアカウントから個別にこのメールを送信することを確認します",
+    "선택한 {0}개 계정으로 이 메일을 각각 발송함을 확인합니다",
+    "Подтверждаю отправку письма с каждого из выбранных аккаунтов ({0})",
+    "Confirmo enviar este correo por separado desde las {0} cuentas seleccionadas",
+    "Je confirme l'envoi séparé de cet e-mail depuis les {0} comptes sélectionnés"
+  ],
+  "截取: {0}…{1}{2}": [
+    "擷取: {0}…{1}{2}",
+    "Extract: {0}…{1}{2}",
+    "抽出: {0}…{1}{2}",
+    "추출: {0}…{1}{2}",
+    "Извлечь: {0}…{1}{2}",
+    "Extraer: {0}…{1}{2}",
+    "Extraire : {0}…{1}{2}"
+  ],
+  "打上：{0}": [
+    "標上：{0}",
+    "Tag: {0}",
+    "タグ付与: {0}",
+    "태그 지정: {0}",
+    "Тег: {0}",
+    "Etiquetar: {0}",
+    "Étiqueter : {0}"
+  ],
+  "打开全局命令与搜索面板 ({0})": [
+    "開啟全域命令與搜尋面板 ({0})",
+    "Open Command & Search Palette ({0})",
+    "コマンド＆検索パレットを開く ({0})",
+    "전역 명령 및 검색 패널 열기 ({0})",
+    "Открыть палитру команд и поиска ({0})",
+    "Abrir paleta de comandos y búsqueda ({0})",
+    "Ouvrir la palette de commandes et recherche ({0})"
+  ],
+  "打开目录失败：{0}": [
+    "開啟目錄失敗：{0}",
+    "Failed to open folder: {0}",
+    "フォルダを開けませんでした: {0}",
+    "폴더 열기 실패: {0}",
+    "Не удалось открыть папку: {0}",
+    "Error al abrir carpeta: {0}",
+    "Échec de l'ouverture du dossier : {0}"
+  ],
+  "批量删除 {0} 封邮件": [
+    "批次刪除 {0} 封郵件",
+    "Delete {0} emails",
+    "{0} 通のメールを一括削除",
+    "메일 {0}통 일괄 삭제",
+    "Удалить письма ({0})",
+    "Eliminar {0} correos",
+    "Supprimer {0} e-mails"
+  ],
+  "批量发件（共 {0} 个发件账号）": [
+    "批次寄件（共 {0} 個寄件帳號）",
+    "Bulk Send ({0} sender accounts)",
+    "一括送信（送信アカウント {0} 件）",
+    "대량 발송 (발신 계정 총 {0}개)",
+    "Массовая отправка (аккаунтов: {0})",
+    "Envío masivo ({0} cuentas remitentes)",
+    "Envoi groupé ({0} comptes expéditeurs)"
+  ],
+  "批量导出附件{0}": [
+    "批次匯出附件{0}",
+    "Export Attachments{0}",
+    "添付ファイルを一括出力{0}",
+    "첨부파일 일괄 내보내기{0}",
+    "Экспорт вложений{0}",
+    "Exportar adjuntos{0}",
+    "Exporter les pièces jointes{0}"
+  ],
+  "批量导出附件失败：{0}": [
+    "批次匯出附件失敗：{0}",
+    "Failed to export attachments: {0}",
+    "添付ファイルの一括出力に失敗: {0}",
+    "첨부파일 일괄 내보내기 실패: {0}",
+    "Ошибка экспорта вложений: {0}",
+    "Error al exportar adjuntos: {0}",
+    "Échec de l'export des pièces jointes : {0}"
+  ],
+  "批量静默激活异常：{0}": [
+    "批次靜默啟用異常：{0}",
+    "Silent batch activation error: {0}",
+    "一括サイレント有効化エラー: {0}",
+    "일괄 무음 활성화 오류: {0}",
+    "Ошибка тихой активации: {0}",
+    "Error en activación silenciosa masiva: {0}",
+    "Erreur d'activation silencieuse groupée : {0}"
+  ],
+  "批量静默请求失败：{0}": [
+    "批次靜默請求失敗：{0}",
+    "Silent batch request failed: {0}",
+    "一括サイレントリクエスト失敗: {0}",
+    "일괄 무음 요청 실패: {0}",
+    "Ошибка тихого пакетного запроса: {0}",
+    "Fallo en solicitud silenciosa masiva: {0}",
+    "Échec de la requête silencieuse groupée : {0}"
+  ],
+  "推送：{0}": [
+    "推播：{0}",
+    "Push: {0}",
+    "通知: {0}",
+    "푸시: {0}",
+    "Пуш: {0}",
+    "Push: {0}",
+    "Push : {0}"
+  ],
+  "收件 {0}/{1}": [
+    "收件 {0}/{1}",
+    "Syncing {0}/{1}",
+    "受信 {0}/{1}",
+    "수신 {0}/{1}",
+    "Приём {0}/{1}",
+    "Recibiendo {0}/{1}",
+    "Réception {0}/{1}"
+  ],
+  "收件人：{0}{1}": [
+    "收件人：{0}{1}",
+    "To: {0}{1}",
+    "宛先: {0}{1}",
+    "받는 사람: {0}{1}",
+    "Кому: {0}{1}",
+    "Para: {0}{1}",
+    "À : {0}{1}"
+  ],
+  "收取完成：新增 {0} 封邮件": [
+    "收取完成：新增 {0} 封郵件",
+    "Sync complete: {0} new emails",
+    "受信完了: 新着メール {0} 通",
+    "수신 완료: 새 메일 {0}통",
+    "Синхронизация завершена: новых писем — {0}",
+    "Sincronización completa: {0} correos nuevos",
+    "Synchronisation terminée : {0} nouveaux e-mails"
+  ],
+  "新增 {0} 封邮件": [
+    "新增 {0} 封郵件",
+    "{0} new emails",
+    "新着メール {0} 通",
+    "새 메일 {0}통",
+    "Новых писем: {0}",
+    "{0} correos nuevos",
+    "{0} nouveaux e-mails"
+  ],
+  "新版本 v{0} 已在后台下载校验完毕，点击立即免卸载秒级重启升级": [
+    "新版本 v{0} 已在背景下載校驗完畢，點擊立即免解除安裝秒級重啟升級",
+    "Update v{0} downloaded & verified. Click to restart and install instantly",
+    "新バージョン v{0} のダウンロードと検証が完了しました。クリックして再起動・更新します",
+    "새 버전 v{0} 다운로드 및 검증 완료. 클릭하여 즉시 재시작 및 업데이트하세요",
+    "Версия v{0} загружена и проверена. Нажмите для мгновенного перезапуска и обновления",
+    "Versión v{0} descargada y verificada. Clic para reiniciar y actualizar al instante",
+    "Version v{0} téléchargée et vérifiée. Cliquez pour redémarrer et mettre à jour"
+  ],
+  "新邮件 · {0}": [
+    "新郵件 · {0}",
+    "New Email · {0}",
+    "新着メール · {0}",
+    "새 메일 · {0}",
+    "Новое письмо · {0}",
+    "Nuevo correo · {0}",
+    "Nouvel e-mail · {0}"
+  ],
+  "日间默认：{0}": [
+    "日間預設：{0}",
+    "Day default: {0}",
+    "昼のデフォルト: {0}",
+    "주간 기본값: {0}",
+    "Днём по умолч.: {0}",
+    "Predeterminado día: {0}",
+    "Jour par défaut : {0}"
+  ],
+  "星标收藏 ({0})": [
+    "星號收藏 ({0})",
+    "Starred ({0})",
+    "スター付き ({0})",
+    "별표 메일 ({0})",
+    "Избранные ({0})",
+    "Destacados ({0})",
+    "Suivis ({0})"
+  ],
+  "昨天 {0}": [
+    "昨天 {0}",
+    "Yesterday {0}",
+    "昨日 {0}",
+    "어제 {0}",
+    "Вчера {0}",
+    "Ayer {0}",
+    "Hier {0}"
+  ],
+  "显示/收起脱敏运行日志 ({0})": [
+    "顯示/收合去識別化執行日誌 ({0})",
+    "Toggle redacted runtime logs ({0})",
+    "マスク済み実行ログの表示/非表示 ({0})",
+    "마스킹된 실행 로그 표시/접기 ({0})",
+    "Показать/скрыть журнал работы ({0})",
+    "Mostrar/ocultar registro de ejecución ({0})",
+    "Afficher/masquer les journaux masqués ({0})"
+  ],
+  "最近同步：{0}": [
+    "最近同步：{0}",
+    "Last sync: {0}",
+    "最終同期: {0}",
+    "최근 동기화: {0}",
+    "Синхронизация: {0}",
+    "Última sinc.: {0}",
+    "Dernière synchro : {0}"
+  ],
+  "最近自动刷新：{0}": [
+    "最近自動重新整理：{0}",
+    "Last auto-refresh: {0}",
+    "最終自動更新: {0}",
+    "최근 자동 갱신: {0}",
+    "Автообновление: {0}",
+    "Última auto-actualización: {0}",
+    "Dernière actualisation auto : {0}"
+  ],
+  "未找到包含“{0}”的邮件": [
+    "找不到包含「{0}」的郵件",
+    "No emails matching \"{0}\"",
+    "「{0}」を含むメールは見つかりません",
+    "'{0}'이(가) 포함된 메일 없음",
+    "Письма с «{0}» не найдены",
+    "No se encontraron correos con «{0}»",
+    "Aucun e-mail contenant « {0} »"
+  ],
+  "本地 + 服务器彻底删除 ({0})": [
+    "本機 + 伺服器徹底刪除 ({0})",
+    "Delete Locally & on Server ({0})",
+    "ローカル＋サーバーから完全削除 ({0})",
+    "로컬 + 서버 영구 삭제 ({0})",
+    "Удалить локально и с сервера ({0})",
+    "Eliminar local y del servidor ({0})",
+    "Supprimer localement et du serveur ({0})"
+  ],
+  "本地已删除 {0} 封（远端 {1}/{2}：{3}）": [
+    "本機已刪除 {0} 封（遠端 {1}/{2}：{3}）",
+    "Deleted {0} locally (Remote {1}/{2}: {3})",
+    "ローカル {0} 通削除（リモート {1}/{2}: {3}）",
+    "로컬 {0}통 삭제됨 (원격 {1}/{2}: {3})",
+    "Удалено локально: {0} (сервер {1}/{2}: {3})",
+    "Eliminados {0} localmente (remoto {1}/{2}: {3})",
+    "{0} supprimés localement (distant {1}/{2} : {3})"
+  ],
+  "本地已删除 {0} 封（远端成功 {1}/{2}：{3}）": [
+    "本機已刪除 {0} 封（遠端成功 {1}/{2}：{3}）",
+    "Deleted {0} locally (Remote OK {1}/{2}: {3})",
+    "ローカル {0} 通削除（リモート成功 {1}/{2}: {3}）",
+    "로컬 {0}통 삭제됨 (원격 성공 {1}/{2}: {3})",
+    "Удалено локально: {0} (на сервере {1}/{2}: {3})",
+    "Eliminados {0} localmente (remoto OK {1}/{2}: {3})",
+    "{0} supprimés localement (distant OK {1}/{2} : {3})"
+  ],
+  "本次收件共收到 {0} 封新邮件": [
+    "本次收件共收到 {0} 封新郵件",
+    "Received {0} new emails in this sync",
+    "今回の受信で {0} 通の新着メールを取得しました",
+    "이번 동기화에서 새 메일 {0}통 수신됨",
+    "Получено новых писем за сеанс: {0}",
+    "Se recibieron {0} correos nuevos",
+    "{0} nouveaux e-mails reçus lors de cette synchro"
+  ],
+  "检查更新失败：{0}": [
+    "檢查更新失敗：{0}",
+    "Update check failed: {0}",
+    "更新の確認に失敗しました: {0}",
+    "업데이트 확인 실패: {0}",
+    "Ошибка проверки обновлений: {0}",
+    "Error al buscar actualizaciones: {0}",
+    "Échec de la vérification des mises à jour : {0}"
+  ],
+  "正在后台自动下载新版本 v{0}…": [
+    "正在背景自動下載新版本 v{0}…",
+    "Downloading update v{0} in background…",
+    "新バージョン v{0} をバックグラウンドでダウンロード中…",
+    "백그라운드에서 새 버전 v{0} 다운로드 중…",
+    "Фоновая загрузка версии v{0}…",
+    "Descargando versión v{0} en segundo plano…",
+    "Téléchargement de la v{0} en arrière-plan…"
+  ],
+  "正在轮换投递 ({0}/{1}) ·{2}{3}→ {4}": [
+    "正在輪替投遞 ({0}/{1}) ·{2}{3}→ {4}",
+    "Rotating delivery ({0}/{1}) ·{2}{3}→ {4}",
+    "ローテーション送信中 ({0}/{1}) ·{2}{3}→ {4}",
+    "순환 발송 중 ({0}/{1}) ·{2}{3}→ {4}",
+    "Отправка по кругу ({0}/{1}) ·{2}{3}→ {4}",
+    "Envío rotativo ({0}/{1}) ·{2}{3}→ {4}",
+    "Envoi rotatif ({0}/{1}) ·{2}{3}→ {4}"
+  ],
+  "泛解析子号：全部 ({0} 个子号)": [
+    "Catch-All 子帳號：全部 ({0} 個子帳號)",
+    "Catch-All Aliases: All ({0})",
+    "Catch-All サブアドレス: すべて ({0} 件)",
+    "Catch-All 하위 주소: 전체 ({0}개)",
+    "Под-адреса Catch-All: все ({0})",
+    "Subcuentas Catch-All: Todas ({0})",
+    "Alias Catch-All : Tous ({0})"
+  ],
+  "泛解析投递子号：{0}（点击按此子号过滤）": [
+    "Catch-All 投遞子帳號：{0}（點擊按此子帳號篩選）",
+    "Catch-All alias: {0} (Click to filter)",
+    "Catch-All 配信先: {0}（クリックで絞り込み）",
+    "Catch-All 수신 주소: {0} (클릭하여 필터링)",
+    "Адрес Catch-All: {0} (нажмите для фильтра)",
+    "Alias Catch-All: {0} (clic para filtrar)",
+    "Alias Catch-All : {0} (cliquer pour filtrer)"
+  ],
+  "测试推送失败：{0}": [
+    "測試推播失敗：{0}",
+    "Test push failed: {0}",
+    "テスト通知に失敗しました: {0}",
+    "테스트 푸시 실패: {0}",
+    "Ошибка тестового уведомления: {0}",
+    "Error en notificación de prueba: {0}",
+    "Échec de la notification de test : {0}"
+  ],
+  "测试验证码 (849206) 已推送至「{0}」": [
+    "測試驗證碼 (849206) 已推播至「{0}」",
+    "Test code (849206) pushed to \"{0}\"",
+    "テスト認証コード (849206) を「{0}」に送信しました",
+    "테스트 인증 코드(849206)를 '{0}'에 전송함",
+    "Тестовый код (849206) отправлен в «{0}»",
+    "Código de prueba (849206) enviado a «{0}»",
+    "Code de test (849206) envoyé vers « {0} »"
+  ],
+  "测速失败：{0}": [
+    "測速失敗：{0}",
+    "Speed test failed: {0}",
+    "速度テスト失敗: {0}",
+    "속도 테스트 실패: {0}",
+    "Ошибка теста скорости: {0}",
+    "Error en prueba de velocidad: {0}",
+    "Échec du test de débit : {0}"
+  ],
+  "添加拖入附件失败：{0}": [
+    "加入拖入附件失敗：{0}",
+    "Failed to add dropped attachment: {0}",
+    "ドロップされた添付ファイルの追加に失敗: {0}",
+    "드롭한 첨부파일 추가 실패: {0}",
+    "Не удалось добавить перетащенное вложение: {0}",
+    "Error al añadir adjunto arrastrado: {0}",
+    "Échec de l'ajout de la pièce jointe déposée : {0}"
+  ],
+  "清理失败：{0}": [
+    "清理失敗：{0}",
+    "Cleanup failed: {0}",
+    "クリーンアップ失敗: {0}",
+    "정리 실패: {0}",
+    "Ошибка очистки: {0}",
+    "Error al limpiar: {0}",
+    "Échec du nettoyage : {0}"
+  ],
+  "清空垃圾箱失败：{0}": [
+    "清空垃圾桶失敗：{0}",
+    "Failed to empty trash: {0}",
+    "ゴミ箱を空にできませんでした: {0}",
+    "휴지통 비우기 실패: {0}",
+    "Не удалось очистить корзину: {0}",
+    "Error al vaciar la papelera: {0}",
+    "Échec du vidage de la corbeille : {0}"
+  ],
+  "清空当前列表 ({0}封)": [
+    "清空目前清單 ({0} 封)",
+    "Clear List ({0})",
+    "リストを空にする ({0} 通)",
+    "현재 목록 비우기 ({0}통)",
+    "Очистить список ({0})",
+    "Vaciar lista ({0})",
+    "Vider la liste ({0})"
+  ],
+  "清空本地邮件缓存 · {0}": [
+    "清空本機郵件快取 · {0}",
+    "Clear Local Mail Cache · {0}",
+    "ローカルメールキャッシュを消去 · {0}",
+    "로컬 메일 캐시 비우기 · {0}",
+    "Очистить локальный кэш писем · {0}",
+    "Vaciar caché local de correos · {0}",
+    "Vider le cache local des e-mails · {0}"
+  ],
+  "清空缓存失败：{0}": [
+    "清空快取失敗：{0}",
+    "Failed to clear cache: {0}",
+    "キャッシュの消去に失敗: {0}",
+    "캐시 비우기 실패: {0}",
+    "Не удалось очистить кэш: {0}",
+    "Error al vaciar caché: {0}",
+    "Échec du vidage du cache : {0}"
+  ],
+  "渲染凭据失败：{0}": [
+    "算繪憑證失敗：{0}",
+    "Failed to render credentials: {0}",
+    "認証情報の描画に失敗: {0}",
+    "자격 증명 렌더링 실패: {0}",
+    "Ошибка формирования учётных данных: {0}",
+    "Error al procesar credenciales: {0}",
+    "Échec du rendu des identifiants : {0}"
+  ],
+  "点击复制验证链接{0}\n{1}": [
+    "點擊複製驗證連結{0}\n{1}",
+    "Click to copy verification link{0}\n{1}",
+    "クリックして認証リンクをコピー{0}\n{1}",
+    "클릭하여 인증 링크 복사{0}\n{1}",
+    "Нажмите, чтобы скопировать ссылку{0}\n{1}",
+    "Clic para copiar enlace de verificación{0}\n{1}",
+    "Cliquer pour copier le lien de vérification{0}\n{1}"
+  ],
+  "点击插入变量宏到{0}：": [
+    "點擊插入變數巨集到{0}：",
+    "Click to insert variable macro into {0}:",
+    "クリックして変数マクロを{0}に挿入:",
+    "클릭하여 {0}에 변수 매크로 삽입:",
+    "Нажмите для вставки макроса в {0}:",
+    "Clic para insertar macro en {0}:",
+    "Cliquer pour insérer une macro dans {0} :"
+  ],
+  "生成 API 直链失败：{0}": [
+    "產生 API 直連失敗：{0}",
+    "Failed to generate direct API URL: {0}",
+    "API直接リンクの生成に失敗: {0}",
+    "API 직접 링크 생성 실패: {0}",
+    "Ошибка создания прямой ссылки API: {0}",
+    "Error al generar enlace directo de API: {0}",
+    "Échec de la génération du lien direct API : {0}"
+  ],
+  "生效中的规则 ({0})": [
+    "生效中的規則 ({0})",
+    "Active Rules ({0})",
+    "有効なルール ({0})",
+    "활성 규칙 ({0})",
+    "Активные правила ({0})",
+    "Reglas activas ({0})",
+    "Règles actives ({0})"
+  ],
+  "登录 {0} 时自动运行 MailDesk（无需管理员权限）": [
+    "登入 {0} 時自動執行 MailDesk（無需管理員權限）",
+    "Launch MailDesk at {0} login (no admin required)",
+    "{0} サインイン時に MailDesk を自動起動（管理者権限不要）",
+    "{0} 로그인 시 MailDesk 자동 실행 (관리자 권한 불필요)",
+    "Запускать MailDesk при входе в {0} (без прав администратора)",
+    "Iniciar MailDesk al iniciar sesión en {0} (sin permisos de admin)",
+    "Lancer MailDesk à la connexion {0} (sans droits admin)"
+  ],
+  "确定永久移除 {0} 个{1}账号吗？该操作不可撤销。": [
+    "確定永久移除 {0} 個{1}帳號嗎？此操作無法復原。",
+    "Permanently remove {0} {1} accounts? This cannot be undone.",
+    "{0} 件の{1}アカウントを完全に削除しますか？この操作は元に戻せません。",
+    "{1} 계정 {0}개를 영구 제거하시겠습니까? 이 작업은 되돌릴 수 없습니다.",
+    "Навсегда удалить аккаунты ({0}, {1})? Это действие необратимо.",
+    "¿Eliminar permanentemente {0} cuentas ({1})? Esta acción no se puede deshacer.",
+    "Supprimer définitivement {0} comptes ({1}) ? Cette action est irréversible."
+  ],
+  "确认删除 ({0})": [
+    "確認刪除 ({0})",
+    "Confirm Delete ({0})",
+    "削除を確認 ({0})",
+    "삭제 확인 ({0})",
+    "Удалить ({0})",
+    "Confirmar ({0})",
+    "Confirmer ({0})"
+  ],
+  "确认删除分组“{0}”吗？旗下账号不会丢失，将自动移回“未分组”。": [
+    "確認刪除分組「{0}」嗎？旗下帳號不會遺失，將自動移回「未分組」。",
+    "Delete group \"{0}\"? Accounts will be kept and moved to \"Ungrouped\".",
+    "グループ「{0}」を削除しますか？アカウントは失われず「未分類」に移動します。",
+    "'{0}' 그룹을 삭제하시겠습니까? 소속 계정은 삭제되지 않고 '미분류'로 이동됩니다.",
+    "Удалить группу «{0}»? Аккаунты сохранятся и перейдут в «Без группы».",
+    "¿Eliminar el grupo «{0}»? Las cuentas no se perderán y pasarán a «Sin grupo».",
+    "Supprimer le groupe « {0} » ? Les comptes seront déplacés dans « Non groupé »."
+  ],
+  "确认删除分组“{0}”吗？旗下邮箱账号不会丢失，将自动移回“未分组”。": [
+    "確認刪除分組「{0}」嗎？旗下信箱帳號不會遺失，將自動移回「未分組」。",
+    "Delete group \"{0}\"? Email accounts will be kept and moved to \"Ungrouped\".",
+    "グループ「{0}」を削除しますか？メールアカウントは失われず「未分類」に移動します。",
+    "'{0}' 그룹을 삭제하시겠습니까? 이메일 계정은 유지되며 '미분류'로 이동됩니다.",
+    "Удалить группу «{0}»? Почтовые аккаунты сохранятся и перейдут в «Без группы».",
+    "¿Eliminar el grupo «{0}»? Las cuentas de correo pasarán a «Sin grupo».",
+    "Supprimer le groupe « {0} » ? Les comptes e-mail seront déplacés dans « Non groupé »."
+  ],
+  "确认导入 ({0} 个账号)": [
+    "確認匯入 ({0} 個帳號)",
+    "Import ({0} accounts)",
+    "インポート確定 ({0} 件)",
+    "가져오기 확인 ({0}개 계정)",
+    "Импортировать ({0} акк.)",
+    "Confirmar ({0} cuentas)",
+    "Importer ({0} comptes)"
+  ],
+  "确认将当前邮件文本节点发送至翻译服务（目标语言：{0}，将无损保留原邮件排版样式）吗？": [
+    "確認將目前郵件文字節點傳送至翻譯服務（目標語言：{0}，將無損保留原郵件排版樣式）嗎？",
+    "Send email text to translation service (target: {0}, preserving original layout)?",
+    "このメールのテキストを翻訳サービスに送信しますか？（対象言語: {0}、元のレイアウトを維持）",
+    "현재 메일 텍스트를 번역 서비스로 전송하시겠습니까? (대상 언어: {0}, 원본 서식 유지)",
+    "Отправить текст письма в сервис перевода (язык: {0}, с сохранением вёрстки)?",
+    "¿Enviar texto del correo al servicio de traducción (idioma: {0}, conservando el diseño original)?",
+    "Envoyer le texte de l'e-mail au service de traduction (langue : {0}, mise en page préservée) ?"
+  ],
+  "确认永久删除所选的 {0} 个邮箱账号及其本地缓存邮件吗？该操作不可撤销。": [
+    "確認永久刪除所選的 {0} 個信箱帳號及其本機快取郵件嗎？此操作無法復原。",
+    "Permanently delete {0} selected accounts and their local cached emails? This cannot be undone.",
+    "選択した {0} 件のアカウントとローカルキャッシュを完全に削除しますか？元に戻せません。",
+    "선택한 이메일 계정 {0}개와 로컬 캐시 메일을 영구 삭제하시겠습니까? 되돌릴 수 없습니다.",
+    "Навсегда удалить выбранные аккаунты ({0}) и их локальный кэш писем? Действие необратимо.",
+    "¿Eliminar permanentemente las {0} cuentas seleccionadas y su caché local? No se puede deshacer.",
+    "Supprimer définitivement les {0} comptes sélectionnés et leur cache local ? Action irréversible."
+  ],
+  "确认永久删除邮箱账号 {0} 及其本地缓存邮件吗？该操作不可撤销。": [
+    "確認永久刪除信箱帳號 {0} 及其本機快取郵件嗎？此操作無法復原。",
+    "Permanently delete account {0} and its local cached emails? This cannot be undone.",
+    "アカウント {0} とそのローカルキャッシュを完全に削除しますか？元に戻せません。",
+    "이메일 계정 {0} 및 로컬 캐시 메일을 영구 삭제하시겠습니까? 되돌릴 수 없습니다.",
+    "Навсегда удалить аккаунт {0} и его локальный кэш писем? Действие необратимо.",
+    "¿Eliminar permanentemente la cuenta {0} y su caché local? No se puede deshacer.",
+    "Supprimer définitivement le compte {0} et son cache local ? Action irréversible."
+  ],
+  "确认清空当前账号本地归档的 {0} 封垃圾箱邮件吗？（不会删除远端服务器上的邮件）": [
+    "確認清空目前帳號本機封存的 {0} 封垃圾桶郵件嗎？（不會刪除遠端伺服器上的郵件）",
+    "Empty {0} local trash emails for this account? (Remote server emails won't be deleted)",
+    "このアカウントのローカルゴミ箱（{0} 通）を空にしますか？（サーバー上のメールは削除されません）",
+    "현재 계정의 로컬 휴지통 메일 {0}통을 비우시겠습니까? (원격 서버 메일은 유지됩니다)",
+    "Очистить локальную корзину аккаунта ({0} писем)? Письма на сервере не будут удалены.",
+    "¿Vaciar {0} correos de la papelera local de esta cuenta? (No se borrarán del servidor remoto)",
+    "Vider {0} e-mails de la corbeille locale de ce compte ? (Les e-mails sur le serveur seront conservés)"
+  ],
+  "确认清空本地归档的全部 {0} 封垃圾箱邮件吗？（不会删除远端服务器上的邮件）": [
+    "確認清空本機封存的全部 {0} 封垃圾桶郵件嗎？（不會刪除遠端伺服器上的郵件）",
+    "Empty all {0} local trash emails? (Remote server emails won't be deleted)",
+    "ローカルゴミ箱の全 {0} 通を空にしますか？（サーバー上のメールは削除されません）",
+    "로컬 휴지통의 모든 메일 {0}통을 비우시겠습니까? (원격 서버 메일은 유지됩니다)",
+    "Очистить всю локальную корзину ({0} писем)? Письма на сервере не будут удалены.",
+    "¿Vaciar los {0} correos de la papelera local? (No se borrarán del servidor remoto)",
+    "Vider les {0} e-mails de la corbeille locale ? (Les e-mails sur le serveur seront conservés)"
+  ],
+  "移动 {0}": [
+    "移動 {0}",
+    "Move {0}",
+    "移動 {0}",
+    "이동 {0}",
+    "Переместить {0}",
+    "Mover {0}",
+    "Déplacer {0}"
+  ],
+  "移动 {0} 个已勾选账号": [
+    "移動 {0} 個已勾選帳號",
+    "Move {0} selected accounts",
+    "選択した {0} 件のアカウントを移動",
+    "선택한 계정 {0}개 이동",
+    "Переместить выбранные ({0})",
+    "Mover {0} cuentas seleccionadas",
+    "Déplacer {0} comptes sélectionnés"
+  ],
+  "移至：{0}": [
+    "移至：{0}",
+    "Move to: {0}",
+    "移動先: {0}",
+    "이동 위치: {0}",
+    "В группу: {0}",
+    "Mover a: {0}",
+    "Déplacer vers : {0}"
+  ],
+  "移除：{0}": [
+    "移除：{0}",
+    "Remove: {0}",
+    "削除: {0}",
+    "제거: {0}",
+    "Удалить: {0}",
+    "Quitar: {0}",
+    "Retirer : {0}"
+  ],
+  "立即刷新获取最新 Refresh Token（上次刷新：{0}）": [
+    "立即重新整理取得最新 Refresh Token（上次重新整理：{0}）",
+    "Refresh now for latest Refresh Token (Last: {0})",
+    "今すぐ更新して最新の Refresh Token を取得（前回: {0}）",
+    "지금 갱신하여 최신 Refresh Token 받기 (최근 갱신: {0})",
+    "Обновить Refresh Token сейчас (последнее: {0})",
+    "Actualizar Refresh Token ahora (última vez: {0})",
+    "Actualiser le Refresh Token maintenant (dernier : {0})"
+  ],
+  "立即锁定工作台隐私屏幕 ({0})": [
+    "立即鎖定工作台隱私畫面 ({0})",
+    "Lock Workspace Privacy Screen ({0})",
+    "ワークスペースの画面を今すぐロック ({0})",
+    "워크스페이스 프라이버시 화면 즉시 잠금 ({0})",
+    "Заблокировать экран рабочего места ({0})",
+    "Bloquear pantalla de privacidad ({0})",
+    "Verrouiller l'écran de confidentialité ({0})"
+  ],
+  "筛选命中的 {0} 封邮件": [
+    "篩選符合的 {0} 封郵件",
+    "{0} filtered emails",
+    "絞り込み一致 {0} 通のメール",
+    "필터 일치 메일 {0}통",
+    "Отфильтровано писем: {0}",
+    "{0} correos filtrados",
+    "{0} e-mails filtrés"
+  ],
+  "筛选失败：{0}": [
+    "篩選失敗：{0}",
+    "Filter failed: {0}",
+    "絞り込みに失敗: {0}",
+    "필터링 실패: {0}",
+    "Ошибка фильтрации: {0}",
+    "Error al filtrar: {0}",
+    "Échec du filtrage : {0}"
+  ],
+  "筛选完成：共命中 {0} 条结果": [
+    "篩選完成：共符合 {0} 筆結果",
+    "Filter complete: {0} matches",
+    "絞り込み完了: {0} 件一致",
+    "필터 완료: 총 {0}건 일치",
+    "Фильтрация завершена: найдено {0}",
+    "Filtro completado: {0} resultados",
+    "Filtrage terminé : {0} résultats"
+  ],
+  "绑定：{0}": [
+    "綁定：{0}",
+    "Bound: {0}",
+    "バインド: {0}",
+    "바인딩: {0}",
+    "Привязка: {0}",
+    "Vinculado: {0}",
+    "Lié : {0}"
+  ],
+  "编辑账号备注 · {0}": [
+    "編輯帳號備註 · {0}",
+    "Edit Account Note · {0}",
+    "アカウントメモを編集 · {0}",
+    "계정 메모 편집 · {0}",
+    "Примечание к аккаунту · {0}",
+    "Editar nota de cuenta · {0}",
+    "Modifier la note du compte · {0}"
+  ],
+  "翻译失败：{0}": [
+    "翻譯失敗：{0}",
+    "Translation failed: {0}",
+    "翻訳に失敗しました: {0}",
+    "번역 실패: {0}",
+    "Ошибка перевода: {0}",
+    "Error de traducción: {0}",
+    "Échec de la traduction : {0}"
+  ],
+  "节点列表 ({0})": [
+    "節點清單 ({0})",
+    "Proxy Nodes ({0})",
+    "ノード一覧 ({0})",
+    "노드 목록 ({0})",
+    "Список узлов ({0})",
+    "Lista de nodos ({0})",
+    "Liste des nœuds ({0})"
+  ],
+  "获取 Access Token 失败：{0}": [
+    "取得 Access Token 失敗：{0}",
+    "Failed to get Access Token: {0}",
+    "Access Token の取得に失敗: {0}",
+    "Access Token 가져오기 실패: {0}",
+    "Ошибка получения Access Token: {0}",
+    "Error al obtener Access Token: {0}",
+    "Échec d'obtention de l'Access Token : {0}"
+  ],
+  "表头 · {{{0}}}": [
+    "表頭 · {{{0}}}",
+    "Header · {{{0}}}",
+    "ヘッダー · {{{0}}}",
+    "헤더 · {{{0}}}",
+    "Заголовок · {{{0}}}",
+    "Encabezado · {{{0}}}",
+    "En-tête · {{{0}}}"
+  ],
+  "解析 .eml 邮件失败：{0}": [
+    "解析 .eml 郵件失敗：{0}",
+    "Failed to parse .eml file: {0}",
+    ".eml メールの解析に失敗: {0}",
+    ".eml 메일 파싱 실패: {0}",
+    "Ошибка разбора файла .eml: {0}",
+    "Error al analizar correo .eml: {0}",
+    "Échec de l'analyse du fichier .eml : {0}"
+  ],
+  "解析失败：{0}": [
+    "解析失敗：{0}",
+    "Parse failed: {0}",
+    "解析に失敗: {0}",
+    "파싱 실패: {0}",
+    "Ошибка разбора: {0}",
+    "Error al analizar: {0}",
+    "Échec de l'analyse : {0}"
+  ],
+  "设备码 {0} 已复制，请在打开的浏览器中确认授权": [
+    "裝置碼 {0} 已複製，請在開啟的瀏覽器中確認授權",
+    "Device code {0} copied. Confirm authorization in your browser",
+    "デバイスコード {0} をコピーしました。開いたブラウザで承認してください",
+    "기기 코드 {0} 복사됨. 열린 브라우저에서 권한을 승인하세요",
+    "Код устройства {0} скопирован. Подтвердите вход в открытом браузере",
+    "Código {0} copiado. Confirme la autorización en el navegador abierto",
+    "Code {0} copié. Confirmez l'autorisation dans votre navigateur"
+  ],
+  "设备验证码 {0} 已复制，请在打开的浏览器中完成授权": [
+    "裝置驗證碼 {0} 已複製，請在開啟的瀏覽器中完成授權",
+    "Device code {0} copied. Complete authorization in your browser",
+    "デバイス認証コード {0} をコピーしました。ブラウザで認証を完了してください",
+    "기기 인증 코드 {0} 복사됨. 열린 브라우저에서 인증을 완료하세요",
+    "Код устройства {0} скопирован. Завершите авторизацию в браузере",
+    "Código {0} copiado. Complete la autorización en el navegador abierto",
+    "Code d'appareil {0} copié. Terminez l'autorisation dans le navigateur"
+  ],
+  "设置 PIN 码失败：{0}": [
+    "設定 PIN 碼失敗：{0}",
+    "Failed to set PIN: {0}",
+    "PINコードの設定に失敗: {0}",
+    "PIN 설정 실패: {0}",
+    "Не удалось установить PIN: {0}",
+    "Error al configurar PIN: {0}",
+    "Échec de la configuration du PIN : {0}"
+  ],
+  "请输入备份包的主密码以解密并导入：\n{0}": [
+    "請輸入備份包的主密碼以解密並匯入：\n{0}",
+    "Enter master password to decrypt and import backup:\n{0}",
+    "バックアップを復号してインポートするためのマスターパスワードを入力:\n{0}",
+    "백업 패키지를 복호화하고 가져오려면 마스터 비밀번호를 입력하세요:\n{0}",
+    "Введите мастер-пароль для расшифровки и импорта резервной копии:\n{0}",
+    "Introduzca la contraseña maestra para descifrar e importar la copia:\n{0}",
+    "Saisissez le mot de passe principal pour déchiffrer et importer la sauvegarde :\n{0}"
+  ],
+  "读取剪贴板截图失败：{0}": [
+    "讀取剪貼簿截圖失敗：{0}",
+    "Failed to read clipboard screenshot: {0}",
+    "クリップボードのスクショ読み取りに失敗: {0}",
+    "클립보드 스크린샷 읽기 실패: {0}",
+    "Не удалось прочитать скриншот из буфера: {0}",
+    "Error al leer captura del portapapeles: {0}",
+    "Échec de lecture de la capture du presse-papiers : {0}"
+  ],
+  "读取名单文件失败：{0}": [
+    "讀取名單檔案失敗：{0}",
+    "Failed to read recipient list file: {0}",
+    "リストファイルの読み取りに失敗: {0}",
+    "명단 파일 읽기 실패: {0}",
+    "Не удалось прочитать файл списка: {0}",
+    "Error al leer archivo de lista: {0}",
+    "Échec de lecture du fichier de liste : {0}"
+  ],
+  "读取文件失败：{0}": [
+    "讀取檔案失敗：{0}",
+    "Failed to read file: {0}",
+    "ファイルの読み取りに失敗: {0}",
+    "파일 읽기 실패: {0}",
+    "Ошибка чтения файла: {0}",
+    "Error al leer archivo: {0}",
+    "Échec de lecture du fichier : {0}"
+  ],
+  "读取邮件失败：{0}": [
+    "讀取郵件失敗：{0}",
+    "Failed to read email: {0}",
+    "メールの読み取りに失敗: {0}",
+    "메일 읽기 실패: {0}",
+    "Ошибка чтения письма: {0}",
+    "Error al leer correo: {0}",
+    "Échec de lecture de l'e-mail : {0}"
+  ],
+  "读取附件失败：{0}": [
+    "讀取附件失敗：{0}",
+    "Failed to read attachment: {0}",
+    "添付ファイルの読み取りに失敗: {0}",
+    "첨부파일 읽기 실패: {0}",
+    "Ошибка чтения вложения: {0}",
+    "Error al leer adjunto: {0}",
+    "Échec de lecture de la pièce jointe : {0}"
+  ],
+  "轮换发送中 ({0}/{1})…": [
+    "輪替傳送中 ({0}/{1})…",
+    "Rotating send ({0}/{1})…",
+    "ローテーション送信中 ({0}/{1})…",
+    "순환 발송 중 ({0}/{1})…",
+    "Отправка ({0}/{1})…",
+    "Enviando ({0}/{1})…",
+    "Envoi rotatif ({0}/{1})…"
+  ],
+  "轮换变量群发完成：成功 {0} / {1}{2}": [
+    "輪替變數群發完成：成功 {0} / {1}{2}",
+    "Rotating merge send complete: {0}/{1} sent{2}",
+    "差し込みローテーション配信完了: 成功 {0} / {1}{2}",
+    "순환 변수 발송 완료: 성공 {0} / {1}{2}",
+    "Рассылка завершена: успешно {0} / {1}{2}",
+    "Envío masivo completado: éxito {0} / {1}{2}",
+    "Envoi groupé terminé : {0} / {1} réussis{2}"
+  ],
+  "轮换群发异常：{0}": [
+    "輪替群發異常：{0}",
+    "Rotating send error: {0}",
+    "ローテーション配信エラー: {0}",
+    "순환 대량 발송 오류: {0}",
+    "Ошибка рассылки: {0}",
+    "Error en envío rotativo: {0}",
+    "Erreur d'envoi rotatif : {0}"
+  ],
+  "连接测试失败：{0}": [
+    "連線測試失敗：{0}",
+    "Connection test failed: {0}",
+    "接続テスト失敗: {0}",
+    "연결 테스트 실패: {0}",
+    "Ошибка проверки соединения: {0}",
+    "Error en prueba de conexión: {0}",
+    "Échec du test de connexion : {0}"
+  ],
+  "重启升级 v{0}": [
+    "重啟升級 v{0}",
+    "Restart to v{0}",
+    "再起動して v{0} へ更新",
+    "재시작하여 v{0} 업데이트",
+    "Обновить до v{0}",
+    "Reiniciar a v{0}",
+    "Redémarrer vers v{0}"
+  ],
+  "重新加载此邮件的外部远程图片（共 {0} 张）": [
+    "重新載入此郵件的外部遠端圖片（共 {0} 張）",
+    "Load external remote images ({0})",
+    "このメールの外部画像を読み込む（計 {0} 枚）",
+    "이 메일의 외부 이미지 다시 불러오기 (총 {0}개)",
+    "Загрузить внешние изображения ({0} шт.)",
+    "Cargar imágenes remotas externas ({0})",
+    "Charger les images distantes externes ({0})"
+  ],
+  "附件 ({0}/20)": [
+    "附件 ({0}/20)",
+    "Attachments ({0}/20)",
+    "添付ファイル ({0}/20)",
+    "첨부파일 ({0}/20)",
+    "Вложения ({0}/20)",
+    "Adjuntos ({0}/20)",
+    "Pièces jointes ({0}/20)"
+  ],
+  "附件已保存：{0}": [
+    "附件已儲存：{0}",
+    "Attachment saved: {0}",
+    "添付ファイルを保存しました: {0}",
+    "첨부파일 저장됨: {0}",
+    "Вложение сохранено: {0}",
+    "Adjunto guardado: {0}",
+    "Pièce jointe enregistrée : {0}"
+  ],
+  "静默激活链接 ({0})": [
+    "靜默啟用連結 ({0})",
+    "Silent Activate ({0})",
+    "サイレント有効化 ({0})",
+    "무음 활성화 링크 ({0})",
+    "Тихая активация ({0})",
+    "Activación silenciosa ({0})",
+    "Activation silencieuse ({0})"
+  ],
+  "静默请求失败：{0}": [
+    "靜默請求失敗：{0}",
+    "Silent request failed: {0}",
+    "サイレントリクエスト失敗: {0}",
+    "무음 요청 실패: {0}",
+    "Ошибка тихого запроса: {0}",
+    "Solicitud silenciosa fallida: {0}",
+    "Échec de la requête silencieuse : {0}"
+  ],
+  "静默请求返回：{0}": [
+    "靜默請求傳回：{0}",
+    "Silent request response: {0}",
+    "サイレントリクエスト応答: {0}",
+    "무음 요청 응답: {0}",
+    "Ответ тихого запроса: {0}",
+    "Respuesta silenciosa: {0}",
+    "Réponse de la requête silencieuse : {0}"
+  ],
+  "验证码 {0}": [
+    "驗證碼 {0}",
+    "Code {0}",
+    "認証コード {0}",
+    "인증 코드 {0}",
+    "Код {0}",
+    "Código {0}",
+    "Code {0}"
+  ],
+  "验证码 {0} · MailDesk": [
+    "驗證碼 {0} · MailDesk",
+    "Code {0} · MailDesk",
+    "認証コード {0} · MailDesk",
+    "인증 코드 {0} · MailDesk",
+    "Код {0} · MailDesk",
+    "Código {0} · MailDesk",
+    "Code {0} · MailDesk"
+  ],
+  "验证码 {0} 已复制": [
+    "驗證碼 {0} 已複製",
+    "Code {0} copied",
+    "認証コード {0} をコピーしました",
+    "인증 코드 {0} 복사됨",
+    "Код {0} скопирован",
+    "Código {0} copiado",
+    "Code {0} copié"
+  ],
+  "🎉 已成功升级至 MailDesk v{0}": [
+    "🎉 已成功升級至 MailDesk v{0}",
+    "🎉 Upgraded to MailDesk v{0}",
+    "🎉 MailDesk v{0} へのアップデートが完了しました",
+    "🎉 MailDesk v{0} 업그레이드 완료",
+    "🎉 MailDesk успешно обновлён до v{0}",
+    "🎉 Actualizado con éxito a MailDesk v{0}",
+    "🎉 Mise à niveau réussie vers MailDesk v{0}"
+  ],
+  "📋 已自动识别剪贴板中的 {0} 个邮箱账号，确认即可一键导入": [
+    "📋 已自動識別剪貼簿中的 {0} 個信箱帳號，確認即可一鍵匯入",
+    "📋 Detected {0} email accounts in clipboard. Confirm to import",
+    "📋 クリップボードから {0} 件のアカウントを検出しました。確認して一括インポート",
+    "📋 클립보드에서 이메일 계정 {0}개 자동 인식됨. 확인 시 즉시 가져옵니다",
+    "📋 В буфере обмена найдено аккаунтов: {0}. Подтвердите для импорта",
+    "📋 Detectadas {0} cuentas en el portapapeles. Confirme para importar",
+    "📋 {0} comptes détectés dans le presse-papiers. Confirmez pour importer"
+  ],
+  "📎 已批量导出 {0} 个附件（共 {1} KB）至 {2}": [
+    "📎 已批次匯出 {0} 個附件（共 {1} KB）至 {2}",
+    "📎 Exported {0} attachments ({1} KB) to {2}",
+    "📎 {0} 件の添付ファイル（計 {1} KB）を {2} に出力しました",
+    "📎 첨부파일 {0}개(총 {1} KB)를 {2}(으)로 내보냄",
+    "📎 Экспортировано вложений: {0} ({1} КБ) в {2}",
+    "📎 Exportados {0} adjuntos ({1} KB) a {2}",
+    "📎 {0} pièces jointes ({1} Ko) exportées vers {2}"
+  ],
+  "📎 已拖入添加 {0} 个附件": [
+    "📎 已拖入加入 {0} 個附件",
+    "📎 Added {0} dropped attachments",
+    "📎 {0} 件の添付ファイルを追加しました",
+    "📎 드롭한 첨부파일 {0}개 추가됨",
+    "📎 Добавлено вложений: {0}",
+    "📎 Se añadieron {0} adjuntos arrastrados",
+    "📎 {0} pièces jointes déposées ajoutées"
+  ],
+  "📝 本次更新内容（v{0}）": [
+    "📝 本次更新內容（v{0}）",
+    "📝 What's New in v{0}",
+    "📝 更新内容 (v{0})",
+    "📝 업데이트 내용 (v{0})",
+    "📝 Что нового (v{0})",
+    "📝 Novedades (v{0})",
+    "📝 Nouveautés (v{0})"
+  ],
+  "🔄 后台自动保活：已自动刷新并更新 {0} 个 Outlook 账号的最新 Token": [
+    "🔄 背景自動保活：已自動重新整理並更新 {0} 個 Outlook 帳號的最新 Token",
+    "🔄 Background keep-alive: Refreshed tokens for {0} Outlook accounts",
+    "🔄 バックグラウンド維持: {0} 件の Outlook アカウントの最新 Token を更新しました",
+    "🔄 백그라운드 자동 유지: Outlook 계정 {0}개의 최신 Token 갱신됨",
+    "🔄 Фоновое обновление: обновлены токены для {0} аккаунтов Outlook",
+    "🔄 Mantenimiento activo: actualizados los tokens de {0} cuentas Outlook",
+    "🔄 Maintien actif : jetons actualisés pour {0} comptes Outlook"
+  ],
+  "🔗 已复制 [{0}] 专属取码 API 直链": [
+    "🔗 已複製 [{0}] 專屬取碼 API 直連",
+    "🔗 Copied OTP API URL for [{0}]",
+    "🔗 [{0}] 専用コード取得 API リンクをコピーしました",
+    "🔗 [{0}] 전용 코드 조회 API 링크 복사됨",
+    "🔗 Скопирована прямая API-ссылка кода для [{0}]",
+    "🔗 Copiado enlace API directo de código para [{0}]",
+    "🔗 Lien API direct de code copié pour [{0}]"
+  ],
+  "🔗 已复制泛解析子号 [{0}] 取码 API 直链": [
+    "🔗 已複製 Catch-All 子帳號 [{0}] 取碼 API 直連",
+    "🔗 Copied Catch-All OTP API URL for [{0}]",
+    "🔗 Catch-All サブアドレス [{0}] のコード取得 API リンクをコピーしました",
+    "🔗 Catch-All 하위 주소 [{0}] 코드 조회 API 링크 복사됨",
+    "🔗 Скопирована API-ссылка кода для Catch-All [{0}]",
+    "🔗 Copiado enlace API de código para subcuenta Catch-All [{0}]",
+    "🔗 Lien API de code copié pour l'alias Catch-All [{0}]"
+  ],
+  "🖼️ 已粘贴 {0} 张截图附件": [
+    "🖼️ 已貼上 {0} 張截圖附件",
+    "🖼️ Pasted {0} screenshot attachments",
+    "🖼️ スクリーンショット {0} 枚を添付しました",
+    "🖼️ 스크린샷 첨부파일 {0}개 붙여넣음",
+    "🖼️ Вставлено скриншотов: {0}",
+    "🖼️ Se pegaron {0} capturas adjuntas",
+    "🖼️ {0} captures d'écran collées en pièces jointes"
+  ],
+  "🖼️ 已粘贴剪贴板截图附件 ({0})": [
+    "🖼️ 已貼上剪貼簿截圖附件 ({0})",
+    "🖼️ Pasted clipboard screenshot ({0})",
+    "🖼️ クリップボードのスクショを添付しました ({0})",
+    "🖼️ 클립보드 스크린샷 첨부됨 ({0})",
+    "🖼️ Вставлен скриншот из буфера ({0})",
+    "🖼️ Captura del portapapeles pegada ({0})",
+    "🖼️ Capture du presse-papiers collée ({0})"
+  ],
+  "（表头变量：{0}）": [
+    "（表頭變數：{0}）",
+    "(Header variables: {0})",
+    "（ヘッダー変数: {0}）",
+    "(헤더 변수: {0})",
+    "(Переменные заголовков: {0})",
+    "(Variables de encabezado: {0})",
+    "(Variables d'en-tête : {0})"
+  ],
+  "，失败 {0}": [
+    "，失敗 {0}",
+    ", {0} failed",
+    "、失敗 {0}",
+    ", 실패 {0}",
+    ", ошибок: {0}",
+    ", {0} fallidos",
+    ", {0} échoués"
+  ],
+  "，失败 {0} 个": [
+    "，失敗 {0} 個",
+    ", {0} failed",
+    "、{0} 件失敗",
+    ", {0}개 실패",
+    ", ошибок: {0}",
+    ", {0} fallidos",
+    ", {0} échoués"
+  ],
+  "，异常 {0}": [
+    "，異常 {0}",
+    ", {0} errors",
+    "、異常 {0}",
+    ", 오류 {0}",
+    ", сбоев: {0}",
+    ", {0} con error",
+    ", {0} erreurs"
+  ],
+  "{0}API直链": [
+    "{0}API 直連",
+    "{0}API URL",
+    "{0}API リンク",
+    "{0}API 링크",
+    "{0}API-ссылка",
+    "{0}Enlace API",
+    "{0}Lien API"
+  ],
+  "{0}Ed25519 签名已验证": [
+    "{0}Ed25519 簽章已驗證",
+    "{0}Ed25519 Verified",
+    "{0}Ed25519 署名検証済み",
+    "{0}Ed25519 서명 검증됨",
+    "{0}Подпись Ed25519 проверена",
+    "{0}Firma Ed25519 verificada",
+    "{0}Signature Ed25519 vérifiée"
+  ],
+  "{0}Google 浏览器登录": [
+    "{0}Google 瀏覽器登入",
+    "{0}Google Browser Sign-In",
+    "{0}Google ブラウザログイン",
+    "{0}Google 브라우저 로그인",
+    "{0}Вход Google через браузер",
+    "{0}Iniciar con navegador (Google)",
+    "{0}Connexion navigateur Google"
+  ],
+  "{0}Microsoft 浏览器登录": [
+    "{0}Microsoft 瀏覽器登入",
+    "{0}Microsoft Browser Sign-In",
+    "{0}Microsoft ブラウザログイン",
+    "{0}Microsoft 브라우저 로그인",
+    "{0}Вход Microsoft через браузер",
+    "{0}Iniciar con navegador (Microsoft)",
+    "{0}Connexion navigateur Microsoft"
+  ],
+  "{0}Microsoft 设备码": [
+    "{0}Microsoft 裝置碼",
+    "{0}Microsoft Device Code",
+    "{0}Microsoft デバイスコード",
+    "{0}Microsoft 기기 코드",
+    "{0}Код устройства Microsoft",
+    "{0}Código de dispositivo Microsoft",
+    "{0}Code d'appareil Microsoft"
+  ],
+  "{0}Outlook 规则安全检查": [
+    "{0}Outlook 規則安全檢查",
+    "{0}Outlook Rules Security Audit",
+    "{0}Outlook ルール安全検査",
+    "{0}Outlook 규칙 보안 검사",
+    "{0}Проверка правил Outlook",
+    "{0}Auditoría de reglas Outlook",
+    "{0}Audit des règles Outlook"
+  ],
+  "{0}SMTP 发信权限自检": [
+    "{0}SMTP 寄信權限自檢",
+    "{0}SMTP Send Check",
+    "{0}SMTP 送信権限テスト",
+    "{0}SMTP 발송 권한 점검",
+    "{0}Проверка отправки SMTP",
+    "{0}Prueba de envío SMTP",
+    "{0}Test d'envoi SMTP"
+  ],
+  "{0}{1}个账号需关注": [
+    "{0}{1} 個帳號需關注",
+    "{0}{1} accounts need attention",
+    "{0}{1} 件のアカウントに要確認",
+    "{0}계정 {1}개 확인 필요",
+    "{0}Требуют внимания: {1}",
+    "{0}{1} cuentas requieren atención",
+    "{0}{1} comptes à vérifier"
+  ],
+  "{0}一键微软登录拿 Token": [
+    "{0}一鍵微軟登入取得 Token",
+    "{0}Microsoft Sign-In for Token",
+    "{0}Microsoft ログインで Token 取得",
+    "{0}Microsoft 로그인으로 Token 받기",
+    "{0}Получить Token через Microsoft",
+    "{0}Obtener Token con Microsoft",
+    "{0}Obtenir un Token via Microsoft"
+  ],
+  "{0}一键自动升级并重启": [
+    "{0}一鍵自動升級並重啟",
+    "{0}Update & Restart Now",
+    "{0}今すぐ更新して再起動",
+    "{0}자동 업데이트 및 재시작",
+    "{0}Обновить и перезапустить",
+    "{0}Actualizar y reiniciar",
+    "{0}Mettre à jour et redémarrer"
+  ],
+  "{0}全部": [
+    "{0}全部",
+    "{0}All",
+    "{0}すべて",
+    "{0}전체",
+    "{0}Все",
+    "{0}Todos",
+    "{0}Tout"
+  ],
+  "{0}全部账号运行平稳": [
+    "{0}全部帳號運作平穩",
+    "{0}All accounts healthy",
+    "{0}全アカウント正常稼働中",
+    "{0}모든 계정 정상 작동 중",
+    "{0}Все аккаунты в норме",
+    "{0}Todas las cuentas operativas",
+    "{0}Tous les comptes sont sains"
+  ],
+  "{0}分配标签": [
+    "{0}分配標籤",
+    "{0}Assign Tags",
+    "{0}タグを割り当て",
+    "{0}태그 지정",
+    "{0}Назначить теги",
+    "{0}Asignar etiquetas",
+    "{0}Attribuer des étiquettes"
+  ],
+  "{0}列配置": [
+    "{0}欄位設定",
+    "{0}Columns",
+    "{0}列設定",
+    "{0}열 설정",
+    "{0}Столбцы",
+    "{0}Columnas",
+    "{0}Colonnes"
+  ],
+  "{0}删除": [
+    "{0}刪除",
+    "{0}Delete",
+    "{0}削除",
+    "{0}삭제",
+    "{0}Удалить",
+    "{0}Eliminar",
+    "{0}Supprimer"
+  ],
+  "{0}删除 ({1})": [
+    "{0}刪除 ({1})",
+    "{0}Delete ({1})",
+    "{0}削除 ({1})",
+    "{0}삭제 ({1})",
+    "{0}Удалить ({1})",
+    "{0}Eliminar ({1})",
+    "{0}Supprimer ({1})"
+  ],
+  "{0}删除命中邮件 ({1})": [
+    "{0}刪除符合郵件 ({1})",
+    "{0}Delete Matches ({1})",
+    "{0}一致メールを削除 ({1})",
+    "{0}일치 메일 삭제 ({1})",
+    "{0}Удалить найденные ({1})",
+    "{0}Eliminar coincidencias ({1})",
+    "{0}Supprimer résultats ({1})"
+  ],
+  "{0}删除此邮箱账号": [
+    "{0}刪除此信箱帳號",
+    "{0}Delete Account",
+    "{0}このアカウントを削除",
+    "{0}이 계정 삭제",
+    "{0}Удалить аккаунт",
+    "{0}Eliminar esta cuenta",
+    "{0}Supprimer ce compte"
+  ],
+  "{0}刷新 Token": [
+    "{0}重新整理 Token",
+    "{0}Refresh Token",
+    "{0}Token を更新",
+    "{0}Token 갱신",
+    "{0}Обновить Token",
+    "{0}Actualizar Token",
+    "{0}Actualiser le Token"
+  ],
+  "{0}刷新统计": [
+    "{0}重新整理統計",
+    "{0}Refresh Stats",
+    "{0}統計を更新",
+    "{0}통계 새로고침",
+    "{0}Обновить стат.",
+    "{0}Actualizar estad.",
+    "{0}Actualiser stats"
+  ],
+  "{0}刷新获取最新 Refresh Token": [
+    "{0}重新整理取得最新 Refresh Token",
+    "{0}Refresh Latest Refresh Token",
+    "{0}最新の Refresh Token を取得",
+    "{0}최신 Refresh Token 갱신",
+    "{0}Обновить Refresh Token",
+    "{0}Obtener último Refresh Token",
+    "{0}Actualiser le Refresh Token"
+  ],
+  "{0}刷新获取最新 Token": [
+    "{0}重新整理取得最新 Token",
+    "{0}Refresh Latest Token",
+    "{0}最新の Token を取得",
+    "{0}최신 Token 갱신",
+    "{0}Обновить Token",
+    "{0}Obtener último Token",
+    "{0}Actualiser le Token"
+  ],
+  "{0}剔除失效": [
+    "{0}剔除失效",
+    "{0}Prune Dead",
+    "{0}無効を除外",
+    "{0}실패 항목 제거",
+    "{0}Удалить битые",
+    "{0}Quitar inactivos",
+    "{0}Purger inactifs"
+  ],
+  "{0}原色纸张": [
+    "{0}原色紙張",
+    "{0}Original Paper",
+    "{0}ライト紙面",
+    "{0}원본 밝은 배경",
+    "{0}Светлый лист",
+    "{0}Papel claro",
+    "{0}Papier clair"
+  ],
+  "{0}去官方专页生成授权码": [
+    "{0}前往官方專頁產生授權碼",
+    "{0}Generate App Password",
+    "{0}公式ページで認証コードを生成",
+    "{0}공식 페이지에서 앱 비밀번호 생성",
+    "{0}Создать пароль приложения",
+    "{0}Generar contraseña de aplicación",
+    "{0}Générer un mot de passe d'application"
+  ],
+  "{0}另存为": [
+    "{0}另存新檔",
+    "{0}Save As",
+    "{0}名前を付けて保存",
+    "{0}다른 이름으로 저장",
+    "{0}Сохранить как",
+    "{0}Guardar como",
+    "{0}Enregistrer sous"
+  ],
+  "{0}另存为文件": [
+    "{0}另存為檔案",
+    "{0}Save to File",
+    "{0}ファイルに保存",
+    "{0}파일로 저장",
+    "{0}Сохранить в файл",
+    "{0}Guardar en archivo",
+    "{0}Enregistrer dans un fichier"
+  ],
+  "{0}回复": [
+    "{0}回覆",
+    "{0}Reply",
+    "{0}返信",
+    "{0}답장",
+    "{0}Ответить",
+    "{0}Responder",
+    "{0}Répondre"
+  ],
+  "{0}固定代理": [
+    "{0}固定代理",
+    "{0}Pin Proxy",
+    "{0}固定プロキシ",
+    "{0}고정 프록시",
+    "{0}Закрепить прокси",
+    "{0}Fijar proxy",
+    "{0}Proxy fixe"
+  ],
+  "{0}复制": [
+    "{0}複製",
+    "{0}Copy",
+    "{0}コピー",
+    "{0}복사",
+    "{0}Копировать",
+    "{0}Copiar",
+    "{0}Copier"
+  ],
+  "{0}复制 Client ID": [
+    "{0}複製 Client ID",
+    "{0}Copy Client ID",
+    "{0}Client ID をコピー",
+    "{0}Client ID 복사",
+    "{0}Копировать Client ID",
+    "{0}Copiar Client ID",
+    "{0}Copier le Client ID"
+  ],
+  "{0}复制 Refresh Token": [
+    "{0}複製 Refresh Token",
+    "{0}Copy Refresh Token",
+    "{0}Refresh Token をコピー",
+    "{0}Refresh Token 복사",
+    "{0}Копировать Refresh Token",
+    "{0}Copiar Refresh Token",
+    "{0}Copier le Refresh Token"
+  ],
+  "{0}复制专属取码 API 直链": [
+    "{0}複製專屬取碼 API 直連",
+    "{0}Copy OTP API URL",
+    "{0}コード取得 API リンクをコピー",
+    "{0}코드 조회 API 링크 복사",
+    "{0}Копировать API-ссылку кода",
+    "{0}Copiar enlace API de código",
+    "{0}Copier le lien API de code"
+  ],
+  "{0}复制密码": [
+    "{0}複製密碼",
+    "{0}Copy Password",
+    "{0}パスワードをコピー",
+    "{0}비밀번호 복사",
+    "{0}Копировать пароль",
+    "{0}Copiar contraseña",
+    "{0}Copier le mot de passe"
+  ],
+  "{0}复制密钥": [
+    "{0}複製金鑰",
+    "{0}Copy Secret",
+    "{0}シークレットをコピー",
+    "{0}시크릿 키 복사",
+    "{0}Копировать ключ",
+    "{0}Copiar clave secreta",
+    "{0}Copier la clé secrète"
+  ],
+  "{0}复制当前 2FA 动态码": [
+    "{0}複製目前 2FA 動態碼",
+    "{0}Copy 2FA Code",
+    "{0}現在の 2FA コードをコピー",
+    "{0}현재 2FA 코드 복사",
+    "{0}Копировать 2FA-код",
+    "{0}Copiar código 2FA actual",
+    "{0}Copier le code 2FA actuel"
+  ],
+  "{0}复制整串": [
+    "{0}複製整串",
+    "{0}Copy Full String",
+    "{0}文字列全体をコピー",
+    "{0}전체 문자열 복사",
+    "{0}Копировать строку",
+    "{0}Copiar cadena completa",
+    "{0}Copier la chaîne complète"
+  ],
+  "{0}复制最新 Access Token (1h)": [
+    "{0}複製最新 Access Token (1h)",
+    "{0}Copy Latest Access Token (1h)",
+    "{0}最新 Access Token をコピー (1h)",
+    "{0}최신 Access Token 복사 (1h)",
+    "{0}Копировать Access Token (1ч)",
+    "{0}Copiar último Access Token (1h)",
+    "{0}Copier l'Access Token (1h)"
+  ],
+  "{0}存为模板": [
+    "{0}存為範本",
+    "{0}Save Template",
+    "{0}テンプレート保存",
+    "{0}템플릿 저장",
+    "{0}В шаблон",
+    "{0}Guardar plantilla",
+    "{0}Créer modèle"
+  ],
+  "{0}实时": [
+    "{0}即時",
+    "{0}Live",
+    "{0}リアルタイム",
+    "{0}실시간",
+    "{0}Live",
+    "{0}En vivo",
+    "{0}Temps réel"
+  ],
+  "{0}导入 CSV / TXT": [
+    "{0}匯入 CSV / TXT",
+    "{0}Import CSV / TXT",
+    "{0}CSV / TXT をインポート",
+    "{0}CSV / TXT 가져오기",
+    "{0}Импорт CSV / TXT",
+    "{0}Importar CSV / TXT",
+    "{0}Importer CSV / TXT"
+  ],
+  "{0}导出健康号 ({1})": [
+    "{0}匯出健康帳號 ({1})",
+    "{0}Export Healthy ({1})",
+    "{0}正常アカウント出力 ({1})",
+    "{0}정상 계정 내보내기 ({1})",
+    "{0}Экспорт рабочих ({1})",
+    "{0}Exportar sanas ({1})",
+    "{0}Exporter sains ({1})"
+  ],
+  "{0}导出凭据": [
+    "{0}匯出憑證",
+    "{0}Export Credentials",
+    "{0}認証情報をエクスポート",
+    "{0}자격 증명 내보내기",
+    "{0}Экспорт данных",
+    "{0}Exportar credenciales",
+    "{0}Exporter identifiants"
+  ],
+  "{0}导出所选": [
+    "{0}匯出所選",
+    "{0}Export Selected",
+    "{0}選択項目を出力",
+    "{0}선택 항목 내보내기",
+    "{0}Экспорт выбранных",
+    "{0}Exportar selección",
+    "{0}Exporter sélection"
+  ],
+  "{0}已勾选 {1}个账号": [
+    "{0}已勾選 {1} 個帳號",
+    "{0}{1} selected",
+    "{0}{1} 件を選択中",
+    "{0}{1}개 계정 선택됨",
+    "{0}Выбрано: {1}",
+    "{0}{1} seleccionadas",
+    "{0}{1} sélectionnés"
+  ],
+  "{0}开始极速测活": [
+    "{0}開始極速測活",
+    "{0}Start Health Check",
+    "{0}高速生存チェック開始",
+    "{0}고속 상태 점검 시작",
+    "{0}Начать проверку",
+    "{0}Iniciar verificación rápida",
+    "{0}Lancer le test rapide"
+  ],
+  "{0}归入「异常待处理」({1})": [
+    "{0}歸入「異常待處理」({1})",
+    "{0}Move to \"Issues\" ({1})",
+    "{0}「異常・要対応」へ移動 ({1})",
+    "{0}'오류 대기'로 이동 ({1})",
+    "{0}В «Требуют внимания» ({1})",
+    "{0}Mover a «Con errores» ({1})",
+    "{0}Classer « À traiter » ({1})"
+  ],
+  "{0}打开官方网页邮箱": [
+    "{0}開啟官方網頁信箱",
+    "{0}Open Webmail",
+    "{0}公式Webメールを開く",
+    "{0}공식 웹메일 열기",
+    "{0}Открыть веб-почту",
+    "{0}Abrir correo web oficial",
+    "{0}Ouvrir le webmail officiel"
+  ],
+  "{0}打开独立大窗阅读器": [
+    "{0}開啟獨立大視窗閱讀器",
+    "{0}Open in Reader Window",
+    "{0}拡大リーダーで開く",
+    "{0}독립 리더 창 열기",
+    "{0}Открыть в отдельном окне",
+    "{0}Abrir en ventana amplia",
+    "{0}Ouvrir dans une fenêtre dédiée"
+  ],
+  "{0}批量发件": [
+    "{0}批次寄件",
+    "{0}Bulk Send",
+    "{0}一括送信",
+    "{0}대량 발송",
+    "{0}Рассылка",
+    "{0}Envío masivo",
+    "{0}Envoi groupé"
+  ],
+  "{0}批量取件": [
+    "{0}批次取件",
+    "{0}Sync All",
+    "{0}一括受信",
+    "{0}일괄 수신",
+    "{0}Проверить все",
+    "{0}Sincronizar todo",
+    "{0}Tout relever"
+  ],
+  "{0}批量测活": [
+    "{0}批次測活",
+    "{0}Health Check",
+    "{0}一括チェック",
+    "{0}일괄 점검",
+    "{0}Проверка",
+    "{0}Verificar cuentas",
+    "{0}Vérifier comptes"
+  ],
+  "{0}护眼暗底": [
+    "{0}護眼暗底",
+    "{0}Dark Reader",
+    "{0}ダーク紙面",
+    "{0}다크 리더",
+    "{0}Тёмный фон",
+    "{0}Fondo oscuro",
+    "{0}Fond sombre"
+  ],
+  "{0}新建": [
+    "{0}新增",
+    "{0}New",
+    "{0}新規",
+    "{0}새로 만들기",
+    "{0}Создать",
+    "{0}Nuevo",
+    "{0}Nouveau"
+  ],
+  "{0}显示": [
+    "{0}顯示",
+    "{0}Show",
+    "{0}表示",
+    "{0}표시",
+    "{0}Показать",
+    "{0}Mostrar",
+    "{0}Afficher"
+  ],
+  "{0}更新说明": [
+    "{0}更新說明",
+    "{0}Release Notes",
+    "{0}更新履歴",
+    "{0}릴리스 노트",
+    "{0}Что нового",
+    "{0}Notas de versión",
+    "{0}Notes de version"
+  ],
+  "{0}检查新版本": [
+    "{0}檢查新版本",
+    "{0}Check for Updates",
+    "{0}新しいバージョンを確認",
+    "{0}새 버전 확인",
+    "{0}Проверить обновления",
+    "{0}Buscar nueva versión",
+    "{0}Vérifier les mises à jour"
+  ],
+  "{0}检查更新": [
+    "{0}檢查更新",
+    "{0}Check Updates",
+    "{0}更新を確認",
+    "{0}업데이트 확인",
+    "{0}Обновления",
+    "{0}Buscar actualizaciones",
+    "{0}Mises à jour"
+  ],
+  "{0}浏览器批开": [
+    "{0}瀏覽器批次開啟",
+    "{0}Open All in Browser",
+    "{0}ブラウザで一括表示",
+    "{0}브라우저 일괄 열기",
+    "{0}Открыть в браузере",
+    "{0}Abrir en navegador",
+    "{0}Ouvrir dans le navigateur"
+  ],
+  "{0}添加": [
+    "{0}新增",
+    "{0}Add",
+    "{0}追加",
+    "{0}추가",
+    "{0}Добавить",
+    "{0}Añadir",
+    "{0}Ajouter"
+  ],
+  "{0}添加条件行": [
+    "{0}新增條件列",
+    "{0}Add Condition",
+    "{0}条件を追加",
+    "{0}조건 행 추가",
+    "{0}Добавить условие",
+    "{0}Añadir condición",
+    "{0}Ajouter une condition"
+  ],
+  "{0}添加附件": [
+    "{0}加入附件",
+    "{0}Attach",
+    "{0}ファイルを添付",
+    "{0}첨부파일 추가",
+    "{0}Прикрепить",
+    "{0}Adjuntar",
+    "{0}Joindre"
+  ],
+  "{0}清理失效号 ({1})": [
+    "{0}清理失效帳號 ({1})",
+    "{0}Remove Dead ({1})",
+    "{0}無効アカウント削除 ({1})",
+    "{0}만료 계정 정리 ({1})",
+    "{0}Удалить нерабочие ({1})",
+    "{0}Limpiar inválidas ({1})",
+    "{0}Supprimer invalides ({1})"
+  ],
+  "{0}清理运行日志": [
+    "{0}清理執行日誌",
+    "{0}Clear Logs",
+    "{0}実行ログを消去",
+    "{0}실행 로그 지우기",
+    "{0}Очистить журнал",
+    "{0}Limpiar registros",
+    "{0}Effacer les journaux"
+  ],
+  "{0}清空列表 ({1})": [
+    "{0}清空清單 ({1})",
+    "{0}Clear List ({1})",
+    "{0}リストを消去 ({1})",
+    "{0}목록 비우기 ({1})",
+    "{0}Очистить ({1})",
+    "{0}Vaciar lista ({1})",
+    "{0}Vider ({1})"
+  ],
+  "{0}清空当前列表 ({1})": [
+    "{0}清空目前清單 ({1})",
+    "{0}Clear Current ({1})",
+    "{0}現在のリストを消去 ({1})",
+    "{0}현재 목록 비우기 ({1})",
+    "{0}Очистить список ({1})",
+    "{0}Vaciar lista actual ({1})",
+    "{0}Vider la liste ({1})"
+  ],
+  "{0}清空本地邮件缓存": [
+    "{0}清空本機郵件快取",
+    "{0}Clear Local Mail Cache",
+    "{0}ローカルキャッシュを消去",
+    "{0}로컬 메일 캐시 비우기",
+    "{0}Очистить кэш писем",
+    "{0}Vaciar caché de correos",
+    "{0}Vider le cache des e-mails"
+  ],
+  "{0}监听中 127.0.0.1:{1}": [
+    "{0}監聽中 127.0.0.1:{1}",
+    "{0}Listening 127.0.0.1:{1}",
+    "{0}待受中 127.0.0.1:{1}",
+    "{0}수신 대기 중 127.0.0.1:{1}",
+    "{0}Слушает 127.0.0.1:{1}",
+    "{0}Escuchando 127.0.0.1:{1}",
+    "{0}Écoute 127.0.0.1:{1}"
+  ],
+  "{0}立即取件": [
+    "{0}立即取件",
+    "{0}Sync Now",
+    "{0}今すぐ受信",
+    "{0}즉시 수신",
+    "{0}Получить",
+    "{0}Recibir ahora",
+    "{0}Relever"
+  ],
+  "{0}组合条件 & 前后截取{1}": [
+    "{0}組合條件 & 前後擷取{1}",
+    "{0}Conditions & Extraction{1}",
+    "{0}複合条件 & 前後抽出{1}",
+    "{0}조합 조건 & 전후 추출{1}",
+    "{0}Условия и извлечение{1}",
+    "{0}Condiciones y extracción{1}",
+    "{0}Conditions et extraction{1}"
+  ],
+  "{0}编辑邮箱配置": [
+    "{0}編輯信箱設定",
+    "{0}Edit Account",
+    "{0}アカウント設定を編集",
+    "{0}계정 설정 편집",
+    "{0}Настройки аккаунта",
+    "{0}Editar configuración",
+    "{0}Modifier le compte"
+  ],
+  "{0}自动探测 IMAP 主机": [
+    "{0}自動探測 IMAP 主機",
+    "{0}Auto-detect IMAP Host",
+    "{0}IMAP ホストを自動検出",
+    "{0}IMAP 호스트 자동 감지",
+    "{0}Автоопределение IMAP",
+    "{0}Autodetectar host IMAP",
+    "{0}Détection auto IMAP"
+  ],
+  "{0}设备码登录": [
+    "{0}裝置碼登入",
+    "{0}Device Code",
+    "{0}デバイスコード",
+    "{0}기기 코드 로그인",
+    "{0}Код устройства",
+    "{0}Código de dispositivo",
+    "{0}Code d'appareil"
+  ],
+  "{0}转发": [
+    "{0}轉寄",
+    "{0}Forward",
+    "{0}転送",
+    "{0}전달",
+    "{0}Переслать",
+    "{0}Reenviar",
+    "{0}Transférer"
+  ],
+  "{0}轮换群发 · 变量宏": [
+    "{0}輪替群發 · 變數巨集",
+    "{0}Rotating Merge Send",
+    "{0}ローテーション配信 · 変数マクロ",
+    "{0}순환 발송 · 변수 매크로",
+    "{0}Рассылка · Макросы",
+    "{0}Envío rotativo · Macros",
+    "{0}Envoi rotatif · Macros"
+  ],
+  "{0}重置": [
+    "{0}重設",
+    "{0}Reset",
+    "{0}リセット",
+    "{0}초기화",
+    "{0}Сброс",
+    "{0}Restablecer",
+    "{0}Réinitialiser"
+  ],
+  "{0}重置筛选": [
+    "{0}重設篩選",
+    "{0}Reset Filter",
+    "{0}絞り込みをリセット",
+    "{0}필터 초기화",
+    "{0}Сбросить фильтр",
+    "{0}Restablecer filtro",
+    "{0}Réinitialiser le filtre"
+  ],
+  "{0}重试异常 ({1})": [
+    "{0}重試異常 ({1})",
+    "{0}Retry Failed ({1})",
+    "{0}エラーを再試行 ({1})",
+    "{0}오류 재시도 ({1})",
+    "{0}Повторить сбои ({1})",
+    "{0}Reintentar fallos ({1})",
+    "{0}Réessayer erreurs ({1})"
+  ],
+  "{0}隐藏": [
+    "{0}隱藏",
+    "{0}Hide",
+    "{0}非表示",
+    "{0}숨기기",
+    "{0}Скрыть",
+    "{0}Ocultar",
+    "{0}Masquer"
+  ],
+  "主题{0}{1}{2}·{3}{4}": [
+    "主旨{0}{1}{2}·{3}{4}",
+    "Subject{0}{1}{2}·{3}{4}",
+    "件名{0}{1}{2}·{3}{4}",
+    "제목{0}{1}{2}·{3}{4}",
+    "Тема{0}{1}{2}·{3}{4}",
+    "Asunto{0}{1}{2}·{3}{4}",
+    "Objet{0}{1}{2}·{3}{4}"
+  ],
+  "共 {0}条结果（涉及{1}{2}封邮件）": [
+    "共 {0} 筆結果（涉及{1}{2}封郵件）",
+    "{0} results (across {1}{2} emails)",
+    "計 {0} 件の結果（{1}{2}通のメール）",
+    "총 {0}건의 결과 (메일 {1}{2}통 관련)",
+    "Результатов: {0} (писем: {1}{2})",
+    "{0} resultados (en {1}{2} correos)",
+    "{0} résultats (sur {1}{2} e-mails)"
+  ],
+  "垃圾箱 {0}": [
+    "垃圾桶 {0}",
+    "Trash {0}",
+    "ゴミ箱 {0}",
+    "휴지통 {0}",
+    "Корзина {0}",
+    "Papelera {0}",
+    "Corbeille {0}"
+  ],
+  "失败{0}{1}": [
+    "失敗{0}{1}",
+    "Failed{0}{1}",
+    "失敗{0}{1}",
+    "실패{0}{1}",
+    "Ошибок{0}{1}",
+    "Fallos{0}{1}",
+    "Échecs{0}{1}"
+  ],
+  "实时 IDLE{0}{1}": [
+    "即時 IDLE{0}{1}",
+    "Live IDLE{0}{1}",
+    "リアルタイム IDLE{0}{1}",
+    "실시간 IDLE{0}{1}",
+    "Live IDLE{0}{1}",
+    "IDLE en vivo{0}{1}",
+    "IDLE temps réel{0}{1}"
+  ],
+  "密码{0}{1}": [
+    "密碼{0}{1}",
+    "Password{0}{1}",
+    "パスワード{0}{1}",
+    "비밀번호{0}{1}",
+    "Пароль{0}{1}",
+    "Contraseña{0}{1}",
+    "Mot de passe{0}{1}"
+  ],
+  "当前 v{0}→ 最新{1}{2}": [
+    "目前 v{0} → 最新{1}{2}",
+    "Current v{0} → Latest{1}{2}",
+    "現在 v{0} → 最新{1}{2}",
+    "현재 v{0} → 최신{1}{2}",
+    "Текущая v{0} → Новая{1}{2}",
+    "Actual v{0} → Última{1}{2}",
+    "Actuelle v{0} → Dernière{1}{2}"
+  ],
+  "支持 {0}、{1}、{2}或任意空格/逗号分隔自由文本：": [
+    "支援 {0}、{1}、{2} 或任意空格/逗號分隔自由文字：",
+    "Supports {0}, {1}, {2}, or space/comma-separated text:",
+    "{0}、{1}、{2} またはスペース・カンマ区切りのテキストに対応:",
+    "{0}, {1}, {2} 또는 공백/쉼표로 구분된 텍스트 지원:",
+    "Поддерживаются {0}, {1}, {2} или текст через пробел/запятую:",
+    "Admite {0}, {1}, {2} o texto separado por espacios/comas:",
+    "Prend en charge {0}, {1}, {2} ou texte séparé par espaces/virgules :"
+  ],
+  "支持 {0}批量账号清单、{1}邮件原件阅读，或拖入{2}{3}全量加密迁移包一键解密恢复": [
+    "支援 {0} 批次帳號清單、{1} 郵件原件閱讀，或拖入 {2}{3} 全量加密遷移包一鍵解密還原",
+    "Drop {0} account lists, {1} email files to read, or {2}{3} encrypted backups to restore",
+    "{0} アカウント一覧、{1} メール閲覧、または {2}{3} 暗号化バックアップをドロップして復元",
+    "{0} 계정 목록, {1} 원본 메일 열람 또는 {2}{3} 암호화 백업 패키지를 드롭하여 즉시 복원",
+    "Поддержка списков аккаунтов {0}, чтения писем {1} или восстановления из архивов {2}{3}",
+    "Admite listas de cuentas {0}, lectura de correos {1} o copias cifradas {2}{3} para restaurar",
+    "Prend en charge les listes {0}, la lecture d'e-mails {1} ou les sauvegardes chiffrées {2}{3}"
+  ],
+  "未读 {0}": [
+    "未讀 {0}",
+    "Unread {0}",
+    "未読 {0}",
+    "안 읽음 {0}",
+    "Непрочит. {0}",
+    "No leídos {0}",
+    "Non lus {0}"
+  ],
+  "本机成功{0}{1}": [
+    "本機成功{0}{1}",
+    "Local OK{0}{1}",
+    "ローカル成功{0}{1}",
+    "로컬 성공{0}{1}",
+    "Локально ОК{0}{1}",
+    "Local OK{0}{1}",
+    "Local OK{0}{1}"
+  ],
+  "每行一条：支持{0}{1}或{2}{3}": [
+    "每行一條：支援{0}{1}或{2}{3}",
+    "One per line: supports {0}{1} or {2}{3}",
+    "1行に1件: {0}{1} または {2}{3} に対応",
+    "한 줄에 하나씩: {0}{1} 또는 {2}{3} 지원",
+    "По одному в строке: {0}{1} или {2}{3}",
+    "Uno por línea: admite {0}{1} o {2}{3}",
+    "Un par ligne : accepte {0}{1} ou {2}{3}"
+  ],
+  "确认删除 {0}吗？": [
+    "確認刪除 {0} 嗎？",
+    "Delete {0}?",
+    "{0} を削除しますか？",
+    "{0} 항목을 삭제하시겠습니까?",
+    "Удалить {0}?",
+    "¿Eliminar {0}?",
+    "Supprimer {0} ?"
+  ],
+  "确认删除所选的 {0}封邮件吗？": [
+    "確認刪除所選的 {0} 封郵件嗎？",
+    "Delete {0} selected emails?",
+    "選択した {0} 通のメールを削除しますか？",
+    "선택한 메일 {0}통을 삭제하시겠습니까?",
+    "Удалить выбранные письма ({0})?",
+    "¿Eliminar los {0} correos seleccionados?",
+    "Supprimer les {0} e-mails sélectionnés ?"
+  ],
+  "请在浏览器打开 {0}并输入上述验证码。": [
+    "請在瀏覽器開啟 {0} 並輸入上述驗證碼。",
+    "Open {0} in your browser and enter the code above.",
+    "ブラウザで {0} を開き、上記のコードを入力してください。",
+    "브라우저에서 {0} 페이지를 열고 위 인증 코드를 입력하세요.",
+    "Откройте {0} в браузере и введите указанный выше код.",
+    "Abra {0} en su navegador e introduzca el código anterior.",
+    "Ouvrez {0} dans votre navigateur et saisissez le code ci-dessus."
+  ],
+  "账号{0}{1}": [
+    "帳號{0}{1}",
+    "Accounts{0}{1}",
+    "アカウント{0}{1}",
+    "계정{0}{1}",
+    "Аккаунты{0}{1}",
+    "Cuentas{0}{1}",
+    "Comptes{0}{1}"
+  ],
+  "邮件{0}{1}{2}": [
+    "郵件{0}{1}{2}",
+    "Emails{0}{1}{2}",
+    "メール{0}{1}{2}",
+    "메일{0}{1}{2}",
+    "Письма{0}{1}{2}",
+    "Correos{0}{1}{2}",
+    "E-mails{0}{1}{2}"
+  ],
+  "（未读{0}{1}）": [
+    "（未讀{0}{1}）",
+    "(Unread{0}{1})",
+    "（未読{0}{1}）",
+    "(안 읽음{0}{1})",
+    "(Непрочит.{0}{1})",
+    "(No leídos{0}{1})",
+    "(Non lus{0}{1})"
+  ],
+  "保存邮件备注失败：{0}": [
+    "儲存郵件備註失敗：{0}",
+    "Failed to save email note: {0}",
+    "メールメモの保存に失敗しました：{0}",
+    "메일 메모 저장 실패: {0}",
+    "Ошибка сохранения заметки: {0}",
+    "Error al guardar la nota: {0}",
+    "Échec de l'enregistrement de la note : {0}"
+  ],
+  "已导出 {0} 封独立可打印 HTML 邮件至 {1}": [
+    "已匯出 {0} 封獨立可列印 HTML 郵件至 {1}",
+    "Exported {0} standalone printable HTML emails to {1}",
+    "{0} 件の印刷可能なHTMLメールを {1} に出力しました",
+    "인쇄 가능한 HTML 메일 {0}통을 {1}에 내보냈습니다",
+    "Экспортировано {0} HTML-писем в {1}",
+    "Se exportaron {0} correos HTML imprimibles a {1}",
+    "{0} e-mails HTML imprimables exportés vers {1}"
+  ],
+  "导出 HTML 失败：{0}": [
+    "匯出 HTML 失敗：{0}",
+    "HTML export failed: {0}",
+    "HTMLのエクスポートに失敗しました：{0}",
+    "HTML 내보내기 실패: {0}",
+    "Ошибка экспорта HTML: {0}",
+    "Error al exportar HTML: {0}",
+    "Échec de l'export HTML : {0}"
+  ],
+  "已从本地移除 {0} 封邮件并重置游标（下次取件可重新接收）": [
+    "已從本機移除 {0} 封郵件並重設游標（下次取件可重新接收）",
+    "Removed {0} emails locally and reset sync cursor (will re-fetch on next sync)",
+    "{0} 件をローカルから削除しカーソルをリセットしました（次回再受信可能）",
+    "로컬에서 {0}통을 제거하고 커서를 초기화했습니다 (다음 수신 시 재수신 가능)",
+    "Удалено локально {0} писем, курсор сброшен (будут получены заново)",
+    "Se quitaron {0} correos localmente y se reinició el cursor para re-recibir",
+    "{0} e-mails retirés localement et curseur réinitialisé pour re-réception"
+  ],
+  "导入成功：新增 {0}，更新 {1}，重复跳过 {2}{3}": [
+    "匯入成功：新增 {0}，更新 {1}，重複跳過 {2}{3}",
+    "Import complete: {0} added, {1} updated, {2} duplicates skipped{3}",
+    "インポート完了：新規 {0}、更新 {1}、重複スキップ {2}{3}",
+    "가져오기 완료: 추가 {0}, 업데이트 {1}, 중복 건너뜀 {2}{3}",
+    "Импорт завершён: добавлено {0}, обновлено {1}, пропущено {2}{3}",
+    "Importación exitosa: {0} nuevos, {1} actualizados, {2} omitidos{3}",
+    "Import réussi : {0} ajoutés, {1} mis à jour, {2} doublons ignorés{3}"
+  ],
+  "（自动绑定专属代理 {0} 个）": [
+    "（自動綁定專屬代理 {0} 個）",
+    " ({0} dedicated proxies bound)",
+    "（専用プロキシ {0} 件を自動バインド）",
+    " (전용 프록시 {0}개 자동 바인딩)",
+    " (привязано прокси: {0})",
+    " ({0} proxies dedicados vinculados)",
+    " ({0} proxys dédiés liés)"
+  ],
+  "支持 {0}、{1}、{2}（自动绑定专属代理）或自由文本：": [
+    "支援 {0}、{1}、{2}（自動綁定專屬代理）或自由文字：",
+    "Supports {0}, {1}, {2} (auto-binds dedicated proxy), or freeform lines:",
+    "{0}、{1}、{2}（専用プロキシ自動紐付け）または自由形式テキストに対応：",
+    "{0}, {1}, {2}(전용 프록시 자동 연결) 또는 자유 형식 텍스트 지원:",
+    "Поддерживаются {0}, {1}, {2} (автопривязка прокси) или свободный текст:",
+    "Admite {0}, {1}, {2} (vincula proxy dedicado) o texto libre:",
+    "Prend en charge {0}, {1}, {2} (lie le proxy dédié) ou texte libre :"
+  ],
+  "已批量修改 {0} 个邮箱账号的配置": [
+    "已批次修改 {0} 個信箱帳號的設定",
+    "Batch-updated settings for {0} accounts",
+    "{0} 件のアカウント設定を一括変更しました",
+    "{0}개 계정의 설정을 일괄 수정했습니다",
+    "Обновлены настройки для {0} аккаунтов",
+    "Configuración actualizada en lote para {0} cuentas",
+    "Configuration mise à jour en lot pour {0} comptes"
+  ],
+  "批量修改失败：{0}": [
+    "批次修改失敗：{0}",
+    "Batch update failed: {0}",
+    "一括変更に失敗しました：{0}",
+    "일괄 수정 실패: {0}",
+    "Ошибка пакетного изменения: {0}",
+    "Error en modificación por lotes: {0}",
+    "Échec de la modification en lot : {0}"
+  ],
+  "批量修改邮箱配置（已选 {0}个账号）": [
+    "批次修改信箱設定（已選 {0} 個帳號）",
+    "Batch Edit Account Config ({0} selected)",
+    "アカウント設定の一括変更（{0} 件選択中）",
+    "계정 설정 일괄 수정 ({0}개 선택됨)",
+    "Пакетное изменение настроек ({0} выбрано)",
+    "Edición masiva de cuentas ({0} seleccionadas)",
+    "Modification en lot des comptes ({0} sélectionnés)"
+  ],
+  "应用到 {0} 个账号": [
+    "套用到 {0} 個帳號",
+    "Apply to {0} Accounts",
+    "{0} 件のアカウントに適用",
+    "{0}개 계정에 적용",
+    "Применить к {0} акк.",
+    "Aplicar a {0} cuentas",
+    "Appliquer à {0} comptes"
+  ],
+  "即将使用 {0}，向 {1} 个收件地址发送此邮件（附件 {2} 个）。是否立即发送？": [
+    "即將使用 {0}，向 {1} 個收件位址傳送此郵件（附件 {2} 個）。是否立即傳送？",
+    "Send this email via {0} to {1} recipients ({2} attachments) now?",
+    "{0} から {1} 件の宛先へメール（添付 {2} 件）を今すぐ送信しますか？",
+    "{0}(으)로 {1}명의 수신자에게 이 메일(첨부 {2}개)을 지금 발송할까요?",
+    "Отправить письмо с {0} на {1} адресов (вложений: {2})?",
+    "¿Enviar este correo desde {0} a {1} destinatarios ({2} adjuntos)?",
+    "Envoyer cet e-mail via {0} à {1} destinataires ({2} pièces jointes) ?"
+  ],
+  "{0} 个发件邮箱": [
+    "{0} 個發件信箱",
+    "{0} sender accounts",
+    "{0} 件の送信アカウント",
+    "{0}개 발신 계정",
+    "{0} акк. отправителей",
+    "{0} cuentas remitentes",
+    "{0} comptes expéditeurs"
+  ],
+  "已批量导出 {0} 封独立可打印 HTML 邮件至 {1}": [
+    "已批次匯出 {0} 封獨立可列印 HTML 郵件至 {1}",
+    "Batch-exported {0} standalone HTML emails to {1}",
+    "{0} 件のHTMLメールを {1} に一括エクスポートしました",
+    "HTML 메일 {0}통을 {1}에 일괄 내보냈습니다",
+    "Экспортировано {0} HTML-писем в {1}",
+    "Exportados en lote {0} correos HTML a {1}",
+    "{0} e-mails HTML exportés en lot vers {1}"
+  ],
+  "批量导出 HTML 失败：{0}": [
+    "批次匯出 HTML 失敗：{0}",
+    "Batch HTML export failed: {0}",
+    "HTML一括エクスポート失敗：{0}",
+    "HTML 일괄 내보내기 실패: {0}",
+    "Ошибка пакетного экспорта HTML: {0}",
+    "Error al exportar HTML en lote: {0}",
+    "Échec de l'export HTML en lot : {0}"
+  ],
+  "提取分组{0} (${1})": [
+    "擷取分組{0} (${1})",
+    "Capture Group {0} (${1})",
+    "抽出グループ{0} (${1})",
+    "추출 그룹{0} (${1})",
+    "Группа {0} (${1})",
+    "Grupo {0} (${1})",
+    "Groupe {0} (${1})"
+  ],
+  "已复制分组 ${0}：{1}": [
+    "已複製分組 ${0}：{1}",
+    "Copied group ${0}: {1}",
+    "グループ ${0} をコピー：{1}",
+    "그룹 ${0} 복사됨: {1}",
+    "Скопирована группа ${0}: {1}",
+    "Grupo ${0} copiado: {1}",
+    "Groupe ${0} copié : {1}"
+  ],
+  "{0}导出 HTML 归档 ({1})": [
+    "{0}匯出 HTML 歸檔 ({1})",
+    "{0}Export HTML ({1})",
+    "{0}HTMLアーカイブ出力 ({1})",
+    "{0}HTML 아카이브 내보내기 ({1})",
+    "{0}Экспорт HTML ({1})",
+    "{0}Exportar HTML ({1})",
+    "{0}Exporter HTML ({1})"
+  ],
+  "设置邮件备注 · {0}": [
+    "設定郵件備註 · {0}",
+    "Set Email Note · {0}",
+    "メールメモを設定 · {0}",
+    "메일 메모 설정 · {0}",
+    "Заметка к письму · {0}",
+    "Nota del correo · {0}",
+    "Note de l'e-mail · {0}"
+  ],
+  "{0}打印 / PDF": [
+    "{0}列印 / PDF",
+    "{0}Print / PDF",
+    "{0}印刷 / PDF",
+    "{0}인쇄 / PDF",
+    "{0}Печать / PDF",
+    "{0}Imprimir / PDF",
+    "{0}Imprimer / PDF"
+  ],
+  "备注: {0}": [
+    "備註: {0}",
+    "Note: {0}",
+    "メモ: {0}",
+    "메모: {0}",
+    "Заметка: {0}",
+    "Nota: {0}",
+    "Note : {0}"
+  ],
+  "{0}清空全库邮件（保留账号）": [
+    "{0}清空全庫郵件（保留帳號）",
+    "{0}Clear All Emails (Keep Accounts)",
+    "{0}全メールを消去（アカウント保持）",
+    "{0}전체 메일 비우기 (계정 유지)",
+    "{0}Очистить все письма (сохранить аккаунты)",
+    "{0}Vaciar todos los correos (conservar cuentas)",
+    "{0}Vider tous les e-mails (garder les comptes)"
+  ],
+  "已清空全库 {0} 封归档邮件（全部邮箱账号与配置已保留）": [
+    "已清空全庫 {0} 封歸檔郵件（全部信箱帳號與設定已保留）",
+    "Cleared {0} archived emails (all accounts & settings preserved)",
+    "全 {0} 件のアーカイブメールを消去しました（アカウントと設定は保持）",
+    "보관된 메일 {0}통을 비웠습니다 (모든 계정 및 설정 유지됨)",
+    "Очищено {0} писем из базы (все аккаунты и настройки сохранены)",
+    "Se vaciaron {0} correos archivados (cuentas y ajustes conservados)",
+    "{0} e-mails archivés effacés (comptes et réglages conservés)"
+  ],
+  "清空失败：{0}": [
+    "清空失敗：{0}",
+    "Clear failed: {0}",
+    "消去に失敗しました：{0}",
+    "비우기 실패: {0}",
+    "Ошибка очистки: {0}",
+    "Error al vaciar: {0}",
+    "Échec du vidage : {0}"
+  ],
+  "<tr><td style=\"color:#64748b;width:86px;padding:3px 0;\">邮件备注：</td><td style=\"color:#b45309;font-weight:600;\">{0}</td></tr>": [
+    "<tr><td style=\"color:#64748b;width:86px;padding:3px 0;\">郵件備註：</td><td style=\"color:#b45309;font-weight:600;\">{0}</td></tr>",
+    "<tr><td style=\"color:#64748b;width:86px;padding:3px 0;\">Note:</td><td style=\"color:#b45309;font-weight:600;\">{0}</td></tr>",
+    "<tr><td style=\"color:#64748b;width:86px;padding:3px 0;\">メモ：</td><td style=\"color:#b45309;font-weight:600;\">{0}</td></tr>",
+    "<tr><td style=\"color:#64748b;width:86px;padding:3px 0;\">메모:</td><td style=\"color:#b45309;font-weight:600;\">{0}</td></tr>",
+    "<tr><td style=\"color:#64748b;width:86px;padding:3px 0;\">Заметка:</td><td style=\"color:#b45309;font-weight:600;\">{0}</td></tr>",
+    "<tr><td style=\"color:#64748b;width:86px;padding:3px 0;\">Nota:</td><td style=\"color:#b45309;font-weight:600;\">{0}</td></tr>",
+    "<tr><td style=\"color:#64748b;width:86px;padding:3px 0;\">Note :</td><td style=\"color:#b45309;font-weight:600;\">{0}</td></tr>"
+  ],
+  "删除以便重收 ({0})": [
+    "刪除以便重收 ({0})",
+    "Remove & Allow Re-Fetch ({0})",
+    "再受信可能で削除 ({0})",
+    "재수신 허용 삭제 ({0})",
+    "Удалить для переприёма ({0})",
+    "Quitar para re-recibir ({0})",
+    "Retirer pour re-recevoir ({0})"
+  ],
+  "打印准备失败：{0}": [
+    "列印準備失敗：{0}",
+    "Failed to prepare print view: {0}",
+    "印刷準備に失敗しました：{0}",
+    "인쇄 준비 실패: {0}",
+    "Ошибка подготовки печати: {0}",
+    "Error al preparar impresión: {0}",
+    "Échec de la préparation d'impression : {0}"
+  ],
+  "{0}批量改配置": [
+    "{0}批次改設定",
+    "{0}Batch Config",
+    "{0}一括設定変更",
+    "{0}설정 일괄 수정",
+    "{0}Пакетно изм.",
+    "{0}Config. en lote",
+    "{0}Config. en lot"
+  ],
+  "{0}导出HTML": [
+    "{0}匯出HTML",
+    "{0}Export HTML",
+    "{0}HTML出力",
+    "{0}HTML 내보내기",
+    "{0}Экспорт HTML",
+    "{0}Exportar HTML",
+    "{0}Exporter HTML"
+  ],
+  "邮件备注：{0}（点击编辑）": [
+    "郵件備註：{0}（點擊編輯）",
+    "Email note: {0} (click to edit)",
+    "メールメモ：{0}（クリックで編集）",
+    "메일 메모: {0} (클릭하여 편집)",
+    "Заметка: {0} (нажмите для изм.)",
+    "Nota: {0} (clic para editar)",
+    "Note : {0} (cliquer pour modifier)"
+  ],
+  "邮件备注：{0}（点击修改）": [
+    "郵件備註：{0}（點擊修改）",
+    "Email note: {0} (click to edit)",
+    "メールメモ：{0}（クリックで変更）",
+    "메일 메모: {0} (클릭하여 수정)",
+    "Заметка: {0} (нажмите для изм.)",
+    "Nota: {0} (clic para modificar)",
+    "Note : {0} (cliquer pour modifier)"
+  ],
+  "点击编辑邮件备注：{0}": [
+    "點擊編輯郵件備註：{0}",
+    "Click to edit email note: {0}",
+    "クリックしてメールメモを編集：{0}",
+    "클릭하여 메일 메모 편집: {0}",
+    "Нажмите, чтобы изменить заметку: {0}",
+    "Clic para editar nota: {0}",
+    "Cliquer pour modifier la note : {0}"
+  ],
+  "{0}隔离代理内嵌登录": [
+    "{0}隔離代理內嵌登入",
+    "{0}Isolated Proxy Login",
+    "{0}隔離プロキシ内蔵ログイン",
+    "{0}격리 프록시 내장 로그인",
+    "{0}Изолированный вход с прокси",
+    "{0}Inicio aislado con proxy",
+    "{0}Connexion proxy isolée"
+  ],
+  "{0}系统浏览器登录": [
+    "{0}系統瀏覽器登入",
+    "{0}System Browser Login",
+    "{0}システムブラウザでログイン",
+    "{0}시스템 브라우저 로그인",
+    "{0}Вход через системный браузер",
+    "{0}Navegador del sistema",
+    "{0}Navigateur système"
+  ],
+  "{0}系统浏览器": [
+    "{0}系統瀏覽器",
+    "{0}System Browser",
+    "{0}システムブラウザ",
+    "{0}시스템 브라우저",
+    "{0}Системный браузер",
+    "{0}Navegador del sistema",
+    "{0}Navigateur système"
+  ],
+  "{0}Google 隔离登录": [
+    "{0}Google 隔離登入",
+    "{0}Google Isolated Login",
+    "{0}Google 隔離ログイン",
+    "{0}Google 격리 로그인",
+    "{0}Изолированный вход Google",
+    "{0}Inicio aislado de Google",
+    "{0}Connexion isolée Google"
+  ],
+  "🛡️ 隔离授权成功：{0} 已升级完整 Graph 读写令牌": [
+    "🛡️ 隔離授權成功：{0} 已升級完整 Graph 讀寫權杖",
+    "🛡️ Isolated auth succeeded: {0} upgraded to full Graph read/write token",
+    "🛡️ 隔離認証成功：{0} を完全なGraph読み書きトークンへ更新しました",
+    "🛡️ 격리 인증 성공: {0} 계정이 전체 Graph 읽기/쓰기 토큰으로 업그레이드됨",
+    "🛡️ Изолированная авторизация успешна: {0} обновлён до полного токена Graph",
+    "🛡️ Autorización aislada exitosa: {0} actualizado a token completo de Graph",
+    "🛡️ Autorisation isolée réussie : {0} mis à niveau vers un jeton Graph complet"
+  ],
+  "已停止批量排队授权（已完成 {0}/{1}）": [
+    "已停止批次排隊授權（已完成 {0}/{1}）",
+    "Stopped batch authorization queue (completed {0}/{1})",
+    "一括認証キューを停止しました（完了 {0}/{1}）",
+    "일괄 인증 대기열 중지됨 (완료 {0}/{1})",
+    "Очередь пакетной авторизации остановлена (выполнено {0}/{1})",
+    "Cola de autorización por lotes detenida (completado {0}/{1})",
+    "File d'autorisation par lot arrêtée ({0}/{1} terminés)"
+  ],
+  "✨ 批量隔离登录完成：共 {0} 个账号成功获取最新 OAuth2 令牌": [
+    "✨ 批次隔離登入完成：共 {0} 個帳號成功取得最新 OAuth2 權杖",
+    "✨ Batch isolated login complete: {0} accounts obtained fresh OAuth2 tokens",
+    "✨ 一括隔離ログイン完了：{0} 件のアカウントが最新OAuth2トークンを取得しました",
+    "✨ 일괄 격리 로그인 완료: 총 {0}개 계정이 최신 OAuth2 토큰을 획득했습니다",
+    "✨ Пакетный вход завершён: {0} аккаунтов получили новые токены OAuth2",
+    "✨ Inicio aislado por lotes completado: {0} cuentas obtuvieron tokens OAuth2",
+    "✨ Connexion isolée par lot terminée : {0} comptes ont obtenu un jeton OAuth2"
+  ],
+  "📥 捞信完成：已将 {0} 封垃圾箱邮件移回收件箱{1}": [
+    "📥 撈信完成：已將 {0} 封垃圾箱郵件移回收件匣{1}",
+    "📥 Rescue complete: moved {0} Junk emails back to Inbox{1}",
+    "📥 救出完了：{0} 通の迷惑メールを受信トレイへ移動しました{1}",
+    "📥 복구 완료: 스팸 메일 {0}통을 받은편지함으로 이동했습니다{1}",
+    "📥 Готово: {0} писем перемещено из спама во «Входящие»{1}",
+    "📥 Rescate completado: {0} correos movidos de Spam a Bandeja de entrada{1}",
+    "📥 Récupération terminée : {0} courriers déplacés des indésirables vers la réception{1}"
+  ],
+  "📥 批量捞信完成：{0}/{1} 个账号成功，共捞回 {2} 封邮件": [
+    "📥 批次撈信完成：{0}/{1} 個帳號成功，共撈回 {2} 封郵件",
+    "📥 Batch rescue complete: {0}/{1} accounts succeeded, {2} emails moved to Inbox",
+    "📥 一括救出完了：{0}/{1} アカウント成功、計 {2} 通を受信トレイへ移動",
+    "📥 일괄 복구 완료: {0}/{1}개 계정 성공, 총 {2}통 복구됨",
+    "📥 Пакетный перенос завершён: успешно {0}/{1} аккаунтов, возвращено {2} писем",
+    "📥 Rescate por lotes completado: {0}/{1} cuentas exitosas, {2} correos rescatados",
+    "📥 Récupération par lot terminée : {0}/{1} comptes réussis, {2} e-mails récupérés"
+  ],
+  "已删除云端规则「{0}」": [
+    "已刪除雲端規則「{0}」",
+    "Deleted cloud rule \"{0}\"",
+    "クラウドルール「{0}」を削除しました",
+    "클라우드 규칙 \"{0}\" 삭제됨",
+    "Облачное правило «{0}» удалено",
+    "Regla en la nube \"{0}\" eliminada",
+    "Règle cloud « {0} » supprimée"
+  ],
+  "即将直接从微软服务端删除 {0} 收件箱中检测到的全部高危外发转发与静默删信规则，阻断黑客盗信。是否立即执行？": [
+    "即將直接從微軟伺服器端刪除 {0} 收件匣中偵測到的全部高危外發轉寄與靜默刪信規則，阻斷駭客盜信。是否立即執行？",
+    "This will delete all detected high-risk external forwarding and silent-delete rules from {0} on Microsoft servers. Proceed now?",
+    "{0} の受信トレイで検出された高リスクな外部転送・自動削除ルールをMicrosoftサーバーから直接削除します。実行しますか？",
+    "Microsoft 서버에서 {0} 받은편지함의 모든 고위험 외부 전달 및 자동 삭제 규칙을 즉시 삭제합니다. 계속하시겠습니까?",
+    "Все опасные правила внешней пересылки и скрытого удаления в ящике {0} будут удалены с серверов Microsoft. Выполнить?",
+    "Se eliminarán del servidor de Microsoft todas las reglas peligrosas de reenvío y borrado silencioso en {0}. ¿Continuar?",
+    "Toutes les règles dangereuses de transfert externe et de suppression silencieuse détectées sur {0} seront supprimées du serveur Microsoft. Continuer ?"
+  ],
+  "🛡️ 已成功清除 {0} 条高危云端规则": [
+    "🛡️ 已成功清除 {0} 條高危雲端規則",
+    "🛡️ Purged {0} high-risk cloud rules",
+    "🛡️ {0} 件の高リスクなクラウドルールを削除しました",
+    "🛡️ 고위험 클라우드 규칙 {0}개를 제거했습니다",
+    "🛡️ Удалено опасных облачных правил: {0}",
+    "🛡️ Se eliminaron {0} reglas peligrosas en la nube",
+    "🛡️ {0} règles cloud à haut risque supprimées"
+  ],
+  "即将向当前已选的 {0} 个 Outlook 账号同时写入云端规则「{1}」（即使关闭软件，微软服务器也会 24 小时自动执行）。确定下发吗？": [
+    "即將向目前所選的 {0} 個 Outlook 帳號同時寫入雲端規則「{1}」（即使關閉軟體，微軟伺服器也會 24 小時自動執行）。確定下發嗎？",
+    "Deploy cloud rule \"{1}\" to {0} selected Outlook accounts? Microsoft servers will run it 24/7 even when MailDesk is closed.",
+    "選択中の {0} 件のOutlookアカウントにクラウドルール「{1}」を書き込みます（アプリ終了後も24時間サーバー上で自動実行されます）。よろしいですか？",
+    "선택한 {0}개 Outlook 계정에 클라우드 규칙 \"{1}\"을(를) 배포하시겠습니까? (앱 종료 후에도 서버에서 24시간 자동 실행됩니다)",
+    "Записать облачное правило «{1}» в выбранные аккаунты Outlook ({0} шт.)? Оно работает на сервере Microsoft 24/7.",
+    "¿Implementar la regla \"{1}\" en {0} cuentas Outlook seleccionadas? Se ejecutará 24/7 en los servidores de Microsoft.",
+    "Déployer la règle cloud « {1} » sur {0} comptes Outlook sélectionnés ? Elle s'exécutera 24h/24 sur les serveurs Microsoft."
+  ],
+  "☁️ 批量下发完成：成功 {0}/{1}{2}": [
+    "☁️ 批次下發完成：成功 {0}/{1}{2}",
+    "☁️ Batch deploy complete: {0}/{1} succeeded{2}",
+    "☁️ 一括配信完了：成功 {0}/{1}{2}",
+    "☁️ 일괄 배포 완료: 성공 {0}/{1}{2}",
+    "☁️ Пакетная установка завершена: успешно {0}/{1}{2}",
+    "☁️ Implementación por lotes completada: {0}/{1} exitosas{2}",
+    "☁️ Déploiement par lot terminé : {0}/{1} réussis{2}"
+  ],
+  "☁️ 云端规则「{0}」已写入微软服务器": [
+    "☁️ 雲端規則「{0}」已寫入微軟伺服器",
+    "☁️ Cloud rule \"{0}\" saved to Microsoft server",
+    "☁️ クラウドルール「{0}」をMicrosoftサーバーに保存しました",
+    "☁️ 클라우드 규칙 \"{0}\"이(가) Microsoft 서버에 저장되었습니다",
+    "☁️ Облачное правило «{0}» сохранено на сервере Microsoft",
+    "☁️ Regla en la nube \"{0}\" guardada en el servidor de Microsoft",
+    "☁️ Règle cloud « {0} » enregistrée sur le serveur Microsoft"
+  ],
+  "🛡️ 已为 {0} 打开独立代理隔离养护窗口": [
+    "🛡️ 已為 {0} 開啟獨立代理隔離養護視窗",
+    "🛡️ Opened isolated proxy maintenance window for {0}",
+    "🛡️ {0} 用の独立プロキシ隔離メンテナンス画面を開きました",
+    "🛡️ {0} 계정의 독립 프록시 격리 관리 창을 열었습니다",
+    "🛡️ Открыто изолированное окно обслуживания с прокси для {0}",
+    "🛡️ Ventana aislada de mantenimiento abierta para {0}",
+    "🛡️ Fenêtre de maintenance isolée avec proxy ouverte pour {0}"
+  ],
+  "已选 {0}个账号": [
+    "已選 {0} 個帳號",
+    "{0} selected",
+    "{0} 件選択中",
+    "{0}개 계정 선택됨",
+    "Выбрано: {0}",
+    "{0} seleccionadas",
+    "{0} sélectionnés"
+  ],
+  "为当前账号 ({0}) 隔离登录拿 Token": [
+    "為目前帳號 ({0}) 隔離登入拿 Token",
+    "Isolated Login for Token ({0})",
+    "現在のアカウント ({0}) で隔離ログインしてToken取得",
+    "현재 계정 ({0}) 격리 로그인으로 토큰 발급",
+    "Получить токен в изолированном окне ({0})",
+    "Obtener Token con inicio aislado ({0})",
+    "Obtenir un Token par connexion isolée ({0})"
+  ],
+  "排队登录中 ({0}/{1})…": [
+    "排隊登入中 ({0}/{1})…",
+    "Queued login ({0}/{1})…",
+    "順番ログイン中 ({0}/{1})…",
+    "대기열 로그인 중 ({0}/{1})…",
+    "Очередь входа ({0}/{1})…",
+    "Inicio en cola ({0}/{1})…",
+    "Connexion en file ({0}/{1})…"
+  ],
+  "批量排队转 OAuth2 Token ({0} 个账号)": [
+    "批次排隊轉 OAuth2 Token ({0} 個帳號)",
+    "Batch Queue to OAuth2 Token ({0} accounts)",
+    "一括順番OAuth2トークン変換 ({0} アカウント)",
+    "일괄 대기열 OAuth2 토큰 전환 ({0}개 계정)",
+    "Пакетный перевод на OAuth2 токен ({0} акк.)",
+    "Convertir en cola a OAuth2 Token ({0} cuentas)",
+    "Conversion en file vers jeton OAuth2 ({0} comptes)"
+  ],
+  "{0}立即将当前账号服务端垃圾箱捞回收件箱": [
+    "{0}立即將目前帳號伺服器端垃圾箱撈回收件匣",
+    "{0}Rescue Current Account Junk to Inbox Now",
+    "{0}現在のアカウントの迷惑メールを今すぐ受信トレイへ救出",
+    "{0}현재 계정의 서버 스팸함 메일 즉시 복구",
+    "{0}Перенести весь спам текущего аккаунта во «Входящие»",
+    "{0}Rescatar Spam de la cuenta actual a Entrada ahora",
+    "{0}Récupérer maintenant les spams du compte vers Réception"
+  ],
+  "批量捞回已选 {0}个账号的垃圾箱邮件": [
+    "批次撈回已選 {0} 個帳號的垃圾箱郵件",
+    "Batch Rescue Junk for {0} Selected Accounts",
+    "選択した {0} アカウントの迷惑メールを一括救出",
+    "선택된 {0}개 계정의 스팸 메일 일괄 복구",
+    "Пакетный перенос из спама для {0} выбранных акк.",
+    "Rescatar Spam por lotes en {0} cuentas seleccionadas",
+    "Récupérer les spams par lot pour {0} comptes"
+  ],
+  "{0}发现 {1}条高危规则": [
+    "{0}發現 {1} 條高危規則",
+    "{0}{1} risky rules found",
+    "{0}高リスクルール {1} 件検出",
+    "{0}고위험 규칙 {1}개 발견",
+    "{0}Опасных правил: {1}",
+    "{0}{1} reglas peligrosas",
+    "{0}{1} règles à risque"
+  ],
+  "{0}刷新规则": [
+    "{0}重新整理規則",
+    "{0}Refresh Rules",
+    "{0}ルール更新",
+    "{0}규칙 새로고침",
+    "{0}Обновить",
+    "{0}Actualizar reglas",
+    "{0}Actualiser"
+  ],
+  "高危：{0}": [
+    "高危：{0}",
+    "Risk: {0}",
+    "高リスク：{0}",
+    "위험: {0}",
+    "Риск: {0}",
+    "Riesgo: {0}",
+    "Risque : {0}"
+  ],
+  "条件：{0}→ 动作：{1}": [
+    "條件：{0} → 動作：{1}",
+    "If: {0} → Action: {1}",
+    "条件：{0} → 動作：{1}",
+    "조건: {0} → 동작: {1}",
+    "Условие: {0} → Действие: {1}",
+    "Condición: {0} → Acción: {1}",
+    "Condition : {0} → Action : {1}"
+  ],
+  "批量下发到已选 {0}个账号": [
+    "批次下發到已選 {0} 個帳號",
+    "Batch Deploy to {0} Selected",
+    "選択中の {0} 件へ一括配信",
+    "선택된 {0}개 계정에 일괄 배포",
+    "Развернуть на {0} выбранных акк.",
+    "Implementar en {0} seleccionadas",
+    "Déployer sur {0} comptes"
+  ],
+  "{0}打开隔离别名管理窗口": [
+    "{0}開啟隔離別名管理視窗",
+    "{0}Open Isolated Alias Manager",
+    "{0}隔離エイリアス管理画面を開く",
+    "{0}격리 별칭 관리 창 열기",
+    "{0}Открыть окно псевдонимов",
+    "{0}Abrir gestor aislado de alias",
+    "{0}Ouvrir le gestionnaire d'alias isolé"
+  ],
+  "{0}打开隔离改密养护窗口": [
+    "{0}開啟隔離改密養護視窗",
+    "{0}Open Isolated Password Changer",
+    "{0}隔離パスワード変更画面を開く",
+    "{0}격리 비밀번호 변경 창 열기",
+    "{0}Открыть окно смены пароля",
+    "{0}Abrir ventana aislada de contraseña",
+    "{0}Ouvrir la fenêtre isolée de mot de passe"
+  ],
+  "批量顺序排队改密进度：第{0}{1}/{2}{3}个（{4}）": [
+    "批次順序排隊改密進度：第{0}{1}/{2}{3}個（{4}）",
+    "Batch password queue:{0}{1}/{2}{3}({4})",
+    "一括パスワード変更順：{0}{1}/{2}{3}件目（{4}）",
+    "일괄 비밀번호 변경 순서:{0}{1}/{2}{3}번째 ({4})",
+    "Очередь смены пароля:{0}{1}/{2}{3}({4})",
+    "Cola de cambio de contraseña:{0}{1}/{2}{3}({4})",
+    "File de changement de mot de passe :{0}{1}/{2}{3}({4})"
+  ],
+  "{0}打开辅助邮箱 & 2FA 隔离配置窗口": [
+    "{0}開啟輔助信箱 & 2FA 隔離設定視窗",
+    "{0}Open Isolated Recovery & 2FA Setup",
+    "{0}補助メール＆2FA隔離設定画面を開く",
+    "{0}복구 이메일 및 2FA 격리 설정 창 열기",
+    "{0}Открыть окно резервной почты и 2FA",
+    "{0}Abrir configuración aislada de recuperación y 2FA",
+    "{0}Ouvrir la configuration isolée de secours & 2FA"
+  ],
+  "{0}打开独立代理辅助解锁窗口": [
+    "{0}開啟獨立代理輔助解鎖視窗",
+    "{0}Open Isolated Proxy Unlock Window",
+    "{0}独立プロキシ解除支援画面を開く",
+    "{0}독립 프록시 잠금 해제 창 열기",
+    "{0}Открыть окно разблокировки с прокси",
+    "{0}Abrir ventana aislada de desbloqueo",
+    "{0}Ouvrir la fenêtre isolée de déblocage"
+  ],
+  "{0}Outlook 专属养护": [
+    "{0}Outlook 專屬養護",
+    "{0}Outlook Suite",
+    "{0}Outlook専用管理",
+    "{0}Outlook 전용 관리",
+    "{0}Outlook-центр",
+    "{0}Suite Outlook",
+    "{0}Suite Outlook"
+  ],
+  "{0}Outlook 批量养护": [
+    "{0}Outlook 批次養護",
+    "{0}Outlook Batch Suite",
+    "{0}Outlook一括管理",
+    "{0}Outlook 일괄 관리",
+    "{0}Пакетный Outlook",
+    "{0}Outlook por lotes",
+    "{0}Outlook par lot"
+  ],
+  "{0}Outlook 专属养护与云端规则": [
+    "{0}Outlook 專屬養護與雲端規則",
+    "{0}Outlook Suite & Cloud Rules",
+    "{0}Outlook専用管理＆クラウドルール",
+    "{0}Outlook 전용 관리 및 클라우드 규칙",
+    "{0}Обслуживание и облачные правила Outlook",
+    "{0}Mantenimiento y reglas nube Outlook",
+    "{0}Maintenance & règles cloud Outlook"
+  ]
+};
+
+export const JSX_COMPOSITE_DICT: Record<string, LocaleTuple7> = {
+  "{0}已复制": [
+    "{0}已複製",
+    "{0} copied",
+    "{0}をコピーしました",
+    "{0} 복사됨",
+    "{0} скопировано",
+    "{0} copiado",
+    "{0} copié"
+  ],
+  "{0}API直链": [
+    "{0}API 直連",
+    "{0}API URL",
+    "{0}API リンク",
+    "{0}API 링크",
+    "{0}API-ссылка",
+    "{0}Enlace API",
+    "{0}Lien API"
+  ],
+  "{0}Ed25519 签名已验证": [
+    "{0}Ed25519 簽章已驗證",
+    "{0}Ed25519 Verified",
+    "{0}Ed25519 署名検証済み",
+    "{0}Ed25519 서명 검증됨",
+    "{0}Подпись Ed25519 проверена",
+    "{0}Firma Ed25519 verificada",
+    "{0}Signature Ed25519 vérifiée"
+  ],
+  "{0}Microsoft 设备码": [
+    "{0}Microsoft 裝置碼",
+    "{0}Microsoft Device Code",
+    "{0}Microsoft デバイスコード",
+    "{0}Microsoft 기기 코드",
+    "{0}Код устройства Microsoft",
+    "{0}Código de dispositivo Microsoft",
+    "{0}Code d'appareil Microsoft"
+  ],
+  "{0}Outlook 规则安全检查": [
+    "{0}Outlook 規則安全檢查",
+    "{0}Outlook Rules Security Audit",
+    "{0}Outlook ルール安全検査",
+    "{0}Outlook 규칙 보안 검사",
+    "{0}Проверка правил Outlook",
+    "{0}Auditoría de reglas Outlook",
+    "{0}Audit des règles Outlook"
+  ],
+  "{0}SMTP 发信权限自检": [
+    "{0}SMTP 寄信權限自檢",
+    "{0}SMTP Send Check",
+    "{0}SMTP 送信権限テスト",
+    "{0}SMTP 발송 권한 점검",
+    "{0}Проверка отправки SMTP",
+    "{0}Prueba de envío SMTP",
+    "{0}Test d'envoi SMTP"
+  ],
+  "{0}{1}个账号需关注": [
+    "{0}{1} 個帳號需關注",
+    "{0}{1} accounts need attention",
+    "{0}{1} 件のアカウントに要確認",
+    "{0}계정 {1}개 확인 필요",
+    "{0}Требуют внимания: {1}",
+    "{0}{1} cuentas requieren atención",
+    "{0}{1} comptes à vérifier"
+  ],
+  "{0}一键微软登录拿 Token": [
+    "{0}一鍵微軟登入取得 Token",
+    "{0}Microsoft Sign-In for Token",
+    "{0}Microsoft ログインで Token 取得",
+    "{0}Microsoft 로그인으로 Token 받기",
+    "{0}Получить Token через Microsoft",
+    "{0}Obtener Token con Microsoft",
+    "{0}Obtenir un Token via Microsoft"
+  ],
+  "{0}一键自动升级并重启": [
+    "{0}一鍵自動升級並重啟",
+    "{0}Update & Restart Now",
+    "{0}今すぐ更新して再起動",
+    "{0}자동 업데이트 및 재시작",
+    "{0}Обновить и перезапустить",
+    "{0}Actualizar y reiniciar",
+    "{0}Mettre à jour et redémarrer"
+  ],
+  "{0}全部": [
+    "{0}全部",
+    "{0}All",
+    "{0}すべて",
+    "{0}전체",
+    "{0}Все",
+    "{0}Todos",
+    "{0}Tout"
+  ],
+  "{0}全部账号运行平稳": [
+    "{0}全部帳號運作平穩",
+    "{0}All accounts healthy",
+    "{0}全アカウント正常稼働中",
+    "{0}모든 계정 정상 작동 중",
+    "{0}Все аккаунты в норме",
+    "{0}Todas las cuentas operativas",
+    "{0}Tous les comptes sont sains"
+  ],
+  "{0}分配标签": [
+    "{0}分配標籤",
+    "{0}Assign Tags",
+    "{0}タグを割り当て",
+    "{0}태그 지정",
+    "{0}Назначить теги",
+    "{0}Asignar etiquetas",
+    "{0}Attribuer des étiquettes"
+  ],
+  "{0}列配置": [
+    "{0}欄位設定",
+    "{0}Columns",
+    "{0}列設定",
+    "{0}열 설정",
+    "{0}Столбцы",
+    "{0}Columnas",
+    "{0}Colonnes"
+  ],
+  "{0}删除": [
+    "{0}刪除",
+    "{0}Delete",
+    "{0}削除",
+    "{0}삭제",
+    "{0}Удалить",
+    "{0}Eliminar",
+    "{0}Supprimer"
+  ],
+  "{0}删除 ({1})": [
+    "{0}刪除 ({1})",
+    "{0}Delete ({1})",
+    "{0}削除 ({1})",
+    "{0}삭제 ({1})",
+    "{0}Удалить ({1})",
+    "{0}Eliminar ({1})",
+    "{0}Supprimer ({1})"
+  ],
+  "{0}删除命中邮件 ({1})": [
+    "{0}刪除符合郵件 ({1})",
+    "{0}Delete Matches ({1})",
+    "{0}一致メールを削除 ({1})",
+    "{0}일치 메일 삭제 ({1})",
+    "{0}Удалить найденные ({1})",
+    "{0}Eliminar coincidencias ({1})",
+    "{0}Supprimer résultats ({1})"
+  ],
+  "{0}删除此邮箱账号": [
+    "{0}刪除此信箱帳號",
+    "{0}Delete Account",
+    "{0}このアカウントを削除",
+    "{0}이 계정 삭제",
+    "{0}Удалить аккаунт",
+    "{0}Eliminar esta cuenta",
+    "{0}Supprimer ce compte"
+  ],
+  "{0}刷新 Token": [
+    "{0}重新整理 Token",
+    "{0}Refresh Token",
+    "{0}Token を更新",
+    "{0}Token 갱신",
+    "{0}Обновить Token",
+    "{0}Actualizar Token",
+    "{0}Actualiser le Token"
+  ],
+  "{0}刷新统计": [
+    "{0}重新整理統計",
+    "{0}Refresh Stats",
+    "{0}統計を更新",
+    "{0}통계 새로고침",
+    "{0}Обновить стат.",
+    "{0}Actualizar estad.",
+    "{0}Actualiser stats"
+  ],
+  "{0}刷新获取最新 Refresh Token": [
+    "{0}重新整理取得最新 Refresh Token",
+    "{0}Refresh Latest Refresh Token",
+    "{0}最新の Refresh Token を取得",
+    "{0}최신 Refresh Token 갱신",
+    "{0}Обновить Refresh Token",
+    "{0}Obtener último Refresh Token",
+    "{0}Actualiser le Refresh Token"
+  ],
+  "{0}刷新获取最新 Token": [
+    "{0}重新整理取得最新 Token",
+    "{0}Refresh Latest Token",
+    "{0}最新の Token を取得",
+    "{0}최신 Token 갱신",
+    "{0}Обновить Token",
+    "{0}Obtener último Token",
+    "{0}Actualiser le Token"
+  ],
+  "{0}剔除失效": [
+    "{0}剔除失效",
+    "{0}Prune Dead",
+    "{0}無効を除外",
+    "{0}실패 항목 제거",
+    "{0}Удалить битые",
+    "{0}Quitar inactivos",
+    "{0}Purger inactifs"
+  ],
+  "{0}原色纸张": [
+    "{0}原色紙張",
+    "{0}Original Paper",
+    "{0}ライト紙面",
+    "{0}원본 밝은 배경",
+    "{0}Светлый лист",
+    "{0}Papel claro",
+    "{0}Papier clair"
+  ],
+  "{0}去官方专页生成授权码": [
+    "{0}前往官方專頁產生授權碼",
+    "{0}Generate App Password",
+    "{0}公式ページで認証コードを生成",
+    "{0}공식 페이지에서 앱 비밀번호 생성",
+    "{0}Создать пароль приложения",
+    "{0}Generar contraseña de aplicación",
+    "{0}Générer un mot de passe d'application"
+  ],
+  "{0}另存为": [
+    "{0}另存新檔",
+    "{0}Save As",
+    "{0}名前を付けて保存",
+    "{0}다른 이름으로 저장",
+    "{0}Сохранить как",
+    "{0}Guardar como",
+    "{0}Enregistrer sous"
+  ],
+  "{0}另存为文件": [
+    "{0}另存為檔案",
+    "{0}Save to File",
+    "{0}ファイルに保存",
+    "{0}파일로 저장",
+    "{0}Сохранить в файл",
+    "{0}Guardar en archivo",
+    "{0}Enregistrer dans un fichier"
+  ],
+  "{0}回复": [
+    "{0}回覆",
+    "{0}Reply",
+    "{0}返信",
+    "{0}답장",
+    "{0}Ответить",
+    "{0}Responder",
+    "{0}Répondre"
+  ],
+  "{0}固定代理": [
+    "{0}固定代理",
+    "{0}Pin Proxy",
+    "{0}固定プロキシ",
+    "{0}고정 프록시",
+    "{0}Закрепить прокси",
+    "{0}Fijar proxy",
+    "{0}Proxy fixe"
+  ],
+  "{0}复制": [
+    "{0}複製",
+    "{0}Copy",
+    "{0}コピー",
+    "{0}복사",
+    "{0}Копировать",
+    "{0}Copiar",
+    "{0}Copier"
+  ],
+  "{0}复制 Client ID": [
+    "{0}複製 Client ID",
+    "{0}Copy Client ID",
+    "{0}Client ID をコピー",
+    "{0}Client ID 복사",
+    "{0}Копировать Client ID",
+    "{0}Copiar Client ID",
+    "{0}Copier le Client ID"
+  ],
+  "{0}复制 Refresh Token": [
+    "{0}複製 Refresh Token",
+    "{0}Copy Refresh Token",
+    "{0}Refresh Token をコピー",
+    "{0}Refresh Token 복사",
+    "{0}Копировать Refresh Token",
+    "{0}Copiar Refresh Token",
+    "{0}Copier le Refresh Token"
+  ],
+  "{0}复制专属取码 API 直链": [
+    "{0}複製專屬取碼 API 直連",
+    "{0}Copy OTP API URL",
+    "{0}コード取得 API リンクをコピー",
+    "{0}코드 조회 API 링크 복사",
+    "{0}Копировать API-ссылку кода",
+    "{0}Copiar enlace API de código",
+    "{0}Copier le lien API de code"
+  ],
+  "{0}复制密码": [
+    "{0}複製密碼",
+    "{0}Copy Password",
+    "{0}パスワードをコピー",
+    "{0}비밀번호 복사",
+    "{0}Копировать пароль",
+    "{0}Copiar contraseña",
+    "{0}Copier le mot de passe"
+  ],
+  "{0}复制密钥": [
+    "{0}複製金鑰",
+    "{0}Copy Secret",
+    "{0}シークレットをコピー",
+    "{0}시크릿 키 복사",
+    "{0}Копировать ключ",
+    "{0}Copiar clave secreta",
+    "{0}Copier la clé secrète"
+  ],
+  "{0}复制当前 2FA 动态码": [
+    "{0}複製目前 2FA 動態碼",
+    "{0}Copy 2FA Code",
+    "{0}現在の 2FA コードをコピー",
+    "{0}현재 2FA 코드 복사",
+    "{0}Копировать 2FA-код",
+    "{0}Copiar código 2FA actual",
+    "{0}Copier le code 2FA actuel"
+  ],
+  "{0}复制整串": [
+    "{0}複製整串",
+    "{0}Copy Full String",
+    "{0}文字列全体をコピー",
+    "{0}전체 문자열 복사",
+    "{0}Копировать строку",
+    "{0}Copiar cadena completa",
+    "{0}Copier la chaîne complète"
+  ],
+  "{0}复制最新 Access Token (1h)": [
+    "{0}複製最新 Access Token (1h)",
+    "{0}Copy Latest Access Token (1h)",
+    "{0}最新 Access Token をコピー (1h)",
+    "{0}최신 Access Token 복사 (1h)",
+    "{0}Копировать Access Token (1ч)",
+    "{0}Copiar último Access Token (1h)",
+    "{0}Copier l'Access Token (1h)"
+  ],
+  "{0}存为模板": [
+    "{0}存為範本",
+    "{0}Save Template",
+    "{0}テンプレート保存",
+    "{0}템플릿 저장",
+    "{0}В шаблон",
+    "{0}Guardar plantilla",
+    "{0}Créer modèle"
+  ],
+  "{0}实时": [
+    "{0}即時",
+    "{0}Live",
+    "{0}リアルタイム",
+    "{0}실시간",
+    "{0}Live",
+    "{0}En vivo",
+    "{0}Temps réel"
+  ],
+  "{0}导入 CSV / TXT": [
+    "{0}匯入 CSV / TXT",
+    "{0}Import CSV / TXT",
+    "{0}CSV / TXT をインポート",
+    "{0}CSV / TXT 가져오기",
+    "{0}Импорт CSV / TXT",
+    "{0}Importar CSV / TXT",
+    "{0}Importer CSV / TXT"
+  ],
+  "{0}导出健康号 ({1})": [
+    "{0}匯出健康帳號 ({1})",
+    "{0}Export Healthy ({1})",
+    "{0}正常アカウント出力 ({1})",
+    "{0}정상 계정 내보내기 ({1})",
+    "{0}Экспорт рабочих ({1})",
+    "{0}Exportar sanas ({1})",
+    "{0}Exporter sains ({1})"
+  ],
+  "{0}导出凭据": [
+    "{0}匯出憑證",
+    "{0}Export Credentials",
+    "{0}認証情報をエクスポート",
+    "{0}자격 증명 내보내기",
+    "{0}Экспорт данных",
+    "{0}Exportar credenciales",
+    "{0}Exporter identifiants"
+  ],
+  "{0}导出所选": [
+    "{0}匯出所選",
+    "{0}Export Selected",
+    "{0}選択項目を出力",
+    "{0}선택 항목 내보내기",
+    "{0}Экспорт выбранных",
+    "{0}Exportar selección",
+    "{0}Exporter sélection"
+  ],
+  "{0}已勾选 {1}个账号": [
+    "{0}已勾選 {1} 個帳號",
+    "{0}{1} selected",
+    "{0}{1} 件を選択中",
+    "{0}{1}개 계정 선택됨",
+    "{0}Выбрано: {1}",
+    "{0}{1} seleccionadas",
+    "{0}{1} sélectionnés"
+  ],
+  "{0}开始极速测活": [
+    "{0}開始極速測活",
+    "{0}Start Health Check",
+    "{0}高速生存チェック開始",
+    "{0}고속 상태 점검 시작",
+    "{0}Начать проверку",
+    "{0}Iniciar verificación rápida",
+    "{0}Lancer le test rapide"
+  ],
+  "{0}归入「异常待处理」({1})": [
+    "{0}歸入「異常待處理」({1})",
+    "{0}Move to \"Issues\" ({1})",
+    "{0}「異常・要対応」へ移動 ({1})",
+    "{0}'오류 대기'로 이동 ({1})",
+    "{0}В «Требуют внимания» ({1})",
+    "{0}Mover a «Con errores» ({1})",
+    "{0}Classer « À traiter » ({1})"
+  ],
+  "{0}打开官方网页邮箱": [
+    "{0}開啟官方網頁信箱",
+    "{0}Open Webmail",
+    "{0}公式Webメールを開く",
+    "{0}공식 웹메일 열기",
+    "{0}Открыть веб-почту",
+    "{0}Abrir correo web oficial",
+    "{0}Ouvrir le webmail officiel"
+  ],
+  "{0}打开独立大窗阅读器": [
+    "{0}開啟獨立大視窗閱讀器",
+    "{0}Open in Reader Window",
+    "{0}拡大リーダーで開く",
+    "{0}독립 리더 창 열기",
+    "{0}Открыть в отдельном окне",
+    "{0}Abrir en ventana amplia",
+    "{0}Ouvrir dans une fenêtre dédiée"
+  ],
+  "{0}批量发件": [
+    "{0}批次寄件",
+    "{0}Bulk Send",
+    "{0}一括送信",
+    "{0}대량 발송",
+    "{0}Рассылка",
+    "{0}Envío masivo",
+    "{0}Envoi groupé"
+  ],
+  "{0}批量取件": [
+    "{0}批次取件",
+    "{0}Sync All",
+    "{0}一括受信",
+    "{0}일괄 수신",
+    "{0}Проверить все",
+    "{0}Sincronizar todo",
+    "{0}Tout relever"
+  ],
+  "{0}批量测活": [
+    "{0}批次測活",
+    "{0}Health Check",
+    "{0}一括チェック",
+    "{0}일괄 점검",
+    "{0}Проверка",
+    "{0}Verificar cuentas",
+    "{0}Vérifier comptes"
+  ],
+  "{0}护眼暗底": [
+    "{0}護眼暗底",
+    "{0}Dark Reader",
+    "{0}ダーク紙面",
+    "{0}다크 리더",
+    "{0}Тёмный фон",
+    "{0}Fondo oscuro",
+    "{0}Fond sombre"
+  ],
+  "{0}新建": [
+    "{0}新增",
+    "{0}New",
+    "{0}新規",
+    "{0}새로 만들기",
+    "{0}Создать",
+    "{0}Nuevo",
+    "{0}Nouveau"
+  ],
+  "{0}显示": [
+    "{0}顯示",
+    "{0}Show",
+    "{0}表示",
+    "{0}표시",
+    "{0}Показать",
+    "{0}Mostrar",
+    "{0}Afficher"
+  ],
+  "{0}更新说明": [
+    "{0}更新說明",
+    "{0}Release Notes",
+    "{0}更新履歴",
+    "{0}릴리스 노트",
+    "{0}Что нового",
+    "{0}Notas de versión",
+    "{0}Notes de version"
+  ],
+  "{0}检查新版本": [
+    "{0}檢查新版本",
+    "{0}Check for Updates",
+    "{0}新しいバージョンを確認",
+    "{0}새 버전 확인",
+    "{0}Проверить обновления",
+    "{0}Buscar nueva versión",
+    "{0}Vérifier les mises à jour"
+  ],
+  "{0}检查更新": [
+    "{0}檢查更新",
+    "{0}Check Updates",
+    "{0}更新を確認",
+    "{0}업데이트 확인",
+    "{0}Обновления",
+    "{0}Buscar actualizaciones",
+    "{0}Mises à jour"
+  ],
+  "{0}浏览器批开": [
+    "{0}瀏覽器批次開啟",
+    "{0}Open All in Browser",
+    "{0}ブラウザで一括表示",
+    "{0}브라우저 일괄 열기",
+    "{0}Открыть в браузере",
+    "{0}Abrir en navegador",
+    "{0}Ouvrir dans le navigateur"
+  ],
+  "{0}添加": [
+    "{0}新增",
+    "{0}Add",
+    "{0}追加",
+    "{0}추가",
+    "{0}Добавить",
+    "{0}Añadir",
+    "{0}Ajouter"
+  ],
+  "{0}添加条件行": [
+    "{0}新增條件列",
+    "{0}Add Condition",
+    "{0}条件を追加",
+    "{0}조건 행 추가",
+    "{0}Добавить условие",
+    "{0}Añadir condición",
+    "{0}Ajouter une condition"
+  ],
+  "{0}添加附件": [
+    "{0}加入附件",
+    "{0}Attach",
+    "{0}ファイルを添付",
+    "{0}첨부파일 추가",
+    "{0}Прикрепить",
+    "{0}Adjuntar",
+    "{0}Joindre"
+  ],
+  "{0}清理失效号 ({1})": [
+    "{0}清理失效帳號 ({1})",
+    "{0}Remove Dead ({1})",
+    "{0}無効アカウント削除 ({1})",
+    "{0}만료 계정 정리 ({1})",
+    "{0}Удалить нерабочие ({1})",
+    "{0}Limpiar inválidas ({1})",
+    "{0}Supprimer invalides ({1})"
+  ],
+  "{0}清理运行日志": [
+    "{0}清理執行日誌",
+    "{0}Clear Logs",
+    "{0}実行ログを消去",
+    "{0}실행 로그 지우기",
+    "{0}Очистить журнал",
+    "{0}Limpiar registros",
+    "{0}Effacer les journaux"
+  ],
+  "{0}清空列表 ({1})": [
+    "{0}清空清單 ({1})",
+    "{0}Clear List ({1})",
+    "{0}リストを消去 ({1})",
+    "{0}목록 비우기 ({1})",
+    "{0}Очистить ({1})",
+    "{0}Vaciar lista ({1})",
+    "{0}Vider ({1})"
+  ],
+  "{0}清空当前列表 ({1})": [
+    "{0}清空目前清單 ({1})",
+    "{0}Clear Current ({1})",
+    "{0}現在のリストを消去 ({1})",
+    "{0}현재 목록 비우기 ({1})",
+    "{0}Очистить список ({1})",
+    "{0}Vaciar lista actual ({1})",
+    "{0}Vider la liste ({1})"
+  ],
+  "{0}清空本地邮件缓存": [
+    "{0}清空本機郵件快取",
+    "{0}Clear Local Mail Cache",
+    "{0}ローカルキャッシュを消去",
+    "{0}로컬 메일 캐시 비우기",
+    "{0}Очистить кэш писем",
+    "{0}Vaciar caché de correos",
+    "{0}Vider le cache des e-mails"
+  ],
+  "{0}监听中 127.0.0.1:{1}": [
+    "{0}監聽中 127.0.0.1:{1}",
+    "{0}Listening 127.0.0.1:{1}",
+    "{0}待受中 127.0.0.1:{1}",
+    "{0}수신 대기 중 127.0.0.1:{1}",
+    "{0}Слушает 127.0.0.1:{1}",
+    "{0}Escuchando 127.0.0.1:{1}",
+    "{0}Écoute 127.0.0.1:{1}"
+  ],
+  "{0}立即取件": [
+    "{0}立即取件",
+    "{0}Sync Now",
+    "{0}今すぐ受信",
+    "{0}즉시 수신",
+    "{0}Получить",
+    "{0}Recibir ahora",
+    "{0}Relever"
+  ],
+  "{0}组合条件 & 前后截取{1}": [
+    "{0}組合條件 & 前後擷取{1}",
+    "{0}Conditions & Extraction{1}",
+    "{0}複合条件 & 前後抽出{1}",
+    "{0}조합 조건 & 전후 추출{1}",
+    "{0}Условия и извлечение{1}",
+    "{0}Condiciones y extracción{1}",
+    "{0}Conditions et extraction{1}"
+  ],
+  "{0}编辑邮箱配置": [
+    "{0}編輯信箱設定",
+    "{0}Edit Account",
+    "{0}アカウント設定を編集",
+    "{0}계정 설정 편집",
+    "{0}Настройки аккаунта",
+    "{0}Editar configuración",
+    "{0}Modifier le compte"
+  ],
+  "{0}自动探测 IMAP 主机": [
+    "{0}自動探測 IMAP 主機",
+    "{0}Auto-detect IMAP Host",
+    "{0}IMAP ホストを自動検出",
+    "{0}IMAP 호스트 자동 감지",
+    "{0}Автоопределение IMAP",
+    "{0}Autodetectar host IMAP",
+    "{0}Détection auto IMAP"
+  ],
+  "{0}设备码登录": [
+    "{0}裝置碼登入",
+    "{0}Device Code",
+    "{0}デバイスコード",
+    "{0}기기 코드 로그인",
+    "{0}Код устройства",
+    "{0}Código de dispositivo",
+    "{0}Code d'appareil"
+  ],
+  "{0}转发": [
+    "{0}轉寄",
+    "{0}Forward",
+    "{0}転送",
+    "{0}전달",
+    "{0}Переслать",
+    "{0}Reenviar",
+    "{0}Transférer"
+  ],
+  "{0}轮换群发 · 变量宏": [
+    "{0}輪替群發 · 變數巨集",
+    "{0}Rotating Merge Send",
+    "{0}ローテーション配信 · 変数マクロ",
+    "{0}순환 발송 · 변수 매크로",
+    "{0}Рассылка · Макросы",
+    "{0}Envío rotativo · Macros",
+    "{0}Envoi rotatif · Macros"
+  ],
+  "{0}重置": [
+    "{0}重設",
+    "{0}Reset",
+    "{0}リセット",
+    "{0}초기화",
+    "{0}Сброс",
+    "{0}Restablecer",
+    "{0}Réinitialiser"
+  ],
+  "{0}重置筛选": [
+    "{0}重設篩選",
+    "{0}Reset Filter",
+    "{0}絞り込みをリセット",
+    "{0}필터 초기화",
+    "{0}Сбросить фильтр",
+    "{0}Restablecer filtro",
+    "{0}Réinitialiser le filtre"
+  ],
+  "{0}重试异常 ({1})": [
+    "{0}重試異常 ({1})",
+    "{0}Retry Failed ({1})",
+    "{0}エラーを再試行 ({1})",
+    "{0}오류 재시도 ({1})",
+    "{0}Повторить сбои ({1})",
+    "{0}Reintentar fallos ({1})",
+    "{0}Réessayer erreurs ({1})"
+  ],
+  "{0}隐藏": [
+    "{0}隱藏",
+    "{0}Hide",
+    "{0}非表示",
+    "{0}숨기기",
+    "{0}Скрыть",
+    "{0}Ocultar",
+    "{0}Masquer"
+  ],
+  "主题{0}{1}{2}·{3}{4}": [
+    "主旨{0}{1}{2}·{3}{4}",
+    "Subject{0}{1}{2}·{3}{4}",
+    "件名{0}{1}{2}·{3}{4}",
+    "제목{0}{1}{2}·{3}{4}",
+    "Тема{0}{1}{2}·{3}{4}",
+    "Asunto{0}{1}{2}·{3}{4}",
+    "Objet{0}{1}{2}·{3}{4}"
+  ],
+  "共 {0}条结果（涉及{1}{2}封邮件）": [
+    "共 {0} 筆結果（涉及{1}{2}封郵件）",
+    "{0} results (across {1}{2} emails)",
+    "計 {0} 件の結果（{1}{2}通のメール）",
+    "총 {0}건의 결과 (메일 {1}{2}통 관련)",
+    "Результатов: {0} (писем: {1}{2})",
+    "{0} resultados (en {1}{2} correos)",
+    "{0} résultats (sur {1}{2} e-mails)"
+  ],
+  "垃圾箱 {0}": [
+    "垃圾桶 {0}",
+    "Trash {0}",
+    "ゴミ箱 {0}",
+    "휴지통 {0}",
+    "Корзина {0}",
+    "Papelera {0}",
+    "Corbeille {0}"
+  ],
+  "失败{0}{1}": [
+    "失敗{0}{1}",
+    "Failed{0}{1}",
+    "失敗{0}{1}",
+    "실패{0}{1}",
+    "Ошибок{0}{1}",
+    "Fallos{0}{1}",
+    "Échecs{0}{1}"
+  ],
+  "实时 IDLE{0}{1}": [
+    "即時 IDLE{0}{1}",
+    "Live IDLE{0}{1}",
+    "リアルタイム IDLE{0}{1}",
+    "실시간 IDLE{0}{1}",
+    "Live IDLE{0}{1}",
+    "IDLE en vivo{0}{1}",
+    "IDLE temps réel{0}{1}"
+  ],
+  "密码{0}{1}": [
+    "密碼{0}{1}",
+    "Password{0}{1}",
+    "パスワード{0}{1}",
+    "비밀번호{0}{1}",
+    "Пароль{0}{1}",
+    "Contraseña{0}{1}",
+    "Mot de passe{0}{1}"
+  ],
+  "当前 v{0}→ 最新{1}{2}": [
+    "目前 v{0} → 最新{1}{2}",
+    "Current v{0} → Latest{1}{2}",
+    "現在 v{0} → 最新{1}{2}",
+    "현재 v{0} → 최신{1}{2}",
+    "Текущая v{0} → Новая{1}{2}",
+    "Actual v{0} → Última{1}{2}",
+    "Actuelle v{0} → Dernière{1}{2}"
+  ],
+  "支持 {0}批量账号清单、{1}邮件原件阅读，或拖入{2}{3}全量加密迁移包一键解密恢复": [
+    "支援 {0} 批次帳號清單、{1} 郵件原件閱讀，或拖入 {2}{3} 全量加密遷移包一鍵解密還原",
+    "Drop {0} account lists, {1} email files to read, or {2}{3} encrypted backups to restore",
+    "{0} アカウント一覧、{1} メール閲覧、または {2}{3} 暗号化バックアップをドロップして復元",
+    "{0} 계정 목록, {1} 원본 메일 열람 또는 {2}{3} 암호화 백업 패키지를 드롭하여 즉시 복원",
+    "Поддержка списков аккаунтов {0}, чтения писем {1} или восстановления из архивов {2}{3}",
+    "Admite listas de cuentas {0}, lectura de correos {1} o copias cifradas {2}{3} para restaurar",
+    "Prend en charge les listes {0}, la lecture d'e-mails {1} ou les sauvegardes chiffrées {2}{3}"
+  ],
+  "未读 {0}": [
+    "未讀 {0}",
+    "Unread {0}",
+    "未読 {0}",
+    "안 읽음 {0}",
+    "Непрочит. {0}",
+    "No leídos {0}",
+    "Non lus {0}"
+  ],
+  "本机成功{0}{1}": [
+    "本機成功{0}{1}",
+    "Local OK{0}{1}",
+    "ローカル成功{0}{1}",
+    "로컬 성공{0}{1}",
+    "Локально ОК{0}{1}",
+    "Local OK{0}{1}",
+    "Local OK{0}{1}"
+  ],
+  "每行一条：支持{0}{1}或{2}{3}": [
+    "每行一條：支援{0}{1}或{2}{3}",
+    "One per line: supports {0}{1} or {2}{3}",
+    "1行に1件: {0}{1} または {2}{3} に対応",
+    "한 줄에 하나씩: {0}{1} 또는 {2}{3} 지원",
+    "По одному в строке: {0}{1} или {2}{3}",
+    "Uno por línea: admite {0}{1} o {2}{3}",
+    "Un par ligne : accepte {0}{1} ou {2}{3}"
+  ],
+  "确认删除 {0}吗？": [
+    "確認刪除 {0} 嗎？",
+    "Delete {0}?",
+    "{0} を削除しますか？",
+    "{0} 항목을 삭제하시겠습니까?",
+    "Удалить {0}?",
+    "¿Eliminar {0}?",
+    "Supprimer {0} ?"
+  ],
+  "确认删除所选的 {0}封邮件吗？": [
+    "確認刪除所選的 {0} 封郵件嗎？",
+    "Delete {0} selected emails?",
+    "選択した {0} 通のメールを削除しますか？",
+    "선택한 메일 {0}통을 삭제하시겠습니까?",
+    "Удалить выбранные письма ({0})?",
+    "¿Eliminar los {0} correos seleccionados?",
+    "Supprimer les {0} e-mails sélectionnés ?"
+  ],
+  "请在浏览器打开 {0}并输入上述验证码。": [
+    "請在瀏覽器開啟 {0} 並輸入上述驗證碼。",
+    "Open {0} in your browser and enter the code above.",
+    "ブラウザで {0} を開き、上記のコードを入力してください。",
+    "브라우저에서 {0} 페이지를 열고 위 인증 코드를 입력하세요.",
+    "Откройте {0} в браузере и введите указанный выше код.",
+    "Abra {0} en su navegador e introduzca el código anterior.",
+    "Ouvrez {0} dans votre navigateur et saisissez le code ci-dessus."
+  ],
+  "账号{0}{1}": [
+    "帳號{0}{1}",
+    "Accounts{0}{1}",
+    "アカウント{0}{1}",
+    "계정{0}{1}",
+    "Аккаунты{0}{1}",
+    "Cuentas{0}{1}",
+    "Comptes{0}{1}"
+  ],
+  "邮件{0}{1}{2}": [
+    "郵件{0}{1}{2}",
+    "Emails{0}{1}{2}",
+    "メール{0}{1}{2}",
+    "메일{0}{1}{2}",
+    "Письма{0}{1}{2}",
+    "Correos{0}{1}{2}",
+    "E-mails{0}{1}{2}"
+  ],
+  "（未读{0}{1}）": [
+    "（未讀{0}{1}）",
+    "(Unread{0}{1})",
+    "（未読{0}{1}）",
+    "(안 읽음{0}{1})",
+    "(Непрочит.{0}{1})",
+    "(No leídos{0}{1})",
+    "(Non lus{0}{1})"
+  ],
+  "支持 {0}、{1}、{2}（自动绑定专属代理）或自由文本：": [
+    "支援 {0}、{1}、{2}（自動綁定專屬代理）或自由文字：",
+    "Supports {0}, {1}, {2} (auto-binds dedicated proxy), or freeform lines:",
+    "{0}、{1}、{2}（専用プロキシ自動紐付け）または自由形式テキストに対応：",
+    "{0}, {1}, {2}(전용 프록시 자동 연결) 또는 자유 형식 텍스트 지원:",
+    "Поддерживаются {0}, {1}, {2} (автопривязка прокси) или свободный текст:",
+    "Admite {0}, {1}, {2} (vincula proxy dedicado) o texto libre:",
+    "Prend en charge {0}, {1}, {2} (lie le proxy dédié) ou texte libre :"
+  ],
+  "{0}导出 HTML 归档 ({1})": [
+    "{0}匯出 HTML 歸檔 ({1})",
+    "{0}Export HTML ({1})",
+    "{0}HTMLアーカイブ出力 ({1})",
+    "{0}HTML 아카이브 내보내기 ({1})",
+    "{0}Экспорт HTML ({1})",
+    "{0}Exportar HTML ({1})",
+    "{0}Exporter HTML ({1})"
+  ],
+  "{0}打印 / PDF": [
+    "{0}列印 / PDF",
+    "{0}Print / PDF",
+    "{0}印刷 / PDF",
+    "{0}인쇄 / PDF",
+    "{0}Печать / PDF",
+    "{0}Imprimir / PDF",
+    "{0}Imprimer / PDF"
+  ],
+  "{0}清空全库邮件（保留账号）": [
+    "{0}清空全庫郵件（保留帳號）",
+    "{0}Clear All Emails (Keep Accounts)",
+    "{0}全メールを消去（アカウント保持）",
+    "{0}전체 메일 비우기 (계정 유지)",
+    "{0}Очистить все письма (сохранить аккаунты)",
+    "{0}Vaciar todos los correos (conservar cuentas)",
+    "{0}Vider tous les e-mails (garder les comptes)"
+  ],
+  "{0}批量改配置": [
+    "{0}批次改設定",
+    "{0}Batch Config",
+    "{0}一括設定変更",
+    "{0}설정 일괄 수정",
+    "{0}Пакетно изм.",
+    "{0}Config. en lote",
+    "{0}Config. en lot"
+  ],
+  "{0}导出HTML": [
+    "{0}匯出HTML",
+    "{0}Export HTML",
+    "{0}HTML出力",
+    "{0}HTML 내보내기",
+    "{0}Экспорт HTML",
+    "{0}Exportar HTML",
+    "{0}Exporter HTML"
+  ],
+  "{0}隔离代理内嵌登录": [
+    "{0}隔離代理內嵌登入",
+    "{0}Isolated Proxy Login",
+    "{0}隔離プロキシ内蔵ログイン",
+    "{0}격리 프록시 내장 로그인",
+    "{0}Изолированный вход с прокси",
+    "{0}Inicio aislado con proxy",
+    "{0}Connexion proxy isolée"
+  ],
+  "{0}系统浏览器登录": [
+    "{0}系統瀏覽器登入",
+    "{0}System Browser Login",
+    "{0}システムブラウザでログイン",
+    "{0}시스템 브라우저 로그인",
+    "{0}Вход через системный браузер",
+    "{0}Navegador del sistema",
+    "{0}Navigateur système"
+  ],
+  "{0}系统浏览器": [
+    "{0}系統瀏覽器",
+    "{0}System Browser",
+    "{0}システムブラウザ",
+    "{0}시스템 브라우저",
+    "{0}Системный браузер",
+    "{0}Navegador del sistema",
+    "{0}Navigateur système"
+  ],
+  "{0}Google 隔离登录": [
+    "{0}Google 隔離登入",
+    "{0}Google Isolated Login",
+    "{0}Google 隔離ログイン",
+    "{0}Google 격리 로그인",
+    "{0}Изолированный вход Google",
+    "{0}Inicio aislado de Google",
+    "{0}Connexion isolée Google"
+  ],
+  "{0}立即将当前账号服务端垃圾箱捞回收件箱": [
+    "{0}立即將目前帳號伺服器端垃圾箱撈回收件匣",
+    "{0}Rescue Current Account Junk to Inbox Now",
+    "{0}現在のアカウントの迷惑メールを今すぐ受信トレイへ救出",
+    "{0}현재 계정의 서버 스팸함 메일 즉시 복구",
+    "{0}Перенести весь спам текущего аккаунта во «Входящие»",
+    "{0}Rescatar Spam de la cuenta actual a Entrada ahora",
+    "{0}Récupérer maintenant les spams du compte vers Réception"
+  ],
+  "{0}发现 {1}条高危规则": [
+    "{0}發現 {1} 條高危規則",
+    "{0}{1} risky rules found",
+    "{0}高リスクルール {1} 件検出",
+    "{0}고위험 규칙 {1}개 발견",
+    "{0}Опасных правил: {1}",
+    "{0}{1} reglas peligrosas",
+    "{0}{1} règles à risque"
+  ],
+  "{0}刷新规则": [
+    "{0}重新整理規則",
+    "{0}Refresh Rules",
+    "{0}ルール更新",
+    "{0}규칙 새로고침",
+    "{0}Обновить",
+    "{0}Actualizar reglas",
+    "{0}Actualiser"
+  ],
+  "{0}打开隔离别名管理窗口": [
+    "{0}開啟隔離別名管理視窗",
+    "{0}Open Isolated Alias Manager",
+    "{0}隔離エイリアス管理画面を開く",
+    "{0}격리 별칭 관리 창 열기",
+    "{0}Открыть окно псевдонимов",
+    "{0}Abrir gestor aislado de alias",
+    "{0}Ouvrir le gestionnaire d'alias isolé"
+  ],
+  "{0}打开隔离改密养护窗口": [
+    "{0}開啟隔離改密養護視窗",
+    "{0}Open Isolated Password Changer",
+    "{0}隔離パスワード変更画面を開く",
+    "{0}격리 비밀번호 변경 창 열기",
+    "{0}Открыть окно смены пароля",
+    "{0}Abrir ventana aislada de contraseña",
+    "{0}Ouvrir la fenêtre isolée de mot de passe"
+  ],
+  "{0}打开辅助邮箱 & 2FA 隔离配置窗口": [
+    "{0}開啟輔助信箱 & 2FA 隔離設定視窗",
+    "{0}Open Isolated Recovery & 2FA Setup",
+    "{0}補助メール＆2FA隔離設定画面を開く",
+    "{0}복구 이메일 및 2FA 격리 설정 창 열기",
+    "{0}Открыть окно резервной почты и 2FA",
+    "{0}Abrir configuración aislada de recuperación y 2FA",
+    "{0}Ouvrir la configuration isolée de secours & 2FA"
+  ],
+  "{0}打开独立代理辅助解锁窗口": [
+    "{0}開啟獨立代理輔助解鎖視窗",
+    "{0}Open Isolated Proxy Unlock Window",
+    "{0}独立プロキシ解除支援画面を開く",
+    "{0}독립 프록시 잠금 해제 창 열기",
+    "{0}Открыть окно разблокировки с прокси",
+    "{0}Abrir ventana aislada de desbloqueo",
+    "{0}Ouvrir la fenêtre isolée de déblocage"
+  ],
+  "{0}Outlook 专属养护": [
+    "{0}Outlook 專屬養護",
+    "{0}Outlook Suite",
+    "{0}Outlook専用管理",
+    "{0}Outlook 전용 관리",
+    "{0}Outlook-центр",
+    "{0}Suite Outlook",
+    "{0}Suite Outlook"
+  ],
+  "{0}Outlook 批量养护": [
+    "{0}Outlook 批次養護",
+    "{0}Outlook Batch Suite",
+    "{0}Outlook一括管理",
+    "{0}Outlook 일괄 관리",
+    "{0}Пакетный Outlook",
+    "{0}Outlook por lotes",
+    "{0}Outlook par lot"
+  ],
+  "{0}Outlook 专属养护与云端规则": [
+    "{0}Outlook 專屬養護與雲端規則",
+    "{0}Outlook Suite & Cloud Rules",
+    "{0}Outlook専用管理＆クラウドルール",
+    "{0}Outlook 전용 관리 및 클라우드 규칙",
+    "{0}Обслуживание и облачные правила Outlook",
+    "{0}Mantenimiento y reglas nube Outlook",
+    "{0}Maintenance & règles cloud Outlook"
+  ]
+};

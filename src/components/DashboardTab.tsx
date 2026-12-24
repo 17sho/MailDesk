@@ -39,6 +39,7 @@ import {
   formatHourlyBucketLocal,
   formatSmartLocalTime,
 } from "../timeFormat";
+import { useLocale } from "../i18n/core";
 
 function buildSmoothBezierPath(coords: Array<{ x: number; y: number }>): string {
   if (coords.length === 0) return "";
@@ -111,6 +112,7 @@ export const DashboardTab: React.FC<DashboardTabProps> = ({
   onExternalLink,
   onToast,
 }) => {
+  useLocale();
   const [hoveredSlice, setHoveredSlice] = useState<{
     label: string;
     count: number;

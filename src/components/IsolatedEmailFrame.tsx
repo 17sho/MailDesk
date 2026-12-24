@@ -445,6 +445,7 @@ export const IsolatedEmailFrame: React.FC<IsolatedEmailFrameProps> = ({
   if (!usesHtml) {
     return (
       <div
+        data-no-i18n="true"
         ref={plainRef}
         className={`h-full w-full overflow-auto p-6 select-text whitespace-pre-wrap break-words leading-relaxed transition-colors ${
           darkAdapt
