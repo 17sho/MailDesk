@@ -6,6 +6,28 @@ This document tracks all new features, UI/UX refinements, and security fixes acr
 
 ---
 
+## [v1.6.2] - 2026-12-25
+
+### 🛡️ Security Hardening & Privacy Lock Upgrades
+- **Full-Stack PIN Lock Boundary & Salted `v2$` Hashing**: Enforced Rust-level `app_locked` state alongside salted SHA-256 PIN hashing (backward-compatible with existing PINs). Before unlocking on cold start, zero decrypted credentials, messages, or logs are sent to WebView memory; while locked, system tray OTP previews and `Ctrl+Alt+C` global copy hotkeys are blocked, auxiliary maintenance windows and open popovers/menus close automatically, and background keyboard/drag-drop bypasses are sealed.
+- **Strict Loopback `CORS` & Per-Account Isolation in Local `HTTP REST API`**: Restricted CORS headers to verified loopback origins (`tauri.localhost`, `127.0.0.1`, `localhost`, `[::1]`), returned `HTTP 404` when querying non-existent `email` on `/api/v1/messages`, prioritized exact primary email match on `/api/v1/code`, and supported inline dedicated proxy creation in `/api/v1/accounts/import`.
+- **Proxy-Aware Outbound `SSRF` Guard & Reserved Range Hardening**: Delegated public hostname DNS resolution to the active proxy/upstream tunnel when proxying is enabled (preventing `Clash Fake-IP` or poisoned local DNS from blocking remote images, Telegram/Discord Webhooks, or activation links) while blocking literal private, `198.18.0.0/15`, and IPv4-mapped IPv6 loopback addresses.
+- **Lossless `2FA` Credential Export/Import Symmetry & Read-Only Install Fallback**: Fixed `2FA` field shifting on passwordless OAuth accounts and preserved `SMTP` presets when re-importing `2FA`-enabled accounts; added Windows write-permission probing so installs under protected folders like `C:\Program Files` seamlessly fall back to `%LOCALAPPDATA%\MailDesk`.
+
+### 🔧 Protocol, Automation & Sync Reliability Fixes
+- **Microsoft Graph Attachments, Inline `cid:` Images, Historical Pagination & Stable `internetMessageId`**: Fixed Graph `/attachments` OData `$select` HTTP 400 errors so attachments and inline images load reliably; switched to RFC 5322 `internetMessageId` deduplication with `ccRecipients`, custom folder name-to-ID resolution, RFC 3986 path encoding, and multi-page historical pagination beyond 50 messages.
+- **HTML Email `<style>` Preservation & Clean Plain-Text Extraction**: Upgraded to tag-paired regex sanitization so commercial HTML emails retain full `<style>` typography and button layouts while `html_to_text` strips 100% of `<head>/<style>` CSS rules before OTP extraction.
+- **Accurate `OAuth2` Token Rotation Counts & Full Rotation Persistence**: Fixed `rotated_count` reporting during manual/scheduled token refreshes and persisted newly rotated Microsoft Refresh Tokens during Outlook security audits and cloud inbox rule operations.
+- **True Junk Folder Detection, Deduplicated Automation Triggers & `.eml`-Free Dual-Stack Forwarding**: Prevented `Trash / Deleted Items` from being misclassified as Junk during auto-rescue; ensured Webhook pushes and auto-forwarding trigger strictly once for newly inserted emails, added 3-mode Webhook templates (OTP / Link / General Rule Hit), and enabled `Graph ⇄ SMTP` auto-forwarding even when `.eml` disk archiving is disabled.
+- **`IMAP IDLE` Hot-Reconnect on Proxy Changes, Per-Account Fetch Mutex & 2-Hop Proxy Fixes**: Automatically reconnects active `IDLE` watchers when proxies or credentials change and cleans up exited handles; added per-account fetch locking, single-hop upstream proxy fallback, POP3 oversized stream draining, IMAP Modified UTF-7 Chinese folder encoding, and `--minimized` autostart window maximize/bounds persistence.
+
+### ✨ UI Polish, Smooth Animations & 8-Language Refinements
+- **Zero-Leak Event Subscriptions & Lazy-Loaded 8-Language Dictionary Chunk**: Code-split the 2,000+ entry multilingual dictionary for faster cold start; eliminated redundant Tauri event re-bindings on search/account switch, cross-account quick-refresh reader hijacking, search-reset jumps in the standalone mail viewer, and mail-merge draft loss.
+- **Top-Most Nested Modal `Esc` Stack, Top-Level `Portal` & Sandboxed Reader Shortcut Forwarding**: Pressing `Esc` on stacked confirmation dialogs now closes only the top-most dialog; rendered `ModalShell` via `document.body` Portal so nested delete modals never clip at `16pt–18pt`; forwarded `Esc`, `Ctrl+L`, `Ctrl+K`, and `J/K/C/S/R/F` shortcuts plus smooth `#anchor` scrolling from inside the HTML email iframe, and fixed high-contrast OTP pills on white paper under dark themes.
+- **Multilingual Overflow Protection, Collapsible `AnimatePresence` & Helper Bar Dock Toggle**: Refined sidebar rail, 6-pill mail filter bar, 24h trend SVG hover tooltips, custom quick-action icons, and context menus across all 8 languages and large font scales; added smooth collapse animations across advanced panels, top/bottom dock toggling and safe DOM assignment in the isolated Outlook helper bar, and direct dedicated-proxy selection in Add/Edit Account.
+
+---
+
 ## [v1.6.1] - 2026-12-24
 
 ### ✨ Outlook Exclusive Maintenance & Cloud Rules Suite

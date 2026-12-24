@@ -302,23 +302,123 @@ async fn read_http_request(stream: &mut TcpStream) -> Result<ParsedHttpReq, Stri
     })
 }
 
+pub(crate) fn is_trusted_loopback_origin(origin: &str) -> bool {
+    let low = origin.trim().to_ascii_lowercase();
+    low == "tauri://localhost"
+        || low == "http://tauri.localhost"
+        || low == "https://tauri.localhost"
+        || low == "http://localhost"
+        || low.starts_with("http://localhost:")
+        || low == "https://localhost"
+        || low.starts_with("https://localhost:")
+        || low == "http://127.0.0.1"
+        || low.starts_with("http://127.0.0.1:")
+        || low == "https://127.0.0.1"
+        || low.starts_with("https://127.0.0.1:")
+        || low == "http://[::1]"
+        || low.starts_with("http://[::1]:")
+}
+
+struct ActiveFetchIdGuard {
+    set: std::sync::Arc<Mutex<std::collections::HashSet<i64>>>,
+    account_id: i64,
+}
+
+impl Drop for ActiveFetchIdGuard {
+    fn drop(&mut self) {
+        if let Ok(mut g) = self.set.lock() {
+            g.remove(&self.account_id);
+        }
+    }
+}
+
+/// 单账号互斥防重取件：若主界面正在同步该账号则等待其完成后直接复用最新入库结果，绝不并发双连竞争游标
+async fn run_exclusive_single_fetch(
+    st: &AppState,
+    ent: &crate::domain::EnterpriseSettings,
+    acc: EmailAccount,
+) -> Option<crate::domain::AccountFetchSummary> {
+    let aid = acc.account_id.unwrap_or(0);
+    if aid > 0 {
+        let already_busy = st
+            .active_fetching_ids
+            .lock()
+            .map(|mut g| {
+                if g.contains(&aid) {
+                    true
+                } else {
+                    g.insert(aid);
+                    false
+                }
+            })
+            .unwrap_or(false);
+
+        if already_busy {
+            for _ in 0..65 {
+                tokio::time::sleep(Duration::from_millis(150)).await;
+                let still_busy = st
+                    .active_fetching_ids
+                    .lock()
+                    .map(|g| g.contains(&aid))
+                    .unwrap_or(false);
+                if !still_busy {
+                    break;
+                }
+            }
+            return None;
+        }
+    }
+
+    let _guard = if aid > 0 {
+        Some(ActiveFetchIdGuard {
+            set: st.active_fetching_ids.clone(),
+            account_id: aid,
+        })
+    } else {
+        None
+    };
+
+    let f_req = build_fetch_request_from_settings(ent);
+    let throttle = crate::net_proxy::ComplianceThrottle::new(ent.ip_concurrency, 0, 0);
+    Some(
+        execute_single_account_fetch(
+            &st.db,
+            &st.paths,
+            &st.logger,
+            &st.route_resolver,
+            &throttle,
+            acc,
+            &f_req,
+        )
+        .await,
+    )
+}
+
 async fn write_http_response(
     stream: &mut TcpStream,
     status_code: u16,
     content_type: &str,
     body: &[u8],
+    req_origin: Option<&str>,
 ) -> Result<(), String> {
     let reason = match status_code {
         200 => "OK",
         204 => "No Content",
         400 => "Bad Request",
         401 => "Unauthorized",
+        403 => "Forbidden",
         404 => "Not Found",
         500 => "Internal Server Error",
         _ => "OK",
     };
+    let cors_headers = match req_origin.filter(|o| is_trusted_loopback_origin(o)) {
+        Some(allowed) => format!(
+            "Access-Control-Allow-Origin: {allowed}\r\nVary: Origin\r\nAccess-Control-Allow-Headers: Authorization, Content-Type, X-MailDesk-Token\r\nAccess-Control-Allow-Methods: GET, POST, OPTIONS\r\n"
+        ),
+        None => String::new(),
+    };
     let head = format!(
-        "HTTP/1.1 {status_code} {reason}\r\nContent-Type: {content_type}\r\nContent-Length: {}\r\nAccess-Control-Allow-Origin: *\r\nAccess-Control-Allow-Headers: Authorization, Content-Type, X-MailDesk-Token\r\nAccess-Control-Allow-Methods: GET, POST, OPTIONS\r\nConnection: close\r\n\r\n",
+        "HTTP/1.1 {status_code} {reason}\r\nContent-Type: {content_type}\r\nContent-Length: {}\r\n{cors_headers}Connection: close\r\n\r\n",
         body.len()
     );
     stream
@@ -332,15 +432,35 @@ async fn write_http_response(
     Ok(())
 }
 
-async fn write_json_response(stream: &mut TcpStream, status: u16, val: Value) -> Result<(), String> {
+async fn write_json_response(
+    stream: &mut TcpStream,
+    status: u16,
+    val: Value,
+    req_origin: Option<&str>,
+) -> Result<(), String> {
     let bytes = serde_json::to_vec(&val).unwrap_or_else(|_| b"{}".to_vec());
-    write_http_response(stream, status, "application/json; charset=utf-8", &bytes).await
+    write_http_response(stream, status, "application/json; charset=utf-8", &bytes, req_origin).await
 }
 
 async fn handle_http_connection(mut stream: TcpStream, app: AppHandle) -> Result<(), String> {
     let req = read_http_request(&mut stream).await?;
+    let origin_header = req.headers.get("origin").cloned();
+    let origin_opt = origin_header.as_deref();
+    // 若请求携带浏览器 Origin 头但非本机环回来源，直接拒绝跨域探测（不影响无 Origin 头的 Python/curl/Node 脚本）
+    if let Some(orig) = origin_opt {
+        if !is_trusted_loopback_origin(orig) {
+            return write_http_response(
+                &mut stream,
+                403,
+                "application/json; charset=utf-8",
+                br#"{"ok":false,"error":"Cross-origin browser request denied"}"#,
+                None,
+            )
+            .await;
+        }
+    }
     if req.method == "OPTIONS" {
-        return write_http_response(&mut stream, 204, "text/plain", b"").await;
+        return write_http_response(&mut stream, 204, "text/plain", b"", origin_opt).await;
     }
 
     let st = app.state::<AppState>();
@@ -361,6 +481,7 @@ async fn handle_http_connection(mut stream: TcpStream, app: AppHandle) -> Result
             &mut stream,
             401,
             json!({ "ok": false, "error": "Unauthorized: invalid or missing API token" }),
+            origin_opt,
         )
         .await;
     }
@@ -378,6 +499,7 @@ async fn handle_http_connection(mut stream: TcpStream, app: AppHandle) -> Result
                     "totalAccounts": ov.as_ref().map(|o| o.total_accounts).unwrap_or(0),
                     "totalMessages": ov.as_ref().map(|o| o.total_messages).unwrap_or(0),
                 }),
+                origin_opt,
             )
             .await
         }
@@ -402,7 +524,13 @@ async fn handle_http_connection(mut stream: TcpStream, app: AppHandle) -> Result
                     })
                 })
                 .collect();
-            write_json_response(&mut stream, 200, json!({ "ok": true, "accounts": items })).await
+            write_json_response(
+                &mut stream,
+                200,
+                json!({ "ok": true, "accounts": items }),
+                origin_opt,
+            )
+            .await
         }
 
         ("GET", "/api/v1/totp") => {
@@ -416,6 +544,7 @@ async fn handle_http_connection(mut stream: TcpStream, app: AppHandle) -> Result
                     &mut stream,
                     400,
                     json!({ "ok": false, "error": "缺少 email 参数" }),
+                    origin_opt,
                 )
                 .await;
             }
@@ -430,6 +559,7 @@ async fn handle_http_connection(mut stream: TcpStream, app: AppHandle) -> Result
                     &mut stream,
                     404,
                     json!({ "ok": false, "error": "未找到该邮箱账号" }),
+                    origin_opt,
                 )
                 .await;
             };
@@ -444,11 +574,18 @@ async fn handle_http_connection(mut stream: TcpStream, app: AppHandle) -> Result
                             "code": p.code,
                             "remainingSeconds": p.remaining_seconds,
                         }),
+                        origin_opt,
                     )
                     .await
                 }
                 Err(e) => {
-                    write_json_response(&mut stream, 400, json!({ "ok": false, "error": e })).await
+                    write_json_response(
+                        &mut stream,
+                        400,
+                        json!({ "ok": false, "error": e }),
+                        origin_opt,
+                    )
+                    .await
                 }
             }
         }
@@ -493,36 +630,32 @@ async fn handle_http_connection(mut stream: TcpStream, app: AppHandle) -> Result
                     .find(|a| a.email.to_lowercase() == email_q)
                     .cloned()
             } else if !to_sub.is_empty() {
-                // 泛解析子号模式：若未指定主邮箱，尝试按同域名匹配代收主邮箱
-                let sub_domain = to_sub.rsplit_once('@').map(|(_, d)| d).unwrap_or("");
+                // 优先精确匹配主邮箱本身，未命中时再按同域名匹配泛解析代收主邮箱
                 all_accs
                     .iter()
-                    .find(|a| {
-                        a.email
-                            .rsplit_once('@')
-                            .map(|(_, d)| d.eq_ignore_ascii_case(sub_domain))
-                            .unwrap_or(false)
-                    })
+                    .find(|a| a.email.to_lowercase() == to_sub)
                     .cloned()
+                    .or_else(|| {
+                        let sub_domain = to_sub.rsplit_once('@').map(|(_, d)| d).unwrap_or("");
+                        all_accs
+                            .iter()
+                            .find(|a| {
+                                a.email
+                                    .rsplit_once('@')
+                                    .map(|(_, d)| d.eq_ignore_ascii_case(sub_domain))
+                                    .unwrap_or(false)
+                            })
+                            .cloned()
+                    })
             } else {
                 None
             };
 
             if want_refresh {
                 if let Some(ref acc) = matched_acc {
-                    let f_req = build_fetch_request_from_settings(&ent);
-                    let throttle = crate::net_proxy::ComplianceThrottle::new(ent.ip_concurrency, 0, 0);
-                    let _ = execute_single_account_fetch(
-                        &st.db,
-                        &st.paths,
-                        &st.logger,
-                        &st.route_resolver,
-                        &throttle,
-                        acc.clone(),
-                        &f_req,
-                    )
-                    .await;
-                    let _ = app.emit("local-api-mutated", ());
+                    if run_exclusive_single_fetch(&st, &ent, acc.clone()).await.is_some() {
+                        let _ = app.emit("local-api-mutated", ());
+                    }
                 }
             }
 
@@ -536,6 +669,7 @@ async fn handle_http_connection(mut stream: TcpStream, app: AppHandle) -> Result
                     &mut stream,
                     404,
                     json!({ "ok": false, "error": "未找到指定的邮箱账号" }),
+                    origin_opt,
                 )
                 .await;
             }
@@ -613,18 +747,20 @@ async fn handle_http_connection(mut stream: TcpStream, app: AppHandle) -> Result
                         200,
                         "text/plain; charset=utf-8",
                         plain_out.as_bytes(),
+                        origin_opt,
                     )
                     .await
                 } else {
-                    write_json_response(&mut stream, 200, obj).await
+                    write_json_response(&mut stream, 200, obj, origin_opt).await
                 }
             } else if fmt == "text" {
-                write_http_response(&mut stream, 200, "text/plain; charset=utf-8", b"").await
+                write_http_response(&mut stream, 200, "text/plain; charset=utf-8", b"", origin_opt).await
             } else {
                 write_json_response(
                     &mut stream,
                     200,
                     json!({ "ok": true, "found": false, "code": "", "actionLink": "" }),
+                    origin_opt,
                 )
                 .await
             }
@@ -649,12 +785,23 @@ async fn handle_http_connection(mut stream: TcpStream, app: AppHandle) -> Result
                 .clamp(1, 200);
 
             let aid = if !email_q.is_empty() {
-                st.db
+                let found_aid = st
+                    .db
                     .list_accounts()
                     .unwrap_or_default()
                     .into_iter()
                     .find(|a| a.email.to_lowercase() == email_q)
-                    .and_then(|a| a.account_id)
+                    .and_then(|a| a.account_id);
+                if found_aid.is_none() {
+                    return write_json_response(
+                        &mut stream,
+                        404,
+                        json!({ "ok": false, "error": "未找到指定的邮箱账号" }),
+                        origin_opt,
+                    )
+                    .await;
+                }
+                found_aid
             } else {
                 None
             };
@@ -666,7 +813,13 @@ async fn handle_http_connection(mut stream: TcpStream, app: AppHandle) -> Result
                 });
             }
             list.truncate(limit);
-            write_json_response(&mut stream, 200, json!({ "ok": true, "messages": list })).await
+            write_json_response(
+                &mut stream,
+                200,
+                json!({ "ok": true, "messages": list }),
+                origin_opt,
+            )
+            .await
         }
 
         ("POST", "/api/v1/accounts/import") => {
@@ -695,11 +848,37 @@ async fn handle_http_connection(mut stream: TcpStream, app: AppHandle) -> Result
                         &mut stream,
                         400,
                         json!({ "ok": false, "error": e }),
+                        origin_opt,
                     )
                     .await;
                 }
             };
-            let incoming: Vec<EmailAccount> = rows.into_iter().filter_map(|r| r.account).collect();
+            let mut existing_proxies = st.db.list_proxies().unwrap_or_default();
+            let mut incoming: Vec<EmailAccount> = Vec::new();
+            for r in rows {
+                if let Some(mut a) = r.account {
+                    if let Some(ref px) = r.inline_proxy {
+                        let matched_pid = existing_proxies
+                            .iter()
+                            .find(|ep| {
+                                ep.proxy_type == px.proxy_type
+                                    && ep.host.eq_ignore_ascii_case(&px.host)
+                                    && ep.port == px.port
+                                    && ep.username == px.username
+                            })
+                            .and_then(|ep| ep.proxy_id);
+                        if let Some(pid) = matched_pid {
+                            a.proxy_id = Some(pid);
+                        } else if let Ok(pid) = st.db.add_proxy(px) {
+                            let mut saved_px = px.clone();
+                            saved_px.proxy_id = Some(pid);
+                            existing_proxies.push(saved_px);
+                            a.proxy_id = Some(pid);
+                        }
+                    }
+                    incoming.push(a);
+                }
+            }
             match st.db.add_accounts(&incoming) {
                 Ok(res) => {
                     if !group_name.is_empty() && !incoming.is_empty() {
@@ -725,11 +904,18 @@ async fn handle_http_connection(mut stream: TcpStream, app: AppHandle) -> Result
                             "duplicates": res.duplicates,
                             "updated": res.updated,
                         }),
+                        origin_opt,
                     )
                     .await
                 }
                 Err(e) => {
-                    write_json_response(&mut stream, 500, json!({ "ok": false, "error": e })).await
+                    write_json_response(
+                        &mut stream,
+                        500,
+                        json!({ "ok": false, "error": e }),
+                        origin_opt,
+                    )
+                    .await
                 }
             }
         }
@@ -756,24 +942,28 @@ async fn handle_http_connection(mut stream: TcpStream, app: AppHandle) -> Result
                     &mut stream,
                     404,
                     json!({ "ok": false, "error": "未找到目标邮箱账号" }),
+                    origin_opt,
                 )
                 .await;
             };
 
             let aid = acc.account_id.unwrap_or(0);
-            let f_req = build_fetch_request_from_settings(&ent);
-            let throttle = crate::net_proxy::ComplianceThrottle::new(ent.ip_concurrency, 0, 0);
-            let summary = execute_single_account_fetch(
-                &st.db,
-                &st.paths,
-                &st.logger,
-                &st.route_resolver,
-                &throttle,
-                acc,
-                &f_req,
-            )
-            .await;
-            let _ = app.emit("local-api-mutated", ());
+            let email_copy = acc.email.clone();
+            let summary = match run_exclusive_single_fetch(&st, &ent, acc).await {
+                Some(s) => {
+                    let _ = app.emit("local-api-mutated", ());
+                    s
+                }
+                None => crate::domain::AccountFetchSummary {
+                    account_id: aid,
+                    email: email_copy,
+                    status: crate::domain::AccountStatus::Success,
+                    status_label: "已复用并发收件结果".to_string(),
+                    detail: "主工作台刚刚完成该账号同步，已直接返回最新入库邮件".to_string(),
+                    fetched_count: 0,
+                    inserted_count: 0,
+                },
+            };
             let latest_msgs = st.db.list_messages(Some(aid), 5).unwrap_or_default();
             let latest_code = latest_msgs
                 .iter()
@@ -798,6 +988,7 @@ async fn handle_http_connection(mut stream: TcpStream, app: AppHandle) -> Result
                     "latestLink": latest_link,
                     "messages": latest_msgs,
                 }),
+                origin_opt,
             )
             .await
         }
@@ -810,6 +1001,7 @@ async fn handle_http_connection(mut stream: TcpStream, app: AppHandle) -> Result
                     "ok": false,
                     "error": "Unknown endpoint. Supported: GET /api/v1/ping, /api/v1/code, /api/v1/messages, /api/v1/accounts, /api/v1/totp, POST /api/v1/accounts/import, POST /api/v1/fetch"
                 }),
+                origin_opt,
             )
             .await
         }

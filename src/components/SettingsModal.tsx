@@ -457,14 +457,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     onToggleLaunchAnimationLive?.(on);
   };
 
-  const handlePreviewLaunchAnimClick = async () => {
-    const nextEnt = buildCleanedEnterprise();
-    try {
-      await api.saveAllSettings(nextEnt, ui, null);
-      onSaved(nextEnt, ui);
-    } catch {
-      // ignore
-    }
+  const handlePreviewLaunchAnimClick = () => {
     onPreviewLaunchAnimation?.();
   };
 
@@ -519,7 +512,10 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   const handleSpeedTestAll = async () => {
     setTestingProxies(true);
     try {
-      const res = await api.testAllProxiesSpeed();
+      const res = await api.testAllProxiesSpeed(
+        ent.upstreamProxyEnabled ?? false,
+        ent.upstreamProxyUrl ?? "",
+      );
       onProxiesChanged();
       const okCnt = res.filter((r) => r.ok).length;
       onToast(`并发测速完成：连通 ${okCnt} / ${res.length} 条代理`);
@@ -552,6 +548,8 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
         url,
         ent.proxyType,
         ent.proxyApiReplacePool ?? true,
+        ent.upstreamProxyEnabled ?? false,
+        ent.upstreamProxyUrl ?? "",
       );
       onProxiesChanged();
       onToast(`动态代理提取成功：已载入 ${cnt} 条最新代理节点`);
@@ -1233,101 +1231,114 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                       </button>
                     </SettingRow>
 
-                    {showPinEditor && (
-                      <div className="px-4 py-3 bg-white/50 dark:bg-black/15 space-y-2">
-                        <div className="flex flex-wrap items-center gap-2">
-                          {ent.appLockPinHash && (
-                            <input
-                              type="password"
-                              value={currentPinInput}
-                              onChange={(e) =>
-                                setCurrentPinInput(e.target.value)
-                              }
-                              placeholder="当前旧 PIN 码"
-                              className={`${INPUT_CLS} !w-36`}
-                            />
-                          )}
-                          <input
-                            type="password"
-                            value={newPinInput}
-                            onChange={(e) => setNewPinInput(e.target.value)}
-                            placeholder={
-                              ent.appLockPinHash
-                                ? "新 PIN 码 (4-12 位)"
-                                : "输入 PIN 码 (4-12 位)"
-                            }
-                            className={`${INPUT_CLS} !w-44`}
-                          />
-                          <motion.button
-                            type="button"
-                            whileTap={{ scale: 0.96 }}
-                            disabled={
-                              savingPin ||
-                              newPinInput.trim().length < 4 ||
-                              (Boolean(ent.appLockPinHash) &&
-                                !currentPinInput.trim())
-                            }
-                            onClick={async () => {
-                              setSavingPin(true);
-                              try {
-                                const updated = await api.setAppLockPin(
-                                  newPinInput.trim(),
-                                  currentPinInput.trim() || undefined,
-                                );
-                                setEnt((prev) => ({
-                                  ...prev,
-                                  appLockPinHash: updated.appLockPinHash,
-                                }));
-                                onPinSettingsUpdated?.(updated);
-                                setCurrentPinInput("");
-                                setNewPinInput("");
-                                setShowPinEditor(false);
-                                onToast("应用锁 PIN 码已生效");
-                              } catch (e) {
-                                onToast(`设置 PIN 码失败：${String(e)}`);
-                              } finally {
-                                setSavingPin(false);
-                              }
-                            }}
-                            className="md-accent-gradient rounded-xl px-3.5 py-1.5 font-semibold text-white disabled:opacity-40 cursor-pointer whitespace-nowrap"
-                          >
-                            {ent.appLockPinHash ? "确认修改" : "立即启用"}
-                          </motion.button>
-
-                          {ent.appLockPinHash && (
-                            <button
-                              type="button"
-                              disabled={savingPin || !currentPinInput.trim()}
-                              onClick={async () => {
-                                setSavingPin(true);
-                                try {
-                                  const updated = await api.setAppLockPin(
-                                    "",
-                                    currentPinInput.trim(),
-                                  );
-                                  setEnt((prev) => ({
-                                    ...prev,
-                                    appLockPinHash: "",
-                                  }));
-                                  onPinSettingsUpdated?.(updated);
-                                  setCurrentPinInput("");
-                                  setNewPinInput("");
-                                  setShowPinEditor(false);
-                                  onToast("已关闭应用级 PIN 码锁屏");
-                                } catch (e) {
-                                  onToast(`关闭 PIN 锁失败：${String(e)}`);
-                                } finally {
-                                  setSavingPin(false);
+                    <AnimatePresence initial={false}>
+                      {showPinEditor && (
+                        <motion.div
+                          initial={{ opacity: 0, height: 0 }}
+                          animate={{ opacity: 1, height: "auto" }}
+                          exit={{ opacity: 0, height: 0 }}
+                          transition={{
+                            duration: 0.18,
+                            ease: [0.22, 1, 0.36, 1],
+                          }}
+                          className="overflow-hidden"
+                        >
+                          <div className="px-4 py-3 bg-white/50 dark:bg-black/15 space-y-2">
+                            <div className="flex flex-wrap items-center gap-2">
+                              {ent.appLockPinHash && (
+                                <input
+                                  type="password"
+                                  value={currentPinInput}
+                                  onChange={(e) =>
+                                    setCurrentPinInput(e.target.value)
+                                  }
+                                  placeholder="当前旧 PIN 码"
+                                  className={`${INPUT_CLS} !w-36`}
+                                />
+                              )}
+                              <input
+                                type="password"
+                                value={newPinInput}
+                                onChange={(e) => setNewPinInput(e.target.value)}
+                                placeholder={
+                                  ent.appLockPinHash
+                                    ? "新 PIN 码 (4-12 位)"
+                                    : "输入 PIN 码 (4-12 位)"
                                 }
-                              }}
-                              className="rounded-xl border border-red-200 dark:border-red-500/25 bg-red-500/8 px-3 py-1.5 font-semibold text-red-600 dark:text-red-400 hover:bg-red-500/15 disabled:opacity-40 transition cursor-pointer whitespace-nowrap"
-                            >
-                              关闭锁屏
-                            </button>
-                          )}
-                        </div>
-                      </div>
-                    )}
+                                className={`${INPUT_CLS} !w-44`}
+                              />
+                              <motion.button
+                                type="button"
+                                whileTap={{ scale: 0.96 }}
+                                disabled={
+                                  savingPin ||
+                                  newPinInput.trim().length < 4 ||
+                                  (Boolean(ent.appLockPinHash) &&
+                                    !currentPinInput.trim())
+                                }
+                                onClick={async () => {
+                                  setSavingPin(true);
+                                  try {
+                                    const updated = await api.setAppLockPin(
+                                      newPinInput.trim(),
+                                      currentPinInput.trim() || undefined,
+                                    );
+                                    setEnt((prev) => ({
+                                      ...prev,
+                                      appLockPinHash: updated.appLockPinHash,
+                                    }));
+                                    onPinSettingsUpdated?.(updated);
+                                    setCurrentPinInput("");
+                                    setNewPinInput("");
+                                    setShowPinEditor(false);
+                                    onToast("应用锁 PIN 码已生效");
+                                  } catch (e) {
+                                    onToast(`设置 PIN 码失败：${String(e)}`);
+                                  } finally {
+                                    setSavingPin(false);
+                                  }
+                                }}
+                                className="md-accent-gradient rounded-xl px-3.5 py-1.5 font-semibold text-white disabled:opacity-40 cursor-pointer whitespace-nowrap"
+                              >
+                                {ent.appLockPinHash ? "确认修改" : "立即启用"}
+                              </motion.button>
+
+                              {ent.appLockPinHash && (
+                                <button
+                                  type="button"
+                                  disabled={savingPin || !currentPinInput.trim()}
+                                  onClick={async () => {
+                                    setSavingPin(true);
+                                    try {
+                                      const updated = await api.setAppLockPin(
+                                        "",
+                                        currentPinInput.trim(),
+                                      );
+                                      setEnt((prev) => ({
+                                        ...prev,
+                                        appLockPinHash: "",
+                                      }));
+                                      onPinSettingsUpdated?.(updated);
+                                      setCurrentPinInput("");
+                                      setNewPinInput("");
+                                      setShowPinEditor(false);
+                                      onToast("已关闭应用级 PIN 码锁屏");
+                                    } catch (e) {
+                                      onToast(`关闭 PIN 锁失败：${String(e)}`);
+                                    } finally {
+                                      setSavingPin(false);
+                                    }
+                                  }}
+                                  className="rounded-xl border border-red-200 dark:border-red-500/25 bg-red-500/8 px-3 py-1.5 font-semibold text-red-600 dark:text-red-400 hover:bg-red-500/15 disabled:opacity-40 transition cursor-pointer whitespace-nowrap"
+                                >
+                                  关闭锁屏
+                                </button>
+                              )}
+                            </div>
+                          </div>
+                        </motion.div>
+                      )}
+                    </AnimatePresence>
 
                     {ent.appLockPinHash && (
                       <SettingRow
@@ -1745,36 +1756,51 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                         />
                       </button>
 
-                      {showAdvancedExtract && (
-                        <div className="px-4 pb-3.5 pt-1 space-y-2.5 bg-white/45 dark:bg-black/15">
-                          <div>
-                            <label className="md-fs-2xs block mb-1 font-semibold text-slate-500 dark:text-slate-400">
-                              提取触发关键词（逗号分隔）
-                            </label>
-                            <input
-                              value={keywordsInput}
-                              onChange={(e) => setKeywordsInput(e.target.value)}
-                              className={INPUT_CLS}
-                            />
-                          </div>
-                          <div>
-                            <label className="md-fs-2xs block mb-1 font-semibold text-slate-500 dark:text-slate-400">
-                              自定义提取正则（可选，留空使用内置验证码与激活链接引擎）
-                            </label>
-                            <input
-                              value={ent.extractPattern}
-                              onChange={(e) =>
-                                setEnt({
-                                  ...ent,
-                                  extractPattern: e.target.value,
-                                })
-                              }
-                              placeholder="例如：CODE-[0-9]{6}"
-                              className={`${INPUT_CLS} font-mono`}
-                            />
-                          </div>
-                        </div>
-                      )}
+                      <AnimatePresence initial={false}>
+                        {showAdvancedExtract && (
+                          <motion.div
+                            initial={{ opacity: 0, height: 0 }}
+                            animate={{ opacity: 1, height: "auto" }}
+                            exit={{ opacity: 0, height: 0 }}
+                            transition={{
+                              duration: 0.18,
+                              ease: [0.22, 1, 0.36, 1],
+                            }}
+                            className="overflow-hidden"
+                          >
+                            <div className="px-4 pb-3.5 pt-1 space-y-2.5 bg-white/45 dark:bg-black/15">
+                              <div>
+                                <label className="md-fs-2xs block mb-1 font-semibold text-slate-500 dark:text-slate-400">
+                                  提取触发关键词（逗号分隔）
+                                </label>
+                                <input
+                                  value={keywordsInput}
+                                  onChange={(e) =>
+                                    setKeywordsInput(e.target.value)
+                                  }
+                                  className={INPUT_CLS}
+                                />
+                              </div>
+                              <div>
+                                <label className="md-fs-2xs block mb-1 font-semibold text-slate-500 dark:text-slate-400">
+                                  自定义提取正则（可选，留空使用内置验证码与激活链接引擎）
+                                </label>
+                                <input
+                                  value={ent.extractPattern}
+                                  onChange={(e) =>
+                                    setEnt({
+                                      ...ent,
+                                      extractPattern: e.target.value,
+                                    })
+                                  }
+                                  placeholder="例如：CODE-[0-9]{6}"
+                                  className={`${INPUT_CLS} font-mono`}
+                                />
+                              </div>
+                            </div>
+                          </motion.div>
+                        )}
+                      </AnimatePresence>
                     </div>
                   </SettingGroup>
 
@@ -2753,16 +2779,31 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                             }`}
                           />
                         </button>
-                        {showWhWhitelist && (
-                          <div className="px-4 pb-3.5 pt-1 bg-white/45 dark:bg-black/15">
-                            <input
-                              value={whHostsInput}
-                              onChange={(e) => setWhHostsInput(e.target.value)}
-                              placeholder="bark.yourdomain.com, hooks.example.com"
-                              className={INPUT_CLS}
-                            />
-                          </div>
-                        )}
+                        <AnimatePresence initial={false}>
+                          {showWhWhitelist && (
+                            <motion.div
+                              initial={{ opacity: 0, height: 0 }}
+                              animate={{ opacity: 1, height: "auto" }}
+                              exit={{ opacity: 0, height: 0 }}
+                              transition={{
+                                duration: 0.18,
+                                ease: [0.22, 1, 0.36, 1],
+                              }}
+                              className="overflow-hidden"
+                            >
+                              <div className="px-4 pb-3.5 pt-1 bg-white/45 dark:bg-black/15">
+                                <input
+                                  value={whHostsInput}
+                                  onChange={(e) =>
+                                    setWhHostsInput(e.target.value)
+                                  }
+                                  placeholder="bark.yourdomain.com, hooks.example.com"
+                                  className={INPUT_CLS}
+                                />
+                              </div>
+                            </motion.div>
+                          )}
+                        </AnimatePresence>
                       </SettingGroup>
                     </>
                   );
@@ -2841,16 +2882,29 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                                   )}
                                 </div>
                               </div>
-                              <button
-                                type="button"
-                                onClick={async () => {
-                                  await api.deleteAutomationRule(r.ruleId!);
-                                  reloadExtras();
-                                }}
-                                className="text-slate-400 hover:text-red-500 transition cursor-pointer shrink-0"
-                              >
-                                <Trash2 className="h-3.5 w-3.5" />
-                              </button>
+                              <div className="flex items-center gap-2.5 shrink-0">
+                                <UiSwitch
+                                  size="sm"
+                                  checked={r.enabled}
+                                  onChange={async (on) => {
+                                    await api.saveAutomationRule({
+                                      ...r,
+                                      enabled: on,
+                                    });
+                                    reloadExtras();
+                                  }}
+                                />
+                                <button
+                                  type="button"
+                                  onClick={async () => {
+                                    await api.deleteAutomationRule(r.ruleId!);
+                                    reloadExtras();
+                                  }}
+                                  className="text-slate-400 hover:text-red-500 transition cursor-pointer shrink-0"
+                                >
+                                  <Trash2 className="h-3.5 w-3.5" />
+                                </button>
+                              </div>
                             </div>
                           ))}
                         </SettingGroup>
@@ -2988,7 +3042,9 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                                       !ruleExtractBefore.trim() &&
                                       !ruleExtractAfter.trim() &&
                                       !ruleAutoVisitLinks &&
-                                      !ruleMessageNote.trim())
+                                      !ruleMessageNote.trim() &&
+                                      !ruleWebhookId &&
+                                      !ruleForward.trim())
                                   }
                                   onClick={handleCreateRule}
                                   className="md-accent-gradient rounded-xl px-3 py-1.5 font-semibold text-white disabled:opacity-40 cursor-pointer"
@@ -3028,18 +3084,26 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               {activeNav === "local_api" &&
                 (() => {
                   const portNum = ent.localApiPort || 17880;
-                  const tok =
+                  const rawTok = (
                     ent.localApiToken ||
                     localApiStatus?.token ||
-                    "保存后自动生成";
-                  const maskedTok =
-                    tok.length > 10 && !showApiToken
-                      ? `${tok.slice(0, 6)}••••••••••••••••${tok.slice(-4)}`
-                      : tok;
-                  const shownTokInCode = showApiToken ? tok : "••••••";
-                  const sampleDirectUrl = `http://127.0.0.1:${portNum}/api/v1/code?email=example@outlook.com&refresh=1&token=${tok}`;
-                  const sampleCatchAllUrl = `http://127.0.0.1:${portNum}/api/v1/code?to=sub01@yourdomain.com&format=text&token=${tok}`;
-                  const samplePy = `import requests\nr = requests.get("http://127.0.0.1:${portNum}/api/v1/code", params={"email": "example@outlook.com", "refresh": "1"}, headers={"Authorization": "Bearer ${tok}"})\nprint(r.json()["code"])`;
+                    ""
+                  ).trim();
+                  const hasTok = rawTok.length > 0;
+                  const maskedTok = !hasTok
+                    ? "（保存设置后自动生成）"
+                    : rawTok.length > 10 && !showApiToken
+                      ? `${rawTok.slice(0, 6)}••••••••••••••••${rawTok.slice(-4)}`
+                      : rawTok;
+                  const sampleTok = hasTok ? rawTok : "<API_TOKEN>";
+                  const shownTokInCode = hasTok
+                    ? showApiToken
+                      ? rawTok
+                      : "••••••"
+                    : "<API_TOKEN>";
+                  const sampleDirectUrl = `http://127.0.0.1:${portNum}/api/v1/code?email=example@outlook.com&refresh=1&token=${sampleTok}`;
+                  const sampleCatchAllUrl = `http://127.0.0.1:${portNum}/api/v1/code?to=sub01@yourdomain.com&format=text&token=${sampleTok}`;
+                  const samplePy = `import requests\nr = requests.get("http://127.0.0.1:${portNum}/api/v1/code", params={"email": "example@outlook.com", "refresh": "1"}, headers={"Authorization": "Bearer ${sampleTok}"})\nprint(r.json()["code"])`;
 
                   return (
                     <>
@@ -3114,8 +3178,9 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                             <div className="flex items-center gap-1.5">
                               <button
                                 type="button"
+                                disabled={!hasTok}
                                 onClick={() => setShowApiToken((v) => !v)}
-                                className="md-fs-xs inline-flex items-center gap-1 rounded-lg border border-slate-200 dark:border-white/10 px-2 py-1 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-white/8 cursor-pointer"
+                                className="md-fs-xs inline-flex items-center gap-1 rounded-lg border border-slate-200 dark:border-white/10 px-2 py-1 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-white/8 disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer"
                               >
                                 {showApiToken ? (
                                   <>
@@ -3129,11 +3194,13 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                               </button>
                               <button
                                 type="button"
+                                disabled={!hasTok}
                                 onClick={async () => {
-                                  await api.writeClipboardText(tok);
+                                  if (!hasTok) return;
+                                  await api.writeClipboardText(rawTok);
                                   onToast("API Token 已复制到剪贴板");
                                 }}
-                                className="md-fs-xs inline-flex items-center gap-1 rounded-lg border border-slate-200 dark:border-white/10 px-2 py-1 font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-white/8 cursor-pointer"
+                                className="md-fs-xs inline-flex items-center gap-1 rounded-lg border border-slate-200 dark:border-white/10 px-2 py-1 font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-white/8 disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer"
                               >
                                 <Copy className="h-3 w-3" /> 复制
                               </button>
@@ -3159,7 +3226,13 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                               </button>
                             </div>
                           </div>
-                          <div className="rounded-xl border border-slate-200/80 dark:border-white/10 bg-white/85 dark:bg-black/25 px-3 py-1.5 font-mono text-xs text-slate-700 dark:text-slate-200 select-all break-all">
+                          <div
+                            className={`rounded-xl border border-slate-200/80 dark:border-white/10 bg-white/85 dark:bg-black/25 px-3 py-1.5 text-xs break-all ${
+                              hasTok
+                                ? "font-mono text-slate-700 dark:text-slate-200 select-all"
+                                : "text-slate-400 dark:text-slate-500 select-none"
+                            }`}
+                          >
                             {maskedTok}
                           </div>
                           {localApiStatus?.error && (

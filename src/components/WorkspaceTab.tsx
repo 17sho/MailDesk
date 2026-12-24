@@ -69,6 +69,8 @@ import {
   classifyFolderKind,
   computeFontMetrics,
   formatAccountCredentialLine,
+  isOutlookFamilyAccount,
+  type OutlookAssistantTab,
   STATUS_COLORS,
   type EmailAccount,
   type EnterpriseSettings,
@@ -84,10 +86,6 @@ import {
 import type { TranslatedMailResult } from "../emailTranslator";
 import { BrandLogoMark } from "./BrandLogo";
 import { IsolatedEmailFrame } from "./IsolatedEmailFrame";
-import {
-  isOutlookFamilyAccount,
-  type OutlookAssistantTab,
-} from "./OutlookAssistantModal";
 import {
   ActionLinkChip,
   AvatarBadge,
@@ -111,6 +109,7 @@ const NATURAL_COLLATOR = new Intl.Collator(undefined, {
 });
 
 interface WorkspaceTabProps {
+  isActive?: boolean;
   themeId?: ThemeId;
   accounts: EmailAccount[];
   groups: Group[];
@@ -398,6 +397,11 @@ export const WorkspaceTab: React.FC<WorkspaceTabProps> = (props) => {
     label: string;
     accountIds: number[];
   } | null>(null);
+  const groupCtxMenuRef = useRef<HTMLDivElement | null>(null);
+  const [groupCtxMenuPos, setGroupCtxMenuPos] = useState<{
+    top: number;
+    left: number;
+  }>({ top: 10, left: 10 });
 
   const [readerFindOpen, setReaderFindOpen] = useState(false);
   const [readerFindQuery, setReaderFindQuery] = useState("");
@@ -468,12 +472,45 @@ export const WorkspaceTab: React.FC<WorkspaceTabProps> = (props) => {
     setMailCtxMenuPos({ top, left });
   }, [mailCtxMenu, fontMetrics.scale]);
 
+  useLayoutEffect(() => {
+    if (!groupCtxMenu) return;
+    const el = groupCtxMenuRef.current;
+    const w = el?.offsetWidth || Math.round(225 * fontMetrics.scale);
+    const h = el?.offsetHeight || Math.round(285 * fontMetrics.scale);
+    const pad = 10;
+    const vw = window.innerWidth;
+    const vh = window.innerHeight;
+
+    let left = groupCtxMenu.x;
+    if (left + w > vw - pad) {
+      left = Math.max(
+        pad,
+        groupCtxMenu.x - w >= pad ? groupCtxMenu.x - w : vw - w - pad,
+      );
+    }
+    let top = groupCtxMenu.y;
+    if (top + h > vh - pad) {
+      top = Math.max(
+        pad,
+        groupCtxMenu.y - h >= pad ? groupCtxMenu.y - h : vh - h - pad,
+      );
+    }
+    setGroupCtxMenuPos({ top, left });
+  }, [groupCtxMenu, fontMetrics.scale]);
+
   const [translatedCache, setTranslatedCache] = useState<{
     cacheKey: string;
     result: TranslatedMailResult;
   } | null>(null);
   const [showingTranslation, setShowingTranslation] = useState(false);
   const [translating, setTranslating] = useState(false);
+  const translateSeqRef = useRef(0);
+  const activeSelectedMessageId =
+    selectedMessageDetail?.summary.messageId ?? null;
+  useEffect(() => {
+    translateSeqRef.current += 1;
+    setTranslating(false);
+  }, [activeSelectedMessageId]);
   // 默认小眼睛隐藏所有密码与 Refresh Token，支持全局显隐与单行独立小眼睛偷看
   const [showPlainSecrets, setShowPlainSecrets] = useState<boolean>(false);
   const [revealedRowIds, setRevealedRowIds] = useState<Set<number>>(
@@ -523,6 +560,48 @@ export const WorkspaceTab: React.FC<WorkspaceTabProps> = (props) => {
     setCheckedMailIds(new Set());
     lastCheckedMailIdxRef.current = null;
   }, [selectedAccountId]);
+
+  useEffect(() => {
+    const valid = new Set(
+      accounts
+        .map((a) => a.accountId)
+        .filter((id): id is number => id != null),
+    );
+    setCheckedIds((prev) => {
+      let diff = false;
+      for (const id of prev) {
+        if (!valid.has(id)) {
+          diff = true;
+          break;
+        }
+      }
+      if (!diff) return prev;
+      const next = new Set<number>();
+      for (const id of prev) {
+        if (valid.has(id)) next.add(id);
+      }
+      return next;
+    });
+  }, [accounts]);
+
+  useEffect(() => {
+    const valid = new Set(messages.map((m) => m.messageId));
+    setCheckedMailIds((prev) => {
+      let diff = false;
+      for (const id of prev) {
+        if (!valid.has(id)) {
+          diff = true;
+          break;
+        }
+      }
+      if (!diff) return prev;
+      const next = new Set<number>();
+      for (const id of prev) {
+        if (valid.has(id)) next.add(id);
+      }
+      return next;
+    });
+  }, [messages]);
 
   useEffect(() => {
     if (props.mailFilterExternal) {
@@ -828,6 +907,11 @@ export const WorkspaceTab: React.FC<WorkspaceTabProps> = (props) => {
   // Superhuman 风格全键盘极速刷信流 (F5 单号极速刷新、J/K/↑/↓ 翻信、C 复制验证码、S 星标、U 未读、R 回复、F 转发)
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
+      if (document.documentElement.getAttribute("data-app-locked") === "1") {
+        return;
+      }
+      // 当前处于「工作台概览」页时后台常驻的 WorkspaceTab 不抢占任何键盘输入
+      if (props.isActive === false) return;
       if (e.key === "F5" && !e.ctrlKey && !e.metaKey && !e.altKey) {
         if (document.querySelector(".md-modal-backdrop")) return;
         e.preventDefault();
@@ -1005,8 +1089,16 @@ export const WorkspaceTab: React.FC<WorkspaceTabProps> = (props) => {
       setGroupCtxMenu(null);
       setShowColumnMenu(false);
     };
+    const onAppLocked = () => {
+      close();
+      setDraggingAccounts(null);
+    };
     window.addEventListener("click", close);
-    return () => window.removeEventListener("click", close);
+    window.addEventListener("maildesk-app-locked", onAppLocked);
+    return () => {
+      window.removeEventListener("click", close);
+      window.removeEventListener("maildesk-app-locked", onAppLocked);
+    };
   }, []);
 
   const descendantMap = useMemo(() => {
@@ -1386,15 +1478,20 @@ export const WorkspaceTab: React.FC<WorkspaceTabProps> = (props) => {
       onToast("当前邮件没有可翻译的内容");
       return;
     }
+    const seq = ++translateSeqRef.current;
+    const reqCacheKey = currentMailCacheKey;
     setTranslating(true);
     try {
       const res = await props.onTranslateDetail(selectedMessageDetail);
+      if (seq !== translateSeqRef.current) return;
       if (res !== null) {
-        setTranslatedCache({ cacheKey: currentMailCacheKey, result: res });
+        setTranslatedCache({ cacheKey: reqCacheKey, result: res });
         setShowingTranslation(true);
       }
     } finally {
-      setTranslating(false);
+      if (seq === translateSeqRef.current) {
+        setTranslating(false);
+      }
     }
   };
 
@@ -1567,18 +1664,23 @@ export const WorkspaceTab: React.FC<WorkspaceTabProps> = (props) => {
     e.stopPropagation();
     setCtxMenu(null);
     setMailCtxMenu(null);
-    const estW = Math.round(216 * fontMetrics.scale);
-    const estH = Math.round(230 * fontMetrics.scale);
+    const estW = Math.round(225 * fontMetrics.scale);
+    const estH = Math.round(
+      (typeof groupId === "number" ? 285 : 175) * fontMetrics.scale,
+    );
     const pad = 10;
+    const initLeft =
+      e.clientX + estW > window.innerWidth - pad
+        ? Math.max(pad, window.innerWidth - estW - pad)
+        : e.clientX;
+    const initTop =
+      e.clientY + estH > window.innerHeight - pad
+        ? Math.max(pad, window.innerHeight - estH - pad)
+        : e.clientY;
+    setGroupCtxMenuPos({ top: initTop, left: initLeft });
     setGroupCtxMenu({
-      x:
-        e.clientX + estW > window.innerWidth - pad
-          ? Math.max(pad, window.innerWidth - estW - pad)
-          : e.clientX,
-      y:
-        e.clientY + estH > window.innerHeight - pad
-          ? Math.max(pad, window.innerHeight - estH - pad)
-          : e.clientY,
+      x: e.clientX,
+      y: e.clientY,
       groupId,
       label,
       accountIds,
@@ -1631,9 +1733,20 @@ export const WorkspaceTab: React.FC<WorkspaceTabProps> = (props) => {
       });
     };
 
-    const onUp = (ev: PointerEvent) => {
+    const cleanupDrag = () => {
       window.removeEventListener("pointermove", onMove);
       window.removeEventListener("pointerup", onUp);
+      window.removeEventListener("maildesk-app-locked", onLockedCancel);
+    };
+
+    const onLockedCancel = () => {
+      started = false;
+      cleanupDrag();
+      setDraggingAccounts(null);
+    };
+
+    const onUp = (ev: PointerEvent) => {
+      cleanupDrag();
       if (started) {
         const dropTarget =
           findHoverGroup(ev.clientX, ev.clientY) ?? latestHover;
@@ -1648,6 +1761,7 @@ export const WorkspaceTab: React.FC<WorkspaceTabProps> = (props) => {
 
     window.addEventListener("pointermove", onMove);
     window.addEventListener("pointerup", onUp);
+    window.addEventListener("maildesk-app-locked", onLockedCancel);
   };
 
   const renderGroupNodes = (parentId: number | null, depth: number) => {
@@ -3357,9 +3471,9 @@ export const WorkspaceTab: React.FC<WorkspaceTabProps> = (props) => {
                 )}
               </div>
 
-              {/* 单行永不折行的等宽分段快速筛选槽（全部 / 接码 / 未读 / 垃圾 / 已发 / ★） */}
+              {/* 多语言自适应分段快速筛选槽（全部 / 接码 / 未读 / 垃圾 / 已发 / ★） */}
               <LayoutGroup id="mail-filter-group">
-                <div className="md-fs-xs relative flex w-full flex-nowrap items-center gap-0.5 rounded-xl bg-slate-100/90 dark:bg-white/[0.045] p-0.5 select-none">
+                <div className="md-fs-xs relative flex w-full flex-wrap items-center gap-0.5 rounded-xl bg-slate-100/90 dark:bg-white/[0.045] p-0.5 select-none">
                   {(
                     [
                       { id: "all", text: "全部", count: messages.length },
@@ -3383,8 +3497,10 @@ export const WorkspaceTab: React.FC<WorkspaceTabProps> = (props) => {
                             ? `星标收藏 (${seg.count})`
                             : `${seg.text} (${seg.count})`
                         }
-                        className={`relative flex-1 min-w-0 rounded-lg px-1 py-1 text-center font-semibold transition cursor-pointer whitespace-nowrap ${
-                          seg.id === "starred" ? "flex-[0.68]" : "flex-1"
+                        className={`relative min-w-0 overflow-hidden rounded-lg px-1 py-1 text-center font-semibold transition cursor-pointer whitespace-nowrap ${
+                          seg.id === "starred"
+                            ? "flex-[0.65_1_1.6rem]"
+                            : "flex-[1_1_2.35rem]"
                         } ${
                           active
                             ? "md-text-accent"
@@ -3398,10 +3514,10 @@ export const WorkspaceTab: React.FC<WorkspaceTabProps> = (props) => {
                             className="md-pane-1 absolute inset-0 rounded-lg shadow-2xs border border-slate-200/70 dark:border-white/10"
                           />
                         )}
-                        <span className="relative z-10 inline-flex items-center justify-center gap-0.5">
-                          <span>{seg.text}</span>
+                        <span className="relative z-10 flex max-w-full min-w-0 items-center justify-center gap-0.5">
+                          <span className="truncate">{seg.text}</span>
                           {showCount && (
-                            <span className="md-fs-2xs tabular-nums opacity-75">
+                            <span className="md-fs-2xs shrink-0 tabular-nums opacity-75">
                               {seg.count}
                             </span>
                           )}
@@ -4935,6 +5051,7 @@ export const WorkspaceTab: React.FC<WorkspaceTabProps> = (props) => {
       <AnimatePresence>
         {groupCtxMenu && (
           <motion.div
+            ref={groupCtxMenuRef}
             initial={{ opacity: 0, scale: 0.91, y: 7 }}
             animate={{ opacity: 1, scale: 1, y: 0 }}
             exit={{
@@ -4945,12 +5062,12 @@ export const WorkspaceTab: React.FC<WorkspaceTabProps> = (props) => {
             }}
             transition={TRANSITION_POPOVER}
             style={{
-              top: groupCtxMenu.y,
-              left: groupCtxMenu.x,
+              top: groupCtxMenuPos.top,
+              left: groupCtxMenuPos.left,
               transformOrigin: "top left",
             }}
             onClick={(e) => e.stopPropagation()}
-            className="md-popover-surface fixed z-50 w-[13.75rem] rounded-2xl border border-slate-200/90 dark:border-white/12 p-1.5 text-xs text-slate-700 dark:text-slate-200"
+            className="md-popover-surface fixed z-50 w-[13.75rem] max-h-[calc(100vh-1.25rem)] overflow-y-auto rounded-2xl border border-slate-200/90 dark:border-white/12 p-1.5 text-xs text-slate-700 dark:text-slate-200"
           >
             <div className="md-fs-xs px-2.5 py-1 font-bold text-slate-500 dark:text-slate-400 truncate border-b border-slate-100 dark:border-white/8 mb-1">
               {groupCtxMenu.label} ({groupCtxMenu.accountIds.length})

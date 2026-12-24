@@ -19,6 +19,66 @@ use uuid::Uuid;
 const GRAPH_ROOT: &str = "https://graph.microsoft.com/v1.0";
 const GRAPH_MAX_SIMPLE_ATTACHMENT_BYTES: usize = 3 * 1024 * 1024;
 
+/// 按 RFC 3986 标准对 URL 路径段进行百分号编码（仅保留 A-Za-z0-9-._~，空格编码为 %20 而绝不使用 +）
+pub(crate) fn encode_graph_path_segment(seg: &str) -> String {
+    let mut out = String::with_capacity(seg.len());
+    for &b in seg.as_bytes() {
+        if b.is_ascii_alphanumeric() || matches!(b, b'-' | b'.' | b'_' | b'~') {
+            out.push(b as char);
+        } else {
+            use std::fmt::Write;
+            let _ = write!(&mut out, "%{b:02X}");
+        }
+    }
+    out
+}
+
+/// 将用户输入的文件夹名称（支持自定义 displayName、Graph folder ID 或中英文标准别名）映射为真实 Graph 文件夹 ID 与显示标签
+pub(crate) fn resolve_graph_folder_target(
+    raw_folder: &str,
+    remote_folders: &[MailFolder],
+) -> (String, String) {
+    let trimmed = raw_folder.trim();
+    if trimmed.is_empty() || trimmed.eq_ignore_ascii_case("inbox") {
+        return ("inbox".to_string(), "INBOX".to_string());
+    }
+
+    if let Some(found) = remote_folders.iter().find(|f| {
+        f.name.eq_ignore_ascii_case(trimmed) || f.display_name.eq_ignore_ascii_case(trimmed)
+    }) {
+        if crate::domain::classify_folder_kind(&found.display_name) == "inbox"
+            && (trimmed == "收件箱" || found.display_name.eq_ignore_ascii_case("inbox"))
+        {
+            return (found.name.clone(), "INBOX".to_string());
+        }
+        return (found.name.clone(), found.display_name.clone());
+    }
+
+    let low = trimmed.to_lowercase();
+    let well_known_id = match low.as_str() {
+        "收件箱" => Some(("inbox", "INBOX")),
+        "junkemail" | "junk" | "junk email" | "spam" | "垃圾邮件" => {
+            Some(("junkemail", trimmed))
+        }
+        "sentitems" | "sent" | "sent items" | "sent messages" | "已发送" | "已发送邮件" => {
+            Some(("sentitems", trimmed))
+        }
+        "deleteditems" | "deleted items" | "trash" | "已删除" | "已删除邮件" => {
+            Some(("deleteditems", trimmed))
+        }
+        "drafts" | "草稿" | "草稿箱" => Some(("drafts", trimmed)),
+        "archive" | "归档" | "存档" => Some(("archive", trimmed)),
+        "outbox" | "发件箱" => Some(("outbox", trimmed)),
+        _ => None,
+    };
+
+    if let Some((wk_id, label)) = well_known_id {
+        (wk_id.to_string(), label.to_string())
+    } else {
+        (trimmed.to_string(), trimmed.to_string())
+    }
+}
+
 fn is_special_graph_folder(folder: &MailFolder) -> bool {
     crate::domain::classify_folder_kind(&folder.name) == "junk"
         || crate::domain::classify_folder_kind(&folder.display_name) == "junk"
@@ -136,17 +196,27 @@ pub async fn fetch_graph_account(
     let (token, _) = exchange_refresh_token(account, OAuthUsage::Graph, proxy).await?;
     let client = build_http_client(proxy, 25)?;
 
+    let all_remote_folders = list_graph_folders(&client, &token).await.unwrap_or_default();
+
     let mut folders: Vec<(String, String)> = if request.folders.is_empty() {
-        vec![("INBOX".to_string(), "INBOX".to_string())]
+        vec![("inbox".to_string(), "INBOX".to_string())]
     } else {
-        request
-            .folders
-            .iter()
-            .map(|f| (f.clone(), f.clone()))
-            .collect()
+        let mut mapped = Vec::new();
+        for f in &request.folders {
+            let (fid, flabel) = resolve_graph_folder_target(f, &all_remote_folders);
+            if !mapped.iter().any(|(r, l): &(String, String)| {
+                r.eq_ignore_ascii_case(&fid) || l.eq_ignore_ascii_case(&flabel)
+            }) {
+                mapped.push((fid, flabel));
+            }
+        }
+        if mapped.is_empty() {
+            vec![("inbox".to_string(), "INBOX".to_string())]
+        } else {
+            mapped
+        }
     };
 
-    let all_remote_folders = list_graph_folders(&client, &token).await.unwrap_or_default();
     if request.include_special_folders {
         let mut added_junk = false;
         for candidate in &all_remote_folders {
@@ -160,7 +230,11 @@ pub async fn fetch_graph_account(
                 }
             }
         }
-        if !added_junk {
+        if !added_junk
+            && !folders
+                .iter()
+                .any(|(r, _)| r.eq_ignore_ascii_case("junkemail"))
+        {
             folders.push(("junkemail".to_string(), "Junk Email".to_string()));
         }
     }
@@ -178,7 +252,11 @@ pub async fn fetch_graph_account(
                 }
             }
         }
-        if !added_sent {
+        if !added_sent
+            && !folders
+                .iter()
+                .any(|(r, _)| r.eq_ignore_ascii_case("sentitems"))
+        {
             folders.push(("sentitems".to_string(), "Sent Items".to_string()));
         }
     }
@@ -195,28 +273,22 @@ pub async fn fetch_graph_account(
         None
     };
     let select_fields = if request.headers_only {
-        "id,subject,from,toRecipients,receivedDateTime,bodyPreview,internetMessageHeaders,hasAttachments"
+        "id,internetMessageId,subject,from,toRecipients,ccRecipients,receivedDateTime,bodyPreview,internetMessageHeaders,hasAttachments"
     } else {
-        "id,subject,from,toRecipients,receivedDateTime,body,bodyPreview,internetMessageHeaders,hasAttachments"
+        "id,internetMessageId,subject,from,toRecipients,ccRecipients,receivedDateTime,body,bodyPreview,internetMessageHeaders,hasAttachments"
     };
     let mut collected = Vec::new();
 
     for (folder_ref, folder_label) in folders {
         // 每个文件夹独立享有 max_messages 配额，保证垃圾箱与已发送必定被拉取
-        let mut folder_remaining = request.max_messages;
-        let folder_id = if folder_ref.eq_ignore_ascii_case("inbox") {
-            "inbox".to_string()
-        } else if folder_ref.eq_ignore_ascii_case("junkemail") {
-            "junkemail".to_string()
-        } else if folder_ref.eq_ignore_ascii_case("sentitems") {
-            "sentitems".to_string()
-        } else {
-            url::form_urlencoded::byte_serialize(folder_ref.as_bytes()).collect()
-        };
+        let mut collected_in_folder = 0usize;
+        let mut scanned_in_folder = 0usize;
+        let mut known_seen_in_folder = 0usize;
+        let folder_id = encode_graph_path_segment(&folder_ref);
         let top = if unlimited {
             50
         } else {
-            folder_remaining.min(50)
+            request.max_messages.clamp(1, 50)
         };
         let filter_clause = match cutoff_iso.as_ref() {
             Some(iso) => format!("&$filter=receivedDateTime%20ge%20{iso}"),
@@ -228,27 +300,46 @@ pub async fn fetch_graph_account(
         let mut seen_urls = HashSet::new();
         let folder_lower = folder_label.to_lowercase();
 
-        while !next_url.is_empty() && (unlimited || folder_remaining > 0) {
+        while !next_url.is_empty()
+            && (unlimited
+                || (collected_in_folder < request.max_messages
+                    && (request.max_messages > known_seen_in_folder || collected_in_folder > 0)))
+        {
             if !seen_urls.insert(next_url.clone()) {
                 break;
             }
             let Ok(payload) = graph_get_json(&client, &token, &next_url).await else {
                 // 若某个特殊文件夹不存在或为空导致非 200，不中断其他文件夹
-                if folder_id == "inbox" {
+                if folder_id.eq_ignore_ascii_case("inbox") {
                     return Err("读取 Graph 收件箱失败".to_string());
                 }
                 break;
             };
-            let mut page_had_known = false;
+            let mut page_new_count = 0usize;
+            let mut page_item_count = 0usize;
 
             if let Some(items) = payload.get("value").and_then(|v| v.as_array()) {
+                page_item_count = items.len();
                 for item in items {
                     let msg_id = item.get("id").and_then(|v| v.as_str()).unwrap_or("");
                     if msg_id.is_empty() {
                         continue;
                     }
-                    if known_ids.contains(&(folder_lower.clone(), msg_id.to_string())) {
-                        page_had_known = true;
+                    scanned_in_folder += 1;
+                    let internet_msg_id = item
+                        .get("internetMessageId")
+                        .and_then(|v| v.as_str())
+                        .unwrap_or("")
+                        .trim();
+                    let is_known =
+                        known_ids.contains(&(folder_lower.clone(), msg_id.to_string()))
+                            || (!internet_msg_id.is_empty()
+                                && known_ids.contains(&(
+                                    folder_lower.clone(),
+                                    internet_msg_id.to_string(),
+                                )));
+                    if is_known {
+                        known_seen_in_folder += 1;
                         continue;
                     }
                     let mut parsed = parse_graph_message_item(
@@ -261,7 +352,7 @@ pub async fn fetch_graph_account(
                     .await;
 
                     if request.rescue_junk_to_inbox
-                        && crate::domain::classify_folder_kind(&folder_label) == "junk"
+                        && crate::protocols_mail::is_true_junk_folder_name(&folder_label)
                     {
                         if let Ok(Some(new_id)) =
                             move_graph_message_to_inbox(&client, &token, msg_id).await
@@ -287,17 +378,19 @@ pub async fn fetch_graph_account(
                     }
 
                     collected.push(parsed);
-                    if !unlimited {
-                        folder_remaining = folder_remaining.saturating_sub(1);
-                        if folder_remaining == 0 {
-                            break;
-                        }
+                    collected_in_folder += 1;
+                    page_new_count += 1;
+                    if !unlimited && collected_in_folder >= request.max_messages {
+                        break;
                     }
                 }
             }
 
-            // Graph 按时间倒序返回，一旦当前页出现本地已缓存邮件，更早的分页无需再请求
-            if page_had_known {
+            if page_item_count == 0 {
+                break;
+            }
+            // 仅当整页没有任何新邮件且已扫描深度达到请求上限时提前终止分页，确保调大 max_messages 或无限拉取时能继续回溯第 2、3… 页历史邮件
+            if page_new_count == 0 && !unlimited && scanned_in_folder >= request.max_messages {
                 break;
             }
             next_url = payload
@@ -345,16 +438,18 @@ async fn parse_graph_message_item(
         .unwrap_or_default();
 
     let mut recipients = Vec::new();
-    if let Some(arr) = item.get("toRecipients").and_then(|v| v.as_array()) {
-        for r in arr {
-            if let Some(addr) = r
-                .get("emailAddress")
-                .and_then(|e| e.get("address"))
-                .and_then(|v| v.as_str())
-            {
-                let low = addr.to_lowercase();
-                if !recipients.contains(&low) {
-                    recipients.push(low);
+    for field in ["toRecipients", "ccRecipients"] {
+        if let Some(arr) = item.get(field).and_then(|v| v.as_array()) {
+            for r in arr {
+                if let Some(addr) = r
+                    .get("emailAddress")
+                    .and_then(|e| e.get("address"))
+                    .and_then(|v| v.as_str())
+                {
+                    let low = addr.trim().to_lowercase();
+                    if !low.is_empty() && !recipients.contains(&low) {
+                        recipients.push(low);
+                    }
                 }
             }
         }
@@ -433,8 +528,19 @@ async fn parse_graph_message_item(
     let action_links =
         crate::mail_parser::extract_action_links(&subject, &text_body, &html_body);
 
+    let internet_msg_id = item
+        .get("internetMessageId")
+        .and_then(|v| v.as_str())
+        .unwrap_or("")
+        .trim();
+    let provider_message_id = if !internet_msg_id.is_empty() {
+        internet_msg_id.to_string()
+    } else {
+        msg_id.clone()
+    };
+
     ParsedMailMessage {
-        provider_message_id: msg_id.clone(),
+        provider_message_id,
         transport_id: msg_id,
         folder: folder_label.to_string(),
         subject,
@@ -459,11 +565,9 @@ async fn fetch_graph_attachments(
     token: &str,
     message_id: &str,
 ) -> Result<Vec<MailAttachment>, String> {
-    let encoded_id: String =
-        url::form_urlencoded::byte_serialize(message_id.as_bytes()).collect();
-    let url = format!(
-        "{GRAPH_ROOT}/me/messages/{encoded_id}/attachments?$top=100&$select=id,name,contentType,size,contentId,isInline,contentBytes"
-    );
+    let encoded_id = encode_graph_path_segment(message_id);
+    // 注意：绝不在基类 /attachments 集合上拼装 $select=contentId,contentBytes，否则 Graph v1.0 会因派生属性不在基类 attachment 上而返回 HTTP 400
+    let url = format!("{GRAPH_ROOT}/me/messages/{encoded_id}/attachments?$top=100");
     let payload = graph_get_json(client, token, &url).await?;
     let mut out = Vec::new();
     let mut used_names = HashSet::new();
@@ -550,8 +654,7 @@ pub async fn apply_graph_post_action(
     target_folder: &str,
     known_folders: &[MailFolder],
 ) -> Result<(), String> {
-    let encoded_id: String =
-        url::form_urlencoded::byte_serialize(message_id.as_bytes()).collect();
+    let encoded_id = encode_graph_path_segment(message_id);
     match action {
         PostAction::None => Ok(()),
         PostAction::MarkRead => {
@@ -565,14 +668,7 @@ pub async fn apply_graph_post_action(
             Ok(())
         }
         PostAction::Move => {
-            let dest_id = known_folders
-                .iter()
-                .find(|f| {
-                    f.name.eq_ignore_ascii_case(target_folder)
-                        || f.display_name.eq_ignore_ascii_case(target_folder)
-                })
-                .map(|f| f.name.clone())
-                .unwrap_or_else(|| target_folder.to_string());
+            let (dest_id, _) = resolve_graph_folder_target(target_folder, known_folders);
             client
                 .post(format!("{GRAPH_ROOT}/me/messages/{encoded_id}/move"))
                 .bearer_auth(token)
@@ -613,8 +709,7 @@ pub async fn delete_remote_graph_messages(
         for gid in chunk {
             let c = client.clone();
             let tok = token.clone();
-            let encoded_id: String =
-                url::form_urlencoded::byte_serialize(gid.as_bytes()).collect();
+            let encoded_id = encode_graph_path_segment(gid);
             handles.push(tokio::spawn(async move {
                 c.delete(format!("{GRAPH_ROOT}/me/messages/{encoded_id}"))
                     .bearer_auth(&tok)
@@ -805,8 +900,7 @@ pub async fn move_graph_message_to_inbox(
     token: &str,
     message_id: &str,
 ) -> Result<Option<String>, String> {
-    let encoded_id: String =
-        url::form_urlencoded::byte_serialize(message_id.as_bytes()).collect();
+    let encoded_id = encode_graph_path_segment(message_id);
     let resp = client
         .post(format!("{GRAPH_ROOT}/me/messages/{encoded_id}/move"))
         .bearer_auth(token)
@@ -870,7 +964,7 @@ async fn acquire_graph_rules_token(
     } else {
         account.tenant.trim()
     };
-    let encoded_tenant: String = url::form_urlencoded::byte_serialize(tenant.as_bytes()).collect();
+    let encoded_tenant = encode_graph_path_segment(tenant);
     let token_url = format!("https://login.microsoftonline.com/{encoded_tenant}/oauth2/v2.0/token");
 
     let candidate_scopes: &[&str] = if write_required {
@@ -888,13 +982,14 @@ async fn acquire_graph_rules_token(
         ]
     };
 
+    let mut active_rt = account.refresh_token.trim().to_string();
     let mut last_kind = "error".to_string();
     let mut last_msg = "获取 Microsoft Graph 规则令牌失败".to_string();
 
     for scope in candidate_scopes {
         let mut form_vec = vec![
             ("client_id", account.client_id.as_str()),
-            ("refresh_token", account.refresh_token.as_str()),
+            ("refresh_token", active_rt.as_str()),
             ("grant_type", "refresh_token"),
         ];
         if !scope.is_empty() {
@@ -905,9 +1000,30 @@ async fn acquire_graph_rules_token(
         };
         let status = resp.status();
         let payload: Value = resp.json().await.unwrap_or_else(|_| json!({}));
+        let rotated_rt = payload
+            .get("refresh_token")
+            .and_then(|v| v.as_str())
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_string);
+        if let Some(ref new_rt) = rotated_rt {
+            crate::oauth::notify_token_rotation_hook_raw(
+                account.account_id,
+                Some(new_rt.as_str()),
+                "microsoft_graph_rules",
+            );
+            active_rt = new_rt.clone();
+        }
         if status.is_success() {
             if let Some(tok) = payload.get("access_token").and_then(|v| v.as_str()) {
                 if !crate::oauth::is_jwt_strictly_exchange_imap_audience(tok) {
+                    if rotated_rt.is_none() {
+                        crate::oauth::notify_token_rotation_hook_raw(
+                            account.account_id,
+                            None,
+                            "microsoft_graph_rules",
+                        );
+                    }
                     return Ok((client, tok.to_string()));
                 }
                 last_kind = "permission_required".to_string();
@@ -1302,8 +1418,7 @@ pub async fn delete_outlook_server_rule(
     let (client, token) = acquire_graph_rules_token(account, true, proxy)
         .await
         .map_err(|(_, msg)| msg)?;
-    let encoded_id: String =
-        url::form_urlencoded::byte_serialize(rule_id.trim().as_bytes()).collect();
+    let encoded_id = encode_graph_path_segment(rule_id.trim());
     let resp = client
         .delete(format!(
             "{GRAPH_ROOT}/me/mailFolders/inbox/messageRules/{encoded_id}"

@@ -26,7 +26,9 @@ struct MailRegexes {
     false_code_word_before: Regex,
     us_zip_state_before: Regex,
     unsafe_regex: Regex,
-    script_style_blocks: Regex,
+    web_forbidden_blocks: Vec<Regex>,
+    text_strip_blocks: Vec<Regex>,
+    block_break_tags: Regex,
     active_tags: Regex,
     event_handlers: Regex,
     css_import: Regex,
@@ -66,12 +68,43 @@ fn regexes() -> &'static MailRegexes {
         )
         .unwrap(),
         unsafe_regex: Regex::new(r"\([^)]*[+*][^)]*\)[+*{]|\\[1-9]").unwrap(),
-        script_style_blocks: Regex::new(
-            r"(?is)<(?:script|iframe|object|applet|audio|video|canvas|svg|template|head|noscript)\b[^>]*>.*?</(?:script|iframe|object|applet|audio|video|canvas|svg|template|head|noscript)>",
-        )
-        .unwrap(),
+        web_forbidden_blocks: [
+            "script",
+            "iframe",
+            "object",
+            "applet",
+            "audio",
+            "video",
+            "canvas",
+            "svg",
+            "template",
+            "noscript",
+            "title",
+        ]
+        .into_iter()
+        .map(|tag| Regex::new(&format!(r"(?is)<{tag}\b[^>]*>.*?</{tag}\s*>")).unwrap())
+        .collect(),
+        text_strip_blocks: [
+            "script",
+            "style",
+            "head",
+            "title",
+            "iframe",
+            "object",
+            "applet",
+            "audio",
+            "video",
+            "canvas",
+            "svg",
+            "template",
+            "noscript",
+        ]
+        .into_iter()
+        .map(|tag| Regex::new(&format!(r"(?is)<{tag}\b[^>]*>.*?</{tag}\s*>")).unwrap())
+        .collect(),
+        block_break_tags: Regex::new(r"(?i)</?(?:br|p|div|li|tr|table|h[1-6])\b[^>]*>").unwrap(),
         active_tags: Regex::new(
-            r"(?is)</?(?:script|iframe|object|applet|embed|base|link|meta|input|form|frame|frameset|svg|canvas|audio|video|template)\b[^>]*>",
+            r"(?is)</?(?:script|iframe|object|applet|embed|base|link|meta|input|form|frame|frameset|svg|canvas|audio|video|template|noscript|title)\b[^>]*>",
         )
         .unwrap(),
         event_handlers: Regex::new(
@@ -157,11 +190,13 @@ pub fn repair_mojibake(value: &str) -> String {
 }
 
 pub fn html_to_text(html: &str) -> String {
-    let without_blocks = regexes().script_style_blocks.replace_all(html, " ");
-    let with_breaks = Regex::new(r"(?i)</?(?:br|p|div|li|tr|table|h[1-6])\b[^>]*>")
-        .unwrap()
-        .replace_all(&without_blocks, "\n");
-    let stripped = regexes().html_tag_any.replace_all(&with_breaks, "");
+    let re = regexes();
+    let mut without_blocks = html.to_string();
+    for block_re in &re.text_strip_blocks {
+        without_blocks = block_re.replace_all(&without_blocks, " ").into_owned();
+    }
+    let with_breaks = re.block_break_tags.replace_all(&without_blocks, "\n");
+    let stripped = re.html_tag_any.replace_all(&with_breaks, "");
     let unescaped = html_unescape(&stripped);
     clean_message_text(&unescaped)
 }
@@ -685,12 +720,15 @@ pub fn prepare_email_web_document(
     inline_images: &HashMap<String, (String, Vec<u8>)>,
     remote_images: &HashMap<String, (String, Vec<u8>)>,
 ) -> String {
-    let repaired = repair_mojibake(raw_html);
-    let step1 = regexes().script_style_blocks.replace_all(&repaired, "");
-    let step2 = regexes().active_tags.replace_all(&step1, "");
-    let step3 = regexes().event_handlers.replace_all(&step2, "");
-    let step4 = regexes().css_import.replace_all(&step3, "");
-    let step5 = regexes().css_dangerous.replace_all(&step4, "blocked(");
+    let re = regexes();
+    let mut step1 = repair_mojibake(raw_html);
+    for block_re in &re.web_forbidden_blocks {
+        step1 = block_re.replace_all(&step1, "").into_owned();
+    }
+    let step2 = re.active_tags.replace_all(&step1, "");
+    let step3 = re.event_handlers.replace_all(&step2, "");
+    let step4 = re.css_import.replace_all(&step3, "");
+    let step5 = re.css_dangerous.replace_all(&step4, "blocked(");
 
     // 清理 CSS url(...)，阻断浏览器直接外联
     let step6 = regexes()

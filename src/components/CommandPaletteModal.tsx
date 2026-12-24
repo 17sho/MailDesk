@@ -22,6 +22,7 @@ import {
   Terminal,
 } from "lucide-react";
 import { api } from "../api";
+import { useLocaleSnapshot } from "../i18n/core";
 import { modCombo, PLATFORM_BACKUP_RESTORE_SUBTITLE } from "../platform";
 import { THEMES } from "../themes";
 import type {
@@ -51,6 +52,7 @@ interface CommandPaletteModalProps {
   currentThemeId: ThemeId;
   themeMode?: ThemeMode;
   proxyEnabled: boolean;
+  hasLockPin?: boolean;
   onClose: () => void;
   onNavigateTab: (tab: "dashboard" | "workspace") => void;
   onSelectAccount: (accountId: number) => void;
@@ -83,6 +85,7 @@ export const CommandPaletteModal: React.FC<CommandPaletteModalProps> = ({
   currentThemeId,
   themeMode,
   proxyEnabled,
+  hasLockPin = false,
   onClose,
   onNavigateTab,
   onSelectAccount,
@@ -105,6 +108,7 @@ export const CommandPaletteModal: React.FC<CommandPaletteModalProps> = ({
   onSelectThemeMode,
   onToast,
 }) => {
+  const localeSnap = useLocaleSnapshot();
   const [query, setQuery] = useState("");
   const [activeIndex, setActiveIndex] = useState(0);
   const [ftsHits, setFtsHits] = useState<FulltextSearchHit[]>([]);
@@ -271,7 +275,7 @@ export const CommandPaletteModal: React.FC<CommandPaletteModalProps> = ({
         id: "cmd-logs",
         category: "快捷命令",
         title: "展开 / 收起脱敏运行日志抽屉",
-        subtitle: `${modCombo("L")} · 查看实时网络与协议诊断记录`,
+        subtitle: `${modCombo("L", hasLockPin)} · 查看实时网络与协议诊断记录`,
         keywords: "logs terminal 日志 控制台",
         icon: <Terminal className="h-4 w-4 text-emerald-500" />,
         onExecute: () => {
@@ -410,9 +414,12 @@ export const CommandPaletteModal: React.FC<CommandPaletteModalProps> = ({
     onImportEncryptedBackup,
     onOpenLocalEml,
     onRefreshAllOutlookTokens,
+    onOpenOutlookAssistant,
     onOpenAliveCheck,
     onSelectTheme,
     onSelectThemeMode,
+    hasLockPin,
+    localeSnap,
   ]);
 
   const ftsCommandItems = useMemo<CommandItem[]>(
@@ -435,7 +442,7 @@ export const CommandPaletteModal: React.FC<CommandPaletteModalProps> = ({
           }
         },
       })),
-    [ftsHits, messages, onClose, onOpenFulltextHit, onOpenMessage, query],
+    [ftsHits, localeSnap, messages, onClose, onOpenFulltextHit, onOpenMessage, query],
   );
 
   const filtered = useMemo(() => {

@@ -226,6 +226,65 @@ pub fn decode_imap_utf7(raw: &str) -> String {
     out
 }
 
+/// RFC 3501 Section 5.1.3 IMAP Modified UTF-7 文件夹名称编码器（例如 `[Gmail]/垃圾邮件` -> `[Gmail]/&V4NXPpCuTvY-`，`R&D` -> `R&-D`）
+pub fn encode_imap_utf7(input: &str) -> String {
+    if input
+        .chars()
+        .all(|c| (0x20..=0x7e).contains(&(c as u32)) && c != '&')
+    {
+        return input.to_string();
+    }
+
+    let mut out = String::with_capacity(input.len() + 16);
+    let mut utf16_buf: Vec<u8> = Vec::new();
+
+    let flush_utf16 = |buf: &mut Vec<u8>, dst: &mut String| {
+        if buf.is_empty() {
+            return;
+        }
+        let b64 = BASE64_STD.encode(&buf);
+        dst.push('&');
+        for ch in b64.trim_end_matches('=').chars() {
+            dst.push(if ch == '/' { ',' } else { ch });
+        }
+        dst.push('-');
+        buf.clear();
+    };
+
+    for ch in input.chars() {
+        let code = ch as u32;
+        if (0x20..=0x7e).contains(&code) {
+            flush_utf16(&mut utf16_buf, &mut out);
+            if ch == '&' {
+                out.push_str("&-");
+            } else {
+                out.push(ch);
+            }
+        } else {
+            let mut u16_pair = [0u16; 2];
+            for &unit in ch.encode_utf16(&mut u16_pair).iter() {
+                utf16_buf.extend_from_slice(&unit.to_be_bytes());
+            }
+        }
+    }
+    flush_utf16(&mut utf16_buf, &mut out);
+    out
+}
+
+/// 若文件夹名包含非 ASCII 字符或未编码的裸 `&`，自动转为 IMAP 线缆级 Modified UTF-7；已编码线缆名保持原样避免双重编码
+fn ensure_imap_wire_folder(folder: &str) -> String {
+    let has_non_printable_ascii = folder
+        .chars()
+        .any(|c| !(0x20..=0x7e).contains(&(c as u32)));
+    if has_non_printable_ascii {
+        return encode_imap_utf7(folder);
+    }
+    if folder.contains('&') && decode_imap_utf7(folder) == folder {
+        return encode_imap_utf7(folder);
+    }
+    folder.to_string()
+}
+
 fn is_special_folder(folder: &MailFolder) -> bool {
     let special_flags = ["\\junk", "\\spam", "\\trash"];
     if folder
@@ -237,6 +296,38 @@ fn is_special_folder(folder: &MailFolder) -> bool {
     }
     crate::domain::classify_folder_kind(&folder.name) == "junk"
         || crate::domain::classify_folder_kind(&folder.display_name) == "junk"
+}
+
+/// 严格判定是否为真正的「垃圾邮件 (Junk / Spam)」目录（排除 Trash / Deleted Items 已删除废纸篓，避免误捞用户主动删除的邮件）
+pub(crate) fn is_true_junk_folder_name(name: &str) -> bool {
+    let low = name.trim().to_lowercase();
+    if low.contains("trash")
+        || low.contains("deleted")
+        || low.contains("已删除")
+        || low.contains("废件")
+        || low.contains("回收站")
+    {
+        return false;
+    }
+    low.contains("junk") || low.contains("spam") || low.contains("垃圾") || low.contains("bulk")
+}
+
+fn is_true_junk_folder(folder: &MailFolder) -> bool {
+    if folder
+        .flags
+        .iter()
+        .any(|f| f.eq_ignore_ascii_case("\\trash"))
+    {
+        return false;
+    }
+    if folder
+        .flags
+        .iter()
+        .any(|f| f.eq_ignore_ascii_case("\\junk") || f.eq_ignore_ascii_case("\\spam"))
+    {
+        return true;
+    }
+    is_true_junk_folder_name(&folder.name) || is_true_junk_folder_name(&folder.display_name)
 }
 
 fn is_sent_folder(folder: &MailFolder) -> bool {
@@ -406,8 +497,9 @@ impl ImapSession {
         static UV_RE: OnceLock<Regex> = OnceLock::new();
         let re = UV_RE.get_or_init(|| Regex::new(r"(?i)\[UIDVALIDITY\s+(\d+)\]").unwrap());
         let verb = if readonly { "EXAMINE" } else { "SELECT" };
+        let wire_folder = ensure_imap_wire_folder(folder);
         let lines = self
-            .simple_cmd(&format!("{verb} {}", imap_quote(folder)), IMAP_CMD_TIMEOUT)
+            .simple_cmd(&format!("{verb} {}", imap_quote(&wire_folder)), IMAP_CMD_TIMEOUT)
             .await?;
         let mut uidvalidity = 0u32;
         for line in lines {
@@ -523,8 +615,9 @@ impl ImapSession {
                 Ok(())
             }
             PostAction::Move => {
+                let wire_target = ensure_imap_wire_folder(target_folder);
                 self.simple_cmd(
-                    &format!("UID COPY {uid} {}", imap_quote(target_folder)),
+                    &format!("UID COPY {uid} {}", imap_quote(&wire_target)),
                     IMAP_CMD_TIMEOUT,
                 )
                 .await?;
@@ -798,27 +891,57 @@ async fn fetch_imap_once(
     } else {
         request.folders.clone()
     };
-    let mut target_folders: Vec<(String, String)> = base_names
-        .into_iter()
-        .map(|raw| {
-            let disp = decode_imap_utf7(&raw);
-            (raw, disp)
-        })
-        .collect();
+    let need_server_folders = request.include_special_folders
+        || request.include_sent_folders
+        || base_names
+            .iter()
+            .any(|f| !f.trim().eq_ignore_ascii_case("INBOX"));
+    let server_folders = if need_server_folders {
+        session.list_folders().await.unwrap_or_default()
+    } else {
+        Vec::new()
+    };
+
+    let mut target_folders: Vec<(String, String)> = Vec::new();
+    for raw in base_names {
+        let trimmed = raw.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        let wire_candidate = ensure_imap_wire_folder(trimmed);
+        let (resolved_raw, resolved_disp) = if trimmed.eq_ignore_ascii_case("INBOX") {
+            ("INBOX".to_string(), "INBOX".to_string())
+        } else if let Some(found) = server_folders.iter().find(|f| {
+            f.name.eq_ignore_ascii_case(trimmed)
+                || f.display_name.eq_ignore_ascii_case(trimmed)
+                || f.name.eq_ignore_ascii_case(&wire_candidate)
+        }) {
+            (found.name.clone(), found.display_name.clone())
+        } else {
+            let disp = decode_imap_utf7(&wire_candidate);
+            (wire_candidate, disp)
+        };
+        if !target_folders.iter().any(|(r, d)| {
+            r.eq_ignore_ascii_case(&resolved_raw) || d.eq_ignore_ascii_case(&resolved_disp)
+        }) {
+            target_folders.push((resolved_raw, resolved_disp));
+        }
+    }
+    if target_folders.is_empty() {
+        target_folders.push(("INBOX".to_string(), "INBOX".to_string()));
+    }
 
     if request.include_special_folders || request.include_sent_folders {
-        if let Ok(server_folders) = session.list_folders().await {
-            for f in server_folders {
-                let want = (request.include_special_folders && is_special_folder(&f))
-                    || (request.include_sent_folders && is_sent_folder(&f));
-                if want
-                    && !target_folders.iter().any(|(raw, disp)| {
-                        raw.eq_ignore_ascii_case(&f.name)
-                            || disp.eq_ignore_ascii_case(&f.display_name)
-                    })
-                {
-                    target_folders.push((f.name, f.display_name));
-                }
+        for f in server_folders {
+            let want = (request.include_special_folders && is_special_folder(&f))
+                || (request.include_sent_folders && is_sent_folder(&f));
+            if want
+                && !target_folders.iter().any(|(raw, disp)| {
+                    raw.eq_ignore_ascii_case(&f.name)
+                        || disp.eq_ignore_ascii_case(&f.display_name)
+                })
+            {
+                target_folders.push((f.name, f.display_name));
             }
         }
     }
@@ -830,8 +953,8 @@ async fn fetch_imap_once(
     for (raw_folder, display_folder) in target_folders {
         // 每个文件夹独立享有 max_messages 配额，避免 INBOX 邮件多时把垃圾箱和已发送配额耗尽
         let mut folder_remaining = request.max_messages;
-        let is_junk_dir = crate::domain::classify_folder_kind(&display_folder) == "junk"
-            || crate::domain::classify_folder_kind(&raw_folder) == "junk";
+        let is_junk_dir =
+            is_true_junk_folder_name(&display_folder) || is_true_junk_folder_name(&raw_folder);
         let folder_readonly = base_readonly && !(request.rescue_junk_to_inbox && is_junk_dir);
         let Ok(uidvalidity) = session.select_folder(&raw_folder, folder_readonly).await else {
             continue;
@@ -843,16 +966,23 @@ async fn fetch_imap_once(
         } else {
             (0, 0)
         };
+        let uv_changed =
+            account_id > 0 && stored_uv > 0 && uidvalidity > 0 && uidvalidity != stored_uv;
+        if uv_changed {
+            let _ = db.clear_folder_uid_tombstones(account_id, &raw_folder, &display_folder);
+        }
+        let effective_stored_max_uid = if uv_changed { 0 } else { stored_max_uid };
 
         // UIDVALIDITY 一致时仅向服务端检索 > max_uid 的新邮件（O(1) 增量带宽），并可叠加 SINCE 最近 N 天过滤
-        let has_inc_uid = uidvalidity > 0 && uidvalidity == stored_uv && stored_max_uid > 0;
+        let has_inc_uid =
+            uidvalidity > 0 && uidvalidity == stored_uv && effective_stored_max_uid > 0;
         let search_criteria = match (has_inc_uid, request.recent_days > 0) {
             (true, true) => format!(
                 "UID {}:* SINCE {}",
-                stored_max_uid + 1,
+                effective_stored_max_uid + 1,
                 format_imap_since_date(request.recent_days)
             ),
-            (true, false) => format!("UID {}:*", stored_max_uid + 1),
+            (true, false) => format!("UID {}:*", effective_stored_max_uid + 1),
             (false, true) => format!("SINCE {}", format_imap_since_date(request.recent_days)),
             (false, false) => "ALL".to_string(),
         };
@@ -860,15 +990,21 @@ async fn fetch_imap_once(
         let Ok(all_uids) = session.uid_search(&search_criteria).await else {
             continue;
         };
-        let highest_seen = all_uids.last().copied().unwrap_or(stored_max_uid);
+        let highest_seen = all_uids.last().copied().unwrap_or(effective_stored_max_uid);
 
         let raw_lower = raw_folder.to_lowercase();
         let disp_lower = display_folder.to_lowercase();
         let mut candidate_uids: Vec<u32> = all_uids
             .into_iter()
             .filter(|u| {
+                if uv_changed {
+                    // UIDVALIDITY 已重置为新周期，不可沿用旧周期数字 UID 缓存或旧墓碑过滤新邮件
+                    return true;
+                }
                 let uid_str = u.to_string();
-                !(uidvalidity == stored_uv && *u <= stored_max_uid && stored_max_uid > 0)
+                !(uidvalidity == stored_uv
+                    && *u <= effective_stored_max_uid
+                    && effective_stored_max_uid > 0)
                     && !known_ids.contains(&(raw_lower.clone(), uid_str.clone()))
                     && !known_ids.contains(&(disp_lower.clone(), uid_str))
             })
@@ -899,6 +1035,8 @@ async fn fetch_imap_once(
                 if request.rescue_junk_to_inbox && is_junk_dir {
                     if session.move_uid_to_inbox(uid).await.is_ok() {
                         msg.folder = "INBOX".to_string();
+                        // IMAP MOVE 会在 INBOX 生成新 UID，清空旧垃圾箱 UID 以便后续 INBOX 同步无冲突覆写新 UID
+                        msg.transport_id.clear();
                     }
                 } else if !msg.matched_values.is_empty()
                     && request.post_action != PostAction::None
@@ -921,7 +1059,10 @@ async fn fetch_imap_once(
             }
         }
 
-        if account_id > 0 && uidvalidity > 0 && highest_seen >= stored_max_uid {
+        if account_id > 0
+            && uidvalidity > 0
+            && (uv_changed || highest_seen >= effective_stored_max_uid)
+        {
             let _ = db.save_folder_sync_state(account_id, &raw_folder, uidvalidity, highest_seen);
         }
     }
@@ -1129,7 +1270,9 @@ pub async fn fetch_pop3_account(
     } else {
         None
     };
+    const POP3_DRAIN_SAFETY_CAP: usize = 512 * 1024 * 1024;
     let mut consecutive_older = 0usize;
+    let mut abort_session = false;
     let mut out = Vec::with_capacity(candidates.len());
     for (msg_num, tid) in candidates {
         let fetch_cmd = if request.headers_only {
@@ -1149,17 +1292,38 @@ pub async fn fetch_pop3_account(
             continue;
         }
         let mut raw_eml = Vec::with_capacity(16384);
+        let mut oversized = false;
+        let mut drained_bytes = 0usize;
         loop {
             let line = conn.read_line_bytes(IMAP_CMD_TIMEOUT).await?;
             if line == b"." {
                 break;
             }
+            if oversized {
+                drained_bytes = drained_bytes.saturating_add(line.len() + 2);
+                if drained_bytes > POP3_DRAIN_SAFETY_CAP {
+                    // 服务端异常输出超过 512 MiB 仍未返回终止点号，主动断开以防死循环与流错位
+                    abort_session = true;
+                    break;
+                }
+                continue;
+            }
             let unstuffed = line.strip_prefix(b".").unwrap_or(&line);
+            if raw_eml.len() + unstuffed.len() + 2 > MAX_RAW_MESSAGE_SIZE {
+                oversized = true;
+                drained_bytes = raw_eml.len().saturating_add(line.len() + 2);
+                raw_eml.clear();
+                raw_eml.shrink_to_fit();
+                continue;
+            }
             raw_eml.extend_from_slice(unstuffed);
             raw_eml.extend_from_slice(b"\r\n");
-            if raw_eml.len() > MAX_RAW_MESSAGE_SIZE {
-                break;
-            }
+        }
+        if abort_session {
+            break;
+        }
+        if oversized {
+            continue;
         }
         if let Ok(mut parsed) = parse_raw_email(
             &raw_eml,
@@ -1194,8 +1358,10 @@ pub async fn fetch_pop3_account(
         }
     }
 
-    let _ = conn.write_line("QUIT", Duration::from_secs(5)).await;
-    let _ = conn.read_line(Duration::from_secs(5)).await;
+    if !abort_session {
+        let _ = conn.write_line("QUIT", Duration::from_secs(5)).await;
+        let _ = conn.read_line(Duration::from_secs(5)).await;
+    }
     Ok(out)
 }
 
@@ -1833,7 +1999,7 @@ pub async fn rescue_imap_junk_to_inbox_now(
     let folders = session.list_folders().await.unwrap_or_default();
     let mut junk_dirs: Vec<String> = folders
         .into_iter()
-        .filter(|f| is_special_folder(f))
+        .filter(is_true_junk_folder)
         .map(|f| f.name)
         .collect();
     if junk_dirs.is_empty() {

@@ -18,6 +18,7 @@ import {
   X,
 } from "lucide-react";
 import { api } from "../api";
+import { tr, useLocale } from "../i18n/core";
 import {
   STATUS_COLORS,
   type AccountAliveCheckItem,
@@ -47,6 +48,7 @@ export const AliveCheckModal: React.FC<AliveCheckModalProps> = ({
   onAccountsMutated,
   onToast,
 }) => {
+  useLocale();
   const dialog = useDialog();
   const [scope, setScope] = useState<"all" | "selected">(
     selectedIds.size > 0 ? "selected" : "all",
@@ -206,8 +208,8 @@ export const AliveCheckModal: React.FC<AliveCheckModalProps> = ({
     const target = await saveDialog({
       defaultPath: `maildesk-healthy-${aliveIds.length}.txt`,
       filters: [
-        { name: "账号凭据文本 (.txt)", extensions: ["txt"] },
-        { name: "账号表格 (.csv)", extensions: ["csv"] },
+        { name: tr("账号凭据文本 (.txt)"), extensions: ["txt"] },
+        { name: tr("账号表格 (.csv)"), extensions: ["csv"] },
       ],
     });
     if (!target) return;
@@ -430,21 +432,21 @@ export const AliveCheckModal: React.FC<AliveCheckModalProps> = ({
               key={card.key}
               type="button"
               onClick={() => setFilter(card.key)}
-              className={`flex items-center justify-between rounded-2xl border px-3 py-2 text-left transition cursor-pointer ${
+              className={`flex items-center justify-between gap-2 rounded-2xl border px-3 py-2 text-left transition cursor-pointer ${
                 active
                   ? "md-active-pill shadow-2xs"
                   : "border-slate-200/80 dark:border-white/[0.08] bg-white/80 dark:bg-white/[0.025] hover:bg-slate-50 dark:hover:bg-white/[0.05]"
               }`}
             >
-              <div>
-                <div className="md-fs-2xs text-slate-500 dark:text-slate-400 font-semibold">
+              <div className="min-w-0">
+                <div className="md-fs-2xs truncate text-slate-500 dark:text-slate-400 font-semibold">
                   {card.label}
                 </div>
                 <div className={`md-fs-lg font-extrabold tabular-nums ${card.tone}`}>
                   {card.count}
                 </div>
               </div>
-              <Icon className={`h-4 w-4 opacity-80 ${card.tone}`} />
+              <Icon className={`h-4 w-4 shrink-0 opacity-80 ${card.tone}`} />
             </button>
           );
         })}

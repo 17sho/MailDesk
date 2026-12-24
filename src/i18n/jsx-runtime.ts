@@ -78,14 +78,14 @@ function translateChildren(children: unknown, locale: ResolvedLocale): unknown {
     return changed ? mapped : children;
   }
 
-  // 情况 2：包含内嵌 React 元素（如图标 + 文字，或文字中嵌 <kbd>Ctrl+L</kbd>）
+  // 情况 2：包含内嵌 React 元素（如图标 + 文字，或文字中嵌 <kbd>Ctrl+L</kbd> 及数字计数插值）
   const elementSlots: unknown[] = [];
   let skel = "";
   for (let i = 0; i < children.length; i++) {
     const c = children[i];
     if (c === null || c === undefined || typeof c === "boolean") continue;
-    if (typeof c === "string" || typeof c === "number") {
-      skel += String(c);
+    if (typeof c === "string") {
+      skel += c;
     } else {
       skel += `{${elementSlots.length}}`;
       elementSlots.push(c);

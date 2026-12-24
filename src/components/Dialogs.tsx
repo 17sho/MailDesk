@@ -48,6 +48,7 @@ import {
   Zap,
 } from "lucide-react";
 import { api } from "../api";
+import { tr, useLocale } from "../i18n/core";
 import { PLATFORM_CREDENTIAL_PLACEHOLDER } from "../platform";
 import {
   classifyFolderKind,
@@ -69,6 +70,7 @@ import {
   OutgoingAttachment,
   ProviderPreset,
   ProtocolType,
+  type ProxyConfig,
   ResolvedProviderSuggestion,
   SecurityAuditOutcome,
   SecurityMode,
@@ -132,10 +134,12 @@ export const AddAccountModal: React.FC<{
   initial?: EmailAccount | null;
   presets: ProviderPreset[];
   groups: Group[];
+  proxies?: ProxyConfig[];
   onClose: () => void;
   onSaved: () => void;
   onToast: (msg: string) => void;
-}> = ({ initial, presets, groups, onClose, onSaved, onToast }) => {
+}> = ({ initial, presets, groups, proxies = [], onClose, onSaved, onToast }) => {
+  useLocale();
   const [email, setEmail] = useState(initial?.email ?? "");
   const [provider, setProvider] = useState(initial?.provider ?? "auto");
   const [authMode, setAuthMode] = useState<"password" | "oauth">(
@@ -173,6 +177,9 @@ export const AddAccountModal: React.FC<{
   );
   const [groupId, setGroupId] = useState<number | null>(
     initial?.groupId ?? null,
+  );
+  const [proxyId, setProxyId] = useState<number | null>(
+    initial?.proxyId ?? null,
   );
   const [realtimeIdle, setRealtimeIdle] = useState<boolean>(
     Boolean(initial?.realtimeIdle),
@@ -244,7 +251,7 @@ export const AddAccountModal: React.FC<{
             prov === "google" ? "smtp.gmail.com" : "smtp.office365.com",
           smtpPort: prov === "google" ? 465 : 587,
           smtpSecurity: prov === "google" ? "ssl" : "starttls",
-          proxyId: null,
+          proxyId,
           webAuthStatus: "not_configured",
           totpSecret: totpSecret.trim(),
           hasTotp: Boolean(totpSecret.trim()),
@@ -285,7 +292,7 @@ export const AddAccountModal: React.FC<{
           clientId,
           tenant,
           deviceChallenge.deviceCode,
-          initial?.proxyId ?? null,
+          proxyId,
         );
         if (res && !cancelled) {
           clearInterval(timer);
@@ -304,7 +311,7 @@ export const AddAccountModal: React.FC<{
       cancelled = true;
       clearInterval(timer);
     };
-  }, [deviceChallenge, clientId, tenant, initial?.proxyId]);
+  }, [deviceChallenge, clientId, tenant, proxyId]);
 
   const handleBrowserPkceLogin = async (prov: "microsoft" | "google") => {
     setOauthBusy(true);
@@ -313,7 +320,7 @@ export const AddAccountModal: React.FC<{
         prov,
         clientId,
         tenant,
-        initial?.proxyId ?? null,
+        proxyId,
       );
       await finalizeOAuthOutcome(res, prov);
     } catch (e) {
@@ -330,7 +337,7 @@ export const AddAccountModal: React.FC<{
         provider: prov,
         clientId,
         tenant,
-        proxyId: initial?.proxyId ?? null,
+        proxyId,
         accountId: initial?.accountId ?? null,
         emailHint: email.trim() || null,
       });
@@ -348,7 +355,7 @@ export const AddAccountModal: React.FC<{
       const ch = await api.startOauthDeviceLogin(
         clientId,
         tenant,
-        initial?.proxyId ?? null,
+        proxyId,
       );
       setDeviceChallenge(ch);
       onToast(`设备码 ${ch.userCode} 已复制，请在打开的浏览器中确认授权`);
@@ -531,7 +538,7 @@ export const AddAccountModal: React.FC<{
       smtpHost: smtpHost.trim(),
       smtpPort: smtpHost.trim() ? Number(smtpPort) : 0,
       smtpSecurity,
-      proxyId: initial?.proxyId ?? null,
+      proxyId,
       webAuthStatus: initial?.webAuthStatus ?? "not_configured",
       totpSecret: totpSecret.trim(),
       hasTotp: Boolean(totpSecret.trim()) || Boolean(initial?.hasTotp),
@@ -696,8 +703,8 @@ export const AddAccountModal: React.FC<{
           </div>
         )}
 
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-          <div>
+        <div className="grid grid-cols-1 sm:grid-cols-4 gap-3">
+          <div className="sm:col-span-2">
             <div className="mb-1 flex items-center justify-between gap-1.5">
               <label className="font-semibold text-slate-700 dark:text-slate-300">
                 邮箱地址
@@ -738,6 +745,23 @@ export const AddAccountModal: React.FC<{
                 ...groups.map((g) => ({
                   value: String(g.groupId!),
                   label: g.name,
+                })),
+              ]}
+            />
+          </div>
+          <div>
+            <label className="block mb-1 font-semibold text-slate-700 dark:text-slate-300">
+              固定代理
+            </label>
+            <UiSelect
+              className="w-full"
+              value={proxyId != null ? String(proxyId) : ""}
+              onChange={(val) => setProxyId(val ? Number(val) : null)}
+              options={[
+                { value: "", label: "不绑定" },
+                ...proxies.map((p) => ({
+                  value: String(p.proxyId!),
+                  label: p.name || `${p.host}:${p.port}`,
                 })),
               ]}
             />
@@ -1107,41 +1131,51 @@ export const AddAccountModal: React.FC<{
           </div>
         )}
 
-        {protocol !== "graph" && (
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 rounded-xl border border-slate-200/80 dark:border-white/10 bg-slate-50/50 dark:bg-white/[0.02] p-3">
-            <div>
-              <label className="block mb-1 font-semibold">收件服务器</label>
-              <input
-                value={host}
-                onChange={(e) => setHost(e.target.value)}
-                placeholder="imap.example.com"
-                className={INPUT_CLS}
-              />
-            </div>
-            <div>
-              <label className="block mb-1 font-semibold">端口</label>
-              <input
-                type="number"
-                value={port}
-                onChange={(e) => setPort(Number(e.target.value))}
-                className={INPUT_CLS}
-              />
-            </div>
-            <div>
-              <label className="block mb-1 font-semibold">连接加密</label>
-              <UiSelect
-                className="w-full"
-                value={security}
-                onChange={(val) => setSecurity(val as SecurityMode)}
-                options={[
-                  { value: "ssl", label: "SSL / TLS" },
-                  { value: "starttls", label: "STARTTLS" },
-                  { value: "plain", label: "无加密" },
-                ]}
-              />
-            </div>
-          </div>
-        )}
+        <AnimatePresence initial={false}>
+          {protocol !== "graph" && (
+            <motion.div
+              initial={{ opacity: 0, height: 0 }}
+              animate={{ opacity: 1, height: "auto" }}
+              exit={{ opacity: 0, height: 0 }}
+              transition={{ duration: 0.18, ease: [0.22, 1, 0.36, 1] }}
+              className="overflow-hidden"
+            >
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 rounded-xl border border-slate-200/80 dark:border-white/10 bg-slate-50/50 dark:bg-white/[0.02] p-3">
+                <div>
+                  <label className="block mb-1 font-semibold">收件服务器</label>
+                  <input
+                    value={host}
+                    onChange={(e) => setHost(e.target.value)}
+                    placeholder="imap.example.com"
+                    className={INPUT_CLS}
+                  />
+                </div>
+                <div>
+                  <label className="block mb-1 font-semibold">端口</label>
+                  <input
+                    type="number"
+                    value={port}
+                    onChange={(e) => setPort(Number(e.target.value))}
+                    className={INPUT_CLS}
+                  />
+                </div>
+                <div>
+                  <label className="block mb-1 font-semibold">连接加密</label>
+                  <UiSelect
+                    className="w-full"
+                    value={security}
+                    onChange={(val) => setSecurity(val as SecurityMode)}
+                    options={[
+                      { value: "ssl", label: "SSL / TLS" },
+                      { value: "starttls", label: "STARTTLS" },
+                      { value: "plain", label: "无加密" },
+                    ]}
+                  />
+                </div>
+              </div>
+            </motion.div>
+          )}
+        </AnimatePresence>
 
         <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 rounded-xl border border-slate-200/80 dark:border-white/10 bg-slate-50/50 dark:bg-white/[0.02] p-3">
           <div>
@@ -1283,6 +1317,7 @@ export const ImportModal: React.FC<{
   onImported: () => void;
   onToast: (msg: string) => void;
 }> = ({ initialRows, groups, onClose, onImported, onToast }) => {
+  useLocale();
   const [pasteText, setPasteText] = useState("");
   const [rows, setRows] = useState<ImportPreviewRow[] | null>(
     initialRows ?? null,
@@ -1550,6 +1585,7 @@ export const BatchEditAccountsModal: React.FC<{
   onSaved: () => void;
   onToast: (msg: string) => void;
 }> = ({ accountIds, accounts, onClose, onSaved, onToast }) => {
+  useLocale();
   const sample = useMemo(
     () => accounts.find((a) => a.accountId != null && accountIds.includes(a.accountId)) ?? null,
     [accounts, accountIds],
@@ -1891,9 +1927,13 @@ const COMPOSE_TEMPLATES_STORAGE_KEY = "md.composeTemplates.v1";
 const COMPOSE_DRAFT_STORAGE_KEY = "md.composeDraft.v1";
 
 interface SavedComposeDraft {
+  composeMode?: "standard" | "merge";
   toInput: string;
   ccInput: string;
   bccInput: string;
+  mergeRawText?: string;
+  replyTo?: string;
+  importance?: "normal" | "high" | "low";
   subject: string;
   body: string;
   editorMode: "plain" | "html";
@@ -1910,6 +1950,7 @@ function loadSavedComposeDraft(): SavedComposeDraft | null {
       (parsed.toInput?.trim() ||
         parsed.ccInput?.trim() ||
         parsed.bccInput?.trim() ||
+        parsed.mergeRawText?.trim() ||
         parsed.subject?.trim() ||
         parsed.body?.trim())
     ) {
@@ -2079,18 +2120,22 @@ export const ComposeModal: React.FC<{
   onClose,
   onToast,
 }) => {
+  useLocale();
   const dialog = useDialog();
   const initialDraft = useMemo(
     () => (!initialSeed ? loadSavedComposeDraft() : null),
     [initialSeed],
   );
+  const isSavedMerge = !initialSeed && initialDraft?.composeMode === "merge";
   const [composeMode, setComposeMode] = useState<"standard" | "merge">(
-    "standard",
+    isSavedMerge ? "merge" : "standard",
   );
   const [mergeSenderPool, setMergeSenderPool] = useState<
     "selected" | "healthy" | "all"
   >(senderAccounts.length > 1 ? "selected" : allAccounts.length > 1 ? "healthy" : "selected");
-  const [mergeRawText, setMergeRawText] = useState("");
+  const [mergeRawText, setMergeRawText] = useState(
+    isSavedMerge ? (initialDraft?.mergeRawText ?? "") : "",
+  );
   const [minDelaySec, setMinDelaySec] = useState(2);
   const [maxDelaySec, setMaxDelaySec] = useState(5);
   const [mergeProgress, setMergeProgress] =
@@ -2104,10 +2149,14 @@ export const ComposeModal: React.FC<{
     Boolean(initialDraft),
   );
   const [toInput, setToInput] = useState(
-    initialSeed?.to ?? initialDraft?.toInput ?? "",
+    initialSeed?.to ?? (!isSavedMerge ? (initialDraft?.toInput ?? "") : ""),
   );
-  const [ccInput, setCcInput] = useState(initialDraft?.ccInput ?? "");
-  const [bccInput, setBccInput] = useState(initialDraft?.bccInput ?? "");
+  const [ccInput, setCcInput] = useState(
+    !isSavedMerge ? (initialDraft?.ccInput ?? "") : "",
+  );
+  const [bccInput, setBccInput] = useState(
+    !isSavedMerge ? (initialDraft?.bccInput ?? "") : "",
+  );
   const [subject, setSubject] = useState(
     initialSeed?.subject ?? initialDraft?.subject ?? "",
   );
@@ -2127,9 +2176,9 @@ export const ComposeModal: React.FC<{
     number | null
   >(() => senderAccounts[0]?.accountId ?? allAccounts[0]?.accountId ?? null);
   const [showAdvancedHeaders, setShowAdvancedHeaders] = useState(false);
-  const [replyTo, setReplyTo] = useState("");
+  const [replyTo, setReplyTo] = useState(initialDraft?.replyTo ?? "");
   const [importance, setImportance] = useState<"normal" | "high" | "low">(
-    "normal",
+    initialDraft?.importance ?? "normal",
   );
 
   const healthyPoolAccounts = useMemo(
@@ -2198,15 +2247,21 @@ export const ComposeModal: React.FC<{
           toInput.trim() ||
           ccInput.trim() ||
           bccInput.trim() ||
+          mergeRawText.trim() ||
+          replyTo.trim() ||
           subject.trim() ||
           body.trim();
         if (!hasAny) {
           localStorage.removeItem(COMPOSE_DRAFT_STORAGE_KEY);
         } else {
           const payload: SavedComposeDraft = {
+            composeMode,
             toInput,
             ccInput,
             bccInput,
+            mergeRawText,
+            replyTo,
+            importance,
             subject,
             body,
             editorMode,
@@ -2222,12 +2277,27 @@ export const ComposeModal: React.FC<{
       }
     }, 200);
     return () => window.clearTimeout(timer);
-  }, [initialSeed, toInput, ccInput, bccInput, subject, body, editorMode]);
+  }, [
+    initialSeed,
+    composeMode,
+    toInput,
+    ccInput,
+    bccInput,
+    mergeRawText,
+    replyTo,
+    importance,
+    subject,
+    body,
+    editorMode,
+  ]);
 
   const handleClearSavedDraft = () => {
     setToInput("");
     setCcInput("");
     setBccInput("");
+    setMergeRawText("");
+    setReplyTo("");
+    setImportance("normal");
     setSubject("");
     setBody("");
     setDraftRestored(false);
@@ -2507,7 +2577,13 @@ export const ComposeModal: React.FC<{
       const htmlOut = buildEffectiveHtml();
       const plainOut =
         editorMode === "html"
-          ? body.replace(/<[^>]+>/g, "").trim() || body
+          ? (() => {
+              const parsed = new DOMParser().parseFromString(body, "text/html");
+              parsed
+                .querySelectorAll("script, style, noscript")
+                .forEach((el) => el.remove());
+              return (parsed.body?.textContent || "").trim();
+            })()
           : body;
       const outcome = await api.sendMailMergeBatch({
         senderAccountIds: effectiveMergeSenders.map((a) => a.accountId!),
@@ -2528,6 +2604,13 @@ export const ComposeModal: React.FC<{
       );
       onSent?.();
       if (outcome.succeeded > 0 && outcome.failed === 0) {
+        if (!initialSeed) {
+          try {
+            localStorage.removeItem(COMPOSE_DRAFT_STORAGE_KEY);
+          } catch {
+            // ignore
+          }
+        }
         onClose();
       }
     } catch (e) {
@@ -2571,7 +2654,13 @@ export const ComposeModal: React.FC<{
       const htmlOut = buildEffectiveHtml();
       const plainOut =
         editorMode === "html"
-          ? body.replace(/<[^>]+>/g, "").trim() || body
+          ? (() => {
+              const parsed = new DOMParser().parseFromString(body, "text/html");
+              parsed
+                .querySelectorAll("script, style, noscript")
+                .forEach((el) => el.remove());
+              return (parsed.body?.textContent || "").trim();
+            })()
           : body;
       const outcomes = await api.sendMailBatch(
         effectiveStandardSenders.map((a) => a.accountId!),
@@ -3060,49 +3149,59 @@ export const ComposeModal: React.FC<{
               />
             </button>
           </div>
-          {(showAdvancedHeaders ||
-            Boolean(replyTo.trim()) ||
-            importance !== "normal") && (
-            <div className="mb-2.5 grid grid-cols-1 sm:grid-cols-3 gap-2 rounded-xl border border-slate-200/80 dark:border-white/10 bg-slate-50/75 dark:bg-white/[0.025] p-2.5">
-              <div className="sm:col-span-2">
-                <label className="md-fs-2xs block mb-1 font-semibold text-slate-500">
-                  指定回复地址 (Reply-To，可选)
-                </label>
-                <input
-                  value={replyTo}
-                  onChange={(e) => setReplyTo(e.target.value)}
-                  placeholder="收件人点击回复时自动投递至该邮箱，留空默认原发件箱"
-                  className={INPUT_CLS}
-                />
-              </div>
-              <div>
-                <label className="md-fs-2xs block mb-1 font-semibold text-slate-500">
-                  邮件紧急优先级
-                </label>
-                <UiSelect
-                  size="sm"
-                  className="w-full"
-                  value={importance}
-                  onChange={(val) =>
-                    setImportance(val as "normal" | "high" | "low")
-                  }
-                  options={[
-                    { value: "normal", label: "普通优先级" },
-                    {
-                      value: "high",
-                      label: "高优先级（紧急）",
-                      dotColor: "#ef4444",
-                    },
-                    {
-                      value: "low",
-                      label: "低优先级",
-                      dotColor: "#94a3b8",
-                    },
-                  ]}
-                />
-              </div>
-            </div>
-          )}
+          <AnimatePresence initial={false}>
+            {(showAdvancedHeaders ||
+              Boolean(replyTo.trim()) ||
+              importance !== "normal") && (
+              <motion.div
+                initial={{ opacity: 0, height: 0 }}
+                animate={{ opacity: 1, height: "auto" }}
+                exit={{ opacity: 0, height: 0 }}
+                transition={{ duration: 0.18, ease: [0.22, 1, 0.36, 1] }}
+                className="overflow-hidden"
+              >
+                <div className="mb-2.5 grid grid-cols-1 sm:grid-cols-3 gap-2 rounded-xl border border-slate-200/80 dark:border-white/10 bg-slate-50/75 dark:bg-white/[0.025] p-2.5">
+                  <div className="sm:col-span-2">
+                    <label className="md-fs-2xs block mb-1 font-semibold text-slate-500">
+                      指定回复地址 (Reply-To，可选)
+                    </label>
+                    <input
+                      value={replyTo}
+                      onChange={(e) => setReplyTo(e.target.value)}
+                      placeholder="收件人点击回复时自动投递至该邮箱，留空默认原发件箱"
+                      className={INPUT_CLS}
+                    />
+                  </div>
+                  <div>
+                    <label className="md-fs-2xs block mb-1 font-semibold text-slate-500">
+                      邮件紧急优先级
+                    </label>
+                    <UiSelect
+                      size="sm"
+                      className="w-full"
+                      value={importance}
+                      onChange={(val) =>
+                        setImportance(val as "normal" | "high" | "low")
+                      }
+                      options={[
+                        { value: "normal", label: "普通优先级" },
+                        {
+                          value: "high",
+                          label: "高优先级（紧急）",
+                          dotColor: "#ef4444",
+                        },
+                        {
+                          value: "low",
+                          label: "低优先级",
+                          dotColor: "#94a3b8",
+                        },
+                      ]}
+                    />
+                  </div>
+                </div>
+              </motion.div>
+            )}
+          </AnimatePresence>
           <input
             value={subject}
             onFocus={() => setLastFocusedField("subject")}
@@ -3338,6 +3437,7 @@ export const ContentFilterModal: React.FC<{
   onClose: () => void;
   onToast: (msg: string) => void;
 }> = ({ currentAccount, onMessagesChanged, onClose, onToast }) => {
+  useLocale();
   const dialog = useDialog();
   const [query, setQuery] = useState("");
   const [mode, setMode] = useState<"literal" | "wildcard" | "regex">("literal");
@@ -3475,7 +3575,7 @@ export const ContentFilterModal: React.FC<{
     const picked = await openDialog({
       directory: true,
       multiple: false,
-      title: "选择命中邮件附件批量导出文件夹",
+      title: tr("选择命中邮件附件批量导出文件夹"),
     });
     if (!picked || Array.isArray(picked)) return;
     setExportingAtt(true);
@@ -3550,7 +3650,7 @@ export const ContentFilterModal: React.FC<{
     const picked = await openDialog({
       directory: true,
       multiple: false,
-      title: "选择邮件 HTML 网页归档导出目录",
+      title: tr("选择邮件 HTML 网页归档导出目录"),
     });
     if (!picked || Array.isArray(picked)) return;
     setExportingAtt(true);
@@ -3574,20 +3674,19 @@ export const ContentFilterModal: React.FC<{
       (mx, h) => Math.max(mx, h.captureGroups?.length ?? 0),
       0,
     );
-    const groupHeaders = Array.from(
-      { length: maxGroups },
-      (_, idx) => `提取分组${idx + 1} ($${idx + 1})`,
+    const groupHeaders = Array.from({ length: maxGroups }, (_, idx) =>
+      tr(`提取分组${idx + 1} ($${idx + 1})`),
     );
     const headerCols = [
-      "邮箱账号",
-      "泛解析子号",
-      "文件夹",
-      "邮件主题",
-      "发件人",
-      "匹配内容",
+      tr("邮箱账号"),
+      tr("泛解析子号"),
+      tr("文件夹"),
+      tr("邮件主题"),
+      tr("发件人"),
+      tr("匹配内容"),
       ...groupHeaders,
-      "邮件备注",
-      "收件时间",
+      tr("邮件备注"),
+      tr("收件时间"),
     ];
     const lines = [
       headerCols.join("\t"),
@@ -3778,143 +3877,155 @@ export const ContentFilterModal: React.FC<{
           </motion.button>
         </div>
 
-        {showAdvanced && (
-          <div className="rounded-2xl border border-slate-200/80 dark:border-white/[0.08] bg-slate-50/75 dark:bg-white/[0.025] p-3 space-y-2.5">
-            <div className="grid grid-cols-1 md:grid-cols-3 gap-2">
-              <div>
-                <label className="md-fs-2xs font-semibold text-slate-500 block mb-1">
-                  零正则前特征词（支持 || 分隔多列同时截取）
-                </label>
-                <input
-                  value={extractBefore}
-                  onChange={(e) => setExtractBefore(e.target.value)}
-                  placeholder="例如：订单号：||金额： 或 code is "
-                  className={INPUT_CLS}
-                />
-              </div>
-              <div>
-                <label className="md-fs-2xs font-semibold text-slate-500 block mb-1">
-                  零正则后特征词（支持 || 分隔对应每列结束词）
-                </label>
-                <input
-                  value={extractAfter}
-                  onChange={(e) => setExtractAfter(e.target.value)}
-                  placeholder="例如：，||元 或 ."
-                  className={INPUT_CLS}
-                />
-              </div>
-              <div>
-                <label className="md-fs-2xs font-semibold text-slate-500 block mb-1">
-                  泛解析子号定向过滤（Catch-All 子邮箱）
-                </label>
-                <input
-                  value={catchAllFilter}
-                  onChange={(e) => setCatchAllFilter(e.target.value)}
-                  placeholder="例如：shop01@yourdomain.com"
-                  className={INPUT_CLS}
-                />
-              </div>
-            </div>
-
-            <div className="pt-2 border-t border-slate-200/60 dark:border-white/[0.06] space-y-2">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <div className="flex items-center gap-2">
-                  <span className="font-semibold text-slate-700 dark:text-slate-200">
-                    多字段逻辑条件
-                  </span>
-                  <div className="md-fs-2xs inline-flex rounded-lg border border-slate-200 dark:border-white/10 bg-white dark:bg-white/[0.04] p-0.5">
-                    <button
-                      type="button"
-                      onClick={() => setLogic("and")}
-                      className={`rounded-md px-2 py-0.5 font-semibold cursor-pointer ${
-                        logic === "and"
-                          ? "md-active-pill md-text-accent"
-                          : "text-slate-500"
-                      }`}
-                    >
-                      满足全部 (AND)
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setLogic("or")}
-                      className={`rounded-md px-2 py-0.5 font-semibold cursor-pointer ${
-                        logic === "or"
-                          ? "md-active-pill md-text-accent"
-                          : "text-slate-500"
-                      }`}
-                    >
-                      满足任一 (OR)
-                    </button>
+        <AnimatePresence initial={false}>
+          {showAdvanced && (
+            <motion.div
+              initial={{ opacity: 0, height: 0 }}
+              animate={{ opacity: 1, height: "auto" }}
+              exit={{ opacity: 0, height: 0 }}
+              transition={{ duration: 0.18, ease: [0.22, 1, 0.36, 1] }}
+              className="overflow-hidden"
+            >
+              <div className="rounded-2xl border border-slate-200/80 dark:border-white/[0.08] bg-slate-50/75 dark:bg-white/[0.025] p-3 space-y-2.5">
+                <div className="grid grid-cols-1 md:grid-cols-3 gap-2">
+                  <div>
+                    <label className="md-fs-2xs font-semibold text-slate-500 block mb-1">
+                      零正则前特征词（支持 || 分隔多列同时截取）
+                    </label>
+                    <input
+                      value={extractBefore}
+                      onChange={(e) => setExtractBefore(e.target.value)}
+                      placeholder="例如：订单号：||金额： 或 code is "
+                      className={INPUT_CLS}
+                    />
+                  </div>
+                  <div>
+                    <label className="md-fs-2xs font-semibold text-slate-500 block mb-1">
+                      零正则后特征词（支持 || 分隔对应每列结束词）
+                    </label>
+                    <input
+                      value={extractAfter}
+                      onChange={(e) => setExtractAfter(e.target.value)}
+                      placeholder="例如：，||元 或 ."
+                      className={INPUT_CLS}
+                    />
+                  </div>
+                  <div>
+                    <label className="md-fs-2xs font-semibold text-slate-500 block mb-1">
+                      泛解析子号定向过滤（Catch-All 子邮箱）
+                    </label>
+                    <input
+                      value={catchAllFilter}
+                      onChange={(e) => setCatchAllFilter(e.target.value)}
+                      placeholder="例如：shop01@yourdomain.com"
+                      className={INPUT_CLS}
+                    />
                   </div>
                 </div>
-                <button
-                  type="button"
-                  onClick={handleAddCondition}
-                  className="md-hover-accent-border md-fs-xs inline-flex items-center gap-1 rounded-xl border border-slate-200 dark:border-white/10 bg-white dark:bg-white/[0.05] px-2.5 py-1 font-semibold text-slate-700 dark:text-slate-200 cursor-pointer"
-                >
-                  <Plus className="h-3 w-3 md-text-accent" />
-                  添加条件行
-                </button>
-              </div>
 
-              {conditions.map((cond, idx) => (
-                <div key={idx} className="flex flex-wrap items-center gap-2">
-                  <UiSelect
-                    size="sm"
-                    className="w-40"
-                    value={cond.field}
-                    onChange={(val) =>
-                      handleUpdateCondition(idx, {
-                        field: val as FilterConditionItem["field"],
-                      })
-                    }
-                    options={[
-                      { value: "any", label: "全部字段" },
-                      { value: "sender", label: "发件人" },
-                      { value: "recipient", label: "收件人 / 泛解析子号" },
-                      { value: "subject", label: "邮件主题" },
-                      { value: "body", label: "邮件正文" },
-                      { value: "note", label: "邮件备注" },
-                    ]}
-                  />
-                  <UiSelect
-                    size="sm"
-                    className="w-28"
-                    value={cond.op}
-                    onChange={(val) =>
-                      handleUpdateCondition(idx, {
-                        op: val as FilterConditionItem["op"],
-                      })
-                    }
-                    options={[
-                      { value: "contains", label: "包含" },
-                      { value: "not_contains", label: "不包含" },
-                      { value: "equals", label: "等于" },
-                      { value: "starts_with", label: "前缀匹配" },
-                      { value: "regex", label: "正则匹配" },
-                    ]}
-                  />
-                  <input
-                    value={cond.value}
-                    onChange={(e) =>
-                      handleUpdateCondition(idx, { value: e.target.value })
-                    }
-                    onKeyDown={(e) => e.key === "Enter" && canRun && handleRun()}
-                    placeholder="输入该字段匹配值…"
-                    className="md-input flex-1 min-w-[160px] rounded-xl border border-slate-200 dark:border-white/10 bg-white dark:bg-white/[0.05] px-2.5 py-1"
-                  />
-                  <button
-                    type="button"
-                    onClick={() => handleRemoveCondition(idx)}
-                    className="rounded-lg p-1 text-slate-400 hover:bg-red-500/10 hover:text-red-500 cursor-pointer"
-                  >
-                    <Trash2 className="h-3.5 w-3.5" />
-                  </button>
+                <div className="pt-2 border-t border-slate-200/60 dark:border-white/[0.06] space-y-2">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex items-center gap-2">
+                      <span className="font-semibold text-slate-700 dark:text-slate-200">
+                        多字段逻辑条件
+                      </span>
+                      <div className="md-fs-2xs inline-flex rounded-lg border border-slate-200 dark:border-white/10 bg-white dark:bg-white/[0.04] p-0.5">
+                        <button
+                          type="button"
+                          onClick={() => setLogic("and")}
+                          className={`rounded-md px-2 py-0.5 font-semibold cursor-pointer ${
+                            logic === "and"
+                              ? "md-active-pill md-text-accent"
+                              : "text-slate-500"
+                          }`}
+                        >
+                          满足全部 (AND)
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setLogic("or")}
+                          className={`rounded-md px-2 py-0.5 font-semibold cursor-pointer ${
+                            logic === "or"
+                              ? "md-active-pill md-text-accent"
+                              : "text-slate-500"
+                          }`}
+                        >
+                          满足任一 (OR)
+                        </button>
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={handleAddCondition}
+                      className="md-hover-accent-border md-fs-xs inline-flex items-center gap-1 rounded-xl border border-slate-200 dark:border-white/10 bg-white dark:bg-white/[0.05] px-2.5 py-1 font-semibold text-slate-700 dark:text-slate-200 cursor-pointer"
+                    >
+                      <Plus className="h-3 w-3 md-text-accent" />
+                      添加条件行
+                    </button>
+                  </div>
+
+                  {conditions.map((cond, idx) => (
+                    <div key={idx} className="flex flex-wrap items-center gap-2">
+                      <UiSelect
+                        size="sm"
+                        className="w-40"
+                        value={cond.field}
+                        onChange={(val) =>
+                          handleUpdateCondition(idx, {
+                            field: val as FilterConditionItem["field"],
+                          })
+                        }
+                        options={[
+                          { value: "any", label: "全部字段" },
+                          { value: "sender", label: "发件人" },
+                          { value: "recipient", label: "收件人 / 泛解析子号" },
+                          { value: "subject", label: "邮件主题" },
+                          { value: "body", label: "邮件正文" },
+                          { value: "note", label: "邮件备注" },
+                        ]}
+                      />
+                      <UiSelect
+                        size="sm"
+                        className="w-28"
+                        value={cond.op}
+                        onChange={(val) =>
+                          handleUpdateCondition(idx, {
+                            op: val as FilterConditionItem["op"],
+                          })
+                        }
+                        options={[
+                          { value: "contains", label: "包含" },
+                          { value: "not_contains", label: "不包含" },
+                          { value: "equals", label: "等于" },
+                          { value: "starts_with", label: "前缀匹配" },
+                          { value: "regex", label: "正则匹配" },
+                        ]}
+                      />
+                      <input
+                        value={cond.value}
+                        onChange={(e) =>
+                          handleUpdateCondition(idx, { value: e.target.value })
+                        }
+                        onKeyDown={(e) =>
+                          e.key === "Enter" && canRun && handleRun()
+                        }
+                        placeholder="输入该字段匹配值…"
+                        className="md-input flex-1 min-w-[160px] rounded-xl border border-slate-200 dark:border-white/10 bg-white dark:bg-white/[0.05] px-2.5 py-1"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => handleRemoveCondition(idx)}
+                        className="rounded-lg p-1 text-slate-400 hover:bg-red-500/10 hover:text-red-500 cursor-pointer"
+                      >
+                        <Trash2 className="h-3.5 w-3.5" />
+                      </button>
+                    </div>
+                  ))}
                 </div>
-              ))}
-            </div>
-          </div>
-        )}
+              </div>
+            </motion.div>
+          )}
+        </AnimatePresence>
       </div>
 
       <div className="flex-1 overflow-auto min-h-0">
@@ -4176,6 +4287,7 @@ export const MailViewerModal: React.FC<{
   initialMessageId?: number;
   settings: EnterpriseSettings;
   fontSize?: number;
+  themeId?: ThemeId;
   isDarkTheme?: boolean;
   emailDarkAdapt?: boolean;
   onToggleEmailDarkAdapt?: () => void;
@@ -4198,6 +4310,7 @@ export const MailViewerModal: React.FC<{
   initialMessageId,
   settings,
   fontSize = 10,
+  themeId,
   isDarkTheme = false,
   emailDarkAdapt = false,
   onToggleEmailDarkAdapt,
@@ -4214,6 +4327,7 @@ export const MailViewerModal: React.FC<{
   onToast,
   onClose,
 }) => {
+  useLocale();
   const [list, setList] = useState<MailMessageSummary[]>([]);
   const [folderTab, setFolderTab] = useState<
     "all" | "inbox" | "junk" | "sent"
@@ -4222,15 +4336,25 @@ export const MailViewerModal: React.FC<{
   const [activeMsgId, setActiveMsgId] = useState<number | null>(
     initialMessageId ?? null,
   );
+  const activeMsgIdRef = useRef<number | null>(initialMessageId ?? null);
+  activeMsgIdRef.current = activeMsgId;
   const [detail, setDetail] = useState<MailMessageDetail | null>(null);
   const [loadingImages, setLoadingImages] = useState(false);
-  const reqSeqRef = React.useRef(0);
+  const reqSeqRef = useRef(0);
+  const loadSeqRef = useRef(0);
+  const didApplyInitialMsgRef = useRef(false);
+  const prevAccountIdRef = useRef(account.accountId);
+  if (prevAccountIdRef.current !== account.accountId) {
+    prevAccountIdRef.current = account.accountId;
+    didApplyInitialMsgRef.current = false;
+  }
   const [translatedCache, setTranslatedCache] = useState<{
     cacheKey: string;
     result: TranslatedMailResult;
   } | null>(null);
   const [showingTranslation, setShowingTranslation] = useState(false);
   const [translating, setTranslating] = useState(false);
+  const viewerTrSeqRef = useRef(0);
   const [viewerBatchMode, setViewerBatchMode] = useState(false);
   const [viewerCheckedIds, setViewerCheckedIds] = useState<Set<number>>(
     () => new Set(),
@@ -4246,6 +4370,8 @@ export const MailViewerModal: React.FC<{
     const seq = ++reqSeqRef.current;
     setActiveMsgId(targetId);
     if (!forceImages) {
+      viewerTrSeqRef.current += 1;
+      setTranslating(false);
       setShowingTranslation(false);
       setTranslatedCache(null);
     }
@@ -4285,22 +4411,63 @@ export const MailViewerModal: React.FC<{
   };
 
   const loadList = async () => {
+    const seq = ++loadSeqRef.current;
     const msgs = await api.listMessages(account.accountId, search, 500);
+    if (seq !== loadSeqRef.current) return;
     setList(msgs);
-    const targetId = initialMessageId ?? msgs[0]?.messageId;
-    if (targetId) {
-      await openMessageInstant(targetId, false);
+
+    const visibleMsgs =
+      folderTab === "all"
+        ? msgs
+        : msgs.filter((m) => classifyFolderKind(m.folder) === folderTab);
+
+    if (!didApplyInitialMsgRef.current) {
+      didApplyInitialMsgRef.current = true;
+      const initTarget =
+        initialMessageId != null &&
+        msgs.some((m) => m.messageId === initialMessageId)
+          ? initialMessageId
+          : (visibleMsgs[0]?.messageId ?? msgs[0]?.messageId);
+      if (initTarget != null) {
+        await openMessageInstant(initTarget, false);
+      } else {
+        setActiveMsgId(null);
+        setDetail(null);
+      }
+      return;
+    }
+
+    const curId = activeMsgIdRef.current;
+    if (curId != null && visibleMsgs.some((m) => m.messageId === curId)) {
+      return;
+    }
+    const nextId = visibleMsgs[0]?.messageId;
+    if (nextId != null) {
+      await openMessageInstant(nextId, false);
     }
   };
 
   useEffect(() => {
-    loadList();
+    void loadList();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [account.accountId, search]);
 
   const filteredByTab = useMemo(() => {
     if (folderTab === "all") return list;
     return list.filter((m) => classifyFolderKind(m.folder) === folderTab);
   }, [list, folderTab]);
+
+  useEffect(() => {
+    if (!didApplyInitialMsgRef.current) return;
+    const curId = activeMsgIdRef.current;
+    if (curId != null && filteredByTab.some((m) => m.messageId === curId)) {
+      return;
+    }
+    if (filteredByTab[0]) {
+      void openMessageInstant(filteredByTab[0].messageId, false);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [folderTab]);
 
   const viewerCheckedVisible = useMemo(
     () =>
@@ -4843,18 +5010,23 @@ export const MailViewerModal: React.FC<{
                           setShowingTranslation(true);
                           return;
                         }
+                        const trSeq = ++viewerTrSeqRef.current;
+                        const reqCacheKey = viewerCacheKey;
                         setTranslating(true);
                         try {
                           const res = await onTranslateDetail(detail);
+                          if (trSeq !== viewerTrSeqRef.current) return;
                           if (res !== null) {
                             setTranslatedCache({
-                              cacheKey: viewerCacheKey,
+                              cacheKey: reqCacheKey,
                               result: res,
                             });
                             setShowingTranslation(true);
                           }
                         } finally {
-                          setTranslating(false);
+                          if (trSeq === viewerTrSeqRef.current) {
+                            setTranslating(false);
+                          }
                         }
                       }}
                       className={`inline-flex items-center gap-1 rounded-xl border px-2.5 py-1 transition cursor-pointer ${
@@ -4999,6 +5171,7 @@ export const MailViewerModal: React.FC<{
                   matchedCodes={detail.summary.matchedValues}
                   highlightKeyword={search}
                   fontSize={fontSize}
+                  themeId={themeId}
                   darkAdapt={isDarkTheme && emailDarkAdapt}
                   onExternalLink={onExternalLink}
                   onNotify={onToast}
@@ -5038,6 +5211,7 @@ export const SecurityAuditModal: React.FC<{
   onClose: () => void;
   onToast: (msg: string) => void;
 }> = ({ account, onClose, onToast }) => {
+  useLocale();
   const [outcome, setOutcome] = useState<SecurityAuditOutcome | null>(null);
   const [loading, setLoading] = useState(true);
   const [challenge, setChallenge] = useState<DeviceCodeChallenge | null>(null);
@@ -5306,6 +5480,7 @@ export const UpdateModal: React.FC<{
   onSkipVersion,
   onClose,
 }) => {
+  useLocale();
   const cleanedNotes = useMemo(
     () => cleanReleaseNotesForModal(info.releaseNotes, info.latestVersion),
     [info.latestVersion, info.releaseNotes],
@@ -5479,6 +5654,7 @@ export const ChangelogModal: React.FC<{
   onCheckUpdate: () => void;
   onClose: () => void;
 }> = ({ currentVersion, themeId = "snow", onCheckUpdate, onClose }) => {
+  useLocale();
   return (
     <ModalShell onClose={onClose} maxWidthPx={580} zIndexClass="z-[60]">
       <div className="p-5 space-y-3.5 text-xs">
@@ -5578,6 +5754,7 @@ export const CloseWindowModal: React.FC<{
   onConfirm: (action: "tray" | "exit", remember: boolean) => void;
   onCancel: () => void;
 }> = ({ onConfirm, onCancel }) => {
+  useLocale();
   const [remember, setRemember] = useState(false);
   return (
     <ModalShell onClose={onCancel} maxWidthClass="max-w-md">
@@ -5646,6 +5823,8 @@ export const CloseWindowModal: React.FC<{
 
 export const StandaloneEmlViewerModal: React.FC<{
   detail: MailMessageDetail;
+  fontSize?: number;
+  themeId?: ThemeId;
   isDarkTheme: boolean;
   emailDarkMode: "auto" | "light";
   onTranslateDetail: (
@@ -5656,6 +5835,8 @@ export const StandaloneEmlViewerModal: React.FC<{
   onClose: () => void;
 }> = ({
   detail,
+  fontSize = 10,
+  themeId,
   isDarkTheme,
   emailDarkMode,
   onTranslateDetail,
@@ -5663,12 +5844,21 @@ export const StandaloneEmlViewerModal: React.FC<{
   onToast,
   onClose,
 }) => {
+  useLocale();
   const [translated, setTranslated] = useState<TranslatedMailResult | null>(
     null,
   );
   const [showingTranslation, setShowingTranslation] = useState(false);
   const [translating, setTranslating] = useState(false);
   const [forceLightPaper, setForceLightPaper] = useState(false);
+  const translateSeqRef = useRef(0);
+
+  useEffect(() => {
+    translateSeqRef.current += 1;
+    setTranslated(null);
+    setShowingTranslation(false);
+    setTranslating(false);
+  }, [detail]);
 
   const adaptDark = isDarkTheme && emailDarkMode === "auto" && !forceLightPaper;
   const activeTr = showingTranslation ? translated : null;
@@ -5747,15 +5937,19 @@ export const StandaloneEmlViewerModal: React.FC<{
                 setShowingTranslation(true);
                 return;
               }
+              const seq = ++translateSeqRef.current;
               setTranslating(true);
               try {
                 const res = await onTranslateDetail(detail);
+                if (seq !== translateSeqRef.current) return;
                 if (res) {
                   setTranslated(res);
                   setShowingTranslation(true);
                 }
               } finally {
-                setTranslating(false);
+                if (seq === translateSeqRef.current) {
+                  setTranslating(false);
+                }
               }
             }}
             className={`inline-flex items-center gap-1 rounded-lg border px-2.5 py-1 text-xs font-medium transition cursor-pointer ${
@@ -5793,12 +5987,13 @@ export const StandaloneEmlViewerModal: React.FC<{
 
       <div className="flex-1 min-h-0 overflow-hidden bg-slate-50/50 dark:bg-slate-950/35">
         <IsolatedEmailFrame
-          messageKey={`eml:${activeTr ? "tr" : "orig"}`}
+          messageKey={`eml:${detail.summary.accountEmail}:${detail.summary.subject}:${activeTr ? "tr" : "orig"}`}
           html={activeTr ? activeTr.html : detail.sanitizedWebHtml}
           plainText={activeTr ? activeTr.plainText : detail.textBody}
           usesHtml={activeTr ? activeTr.usesHtml : detail.usesHtml}
           matchedCodes={detail.summary.matchedValues}
-          fontSize={12}
+          fontSize={fontSize}
+          themeId={themeId}
           darkAdapt={adaptDark}
           onExternalLink={onExternalLink}
           onNotify={onToast}

@@ -41,6 +41,7 @@ import {
   resolveAppLocale,
   setCurrentLocale,
   tr,
+  useLocaleSnapshot,
 } from "./i18n/core";
 import {
   applyThemeToDom,
@@ -263,29 +264,32 @@ const DEFAULT_UI: UiPreferences = {
 };
 
 export const App: React.FC = () => {
+  useLocaleSnapshot();
   const dialog = useDialog();
   const [activeTab, setActiveTabRaw] = useState<"dashboard" | "workspace">(
     "dashboard",
   );
+  const activeTabRef = useRef<"dashboard" | "workspace">("dashboard");
+  activeTabRef.current = activeTab;
   const [workspaceMounted, setWorkspaceMounted] = useState(false);
+  const [workspacePrewarmed, setWorkspacePrewarmed] = useState(false);
   const [tabAnimating, setTabAnimating] = useState(false);
   const tabAnimTimerRef = useRef<number | null>(null);
 
   const setActiveTab = useCallback((next: "dashboard" | "workspace") => {
     setWorkspaceMounted(true);
-    setActiveTabRaw((prev) => {
-      if (prev !== next) {
-        setTabAnimating(true);
-        if (tabAnimTimerRef.current !== null) {
-          window.clearTimeout(tabAnimTimerRef.current);
-        }
-        tabAnimTimerRef.current = window.setTimeout(() => {
-          tabAnimTimerRef.current = null;
-          setTabAnimating(false);
-        }, 380);
+    if (activeTabRef.current !== next) {
+      activeTabRef.current = next;
+      setTabAnimating(true);
+      if (tabAnimTimerRef.current !== null) {
+        window.clearTimeout(tabAnimTimerRef.current);
       }
-      return next;
-    });
+      tabAnimTimerRef.current = window.setTimeout(() => {
+        tabAnimTimerRef.current = null;
+        setTabAnimating(false);
+      }, 520);
+      setActiveTabRaw(next);
+    }
   }, []);
   const [presets, setPresets] = useState<ProviderPreset[]>([]);
   const [overview, setOverview] = useState<DashboardOverview | null>(null);
@@ -477,7 +481,22 @@ export const App: React.FC = () => {
   messageQueryRef.current = messageQuery;
   const composeOpenRef = useRef<boolean>(false);
   composeOpenRef.current = Boolean(composeState);
+  const appLockedRef = useRef<boolean>(false);
+  appLockedRef.current = appLocked;
   const overviewStreamTimerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    if (typeof document !== "undefined") {
+      document.documentElement.setAttribute(
+        "data-app-locked",
+        appLocked ? "1" : "0",
+      );
+    }
+    if (appLocked && typeof window !== "undefined") {
+      setIsDraggingFile(false);
+      window.dispatchEvent(new Event("maildesk-app-locked"));
+    }
+  }, [appLocked]);
 
   const dismissToast = useCallback((id: string) => {
     setToasts((prev) => prev.filter((x) => x.id !== id));
@@ -712,6 +731,7 @@ export const App: React.FC = () => {
               // 首帧完整亮起后利用浏览器空闲时间静默预热全部二级业务弹窗分包与邮箱工作区后台图层
               const runIdlePrewarm = () => {
                 preloadAllSecondaryModals();
+                setWorkspacePrewarmed(true);
                 setWorkspaceMounted(true);
               };
               const ric = (
@@ -812,6 +832,8 @@ export const App: React.FC = () => {
         setEnterprise(ent);
         setUi(normUi);
         applyThemeToDom(normUi.themeId);
+        applyFontPreferencesToDom(normUi);
+        setCurrentLocale(resolveAppLocale(normUi.language));
         persistThemePrefsToLocalStorage(normUi);
         api.syncWindowThemeBg(normUi.themeId).catch(() => {});
         setHiddenColumns(hidden);
@@ -835,200 +857,276 @@ export const App: React.FC = () => {
     ],
   );
 
-  // Tauri 后端事件订阅（100ms 批量进度合并 + IDLE 秒级接码推送 + 拖放导入）
+  // Tauri 后端事件订阅（100ms 批量进度合并 + IDLE 秒级接码推送 + 拖放导入，使用稳定 Ref 与 disposed 守卫杜绝切号/搜信时重绑泄漏）
   useEffect(() => {
+    let disposed = false;
     const unlisteners: Array<() => void> = [];
+    const track = (p: Promise<() => void>) => {
+      p.then((u) => {
+        if (disposed) {
+          u();
+        } else {
+          unlisteners.push(u);
+        }
+      }).catch(() => {});
+    };
 
-    listen<FetchProgressBatchEvent>("fetch-progress-batch", (ev) => {
-      const { completed, total, summaries, newMessages } = ev.payload;
-      setFetchProgress({ completed, total });
+    track(
+      listen<FetchProgressBatchEvent>("fetch-progress-batch", (ev) => {
+        if (appLockedRef.current) return;
+        const { completed, total, summaries, newMessages } = ev.payload;
+        setFetchProgress({ completed, total });
 
-      if (summaries.length > 0) {
-        const patchMap = new Map(summaries.map((s) => [s.accountId, s]));
-        const nowIso = new Date().toISOString();
-        setAccounts((prev) =>
-          prev.map((a) => {
-            const hit =
-              a.accountId != null ? patchMap.get(a.accountId) : undefined;
-            if (!hit) return a;
-            return {
-              ...a,
-              status: hit.status,
-              statusLabel: hit.statusLabel,
-              statusDetail: hit.detail,
-              lastFetchAt: hit.status === "success" ? nowIso : a.lastFetchAt,
-            };
-          }),
-        );
-      }
+        if (summaries.length > 0) {
+          const patchMap = new Map(summaries.map((s) => [s.accountId, s]));
+          const nowIso = new Date().toISOString();
+          setAccounts((prev) =>
+            prev.map((a) => {
+              const hit =
+                a.accountId != null ? patchMap.get(a.accountId) : undefined;
+              if (!hit) return a;
+              return {
+                ...a,
+                status: hit.status,
+                statusLabel: hit.statusLabel,
+                statusDetail: hit.detail,
+                lastFetchAt: hit.status === "success" ? nowIso : a.lastFetchAt,
+              };
+            }),
+          );
+        }
 
-      // 流式“边收边出信”：每个账号一取到新信立即推入前端列表与概览统计，无需等待整批任务跑完
-      if (newMessages && newMessages.length > 0) {
-        const curAid = selectedAccountIdRef.current;
-        const curQ = messageQueryRef.current.trim().toLowerCase();
-        const filteredIncoming = newMessages.filter((m) => {
-          if (curAid != null && m.accountId !== curAid) return false;
-          if (curQ) {
-            const hay =
-              `${m.subject} ${m.sender} ${m.senderDisplay} ${m.accountEmail} ${m.note ?? ""}`.toLowerCase();
-            if (!hay.includes(curQ)) return false;
-          }
-          return true;
-        });
-
-        if (filteredIncoming.length > 0) {
-          setMessages((prev) => {
-            const seen = new Set<number>();
-            const merged: MailMessageSummary[] = [];
-            for (const item of [...filteredIncoming, ...prev]) {
-              if (!seen.has(item.messageId)) {
-                seen.add(item.messageId);
-                merged.push(item);
-              }
+        // 流式“边收边出信”：每个账号一取到新信立即推入前端列表与概览统计，无需等待整批任务跑完
+        if (newMessages && newMessages.length > 0) {
+          const curAid = selectedAccountIdRef.current;
+          const curQ = messageQueryRef.current.trim().toLowerCase();
+          const filteredIncoming = newMessages.filter((m) => {
+            if (curAid != null && m.accountId !== curAid) return false;
+            if (curQ) {
+              const hay =
+                `${m.subject} ${m.sender} ${m.senderDisplay} ${m.accountEmail} ${m.note ?? ""}`.toLowerCase();
+              if (!hay.includes(curQ)) return false;
             }
-            merged.sort((a, b) => {
-              const ta = a.receivedAt || a.createdAt || "";
-              const tb = b.receivedAt || b.createdAt || "";
-              if (ta !== tb) return tb.localeCompare(ta);
-              return b.messageId - a.messageId;
-            });
-            return merged.slice(0, 3000);
+            return true;
           });
-        }
 
-        if (overviewStreamTimerRef.current === null) {
-          overviewStreamTimerRef.current = window.setTimeout(() => {
-            overviewStreamTimerRef.current = null;
-            api.getDashboardOverview().then(setOverview).catch(() => {});
-          }, 550);
-        }
-      }
-    }).then((u) => unlisteners.push(u));
+          if (filteredIncoming.length > 0) {
+            setMessages((prev) => {
+              const seen = new Set<number>();
+              const merged: MailMessageSummary[] = [];
+              for (const item of [...filteredIncoming, ...prev]) {
+                if (!seen.has(item.messageId)) {
+                  seen.add(item.messageId);
+                  merged.push(item);
+                }
+              }
+              merged.sort((a, b) => {
+                const ta = a.receivedAt || a.createdAt || "";
+                const tb = b.receivedAt || b.createdAt || "";
+                if (ta !== tb) return tb.localeCompare(ta);
+                return b.messageId - a.messageId;
+              });
+              return merged.slice(0, 3000);
+            });
+          }
 
-    listen<{ total: number; newMessages: number }>(
-      "fetch-finished",
-      async (ev) => {
-        setFetchRunning(false);
-        setFetchStopping(false);
-        setFetchProgress(null);
-        await reloadCoreData();
-        await reloadMessages(selectedAccountId, messageQuery);
-        if (ev.payload.newMessages > 0) {
-          showToast(`收取完成：新增 ${ev.payload.newMessages} 封邮件`);
+          if (overviewStreamTimerRef.current === null) {
+            overviewStreamTimerRef.current = window.setTimeout(() => {
+              overviewStreamTimerRef.current = null;
+              if (!appLockedRef.current) {
+                api.getDashboardOverview().then(setOverview).catch(() => {});
+              }
+            }, 550);
+          }
+        }
+      }),
+    );
+
+    track(
+      listen<{ total: number; newMessages: number }>(
+        "fetch-finished",
+        async (ev) => {
+          setFetchRunning(false);
+          setFetchStopping(false);
+          setFetchProgress(null);
+          if (appLockedRef.current) return;
+          await reloadCoreData();
+          await reloadMessages(
+            selectedAccountIdRef.current,
+            messageQueryRef.current,
+          );
+          if (ev.payload.newMessages > 0) {
+            showToast(`收取完成：新增 ${ev.payload.newMessages} 封邮件`);
+            try {
+              sendNotification({
+                title: tr("MailDesk 新邮件"),
+                body: tr(
+                  `本次收件共收到 ${ev.payload.newMessages} 封新邮件`,
+                ),
+              });
+            } catch {
+              // ignore
+            }
+          } else {
+            showToast("取件任务已完成");
+          }
+        },
+      ),
+    );
+
+    track(
+      listen<IdleNewMailEvent>("idle-new-mail", async (ev) => {
+        const p = ev.payload;
+        if (appLockedRef.current) {
           try {
             sendNotification({
-              title: "MailDesk 新邮件",
-              body: `本次收件共收到 ${ev.payload.newMessages} 封新邮件`,
+              title: tr("MailDesk 新邮件"),
+              body: tr(`新增 ${p.insertedCount} 封邮件`),
             });
           } catch {
             // ignore
           }
-        } else {
-          showToast("取件任务已完成");
+          return;
         }
-      },
-    ).then((u) => unlisteners.push(u));
-
-    listen<IdleNewMailEvent>("idle-new-mail", async (ev) => {
-      const p = ev.payload;
-      await reloadCoreData();
-      await reloadMessages(selectedAccountId, messageQuery);
-      const toastText = p.code
-        ? `⚡ 秒级接码 [${p.email}]${
-            p.autoCopied ? "（验证码已自动复制）" : ""
-          }`
-        : `⚡ 实时新邮件 [${p.email}]：${p.subject || "刚刚收到新邮件"}`;
-      showToast(toastText, {
-        code: p.code ?? undefined,
-        durationMs: 6500,
-        actionLabel: "查看",
-        onAction: () => {
-          setActiveTab("workspace");
-          setSelectedAccountId(p.accountId);
-        },
-      });
-      try {
-        sendNotification({
-          title: p.code ? `验证码 ${p.code} · MailDesk` : `新邮件 · ${p.email}`,
-          body: p.autoCopied
-            ? `已自动复制验证码 ${p.code}（${p.subject}）`
-            : p.subject || `新增 ${p.insertedCount} 封邮件`,
-        });
-      } catch {
-        // ignore
-      }
-    }).then((u) => unlisteners.push(u));
-
-    listen<string>("log-line", (ev) => {
-      setLogs((prev) => [...prev.slice(-1999), ev.payload]);
-    }).then((u) => unlisteners.push(u));
-
-    listen("window-close-requested", () => {
-      setCloseModalOpen(true);
-    }).then((u) => unlisteners.push(u));
-
-    listen<{ downloaded: number; total: number; percent: number }>(
-      "update-progress",
-      (ev) => {
-        setUpdateProgress(ev.payload);
-      },
-    ).then((u) => unlisteners.push(u));
-
-    listen<MailMessageDetail>("external-eml-opened", (ev) => {
-      setStandaloneEmlDetail(ev.payload);
-    }).then((u) => unlisteners.push(u));
-
-    listen<{ code: string; email: string; subject: string }>(
-      "hotkey-code-copied",
-      (ev) => {
-        showToast(
-          `已复制最新验证码：${ev.payload.code}（${ev.payload.email}）`,
-          { code: ev.payload.code, durationMs: 4200 },
+        await reloadCoreData();
+        await reloadMessages(
+          selectedAccountIdRef.current,
+          messageQueryRef.current,
         );
-      },
-    ).then((u) => unlisteners.push(u));
+        const toastText = p.code
+          ? `⚡ 秒级接码 [${p.email}]${
+              p.autoCopied ? "（验证码已自动复制）" : ""
+            }`
+          : `⚡ 实时新邮件 [${p.email}]：${p.subject || "刚刚收到新邮件"}`;
+        showToast(toastText, {
+          code: p.code ?? undefined,
+          durationMs: 6500,
+          actionLabel: "查看",
+          onAction: () => {
+            setActiveTab("workspace");
+            setSelectedAccountId(p.accountId);
+          },
+        });
+        try {
+          sendNotification({
+            title: p.code
+              ? tr(`验证码 ${p.code} · MailDesk`)
+              : tr(`新邮件 · ${p.email}`),
+            body: p.autoCopied
+              ? tr(`已自动复制验证码 ${p.code}（${p.subject}）`)
+              : p.subject || tr(`新增 ${p.insertedCount} 封邮件`),
+          });
+        } catch {
+          // ignore
+        }
+      }),
+    );
 
-    listen<EnterpriseSettings>("enterprise-settings-updated", (ev) => {
-      setEnterprise(ev.payload);
-    }).then((u) => unlisteners.push(u));
+    track(
+      listen<string>("log-line", (ev) => {
+        if (appLockedRef.current) return;
+        setLogs((prev) => [...prev.slice(-1999), ev.payload]);
+      }),
+    );
 
-    listen<boolean>("window-visibility-changed", (ev) => {
-      document.documentElement.dataset.hibernated = ev.payload ? "0" : "1";
-    }).then((u) => unlisteners.push(u));
+    track(
+      listen("window-close-requested", () => {
+        setCloseModalOpen(true);
+      }),
+    );
 
-    listen("accounts-tokens-refreshed", () => {
-      reloadCoreData().catch(() => {});
-    }).then((u) => unlisteners.push(u));
+    track(
+      listen<{ downloaded: number; total: number; percent: number }>(
+        "update-progress",
+        (ev) => {
+          setUpdateProgress(ev.payload);
+        },
+      ),
+    );
 
-    listen("local-api-mutated", () => {
-      reloadCoreData().catch(() => {});
-      reloadMessages(
-        selectedAccountIdRef.current,
-        messageQueryRef.current,
-      ).catch(() => {});
-    }).then((u) => unlisteners.push(u));
+    track(
+      listen<MailMessageDetail>("external-eml-opened", (ev) => {
+        if (!appLockedRef.current) {
+          setStandaloneEmlDetail(ev.payload);
+        }
+      }),
+    );
 
-    listen<{
-      total: number;
-      succeeded: number;
-      rotatedCount: number;
-    }>("auto-token-refresh-notified", (ev) => {
-      showToast(
-        `🔄 后台自动保活：已自动刷新并更新 ${ev.payload.rotatedCount} 个 Outlook 账号的最新 Token`,
-        { durationMs: 5200 },
-      );
-    }).then((u) => unlisteners.push(u));
+    track(
+      listen<{ code: string; email: string; subject: string }>(
+        "hotkey-code-copied",
+        (ev) => {
+          if (appLockedRef.current) return;
+          showToast(
+            `已复制最新验证码：${ev.payload.code}（${ev.payload.email}）`,
+            { code: ev.payload.code, durationMs: 4200 },
+          );
+        },
+      ),
+    );
 
-    listen<import("./types").OutlookAssistantSyncEvent>(
-      "outlook-assistant-synced",
-      (ev) => {
+    track(
+      listen<EnterpriseSettings>("enterprise-settings-updated", (ev) => {
+        setEnterprise(ev.payload);
+      }),
+    );
+
+    track(
+      listen<boolean>("window-visibility-changed", (ev) => {
+        document.documentElement.dataset.hibernated = ev.payload ? "0" : "1";
+      }),
+    );
+
+    track(
+      listen("accounts-tokens-refreshed", () => {
+        if (!appLockedRef.current) {
+          reloadCoreData().catch(() => {});
+        }
+      }),
+    );
+
+    track(
+      listen("local-api-mutated", () => {
+        if (appLockedRef.current) return;
         reloadCoreData().catch(() => {});
-        showToast(`🛡️ ${ev.payload.detail}`, { durationMs: 4600 });
-      },
-    ).then((u) => unlisteners.push(u));
+        reloadMessages(
+          selectedAccountIdRef.current,
+          messageQueryRef.current,
+        ).catch(() => {});
+      }),
+    );
 
-    getCurrentWebview()
-      .onDragDropEvent(async (event) => {
+    track(
+      listen<{
+        total: number;
+        succeeded: number;
+        rotatedCount: number;
+      }>("auto-token-refresh-notified", (ev) => {
+        if (appLockedRef.current) return;
+        showToast(
+          `🔄 后台自动保活：已自动刷新并更新 ${ev.payload.rotatedCount} 个 Outlook 账号的最新 Token`,
+          { durationMs: 5200 },
+        );
+      }),
+    );
+
+    track(
+      listen<import("./types").OutlookAssistantSyncEvent>(
+        "outlook-assistant-synced",
+        (ev) => {
+          if (appLockedRef.current) return;
+          reloadCoreData().catch(() => {});
+          showToast(`🛡️ ${ev.payload.detail}`, { durationMs: 4600 });
+        },
+      ),
+    );
+
+    track(
+      getCurrentWebview().onDragDropEvent(async (event) => {
+        if (appLockedRef.current) {
+          setIsDraggingFile(false);
+          return;
+        }
         const kind = event.payload.type;
         if (composeOpenRef.current) {
           setIsDraggingFile(false);
@@ -1081,10 +1179,11 @@ export const App: React.FC = () => {
             );
           }
         }
-      })
-      .then((u) => unlisteners.push(u));
+      }),
+    );
 
     return () => {
+      disposed = true;
       if (overviewStreamTimerRef.current !== null) {
         window.clearTimeout(overviewStreamTimerRef.current);
         overviewStreamTimerRef.current = null;
@@ -1092,11 +1191,10 @@ export const App: React.FC = () => {
       for (const u of unlisteners) u();
     };
   }, [
-    messageQuery,
     reloadCoreData,
     reloadMessages,
     restoreEncryptedBackupFromPath,
-    selectedAccountId,
+    setActiveTab,
     showToast,
   ]);
 
@@ -1117,7 +1215,7 @@ export const App: React.FC = () => {
     const dateTag = new Date().toISOString().slice(0, 10);
     const target = await saveDialog({
       defaultPath: `MailDesk-Backup-${dateTag}.mdbak`,
-      filters: [{ name: "MailDesk 加密迁移包", extensions: ["mdbak"] }],
+      filters: [{ name: tr("MailDesk 加密迁移包"), extensions: ["mdbak"] }],
     });
     if (!target) return;
     try {
@@ -1133,7 +1231,7 @@ export const App: React.FC = () => {
   const handleImportEncryptedBackup = useCallback(async () => {
     const picked = await openDialog({
       multiple: false,
-      filters: [{ name: "MailDesk 加密迁移包", extensions: ["mdbak"] }],
+      filters: [{ name: tr("MailDesk 加密迁移包"), extensions: ["mdbak"] }],
     });
     if (!picked || Array.isArray(picked)) return;
     await restoreEncryptedBackupFromPath(picked);
@@ -1142,7 +1240,7 @@ export const App: React.FC = () => {
   const handleOpenLocalEmlDialog = useCallback(async () => {
     const picked = await openDialog({
       multiple: false,
-      filters: [{ name: "RFC 5322 邮件原件", extensions: ["eml"] }],
+      filters: [{ name: tr("RFC 5322 邮件原件"), extensions: ["eml"] }],
     });
     if (!picked || Array.isArray(picked)) return;
     try {
@@ -1156,7 +1254,7 @@ export const App: React.FC = () => {
   const handleImportFromFile = useCallback(async () => {
     const picked = await openDialog({
       multiple: false,
-      filters: [{ name: "账号文件", extensions: ["txt", "csv", "json"] }],
+      filters: [{ name: tr("账号文件"), extensions: ["txt", "csv", "json"] }],
     });
     if (!picked || Array.isArray(picked)) return;
     try {
@@ -1238,7 +1336,9 @@ export const App: React.FC = () => {
     if (!hasLockPin) return;
     setLockPinInput("");
     setLockPinError("");
+    setIsDraggingFile(false);
     setAppLocked(true);
+    api.setAppLocked(true).catch(() => {});
   }, [hasLockPin]);
 
   const handleUnlockApp = useCallback(async () => {
@@ -1248,6 +1348,21 @@ export const App: React.FC = () => {
     try {
       const ok = await api.verifyAppLockPin(lockPinInput.trim());
       if (ok) {
+        const [recentLogs] = await Promise.all([
+          api.getRecentLogs().catch(() => [] as string[]),
+          reloadCoreData().catch(() => {}),
+          reloadMessages(
+            selectedAccountIdRef.current,
+            messageQueryRef.current,
+          ).catch(() => {}),
+        ]);
+        setLogs(recentLogs);
+        api
+          .takePendingLaunchEml()
+          .then((eml) => {
+            if (eml) setStandaloneEmlDetail(eml);
+          })
+          .catch(() => {});
         setAppLocked(false);
         setLockPinInput("");
         setLockPinError("");
@@ -1261,7 +1376,7 @@ export const App: React.FC = () => {
     } finally {
       setUnlockingPin(false);
     }
-  }, [lockPinInput, unlockingPin]);
+  }, [lockPinInput, reloadCoreData, reloadMessages, unlockingPin]);
 
   // 闲置无操作自动上锁监听（锁屏期间后台收件、IDLE 推送与 Token 自动刷新保持全速运行）
   useEffect(() => {
@@ -1322,6 +1437,28 @@ export const App: React.FC = () => {
       .catch(() => {});
   }, [totpAccountKey, totpEpoch30]);
 
+  const hasActiveNonPaletteModal = Boolean(
+    addAccountModal.open ||
+      batchEditAccountIds ||
+      importModal.open ||
+      composeState ||
+      filterAccountId !== undefined ||
+      viewerState ||
+      auditAccount ||
+      outlookAssistantState ||
+      attachmentPreviewState ||
+      credExportModal ||
+      aliveCheckOpen ||
+      settingsOpen ||
+      (updateModalOpen && updateInfo) ||
+      changelogModalOpen ||
+      standaloneEmlDetail ||
+      closeModalOpen,
+  );
+  const hasActivePrimaryModal = Boolean(
+    commandPaletteOpen || hasActiveNonPaletteModal,
+  );
+
   // 全局键盘快捷键（含 Ctrl+K 命令面板、Ctrl+L 立即锁屏、Ctrl+Shift+L 运行日志）
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -1329,26 +1466,38 @@ export const App: React.FC = () => {
       if (appLocked) return;
       const k = e.key.toLowerCase();
       if (k === "k") {
+        if (!commandPaletteOpen && hasActiveNonPaletteModal) return;
         e.preventDefault();
         setCommandPaletteOpen((v) => !v);
       } else if (k === "n") {
+        if (hasActiveNonPaletteModal) return;
         e.preventDefault();
+        setCommandPaletteOpen(false);
         setAddAccountModal({ open: true, editing: null });
       } else if (k === "i" && e.shiftKey) {
+        if (hasActiveNonPaletteModal) return;
         e.preventDefault();
+        setCommandPaletteOpen(false);
         setImportModal({ open: true, rows: null });
       } else if (k === "i") {
+        if (hasActiveNonPaletteModal) return;
         e.preventDefault();
+        setCommandPaletteOpen(false);
         handleImportFromFile();
       } else if (k === "m") {
+        if (hasActiveNonPaletteModal) return;
         e.preventDefault();
         if (accounts.length > 0) {
+          setCommandPaletteOpen(false);
           const target =
             accounts.find((a) => a.accountId === selectedAccountId) ??
             accounts[0];
           setComposeState({ senders: [target], seed: null });
+        } else {
+          showToast("请先添加至少一个邮箱账号后再写信");
         }
       } else if (k === "r") {
+        if (hasActiveNonPaletteModal) return;
         e.preventDefault();
         if (!fetchRunning) handleStartFetch([]);
       } else if (k === "l" && e.shiftKey) {
@@ -1368,10 +1517,12 @@ export const App: React.FC = () => {
   }, [
     accounts,
     appLocked,
+    commandPaletteOpen,
     fetchRunning,
     handleImportFromFile,
     handleLockApp,
     handleStartFetch,
+    hasActiveNonPaletteModal,
     hasLockPin,
     selectedAccountId,
   ]);
@@ -1392,13 +1543,8 @@ export const App: React.FC = () => {
       if (isEditable(activeEl) || isEditable(targetEl)) return;
       if (
         appLocked ||
-        addAccountModal.open ||
-        importModal.open ||
-        Boolean(composeState) ||
-        settingsOpen ||
-        commandPaletteOpen ||
-        filterAccountId !== undefined ||
-        Boolean(auditAccount)
+        hasActivePrimaryModal ||
+        Boolean(document.querySelector(".md-modal-backdrop"))
       ) {
         return;
       }
@@ -1426,17 +1572,7 @@ export const App: React.FC = () => {
     };
     window.addEventListener("paste", onGlobalPaste);
     return () => window.removeEventListener("paste", onGlobalPaste);
-  }, [
-    addAccountModal.open,
-    appLocked,
-    auditAccount,
-    commandPaletteOpen,
-    composeState,
-    filterAccountId,
-    importModal.open,
-    settingsOpen,
-    showToast,
-  ]);
+  }, [appLocked, hasActivePrimaryModal, showToast]);
 
   const handleSelectMessage = useCallback(
     async (messageId: number, forceRemote = false) => {
@@ -1640,7 +1776,7 @@ export const App: React.FC = () => {
       const picked = await openDialog({
         directory: true,
         multiple: false,
-        title: "选择邮件 HTML 网页归档导出目录",
+        title: tr("选择邮件 HTML 网页归档导出目录"),
       });
       if (!picked || Array.isArray(picked)) return;
       try {
@@ -2059,25 +2195,6 @@ export const App: React.FC = () => {
     [],
   );
 
-  const hasActivePrimaryModal = Boolean(
-    commandPaletteOpen ||
-      addAccountModal.open ||
-      batchEditAccountIds ||
-      importModal.open ||
-      composeState ||
-      filterAccountId !== undefined ||
-      viewerState ||
-      auditAccount ||
-      attachmentPreviewState ||
-      credExportModal ||
-      aliveCheckOpen ||
-      settingsOpen ||
-      (updateModalOpen && updateInfo) ||
-      changelogModalOpen ||
-      standaloneEmlDetail ||
-      closeModalOpen,
-  );
-
   const TAB_STAGE_ENTER = {
     type: "spring" as const,
     stiffness: 330,
@@ -2150,6 +2267,8 @@ export const App: React.FC = () => {
                 senders: [activeAccount ?? accounts[0]],
                 seed: null,
               });
+            } else {
+              showToast("请先添加至少一个邮箱账号后再写信");
             }
           }}
           onStartFetch={() => handleStartFetch([])}
@@ -2183,6 +2302,7 @@ export const App: React.FC = () => {
           accountsCount={accounts.length}
           abnormalCount={overview?.abnormalAccounts ?? 0}
           logsOpen={logsOpen}
+          hasLockPin={hasLockPin}
           onToggleLogs={() => setLogsOpen((v) => !v)}
           onOpenFilter={() => setFilterAccountId(selectedAccountId)}
           onExportBundle={handleExportBundle}
@@ -2287,10 +2407,14 @@ export const App: React.FC = () => {
               />
             </motion.div>
 
-            {/* 底层沉浸邮箱工作区（首帧后静默预挂载，点击零延迟 120fps 弹簧升起并无损保留滚动/筛选/邮件正文状态） */}
+            {/* 底层沉浸邮箱工作区（首帧后静默预挂载，冷启动 1.1s 内提前点击亦有弹簧升起动画，并无损保留滚动/筛选/邮件正文状态） */}
             {(workspaceMounted || activeTab === "workspace") && (
               <motion.div
-                initial={false}
+                initial={
+                  workspacePrewarmed
+                    ? false
+                    : { opacity: 0, y: 34, scale: 0.97 }
+                }
                 animate={
                   activeTab === "workspace"
                     ? { opacity: 1, y: 0, scale: 1 }
@@ -2316,6 +2440,7 @@ export const App: React.FC = () => {
                 }`}
               >
                 <WorkspaceTab
+                    isActive={activeTab === "workspace"}
                     themeId={ui.themeId}
                     accounts={accounts}
                     groups={groups}
@@ -2393,10 +2518,13 @@ export const App: React.FC = () => {
                     onDeleteAccounts={async (aids) => {
                       try {
                         await api.deleteAccounts(aids);
-                        if (
-                          selectedAccountId &&
-                          aids.includes(selectedAccountId)
-                        ) {
+                        const deletingCurrent = Boolean(
+                          selectedAccountId && aids.includes(selectedAccountId),
+                        );
+                        const nextAid = deletingCurrent
+                          ? null
+                          : selectedAccountId;
+                        if (deletingCurrent) {
                           msgReqSeqRef.current += 1;
                           setSelectedAccountId(null);
                           setSelectedMessageId(null);
@@ -2404,7 +2532,7 @@ export const App: React.FC = () => {
                           setHydratingRemoteImages(false);
                         }
                         await reloadCoreData();
-                        await reloadMessages(null, messageQuery);
+                        await reloadMessages(nextAid, messageQuery);
                         showToast("所选账号已删除");
                       } catch (e) {
                         showToast(String(e));
@@ -2435,7 +2563,11 @@ export const App: React.FC = () => {
                             showToast(
                               `⚡ ${out.summary.email} 新收 ${out.summary.insertedCount} 封邮件${codeHint}`,
                             );
-                            if (firstNew) {
+                            if (
+                              firstNew &&
+                              (selectedAccountIdRef.current === aid ||
+                                selectedAccountIdRef.current === null)
+                            ) {
                               handleSelectMessage(firstNew.messageId);
                             }
                           } else {
@@ -2591,6 +2723,7 @@ export const App: React.FC = () => {
                     selectedAccountId={selectedAccountId}
                     onSelectAccount={(aid) => {
                       msgReqSeqRef.current += 1;
+                      setReaderHighlightQuery("");
                       setSelectedAccountId(aid);
                       setSelectedMessageId(null);
                       setSelectedMessageDetail(null);
@@ -2756,7 +2889,7 @@ export const App: React.FC = () => {
               </span>
               <span className="hidden sm:inline-block h-2.5 w-px bg-slate-300/75 dark:bg-white/10 shrink-0" />
               <span className="hidden sm:inline shrink-0">
-                主题{" "}
+                <span>外观主题</span>{" "}
                 <strong className="font-semibold text-slate-700 dark:text-slate-200">
                   {currentTheme.name}
                 </strong>
@@ -2848,10 +2981,12 @@ export const App: React.FC = () => {
               currentThemeId={ui.themeId}
               themeMode={ui.themeMode}
               proxyEnabled={enterprise.proxyFetchEnabled}
+              hasLockPin={hasLockPin}
               onClose={() => setCommandPaletteOpen(false)}
               onNavigateTab={setActiveTab}
               onSelectAccount={(aid) => {
                 msgReqSeqRef.current += 1;
+                setReaderHighlightQuery("");
                 setSelectedAccountId(aid);
                 setSelectedMessageId(null);
                 setSelectedMessageDetail(null);
@@ -2928,6 +3063,7 @@ export const App: React.FC = () => {
               initial={addAccountModal.editing}
               presets={presets}
               groups={groups}
+              proxies={proxies}
               onClose={() => setAddAccountModal({ open: false, editing: null })}
               onSaved={reloadCoreData}
               onToast={showToast}
@@ -3002,6 +3138,7 @@ export const App: React.FC = () => {
               account={viewerState.account}
               initialMessageId={viewerState.messageId}
               settings={enterprise}
+              themeId={ui.themeId}
               fontSize={ui.fontSize}
               isDarkTheme={currentTheme.isDark}
               emailDarkAdapt={emailDarkAdapt}
@@ -3095,7 +3232,34 @@ export const App: React.FC = () => {
                 setActiveTab("workspace");
                 setExternalCheckedAccountIds(ids);
               }}
-              onAccountsMutated={reloadCoreData}
+              onAccountsMutated={async () => {
+                const [, freshAccs, grps, tgs, prxs, ov] = await Promise.all([
+                  Promise.resolve(null),
+                  api.listAccounts(),
+                  api.listGroups(),
+                  api.listTags(),
+                  api.listProxies(),
+                  api.getDashboardOverview(),
+                ]);
+                setAccounts(freshAccs);
+                setGroups(grps);
+                setTags(tgs);
+                setProxies(prxs);
+                setOverview(ov);
+                const curAid = selectedAccountIdRef.current;
+                const stillExists =
+                  curAid == null ||
+                  freshAccs.some((a) => a.accountId === curAid);
+                const nextAid = stillExists ? curAid : null;
+                if (!stillExists) {
+                  msgReqSeqRef.current += 1;
+                  setSelectedAccountId(null);
+                  setSelectedMessageId(null);
+                  setSelectedMessageDetail(null);
+                  setHydratingRemoteImages(false);
+                }
+                await reloadMessages(nextAid, messageQueryRef.current);
+              }}
               onToast={showToast}
             />
           )}
@@ -3142,9 +3306,13 @@ export const App: React.FC = () => {
                 api.saveAllSettings(enterprise, nextUi, null).catch(() => {});
               }}
               onPreviewLaunchAnimation={() => {
+                setPreviewLanguage(null);
+                applyFontPreferencesToDom(ui);
                 setSettingsOpen(false);
-                setSplashRunKey((k) => k + 1);
-                playLaunchSplashTimeline();
+                window.setTimeout(() => {
+                  setSplashRunKey((k) => k + 1);
+                  playLaunchSplashTimeline();
+                }, 185);
               }}
               onPinSettingsUpdated={(updatedEnt) => setEnterprise(updatedEnt)}
               onProxiesChanged={reloadCoreData}
@@ -3195,6 +3363,8 @@ export const App: React.FC = () => {
             <StandaloneEmlViewerModal
               key="modal-standalone-eml"
               detail={standaloneEmlDetail}
+              themeId={ui.themeId}
+              fontSize={ui.fontSize}
               isDarkTheme={currentTheme.isDark}
               emailDarkMode={ui.emailDarkMode === "light" ? "light" : "auto"}
               onTranslateDetail={handleTranslateDetail}
@@ -3219,7 +3389,7 @@ export const App: React.FC = () => {
         </AnimatePresence>
       </>
 
-      {/* 应用级隐私 PIN 码毛玻璃全屏锁屏遮罩（周围空白仍支持顺滑拖拽窗口，后台收件/IDLE/刷票全速不中断） */}
+      {/* 应用级隐私 PIN 码毛玻璃全屏锁屏遮罩（最高层级覆盖一切浮层，周围空白仍支持顺滑拖拽窗口，后台收件/IDLE/刷票全速不中断） */}
       <AnimatePresence>
         {appLocked && hasLockPin && (
           <motion.div
@@ -3228,7 +3398,7 @@ export const App: React.FC = () => {
             animate={{ opacity: 1 }}
             exit={{ opacity: 0 }}
             transition={{ duration: 0.18 }}
-            className="fixed inset-0 z-[120] flex flex-col items-center justify-center bg-slate-950/70 dark:bg-black/80 backdrop-blur-2xl p-6 select-none"
+            className="md-modal-backdrop fixed inset-0 z-[220] flex flex-col items-center justify-center bg-slate-950/72 dark:bg-black/82 backdrop-blur-2xl p-6 select-none"
           >
             <motion.div
               data-no-drag
@@ -3307,7 +3477,7 @@ export const App: React.FC = () => {
                 clearBootSplashTimers();
                 const tDone = window.setTimeout(
                   () => setBootSplashPhase("done"),
-                  580,
+                  615,
                 );
                 bootSplashTimersRef.current = [tDone];
                 return "exiting";

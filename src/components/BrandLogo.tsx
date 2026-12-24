@@ -1,4 +1,5 @@
 import React, { useId } from "react";
+import { useLocale } from "../i18n/core";
 import type { ThemeId } from "../types";
 
 export interface BrandLogoPalette {
@@ -384,6 +385,7 @@ export const AnimatedLaunchSplash: React.FC<AnimatedLaunchSplashProps> = ({
   exiting,
   onSkip,
 }) => {
+  useLocale();
   const rawUid = useId().replace(/[^a-zA-Z0-9_-]/g, "");
   const ns = `mdSplash-${rawUid}-${themeId}`;
   const p = getBrandLogoPalette(themeId);

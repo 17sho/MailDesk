@@ -399,19 +399,26 @@ export const api = {
     apiUrl: string,
     proxyType: ProxyType,
     replacePool: boolean,
+    upstreamEnabled?: boolean,
+    upstreamUrl?: string,
   ) =>
     invoke<number>("fetch_proxies_from_api_cmd", {
       apiUrl,
       proxyType,
       replacePool,
+      upstreamEnabled: upstreamEnabled ?? null,
+      upstreamUrl: upstreamUrl ?? null,
     }),
   toggleProxyEnabled: (proxyId: number, enabled: boolean) =>
     invoke<void>("toggle_proxy_enabled", { proxyId, enabled }),
   setDefaultProxy: (proxyId: number) =>
     invoke<void>("set_default_proxy", { proxyId }),
   deleteProxy: (proxyId: number) => invoke<void>("delete_proxy", { proxyId }),
-  testAllProxiesSpeed: () =>
-    invoke<ProxySpeedOutcome[]>("test_all_proxies_speed"),
+  testAllProxiesSpeed: (upstreamEnabled?: boolean, upstreamUrl?: string) =>
+    invoke<ProxySpeedOutcome[]>("test_all_proxies_speed", {
+      upstreamEnabled: upstreamEnabled ?? null,
+      upstreamUrl: upstreamUrl ?? null,
+    }),
   disableDeadProxies: () => invoke<number>("disable_dead_proxies_cmd"),
 
   listWebhooks: () => invoke<WebhookConfig[]>("list_webhooks"),
@@ -454,6 +461,8 @@ export const api = {
     }),
   verifyAppLockPin: (pin: string) =>
     invoke<boolean>("verify_app_lock_pin_cmd", { pin }),
+  setAppLocked: (locked: boolean) =>
+    invoke<boolean>("set_app_locked_cmd", { locked }),
 
   getRecentLogs: () => invoke<string[]>("get_recent_logs"),
   clearRecentLogs: () => invoke<void>("clear_recent_logs"),

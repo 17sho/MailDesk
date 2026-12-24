@@ -459,7 +459,26 @@ async fn connect_raw_tcp(
     target_port: u16,
     proxy: Option<&ProxyConfig>,
 ) -> Result<TcpStream, String> {
+    let is_loopback_target = target_host.eq_ignore_ascii_case("localhost")
+        || target_host == "127.0.0.1"
+        || target_host == "::1";
+
     let Some(proxy) = proxy else {
+        if !is_loopback_target {
+            if let Some(upstream) = current_upstream_proxy() {
+                let mut stream = TcpStream::connect((upstream.host.as_str(), upstream.port))
+                    .await
+                    .map_err(|e| {
+                        format!(
+                            "无法连接前置中转代理 {}:{}: {e}",
+                            upstream.host, upstream.port
+                        )
+                    })?;
+                handshake_proxy_on_stream(&mut stream, &upstream, target_host, target_port)
+                    .await?;
+                return Ok(stream);
+            }
+        }
         return TcpStream::connect((target_host, target_port))
             .await
             .map_err(|e| format!("TCP 连接 {target_host}:{target_port} 失败: {e}"));
@@ -490,16 +509,35 @@ async fn connect_raw_tcp(
     Ok(stream)
 }
 
+const LOCAL_BRIDGE_IDLE_TIMEOUT: Duration = Duration::from_secs(600);
+
+struct BridgeActiveConnGuard(Arc<AtomicUsize>);
+
+impl BridgeActiveConnGuard {
+    fn acquire(counter: &Arc<AtomicUsize>) -> Self {
+        counter.fetch_add(1, Ordering::SeqCst);
+        Self(Arc::clone(counter))
+    }
+}
+
+impl Drop for BridgeActiveConnGuard {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, Ordering::SeqCst);
+    }
+}
+
 /// 为 reqwest HTTPS 客户端建立本机环回二级链式代理桥（127.0.0.1:<ephemeral> -> 前置中转代理 -> 落地代理）
 fn ensure_local_chain_bridge(
     upstream: &ProxyConfig,
     landing: &ProxyConfig,
 ) -> Result<u16, String> {
     let key = format!(
-        "{}:{}->{}",
+        "{}:{}:{}->{}:{}",
         upstream.identity(),
         upstream.username,
-        landing.identity()
+        upstream.password,
+        landing.identity(),
+        landing.username
     );
     let map_mutex = CHAIN_BRIDGES.get_or_init(|| Mutex::new(HashMap::new()));
     if let Ok(guard) = map_mutex.lock() {
@@ -518,46 +556,77 @@ fn ensure_local_chain_bridge(
         .map_err(|e| format!("读取本地中转端口失败: {e}"))?
         .port();
 
+    if let Ok(mut guard) = map_mutex.lock() {
+        if let Some(&existing_port) = guard.get(&key) {
+            return Ok(existing_port);
+        }
+        guard.insert(key.clone(), local_port);
+    }
+
     let up_clone = upstream.clone();
     let land_host = landing.host.clone();
     let land_port = landing.port;
+    let key_for_task = key;
 
-    if let Ok(handle) = tokio::runtime::Handle::try_current() {
-        handle.spawn(async move {
-            let Ok(listener) = tokio::net::TcpListener::from_std(std_listener) else {
-                return;
-            };
-            while let Ok((mut inbound, _)) = listener.accept().await {
-                let up = up_clone.clone();
-                let lh = land_host.clone();
-                tokio::spawn(async move {
-                    let Ok(Ok(mut outbound)) = timeout(
-                        Duration::from_secs(12),
-                        TcpStream::connect((up.host.as_str(), up.port)),
-                    )
-                    .await
-                    else {
-                        return;
-                    };
-                    if timeout(
-                        Duration::from_secs(12),
-                        handshake_proxy_on_stream(&mut outbound, &up, &lh, land_port),
-                    )
-                    .await
-                    .ok()
-                    .and_then(|r| r.ok())
-                    .is_some()
-                    {
-                        let _ = tokio::io::copy_bidirectional(&mut inbound, &mut outbound).await;
+    tauri::async_runtime::spawn(async move {
+        let Ok(listener) = tokio::net::TcpListener::from_std(std_listener) else {
+            if let Some(m) = CHAIN_BRIDGES.get() {
+                if let Ok(mut guard) = m.lock() {
+                    if guard.get(&key_for_task) == Some(&local_port) {
+                        guard.remove(&key_for_task);
                     }
-                });
+                }
             }
-        });
-    }
+            return;
+        };
+        let active_conns = Arc::new(AtomicUsize::new(0));
+        loop {
+            match timeout(LOCAL_BRIDGE_IDLE_TIMEOUT, listener.accept()).await {
+                Ok(Ok((mut inbound, _))) => {
+                    let conn_guard = BridgeActiveConnGuard::acquire(&active_conns);
+                    let up = up_clone.clone();
+                    let lh = land_host.clone();
+                    tokio::spawn(async move {
+                        let _guard = conn_guard;
+                        let Ok(Ok(mut outbound)) = timeout(
+                            Duration::from_secs(12),
+                            TcpStream::connect((up.host.as_str(), up.port)),
+                        )
+                        .await
+                        else {
+                            return;
+                        };
+                        if timeout(
+                            Duration::from_secs(12),
+                            handshake_proxy_on_stream(&mut outbound, &up, &lh, land_port),
+                        )
+                        .await
+                        .ok()
+                        .and_then(|r| r.ok())
+                        .is_some()
+                        {
+                            let _ =
+                                tokio::io::copy_bidirectional(&mut inbound, &mut outbound).await;
+                        }
+                    });
+                }
+                Ok(Err(_)) => break,
+                Err(_) => {
+                    if active_conns.load(Ordering::SeqCst) == 0 {
+                        break;
+                    }
+                }
+            }
+        }
+        if let Some(m) = CHAIN_BRIDGES.get() {
+            if let Ok(mut guard) = m.lock() {
+                if guard.get(&key_for_task) == Some(&local_port) {
+                    guard.remove(&key_for_task);
+                }
+            }
+        }
+    });
 
-    if let Ok(mut guard) = map_mutex.lock() {
-        guard.insert(key, local_port);
-    }
     Ok(local_port)
 }
 
@@ -570,15 +639,19 @@ pub fn build_http_client(
         .timeout(Duration::from_secs(timeout_secs))
         .connect_timeout(Duration::from_secs(timeout_secs.min(10)));
 
-    if let Some(p) = proxy {
+    let upstream_opt = current_upstream_proxy();
+    let effective = proxy.cloned().or_else(|| upstream_opt.clone());
+
+    if let Some(ref p) = effective {
         let scheme = match p.proxy_type {
             ProxyType::Http => "http",
             ProxyType::Socks5 => "socks5h",
         };
-        let raw_url = if let Some(upstream) = current_upstream_proxy()
+        let raw_url = if let Some(ref upstream) = upstream_opt
+            .as_ref()
             .filter(|u| u.identity() != p.identity())
         {
-            let bridge_port = ensure_local_chain_bridge(&upstream, p)?;
+            let bridge_port = ensure_local_chain_bridge(upstream, p)?;
             format!("{scheme}://127.0.0.1:{bridge_port}")
         } else {
             format!("{scheme}://{}:{}", p.host, p.port)
@@ -588,6 +661,7 @@ pub fn build_http_client(
         if !p.username.is_empty() {
             req_proxy = req_proxy.basic_auth(&p.username, &p.password);
         }
+        req_proxy = req_proxy.no_proxy(reqwest::NoProxy::from_string("localhost,127.0.0.1,::1"));
         builder = builder.proxy(req_proxy);
     }
     builder
@@ -729,17 +803,59 @@ pub async fn fetch_proxies_from_remote_api(
     crate::enterprise::verify_host_resolves_public(host, port)?;
 
     let client = build_http_client(None, 15)?;
-    let resp = client
-        .get(trimmed_url)
-        .header("User-Agent", "MailDesk/1.5")
-        .send()
-        .await
-        .map_err(|e| format!("请求动态代理 API 失败: {e}"))?;
-    let status = resp.status();
-    let body = resp
-        .text()
-        .await
-        .map_err(|e| format!("读取代理 API 响应失败: {e}"))?;
+    let primary_attempt: Result<(reqwest::StatusCode, String), String> = async {
+        let resp = client
+            .get(trimmed_url)
+            .header("User-Agent", "MailDesk/1.6")
+            .send()
+            .await
+            .map_err(|e| format!("请求动态代理 API 失败: {e}"))?;
+        let st = resp.status();
+        let text = resp
+            .text()
+            .await
+            .map_err(|e| format!("读取代理 API 响应失败: {e}"))?;
+        Ok((st, text))
+    }
+    .await;
+
+    // 若开启了前置代理（如海外 Clash 节点），部分国内代理商提取 API 会因 IP 白名单拦截海外出口；
+    // 当走前置代理请求失败或返回非 2xx 时，仅针对代理商提取 API 自动回退一次本机直连提取（不影响任何邮箱账号防泄漏路由）
+    let (status, body) = match primary_attempt {
+        Ok((st, text)) if st.is_success() => (st, text),
+        other if current_upstream_proxy().is_some() => {
+            if let Ok(direct_client) = reqwest::Client::builder()
+                .timeout(Duration::from_secs(15))
+                .connect_timeout(Duration::from_secs(8))
+                .no_proxy()
+                .build()
+            {
+                if let Ok(resp) = direct_client
+                    .get(trimmed_url)
+                    .header("User-Agent", "MailDesk/1.6")
+                    .send()
+                    .await
+                {
+                    let st = resp.status();
+                    if let Ok(text) = resp.text().await {
+                        if st.is_success() {
+                            (st, text)
+                        } else {
+                            other?
+                        }
+                    } else {
+                        other?
+                    }
+                } else {
+                    other?
+                }
+            } else {
+                other?
+            }
+        }
+        Ok((st, text)) => (st, text),
+        Err(e) => return Err(e),
+    };
     if !status.is_success() {
         let brief: String = body.chars().take(160).collect();
         return Err(format!("代理 API 返回 HTTP {status}: {brief}"));
@@ -879,22 +995,56 @@ pub fn ensure_local_webview_socks5_bridge(
         .map_err(|e| format!("读取隔离代理桥端口失败: {e}"))?
         .port();
 
+    if let Ok(mut guard) = map_mutex.lock() {
+        if let Some(&existing_port) = guard.get(&key) {
+            return url::Url::parse(&format!("socks5://127.0.0.1:{existing_port}"))
+                .map(Some)
+                .map_err(|e| e.to_string());
+        }
+        guard.insert(key.clone(), local_port);
+    }
+
     let proxy_for_task = effective_proxy.clone();
+    let key_for_task = key;
     tauri::async_runtime::spawn(async move {
         let Ok(listener) = tokio::net::TcpListener::from_std(std_listener) else {
+            if let Some(m) = WEBVIEW_SOCKS5_BRIDGES.get() {
+                if let Ok(mut guard) = m.lock() {
+                    if guard.get(&key_for_task) == Some(&local_port) {
+                        guard.remove(&key_for_task);
+                    }
+                }
+            }
             return;
         };
-        while let Ok((mut inbound, _)) = listener.accept().await {
-            let p_clone = proxy_for_task.clone();
-            tokio::spawn(async move {
-                let _ = handle_local_webview_socks5_client(&mut inbound, &p_clone).await;
-            });
+        let active_conns = Arc::new(AtomicUsize::new(0));
+        loop {
+            match timeout(LOCAL_BRIDGE_IDLE_TIMEOUT, listener.accept()).await {
+                Ok(Ok((mut inbound, _))) => {
+                    let conn_guard = BridgeActiveConnGuard::acquire(&active_conns);
+                    let p_clone = proxy_for_task.clone();
+                    tokio::spawn(async move {
+                        let _guard = conn_guard;
+                        let _ = handle_local_webview_socks5_client(&mut inbound, &p_clone).await;
+                    });
+                }
+                Ok(Err(_)) => break,
+                Err(_) => {
+                    if active_conns.load(Ordering::SeqCst) == 0 {
+                        break;
+                    }
+                }
+            }
+        }
+        if let Some(m) = WEBVIEW_SOCKS5_BRIDGES.get() {
+            if let Ok(mut guard) = m.lock() {
+                if guard.get(&key_for_task) == Some(&local_port) {
+                    guard.remove(&key_for_task);
+                }
+            }
         }
     });
 
-    if let Ok(mut guard) = map_mutex.lock() {
-        guard.insert(key, local_port);
-    }
     url::Url::parse(&format!("socks5://127.0.0.1:{local_port}"))
         .map(Some)
         .map_err(|e| e.to_string())

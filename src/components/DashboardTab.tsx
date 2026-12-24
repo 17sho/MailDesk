@@ -12,6 +12,8 @@ import {
   MailPlus,
   RefreshCw,
   Send,
+  Star,
+  Trash2,
   TrendingUp,
   Users,
 } from "lucide-react";
@@ -39,7 +41,7 @@ import {
   formatHourlyBucketLocal,
   formatSmartLocalTime,
 } from "../timeFormat";
-import { useLocale } from "../i18n/core";
+import { tr, tryTranslateUi, useLocale } from "../i18n/core";
 
 function buildSmoothBezierPath(coords: Array<{ x: number; y: number }>): string {
   if (coords.length === 0) return "";
@@ -159,6 +161,27 @@ export const DashboardTab: React.FC<DashboardTabProps> = ({
           icon: <Activity className="h-4 w-4 text-white" />,
           bg: "from-emerald-500 to-cyan-600",
         };
+      case "unread_messages":
+        return {
+          icon: <Mail className="h-4 w-4 text-white" />,
+          bg: "from-indigo-500 to-blue-600",
+        };
+      case "starred_messages":
+        return {
+          icon: <Star className="h-4 w-4 text-white" />,
+          bg: "from-amber-400 to-orange-500",
+        };
+      case "sent_messages":
+        return {
+          icon: <Send className="h-4 w-4 text-white" />,
+          bg: "from-cyan-500 to-sky-600",
+        };
+      case "junk_messages":
+        return {
+          icon: <Trash2 className="h-4 w-4 text-white" />,
+          bg: "from-purple-500 to-fuchsia-600",
+        };
+      case "abnormal_accounts":
       default:
         return {
           icon: <AlertTriangle className="h-4 w-4 text-white" />,
@@ -269,7 +292,7 @@ export const DashboardTab: React.FC<DashboardTabProps> = ({
 
   // 统计账号鉴权构成与主流服务商分布
   const oauthAccountCount = accounts.filter(
-    (a) => Boolean(a.refreshToken?.trim()) || Boolean(a.oauthProvider?.trim()),
+    (a) => Boolean(a.hasOauth) || Boolean(a.refreshToken?.trim()),
   ).length;
   const passwordAccountCount = Math.max(0, accounts.length - oauthAccountCount);
   const idleWatchCount = accounts.filter((a) => a.realtimeIdle).length;
@@ -833,7 +856,7 @@ export const DashboardTab: React.FC<DashboardTabProps> = ({
                   className="fill-slate-400 font-medium"
                 >
                   {hoveredSlice
-                    ? `${hoveredSlice.label} (${hoveredSlice.count})`
+                    ? `${tr(hoveredSlice.label)} (${hoveredSlice.count})`
                     : "账号总计"}
                 </text>
               </svg>
@@ -1126,12 +1149,20 @@ export const DashboardTab: React.FC<DashboardTabProps> = ({
                 polyCoords[hoveredPointIdx] &&
                 (() => {
                   const hp = polyCoords[hoveredPointIdx];
-                  const labelText = `${formatHourlyBucketLocal(hp.pt.hour)} · ${hp.pt.count} 封`;
-                  const pillW = 104;
+                  const rawCountPhrase = `${hp.pt.count} 封`;
+                  const countPhrase =
+                    tryTranslateUi(rawCountPhrase) ??
+                    `${hp.pt.count} ${tr("封")}`;
+                  const tooltipText = `${formatHourlyBucketLocal(hp.pt.hour)} · ${countPhrase}`;
+                  let units = 0;
+                  for (const ch of tooltipText) {
+                    units += ch.charCodeAt(0) > 255 ? 11.5 : 6.6;
+                  }
+                  const pillW = Math.max(108, Math.ceil(units + 24));
                   const pillH = 20;
                   const pillX = Math.max(
-                    leftPad,
-                    Math.min(hp.x - pillW / 2, chartW - rightPad - pillW),
+                    8,
+                    Math.min(hp.x - pillW / 2, chartW - pillW - 8),
                   );
                   const pillY = Math.max(2, hp.y - pillH - 9);
                   return (
@@ -1152,8 +1183,9 @@ export const DashboardTab: React.FC<DashboardTabProps> = ({
                         textAnchor="middle"
                         fontSize="10"
                         className="fill-slate-800 dark:fill-slate-100 font-bold"
+                        data-no-i18n="true"
                       >
-                        {labelText}
+                        {tooltipText}
                       </text>
                     </g>
                   );

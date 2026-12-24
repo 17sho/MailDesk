@@ -44,14 +44,14 @@ impl AppPaths {
 
         if !is_dev_target {
             let container = resolve_application_container(&exe_path);
-            if should_fallback_to_user_data_dir(&container) {
+            let portable_data_dir = container.join("MailDesk Data");
+            if should_fallback_to_user_data_dir(&container, &portable_data_dir) {
                 let base = system_user_data_dir("MailDesk");
                 let updates = base.join("updates");
                 Self::from_root(base, updates, true)
             } else {
-                let root = container.join("MailDesk Data");
                 let updates = container.join(".maildesk-update");
-                Self::from_root(root, updates, true)
+                Self::from_root(portable_data_dir, updates, true)
             }
         } else {
             let base = system_user_data_dir("MailDesk-Tauri");
@@ -142,31 +142,95 @@ fn system_user_data_dir(app_folder: &str) -> PathBuf {
     }
 }
 
-fn should_fallback_to_user_data_dir(container: &Path) -> bool {
+fn probe_dir_writable(dir: &Path) -> bool {
+    static PROBE_SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let seq = PROBE_SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let probe_name = if seq == 0 {
+        format!(".md_write_probe_{}", std::process::id())
+    } else {
+        format!(".md_write_probe_{}_{seq}", std::process::id())
+    };
+    let probe = dir.join(probe_name);
+    match OpenOptions::new().write(true).create_new(true).open(&probe) {
+        Ok(file) => {
+            drop(file);
+            let _ = fs::remove_file(&probe);
+            true
+        }
+        Err(_) => false,
+    }
+}
+
+fn is_protected_windows_system_dir(exe_dir: &Path) -> bool {
+    let norm = exe_dir
+        .to_string_lossy()
+        .replace('/', "\\")
+        .to_ascii_lowercase();
+    let with_sep = if norm.ends_with('\\') {
+        norm.clone()
+    } else {
+        format!("{norm}\\")
+    };
+    for marker in [
+        "\\program files\\",
+        "\\program files (x86)\\",
+        "\\windows\\",
+    ] {
+        if with_sep.contains(marker) {
+            return true;
+        }
+    }
+    for var in [
+        "ProgramFiles",
+        "ProgramFiles(x86)",
+        "ProgramW6432",
+        "SystemRoot",
+        "WINDIR",
+    ] {
+        if let Ok(val) = env::var(var) {
+            let v = val.trim().replace('/', "\\").to_ascii_lowercase();
+            if !v.is_empty() {
+                let v_sep = if v.ends_with('\\') {
+                    v.clone()
+                } else {
+                    format!("{v}\\")
+                };
+                if norm == v.trim_end_matches('\\') || with_sep.starts_with(&v_sep) {
+                    return true;
+                }
+            }
+        }
+    }
+    false
+}
+
+/// 检测应用安装目录是否只读或受系统保护（如 Windows `Program Files` 或 macOS 只读 DMG 挂载卷），不可写时自动回退至用户数据目录
+pub fn should_fallback_to_user_data_dir(exe_dir: &Path, portable_data_dir: &Path) -> bool {
     #[cfg(target_os = "macos")]
     {
-        let s = container.to_string_lossy();
+        let s = exe_dir.to_string_lossy();
         // 只读 DMG 挂载卷或 Gatekeeper App Translocation 沙盒目录无法持久写入同级数据
         if s.starts_with("/Volumes/") || s == "/Volumes" || s.contains("/AppTranslocation/") {
             return true;
         }
-        let data_dir = container.join("MailDesk Data");
-        if data_dir.is_dir() {
-            return false;
+        if portable_data_dir.exists() {
+            return !portable_data_dir.is_dir() || !probe_dir_writable(portable_data_dir);
         }
-        let probe = container.join(format!(".maildesk-write-probe-{}", std::process::id()));
-        match OpenOptions::new().write(true).create_new(true).open(&probe) {
-            Ok(_) => {
-                let _ = fs::remove_file(&probe);
-                false
-            }
-            Err(_) => true,
-        }
+        let _ = is_protected_windows_system_dir;
+        !probe_dir_writable(exe_dir)
     }
     #[cfg(not(target_os = "macos"))]
     {
-        let _ = container;
-        false
+        if portable_data_dir.exists() {
+            if !portable_data_dir.is_dir() {
+                return true;
+            }
+            return !probe_dir_writable(portable_data_dir);
+        }
+        if is_protected_windows_system_dir(exe_dir) {
+            return true;
+        }
+        !probe_dir_writable(exe_dir)
     }
 }
 

@@ -5,7 +5,7 @@ declare global {
 export const APP_VERSION: string =
   typeof __APP_VERSION__ !== "undefined" && __APP_VERSION__
     ? __APP_VERSION__
-    : "1.6.1";
+    : "1.6.2";
 
 export type ProtocolType = "imap" | "pop3" | "graph";
 export type SecurityMode = "ssl" | "starttls" | "plain";
@@ -889,4 +889,28 @@ export function applyFontPreferencesToDom(
     // ignore
   }
   return metrics;
+}
+
+export type OutlookAssistantTab =
+  | "rescue_oauth"
+  | "cloud_rules"
+  | "alias_password"
+  | "security_unlock";
+
+export function isOutlookFamilyAccount(acc: EmailAccount): boolean {
+  const p = (acc.provider || "").toLowerCase();
+  const op = (acc.oauthProvider || "").toLowerCase();
+  const em = (acc.email || "").toLowerCase();
+  const h = (acc.host || "").toLowerCase();
+  return (
+    p.includes("outlook") ||
+    p.includes("hotmail") ||
+    p.includes("microsoft") ||
+    p.includes("office365") ||
+    op === "microsoft" ||
+    acc.protocol === "graph" ||
+    h.includes("office365.com") ||
+    h.includes("outlook.com") ||
+    /@(outlook|hotmail|live|msn)\./i.test(em)
+  );
 }

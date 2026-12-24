@@ -44,16 +44,28 @@ pub fn register_token_rotation_hook(hook: TokenRotationHook) {
     }
 }
 
-fn notify_token_rotation_hook(account_id: Option<i64>, ex: &OAuthTokenExchange) {
+pub(crate) fn notify_token_rotation_hook_raw(
+    account_id: Option<i64>,
+    rotated_refresh_token: Option<&str>,
+    channel: &'static str,
+) {
     let Some(aid) = account_id.filter(|&id| id > 0) else {
         return;
     };
     if let Some(cell) = TOKEN_ROTATION_HOOK.get() {
         let hook_opt = cell.lock().ok().and_then(|g| g.clone());
         if let Some(hook) = hook_opt {
-            hook(aid, ex.rotated_refresh_token.as_deref(), ex.channel);
+            hook(aid, rotated_refresh_token, channel);
         }
     }
+}
+
+fn notify_token_rotation_hook(account_id: Option<i64>, ex: &OAuthTokenExchange) {
+    notify_token_rotation_hook_raw(
+        account_id,
+        ex.rotated_refresh_token.as_deref(),
+        ex.channel,
+    );
 }
 
 /// 检测 3 段式 JWT Access Token 的受众 (aud) 是否明确仅属于 Exchange IMAP/SMTP 而非 Microsoft Graph
@@ -671,60 +683,105 @@ pub async fn authorize_oauth_pkce_browser(
 
     open::that(&auth_url).map_err(|e| format!("无法打开系统浏览器: {e}"))?;
 
-    let (mut socket, _) = timeout(Duration::from_secs(180), listener.accept())
-        .await
-        .map_err(|_| "等待浏览器 OAuth 回调超时（3 分钟）".to_string())?
-        .map_err(|e| format!("接收回调连接失败: {e}"))?;
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(180);
+    let code = loop {
+        let (mut socket, _) = tokio::time::timeout_at(deadline, listener.accept())
+            .await
+            .map_err(|_| "等待浏览器 OAuth 回调超时（3 分钟）".to_string())?
+            .map_err(|e| format!("接收回调连接失败: {e}"))?;
 
-    let mut buf = vec![0u8; 8192];
-    let n = timeout(Duration::from_secs(10), socket.read(&mut buf))
-        .await
-        .map_err(|_| "读取浏览器回调请求超时".to_string())?
-        .map_err(|e| format!("读取回调数据失败: {e}"))?;
-    let req_text = String::from_utf8_lossy(&buf[..n]);
-    let req_path = req_text
-        .lines()
-        .next()
-        .and_then(|line| line.split_whitespace().nth(1))
-        .unwrap_or("/");
-
-    let parsed_cb = Url::parse(&format!("http://localhost{req_path}"))
-        .map_err(|_| "浏览器回调 URL 解析失败".to_string())?;
-    let mut code = String::new();
-    let mut state = String::new();
-    let mut err_msg = String::new();
-    for (k, v) in parsed_cb.query_pairs() {
-        match k.as_ref() {
-            "code" => code = v.into_owned(),
-            "state" => state = v.into_owned(),
-            "error_description" | "error" if err_msg.is_empty() => err_msg = v.into_owned(),
-            _ => {}
+        let mut buf = vec![0u8; 8192];
+        let Ok(Ok(n)) = timeout(Duration::from_secs(5), socket.read(&mut buf)).await else {
+            // 忽略浏览器 TCP 预连接空闲探测套接字，继续等待真实回调
+            continue;
+        };
+        if n == 0 {
+            continue;
         }
-    }
+        let req_text = String::from_utf8_lossy(&buf[..n]);
+        let Some(req_path) = req_text
+            .lines()
+            .next()
+            .and_then(|line| line.split_whitespace().nth(1))
+        else {
+            continue;
+        };
 
-    let ok_page = !code.is_empty() && state == expected_state;
-    let html_body = if ok_page {
-        "<!doctype html><html lang='zh-CN'><head><meta charset='utf-8'><title>MailDesk 授权成功</title><style>body{font-family:system-ui,sans-serif;background:#0b1120;color:#f8fafc;display:flex;align-items:center;justify-content:center;height:100vh;margin:0}.card{background:#131c31;border:1px solid rgba(255,255,255,.1);border-radius:18px;padding:32px 40px;text-align:center;box-shadow:0 20px 50px rgba(0,0,0,.4)}h2{color:#38bdf8;margin:0 0 10px}p{color:#94a3b8;font-size:14px;margin:0}</style></head><body><div class='card'><h2>✓ MailDesk 账号授权成功</h2><p>已安全获取令牌，您可以直接关闭此浏览器标签页返回 MailDesk。</p></div></body></html>"
-    } else {
-        "<!doctype html><html lang='zh-CN'><head><meta charset='utf-8'><title>MailDesk 授权未完成</title><style>body{font-family:system-ui,sans-serif;background:#0b1120;color:#f8fafc;display:flex;align-items:center;justify-content:center;height:100vh;margin:0}.card{background:#1f1625;border:1px solid rgba(248,113,113,.3);border-radius:18px;padding:32px 40px;text-align:center}h2{color:#f87171;margin:0 0 10px}p{color:#cbd5e1;font-size:14px;margin:0}</style></head><body><div class='card'><h2>授权未完成</h2><p>请返回 MailDesk 查看错误提示或改用设备码方式授权。</p></div></body></html>"
+        let Ok(parsed_cb) = Url::parse(&format!("http://localhost{req_path}")) else {
+            let _ = socket
+                .write_all(b"HTTP/1.1 400 Bad Request\r\nConnection: close\r\n\r\n")
+                .await;
+            let _ = socket.shutdown().await;
+            continue;
+        };
+        if parsed_cb.path().eq_ignore_ascii_case("/favicon.ico") {
+            let _ = socket
+                .write_all(b"HTTP/1.1 204 No Content\r\nConnection: close\r\n\r\n")
+                .await;
+            let _ = socket.shutdown().await;
+            continue;
+        }
+
+        let mut cb_code = String::new();
+        let mut cb_state = String::new();
+        let mut err_code = String::new();
+        let mut err_desc = String::new();
+        let mut has_error = false;
+        for (k, v) in parsed_cb.query_pairs() {
+            match k.as_ref() {
+                "code" => cb_code = v.into_owned(),
+                "state" => cb_state = v.into_owned(),
+                "error" => {
+                    has_error = true;
+                    err_code = v.into_owned();
+                }
+                "error_description" => {
+                    has_error = true;
+                    err_desc = v.into_owned();
+                }
+                _ => {}
+            }
+        }
+        if cb_code.is_empty() && !has_error {
+            let _ = socket
+                .write_all(b"HTTP/1.1 204 No Content\r\nConnection: close\r\n\r\n")
+                .await;
+            let _ = socket.shutdown().await;
+            continue;
+        }
+
+        let err_msg = if !err_desc.is_empty() {
+            err_desc
+        } else if !err_code.is_empty() {
+            err_code
+        } else if has_error {
+            "access_denied".to_string()
+        } else {
+            String::new()
+        };
+
+        let ok_page = !has_error && !cb_code.is_empty() && cb_state == expected_state;
+        let html_body = if ok_page {
+            "<!doctype html><html lang='zh-CN'><head><meta charset='utf-8'><title>MailDesk 授权成功</title><style>body{font-family:system-ui,sans-serif;background:#0b1120;color:#f8fafc;display:flex;align-items:center;justify-content:center;height:100vh;margin:0}.card{background:#131c31;border:1px solid rgba(255,255,255,.1);border-radius:18px;padding:32px 40px;text-align:center;box-shadow:0 20px 50px rgba(0,0,0,.4)}h2{color:#38bdf8;margin:0 0 10px}p{color:#94a3b8;font-size:14px;margin:0}</style></head><body><div class='card'><h2>✓ MailDesk 账号授权成功</h2><p>已安全获取令牌，您可以直接关闭此浏览器标签页返回 MailDesk。</p></div></body></html>"
+        } else {
+            "<!doctype html><html lang='zh-CN'><head><meta charset='utf-8'><title>MailDesk 授权未完成</title><style>body{font-family:system-ui,sans-serif;background:#0b1120;color:#f8fafc;display:flex;align-items:center;justify-content:center;height:100vh;margin:0}.card{background:#1f1625;border:1px solid rgba(248,113,113,.3);border-radius:18px;padding:32px 40px;text-align:center}h2{color:#f87171;margin:0 0 10px}p{color:#cbd5e1;font-size:14px;margin:0}</style></head><body><div class='card'><h2>授权未完成</h2><p>请返回 MailDesk 查看错误提示或改用设备码方式授权。</p></div></body></html>"
+        };
+        let http_resp = format!(
+            "HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+            html_body.len(),
+            html_body
+        );
+        let _ = socket.write_all(http_resp.as_bytes()).await;
+        let _ = socket.shutdown().await;
+
+        if has_error {
+            return Err(format!("浏览器授权被拒绝: {err_msg}"));
+        }
+        if cb_state != expected_state {
+            return Err("OAuth 回调 State 校验不匹配，已拦截".to_string());
+        }
+        break cb_code;
     };
-    let http_resp = format!(
-        "HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
-        html_body.len(),
-        html_body
-    );
-    let _ = socket.write_all(http_resp.as_bytes()).await;
-    let _ = socket.shutdown().await;
-
-    if !err_msg.is_empty() {
-        return Err(format!("浏览器授权被拒绝: {err_msg}"));
-    }
-    if state != expected_state {
-        return Err("OAuth 回调 State 校验不匹配，已拦截".to_string());
-    }
-    if code.is_empty() {
-        return Err("OAuth 回调未返回授权码".to_string());
-    }
 
     let client = build_http_client(proxy, 25)?;
     let token_url = if is_google {

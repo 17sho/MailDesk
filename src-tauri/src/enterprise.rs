@@ -10,7 +10,123 @@ use crate::domain::{
 };
 use crate::mail_parser::{extract_matches, validate_custom_regex};
 use crate::net_proxy::build_http_client;
-use crate::protocols_mail::forward_eml_via_smtp;
+/// 自动化规则邮件转发（兼容 `save_eml = false` 免落盘模式与 `Graph ⇄ SMTP` 双栈自动投递）
+async fn forward_parsed_automation_message(
+    account: &EmailAccount,
+    forward_to: &str,
+    msg: &ParsedMailMessage,
+    proxy: Option<&ProxyConfig>,
+) -> (crate::domain::SendStatus, String) {
+    use crate::domain::{OutgoingAttachment, OutgoingDraft, ProtocolType, SendStatus};
+    use crate::graph_client::send_via_graph;
+    use crate::mail_parser::{ MAX_RAW_MESSAGE_SIZE};
+    use crate::protocols_mail::send_via_smtp;
+
+    let targets: Vec<String> = forward_to
+        .split([',', ';'])
+        .map(str::trim)
+        .filter(|s| s.contains('@'))
+        .map(|s| s.to_lowercase())
+        .collect();
+    if targets.is_empty() {
+        return (
+            SendStatus::ValidationError,
+            "自动转发目标邮箱地址格式无效".to_string(),
+        );
+    }
+
+    let orig_subj = msg.subject.trim();
+    let fwd_subject = if orig_subj.is_empty() {
+        "Fwd: （无主题）".to_string()
+    } else if orig_subj.to_ascii_lowercase().starts_with("fwd:")
+        || orig_subj.to_ascii_lowercase().starts_with("fw:")
+    {
+        orig_subj.to_string()
+    } else {
+        format!("Fwd: {orig_subj}")
+    };
+
+    let header_note = format!(
+        "---------- MailDesk 自动转发邮件 ----------\n收件账号: {}\n原发件人: {}\n原主　题: {}\n时间: {}\n\n",
+        account.email,
+        if msg.sender_name.trim().is_empty() {
+            msg.sender.clone()
+        } else {
+            format!("{} <{}>", msg.sender_name.trim(), msg.sender)
+        },
+        if orig_subj.is_empty() { "（无主题）" } else { orig_subj },
+        msg.received_at.as_deref().unwrap_or("刚刚")
+    );
+    let text_body = format!("{header_note}{}", msg.text_body);
+    let html_body = if !msg.html_body.trim().is_empty() {
+        format!(
+            "<div style=\"font-family:system-ui,sans-serif;font-size:12.5px;color:#475569;background:#f8fafc;border:1px solid #e2e8f0;border-radius:10px;padding:10px 14px;margin-bottom:14px;white-space:pre-wrap;\">{}</div>{}",
+            escape_html_min(header_note.trim()),
+            msg.html_body
+        )
+    } else {
+        String::new()
+    };
+
+    // 若开启了落盘或携带了原始字节且不超过 25MB，额外附上原始 forwarded.eml 供归档；未开启落盘时直接无损转发正文
+    let mut attachments = Vec::new();
+    let eml_opt = if !msg.raw_eml.is_empty() && msg.raw_eml.len() <= MAX_RAW_MESSAGE_SIZE {
+        Some(msg.raw_eml.clone())
+    } else if !msg.eml_path.is_empty() && Path::new(&msg.eml_path).is_file() {
+        fs::read(&msg.eml_path)
+            .ok()
+            .filter(|b| !b.is_empty() && b.len() <= MAX_RAW_MESSAGE_SIZE)
+    } else {
+        None
+    };
+    if let Some(raw_bytes) = eml_opt {
+        attachments.push(OutgoingAttachment {
+            filename: "original-message.eml".to_string(),
+            content_type: "message/rfc822".to_string(),
+            path: String::new(),
+            content_base64: BASE64_STD.encode(&raw_bytes),
+            size: raw_bytes.len(),
+        });
+    }
+
+    let draft = OutgoingDraft {
+        to: targets,
+        cc: Vec::new(),
+        bcc: Vec::new(),
+        reply_to: String::new(),
+        importance: "normal".to_string(),
+        subject: fwd_subject,
+        text_body,
+        html_body,
+        attachments,
+    };
+
+    if account.protocol == ProtocolType::Graph {
+        let (g_st, g_det) = send_via_graph(account, &draft, proxy).await;
+        if g_st.is_success() || !account.is_microsoft_oauth() {
+            return (g_st, g_det);
+        }
+        let smtp_acc = account.with_outlook_imap_defaults(None);
+        let (s_st, s_det) = send_via_smtp(&smtp_acc, &draft, proxy).await;
+        if s_st.is_success() {
+            (s_st, s_det)
+        } else {
+            (g_st, format!("Graph ({g_det}) / SMTP ({s_det})"))
+        }
+    } else {
+        let (s_st, s_det) = send_via_smtp(account, &draft, proxy).await;
+        if s_st.is_success() || !account.is_microsoft_oauth() {
+            return (s_st, s_det);
+        }
+        let graph_acc = account.with_outlook_graph_defaults();
+        let (g_st, g_det) = send_via_graph(&graph_acc, &draft, proxy).await;
+        if g_st.is_success() {
+            (g_st, g_det)
+        } else {
+            (s_st, s_det)
+        }
+    }
+}
 use base64::engine::general_purpose::STANDARD as BASE64_STD;
 use base64::Engine;
 use chrono::Utc;
@@ -108,30 +224,65 @@ pub fn generate_totp_code(raw_secret: &str) -> Result<String, String> {
     generate_totp_preview(raw_secret).map(|p| p.code)
 }
 
+fn constant_time_eq_ascii_hex(a: &str, b: &str) -> bool {
+    if a.len() != b.len() {
+        return false;
+    }
+    let mut diff = 0u8;
+    for (ba, bb) in a.bytes().zip(b.bytes()) {
+        diff |= ba.to_ascii_lowercase() ^ bb.to_ascii_lowercase();
+    }
+    diff == 0
+}
+
 pub fn hash_app_lock_pin(pin: &str) -> String {
     let clean = pin.trim();
     if clean.is_empty() {
         return String::new();
     }
+    let mut salt = [0u8; 16];
+    rand::RngCore::fill_bytes(&mut rand::thread_rng(), &mut salt);
+    let salt_hex = hex::encode(salt);
     let mut hasher = Sha256::new();
-    hasher.update(b"maildesk-app-lock-pin-v1:");
+    hasher.update(b"maildesk-app-lock-pin-v2:");
+    hasher.update(salt_hex.as_bytes());
+    hasher.update(b":");
     hasher.update(clean.as_bytes());
-    hex::encode(hasher.finalize())
+    let digest_hex = hex::encode(hasher.finalize());
+    format!("v2${salt_hex}${digest_hex}")
 }
 
 pub fn verify_app_lock_pin(pin: &str, expected_hash: &str) -> bool {
-    if expected_hash.trim().is_empty() {
+    let expected = expected_hash.trim();
+    if expected.is_empty() {
         return true;
     }
-    let actual = hash_app_lock_pin(pin);
-    if actual.len() != expected_hash.len() {
+    let clean = pin.trim();
+    if clean.is_empty() {
         return false;
     }
-    let mut diff = 0u8;
-    for (a, b) in actual.bytes().zip(expected_hash.bytes()) {
-        diff |= a ^ b;
+    if let Some(rest) = expected.strip_prefix("v2$") {
+        let Some((salt_hex, expected_digest)) = rest.split_once('$') else {
+            return false;
+        };
+        if salt_hex.is_empty() || expected_digest.len() != 64 {
+            return false;
+        }
+        let mut hasher = Sha256::new();
+        hasher.update(b"maildesk-app-lock-pin-v2:");
+        hasher.update(salt_hex.as_bytes());
+        hasher.update(b":");
+        hasher.update(clean.as_bytes());
+        let actual_digest = hex::encode(hasher.finalize());
+        constant_time_eq_ascii_hex(&actual_digest, expected_digest)
+    } else {
+        // 无缝兼容已存库的旧版 v1 无盐 PIN 哈希
+        let mut hasher = Sha256::new();
+        hasher.update(b"maildesk-app-lock-pin-v1:");
+        hasher.update(clean.as_bytes());
+        let actual_v1 = hex::encode(hasher.finalize());
+        constant_time_eq_ascii_hex(&actual_v1, expected)
     }
-    diff == 0
 }
 
 static CLIPBOARD_BURN_SEQ: std::sync::atomic::AtomicU64 =
@@ -188,10 +339,15 @@ pub fn is_public_ip(ip: &IpAddr) -> bool {
                 && !v4.is_multicast()
                 // Carrier-grade NAT 100.64.0.0/10
                 && !(v4.octets()[0] == 100 && (64..=127).contains(&v4.octets()[1]))
+                // RFC 2544 基准测试与 Fake-IP 保留网段 198.18.0.0/15
+                && !(v4.octets()[0] == 198 && (v4.octets()[1] == 18 || v4.octets()[1] == 19))
                 // AWS/Cloud metadata 169.254.x.x covered by link_local
                 && v4.octets()[0] != 0
         }
         IpAddr::V6(v6) => {
+            if let Some(mapped_v4) = v6.to_ipv4_mapped() {
+                return is_public_ip(&IpAddr::V4(mapped_v4));
+            }
             !v6.is_loopback()
                 && !v6.is_unspecified()
                 && !v6.is_multicast()
@@ -203,9 +359,18 @@ pub fn is_public_ip(ip: &IpAddr) -> bool {
 }
 
 pub fn verify_host_resolves_public(host: &str, port: u16) -> Result<(), String> {
-    let low = host.trim().trim_end_matches('.').to_ascii_lowercase();
-    if low.is_empty() || low == "localhost" || low.ends_with(".localhost") {
-        return Err("安全策略禁止访问本地回环主机".to_string());
+    let low = host
+        .trim()
+        .trim_matches(['[', ']'])
+        .trim_end_matches('.')
+        .to_ascii_lowercase();
+    if low.is_empty()
+        || low == "localhost"
+        || low.ends_with(".localhost")
+        || low.ends_with(".local")
+        || low.ends_with(".internal")
+    {
+        return Err("安全策略禁止访问本地回环或内网保留主机".to_string());
     }
     if let Ok(ip) = low.parse::<IpAddr>() {
         if !is_public_ip(&ip) {
@@ -226,6 +391,35 @@ pub fn verify_host_resolves_public(host: &str, port: u16) -> Result<(), String> 
         }
     }
     Ok(())
+}
+
+/// 代理感知的出站 SSRF 主机安全校验：
+/// - 任何情况下均严禁访问 localhost/.local/.internal 及字面量私网/保留段 IP；
+/// - 当流量实际经由代理/全局前置代理隧道转发时，不再调用本机 DNS（避免国内 DNS 污染或 Clash Fake-IP 198.18.x.x 误杀公网域名），交由代理端解析。
+pub fn verify_host_safe_for_outbound(host: &str, port: u16, via_proxy: bool) -> Result<(), String> {
+    let low = host
+        .trim()
+        .trim_matches(['[', ']'])
+        .trim_end_matches('.')
+        .to_ascii_lowercase();
+    if low.is_empty()
+        || low == "localhost"
+        || low.ends_with(".localhost")
+        || low.ends_with(".local")
+        || low.ends_with(".internal")
+    {
+        return Err("安全策略禁止访问本地回环或内网保留主机".to_string());
+    }
+    if let Ok(ip) = low.parse::<IpAddr>() {
+        if !is_public_ip(&ip) {
+            return Err("安全策略禁止访问私网或保留 IP 地址".to_string());
+        }
+        return Ok(());
+    }
+    if via_proxy {
+        return Ok(());
+    }
+    verify_host_resolves_public(host, port)
 }
 
 // ======================== 远程图片安全下载与魔数嗅探 ========================
@@ -463,7 +657,7 @@ pub async fn download_remote_images_for_html(
         return result;
     }
 
-    let via_proxy = proxy.is_some();
+    let via_proxy = proxy.is_some() || crate::net_proxy::current_upstream_proxy().is_some();
     let Ok(client) = build_http_client(proxy, 5) else {
         return result;
     };
@@ -577,7 +771,8 @@ pub fn validate_webhook_url(raw_url: &str, allowed_hosts: &[String]) -> Result<U
             "主机 {host} 不在允许白名单中，请先在“Webhook 允许主机”中添加"
         ));
     }
-    verify_host_resolves_public(&host, parsed.port().unwrap_or(443))?;
+    let via_upstream = crate::net_proxy::current_upstream_proxy().is_some();
+    verify_host_safe_for_outbound(&host, parsed.port().unwrap_or(443), via_upstream)?;
     Ok(parsed)
 }
 
@@ -633,17 +828,26 @@ pub async fn push_formatted_webhook(
     let normalized = normalize_webhook_target_url(webhook);
     let mut target_url = validate_webhook_url(&normalized, allowed_hosts)?;
     let has_code = !msg.primary_code.trim().is_empty();
+    let has_link = msg
+        .primary_link
+        .as_deref()
+        .map(|s| !s.trim().is_empty())
+        .unwrap_or(false);
     let headline = if msg.is_test {
         "MailDesk 通道连通性测试"
     } else if has_code {
         "MailDesk 新验证码到达"
-    } else {
+    } else if has_link {
         "MailDesk 新验证链接到达"
+    } else {
+        "MailDesk 规则命中新邮件"
     };
     let display_code = if has_code {
         msg.primary_code.as_str()
-    } else {
+    } else if has_link {
         "点击下方链接完成验证"
+    } else {
+        "规则命中提醒（无验证码）"
     };
 
     let (payload, add_custom_hmac) = match plat.as_str() {
@@ -804,7 +1008,11 @@ pub async fn push_formatted_webhook(
                 json!({
                     "msgtype": "markdown",
                     "markdown": {
-                        "title": format!("MailDesk 验证码 {}", msg.primary_code),
+                        "title": if has_code {
+                            format!("MailDesk 验证码 {}", msg.primary_code)
+                        } else {
+                            headline.to_string()
+                        },
                         "text": md
                     }
                 }),
@@ -988,7 +1196,8 @@ pub async fn visit_activation_link_safely(
         };
     };
     let port = parsed.port_or_known_default().unwrap_or(443);
-    if let Err(e) = verify_host_resolves_public(host, port) {
+    let via_proxy = proxy.is_some() || crate::net_proxy::current_upstream_proxy().is_some();
+    if let Err(e) = verify_host_safe_for_outbound(host, port, via_proxy) {
         return BatchLinkVisitItem {
             url: trimmed.to_string(),
             ok: false,
@@ -1207,12 +1416,10 @@ pub async fn run_automation_for_messages(
                     rule_ok = false;
                     detail_notes.push("forward=未勾选动作确认".to_string());
                 } else {
-                    let (st, det) = forward_eml_via_smtp(
+                    let (st, det) = forward_parsed_automation_message(
                         account,
                         &rule.forward_to,
-                        &msg.raw_eml,
-                        &msg.eml_path,
-                        true,
+                        msg,
                         proxy,
                     )
                     .await;
@@ -1379,6 +1586,16 @@ pub async fn audit_outlook_security_rules(
             message: "未返回有效的 access_token".to_string(),
         };
     };
+    let rotated_rt = payload
+        .get("refresh_token")
+        .and_then(|v| v.as_str())
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
+    crate::oauth::notify_token_rotation_hook_raw(
+        account.account_id,
+        rotated_rt,
+        "microsoft_security_audit",
+    );
 
     let rules_resp = match client
         .get("https://graph.microsoft.com/v1.0/me/mailFolders/inbox/messageRules")
@@ -2133,10 +2350,18 @@ pub fn filter_messages_advanced(
         None
     };
 
-    let stripped_q: String = q.chars().filter(|&c| c != '*' && c != '?').collect();
-    let domain_probe =
-        Regex::new(r"(?i)^(?:https?://)?(?:[\w-]+\.)+[a-z]{2,}(?:[/:?].*)?$").unwrap();
-    let is_link_mode = !q.is_empty() && (stripped_q.contains("://") || domain_probe.is_match(&stripped_q));
+    let q_trim_low = q.trim().to_ascii_lowercase();
+    let stripped_q_low: String = q_trim_low.chars().filter(|&c| c != '*' && c != '?').collect();
+    // 仅当查询词显式带有 http://、https://、www. 或 :// URL 特征时才进入纯链接提取模式，避免裸域名（如 openai.com）或文件名（如 invoice.pdf）屏蔽正文匹配
+    let is_link_mode = !q_trim_low.is_empty()
+        && (q_trim_low.starts_with("http://")
+            || q_trim_low.starts_with("https://")
+            || q_trim_low.starts_with("www.")
+            || q_trim_low.contains("://")
+            || stripped_q_low.starts_with("http://")
+            || stripped_q_low.starts_with("https://")
+            || stripped_q_low.starts_with("www.")
+            || stripped_q_low.contains("://"));
     let url_re = Regex::new(r#"https?://[^\s<>"']+"#).unwrap();
     let href_re = Regex::new(r#"(?i)href\s*=\s*["'](https?://[^"']+)["']"#).unwrap();
 
@@ -2714,18 +2939,30 @@ pub fn write_filter_hits_csv(path: &Path, hits: &[ContentFilterHit]) -> Result<(
     fs::write(path, buf).map_err(|e| format!("写入 CSV 文件失败: {e}"))
 }
 
+fn strip_totp_tag_prefix(raw: &str) -> &str {
+    let trimmed = raw.trim();
+    if trimmed.len() > 4 && trimmed[..4].eq_ignore_ascii_case("2fa:") {
+        trimmed[4..].trim()
+    } else if trimmed.len() > 5 && trimmed[..5].eq_ignore_ascii_case("totp:") {
+        trimmed[5..].trim()
+    } else {
+        trimmed
+    }
+}
+
 /// 组装单个账号的标准 `----` 明文凭据串（可直接再次导入本软件或通用批量工具）
 pub fn format_account_credential_line(a: &EmailAccount) -> String {
     let mut cols = vec![a.email.trim().to_string()];
     let has_oauth = !a.client_id.trim().is_empty() && !a.refresh_token.trim().is_empty();
+    let clean_totp = strip_totp_tag_prefix(&a.totp_secret);
     if has_oauth {
         if !a.secret.trim().is_empty() {
             cols.push(a.secret.trim().to_string());
         }
         cols.push(a.client_id.trim().to_string());
         cols.push(a.refresh_token.trim().to_string());
-        if !a.totp_secret.trim().is_empty() {
-            cols.push(a.totp_secret.trim().to_string());
+        if !clean_totp.is_empty() {
+            cols.push(format!("2FA:{clean_totp}"));
         }
     } else {
         cols.push(a.secret.trim().to_string());
@@ -2733,12 +2970,16 @@ pub fn format_account_credential_line(a: &EmailAccount) -> String {
             cols.push(a.host.trim().to_string());
             cols.push(a.port.to_string());
         }
-        if !a.totp_secret.trim().is_empty() {
+        if !clean_totp.is_empty() {
             if cols.len() == 2 && !a.host.trim().is_empty() && a.port > 0 {
                 cols.push(a.host.trim().to_string());
                 cols.push(a.port.to_string());
+                cols.push(clean_totp.to_string());
+            } else if cols.len() == 2 {
+                cols.push(format!("2FA:{clean_totp}"));
+            } else {
+                cols.push(clean_totp.to_string());
             }
-            cols.push(a.totp_secret.trim().to_string());
         }
     }
     cols.join("----")

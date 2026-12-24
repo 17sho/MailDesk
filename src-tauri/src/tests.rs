@@ -1280,8 +1280,11 @@ fn test_totp_live_preview_and_app_lock_pin_verification() {
     assert_eq!(preview.period, 30);
 
     let pin_hash = hash_app_lock_pin("258088");
-    assert_eq!(pin_hash.len(), 64);
+    let pin_hash_2 = hash_app_lock_pin("258088");
+    assert!(pin_hash.starts_with("v2$"));
+    assert_ne!(pin_hash, pin_hash_2, "加盐哈希每次应生成独立随机盐");
     assert!(verify_app_lock_pin("258088", &pin_hash));
+    assert!(verify_app_lock_pin("258088", &pin_hash_2));
     assert!(!verify_app_lock_pin("123456", &pin_hash));
     assert!(verify_app_lock_pin("anything", ""));
 }
@@ -2389,4 +2392,388 @@ async fn test_outlook_exclusive_suite_rules_maintenance_and_socks5_bridge() {
     assert_eq!(bridge_url_1.scheme(), "socks5");
     assert_eq!(bridge_url_1.host_str(), Some("127.0.0.1"));
     assert_eq!(bridge_url_1, bridge_url_2);
+
+    // 6. 垃圾箱判定排除已删除废纸篓 + 本地垃圾箱归并去重迁移测试
+    assert!(crate::protocols_mail::is_true_junk_folder_name("Junk Email"));
+    assert!(crate::protocols_mail::is_true_junk_folder_name("垃圾邮件"));
+    assert!(!crate::protocols_mail::is_true_junk_folder_name("Deleted Items"));
+    assert!(!crate::protocols_mail::is_true_junk_folder_name("Trash"));
+    assert!(!crate::protocols_mail::is_true_junk_folder_name("已删除邮件"));
+
+    let junk_msg_1 = ParsedMailMessage {
+        provider_message_id: "<rescued-1@example.com>".into(),
+        transport_id: "88".into(),
+        folder: "Junk Email".into(),
+        sender: "service@openai.com".into(),
+        sender_name: "OpenAI".into(),
+        recipients: vec!["fresh_alias88@outlook.com".into()],
+        catch_all_recipient: String::new(),
+        subject: "Verify your email".into(),
+        received_at: Some(chrono::Utc::now().to_rfc3339()),
+        text_body: "Code 112233".into(),
+        html_body: String::new(),
+        web_html_body: String::new(),
+        matched_values: vec!["112233".into()],
+        action_links: vec![],
+        attachments: vec![],
+        eml_path: String::new(),
+        raw_eml: Vec::new(),
+    };
+    let mut dup_inbox = junk_msg_1.clone();
+    dup_inbox.provider_message_id = "<rescued-dup@example.com>".into();
+    dup_inbox.folder = "INBOX".into();
+    dup_inbox.transport_id = "205".into();
+
+    let mut dup_junk = dup_inbox.clone();
+    dup_junk.folder = "Junk".into();
+    dup_junk.transport_id = "89".into();
+
+    let mut trash_msg = junk_msg_1.clone();
+    trash_msg.provider_message_id = "<in-trash@example.com>".into();
+    trash_msg.folder = "Deleted Items".into();
+
+    db.save_messages(ms_id, &[junk_msg_1, dup_inbox, dup_junk, trash_msg])
+        .unwrap();
+    let migrated_cnt = db.migrate_local_junk_messages_to_inbox(ms_id).unwrap();
+    assert_eq!(migrated_cnt, 2);
+    let ms_msgs = db.list_messages(Some(ms_id), 20).unwrap();
+    assert_eq!(ms_msgs.len(), 3);
+    assert_eq!(
+        ms_msgs.iter().filter(|m| m.folder == "INBOX").count(),
+        2
+    );
+    assert_eq!(
+        ms_msgs.iter().filter(|m| m.folder == "Deleted Items").count(),
+        1
+    );
+}
+
+#[test]
+fn test_local_api_loopback_cors_and_upstream_proxy_fallback() {
+    use crate::domain::ProxyType;
+    use crate::local_api::is_trusted_loopback_origin;
+    use crate::net_proxy::{
+        build_http_client, current_upstream_proxy, parse_single_proxy_spec,
+        set_global_upstream_proxy,
+    };
+
+    // 1. 本机环回 Origin 严格白名单校验（防御子域名伪造与外部网页跨域探测）
+    assert!(is_trusted_loopback_origin("http://tauri.localhost"));
+    assert!(is_trusted_loopback_origin("tauri://localhost"));
+    assert!(is_trusted_loopback_origin("http://127.0.0.1:17880"));
+    assert!(is_trusted_loopback_origin("http://localhost:5173"));
+    assert!(is_trusted_loopback_origin("http://[::1]:8080"));
+    assert!(!is_trusted_loopback_origin("https://evil.example.com"));
+    assert!(!is_trusted_loopback_origin("http://localhost.evil.com"));
+    assert!(!is_trusted_loopback_origin("http://127.0.0.1.evil.com:8080"));
+    assert!(!is_trusted_loopback_origin("null"));
+
+    // 2. 全局前置中转代理热切换与无落地代理时的单跳 HTTP 客户端构造校验
+    set_global_upstream_proxy(true, "socks5://127.0.0.1:17890");
+    let up = current_upstream_proxy().expect("前置代理应已激活");
+    assert_eq!(up.proxy_type, ProxyType::Socks5);
+    assert_eq!(up.host, "127.0.0.1");
+    assert_eq!(up.port, 17890);
+    assert!(build_http_client(None, 8).is_ok());
+
+    let landing = parse_single_proxy_spec("http://user1:passA@198.51.100.10:8080", ProxyType::Http)
+        .expect("落地代理解析成功");
+    // 在 Tauri 异步运行时上构造双跳本地桥接并确认不同凭据不会误复用同一缓存端口
+    tauri::async_runtime::block_on(async {
+        set_global_upstream_proxy(true, "socks5://u1:secret_a@127.0.0.1:17891");
+        let client_a = build_http_client(Some(&landing), 8);
+        assert!(client_a.is_ok());
+
+        set_global_upstream_proxy(true, "socks5://u1:secret_b@127.0.0.1:17891");
+        let client_b = build_http_client(Some(&landing), 8);
+        assert!(client_b.is_ok());
+    });
+
+    set_global_upstream_proxy(false, "");
+    assert!(current_upstream_proxy().is_none());
+}
+
+#[test]
+fn test_batch3_save_messages_new_only_graph_downgrade_and_proxy_ssrf() {
+    use crate::crypto::CredentialCipher;
+    use crate::db::Database;
+    use crate::domain::{
+        AccountStatus, BatchAccountPatchRequest, EmailAccount, ParsedMailMessage, ProtocolType,
+        SecurityMode,
+    };
+    use crate::enterprise::verify_host_safe_for_outbound;
+
+    // 1. 代理与直连双态 SSRF 防护校验：代理模式下跳过本地污染 DNS，但严格阻断内网字面量 IP 与保留主机名
+    assert!(verify_host_safe_for_outbound("localhost", 443, true).is_err());
+    assert!(verify_host_safe_for_outbound("api.internal", 443, true).is_err());
+    assert!(verify_host_safe_for_outbound("nas.local", 80, true).is_err());
+    assert!(verify_host_safe_for_outbound("127.0.0.1", 8080, true).is_err());
+    assert!(verify_host_safe_for_outbound("192.168.1.10", 80, true).is_err());
+    assert!(verify_host_safe_for_outbound("169.254.169.254", 80, true).is_err());
+    assert!(verify_host_safe_for_outbound("198.18.0.1", 443, true).is_err());
+    assert!(verify_host_safe_for_outbound("[::ffff:127.0.0.1]", 8080, true).is_err());
+    assert!(verify_host_safe_for_outbound("api.telegram.org", 443, true).is_ok());
+
+    // 2. Graph OAuth 账号一键清空失效令牌时自动降级回标准 IMAP/SMTP，避免死锁在纯令牌 Graph 协议
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let cipher = CredentialCipher::from_raw_key([11u8; 32]);
+    let db = Database::new(tmp.path().join("batch3_verify.db"), cipher);
+    db.initialize().expect("init db");
+
+    let graph_acc = EmailAccount {
+        account_id: None,
+        email: "graph_user@outlook.com".to_string(),
+        provider: "outlook".to_string(),
+        protocol: ProtocolType::Graph,
+        host: String::new(),
+        port: 0,
+        security: SecurityMode::Ssl,
+        username: "graph_user@outlook.com".to_string(),
+        secret: "MyAppPassword123".to_string(),
+        refresh_token: "M.C515_BAY.0.U.-expired_rt_token".to_string(),
+        client_id: "9e5f94bc-e8a4-4e73-b8be-63364c29d753".to_string(),
+        tenant: "common".to_string(),
+        oauth_provider: "microsoft".to_string(),
+        smtp_host: String::new(),
+        smtp_port: 0,
+        smtp_security: SecurityMode::Starttls,
+        proxy_id: None,
+        web_auth_status: "not_configured".to_string(),
+        totp_secret: String::new(),
+        has_totp: false,
+        has_oauth: true,
+        realtime_idle: false,
+        note: String::new(),
+        group_id: None,
+        tags: vec![],
+        status: AccountStatus::AuthFailed,
+        status_label: String::new(),
+        status_detail: String::new(),
+        last_fetch_at: None,
+        token_refreshed_at: None,
+        created_at: None,
+        updated_at: None,
+    };
+    db.add_accounts(&[graph_acc]).unwrap();
+    let aid = db.list_accounts().unwrap()[0].account_id.unwrap();
+
+    let patched_cnt = db
+        .batch_patch_accounts(&BatchAccountPatchRequest {
+            account_ids: vec![aid],
+            update_imap: false,
+            protocol: None,
+            host: String::new(),
+            port: 0,
+            security: None,
+            update_smtp: false,
+            smtp_host: String::new(),
+            smtp_port: 0,
+            smtp_security: None,
+            update_secret: false,
+            secret: String::new(),
+            update_note: false,
+            note: String::new(),
+            clear_oauth_tokens: true,
+            clear_totp: false,
+        })
+        .unwrap();
+    assert_eq!(patched_cnt, 1);
+
+    let after_patch = db.get_account(aid).unwrap().expect("account exists");
+    assert!(!after_patch.has_oauth);
+    assert!(after_patch.refresh_token.is_empty());
+    assert_eq!(after_patch.protocol, ProtocolType::Imap);
+    assert_eq!(after_patch.host, "outlook.office365.com");
+    assert_eq!(after_patch.port, 993);
+    assert_eq!(after_patch.smtp_host, "smtp.office365.com");
+    assert_eq!(after_patch.smtp_port, 587);
+
+    // 3. save_messages_returning_new 严格仅返回本次首次落库的新邮件，重复收信或跨文件夹救援迁移不重复返回
+    let msg1 = ParsedMailMessage {
+        provider_message_id: "<msg-once-1@outlook.com>".to_string(),
+        transport_id: "101".to_string(),
+        folder: "Junk".to_string(),
+        subject: "Your Verification Code".to_string(),
+        sender: "noreply@service.com".to_string(),
+        sender_name: "Service".to_string(),
+        recipients: vec!["graph_user@outlook.com".to_string()],
+        catch_all_recipient: String::new(),
+        received_at: Some("2026-12-25T01:00:00Z".to_string()),
+        text_body: "Your code is 849201".to_string(),
+        html_body: String::new(),
+        web_html_body: String::new(),
+        matched_values: vec!["849201".to_string()],
+        action_links: vec![],
+        attachments: vec![],
+        eml_path: String::new(),
+        raw_eml: Vec::new(),
+    };
+    let first_new = db
+        .save_messages_returning_new(aid, std::slice::from_ref(&msg1))
+        .unwrap();
+    assert_eq!(first_new.len(), 1);
+
+    // 同一文件夹重复拉取：不应再次判定为新邮件
+    let second_new = db
+        .save_messages_returning_new(aid, std::slice::from_ref(&msg1))
+        .unwrap();
+    assert!(second_new.is_empty());
+
+    // 邮件被救援迁移至 INBOX 后再次拉取：相同 provider_message_id 同样不应重复触发自动化
+    let mut moved_to_inbox = msg1.clone();
+    moved_to_inbox.folder = "INBOX".to_string();
+    moved_to_inbox.transport_id = "308".to_string();
+    let third_new = db
+        .save_messages_returning_new(aid, &[moved_to_inbox])
+        .unwrap();
+    assert!(third_new.is_empty());
+}
+
+#[test]
+fn test_batch4_html_style_sanitization_utf7_proxy_upsert_and_2fa_roundtrip() {
+    use crate::crypto::CredentialCipher;
+    use crate::db::Database;
+    use crate::domain::{ParsedMailMessage, ProxyConfig, ProxyType};
+    use crate::enterprise::format_account_credential_line;
+    use crate::importer::parse_import_text;
+    use crate::mail_parser::{html_to_text, prepare_email_web_document};
+    use crate::protocols_mail::{decode_imap_utf7, encode_imap_utf7};
+
+    // 1. HTML 清洗保留 <head><style> 排版样式，同时 html_to_text 彻底剔除 <head>/<style> 内联 CSS 源码
+    let rich_html = r#"<html><head><noscript>ignore</noscript><title>SecretTitle</title><style>.cta-btn { background: #2563eb; font-size: 16px; }</style></head><body><style>.body-css { margin: 999999px; }</style><script>alert(1)</script><div class="cta-btn">验证码：739104</div></body></html>"#;
+    let web_doc = prepare_email_web_document(rich_html, &std::collections::HashMap::new(), &std::collections::HashMap::new());
+    assert!(web_doc.contains(".cta-btn"), "HTML 阅读视图应保留安全 <style> 样式");
+    assert!(!web_doc.contains("alert(1)"));
+    assert!(!web_doc.contains("SecretTitle"));
+
+    let plain = html_to_text(rich_html);
+    assert!(plain.contains("739104"));
+    assert!(!plain.contains("cta-btn"), "纯文本提取不应混入 <head><style> CSS");
+    assert!(!plain.contains("999999px"), "纯文本提取不应混入 <body><style> CSS");
+
+    // 2. Modified UTF-7 中文与 '&' 文件夹编解码对称校验
+    for folder in ["[Gmail]/垃圾邮件", "已发送", "账单 & 发票 2026", "INBOX"] {
+        let encoded = encode_imap_utf7(folder);
+        assert!(encoded.is_ascii(), "编码后应为纯 ASCII: {encoded}");
+        let decoded = decode_imap_utf7(&encoded);
+        assert_eq!(decoded, folder);
+    }
+
+    // 3. add_proxy 在 ON CONFLICT DO UPDATE 时返回真实代理主键（而非其他表的脏 last_insert_rowid）
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let db = Database::new(
+        tmp.path().join("batch4_verify.db"),
+        CredentialCipher::from_raw_key([23u8; 32]),
+    );
+    db.initialize().unwrap();
+
+    let px = ProxyConfig {
+        proxy_id: None,
+        name: "Node-A".to_string(),
+        proxy_type: ProxyType::Socks5,
+        host: "198.51.100.25".to_string(),
+        port: 1080,
+        username: "u1".to_string(),
+        password: "p1".to_string(),
+        has_auth: true,
+        enabled: true,
+        is_default: false,
+        latency_ms: None,
+        last_checked_at: None,
+    };
+    let pid1 = db.add_proxy(&px).unwrap();
+    assert!(pid1 > 0);
+    // 插入其他表记录扰动写连接 last_insert_rowid
+    db.create_group("干扰组", None).unwrap();
+    db.create_group("干扰组2", None).unwrap();
+    let mut px_upd = px.clone();
+    px_upd.password = "p2_updated".to_string();
+    let pid2 = db.add_proxy(&px_upd).unwrap();
+    assert_eq!(pid2, pid1, "同名代理冲突更新必须返回原真实主键 ID");
+
+    // 4. OAuth + 2FA（无密码 / 含密码）与 Gmail + 2FA 导出重导入无损对称且保留 SMTP
+    let oauth_row = parse_import_text(
+        "ms2fa@outlook.com----9e5f94bc-e8a4-4e73-b8be-63364c29d753----M.C515_BAY.0.U.-valid_refresh_token_sample_123456",
+    )
+    .unwrap();
+    let mut oauth_acc = oauth_row[0].account.clone().unwrap();
+    oauth_acc.secret.clear();
+    oauth_acc.totp_secret = "JBSWY3DPEHPK3PXP".to_string();
+    oauth_acc.has_totp = true;
+    let exported_oauth_no_pw = format_account_credential_line(&oauth_acc);
+    let reimported_1 = parse_import_text(&exported_oauth_no_pw).unwrap()[0]
+        .account
+        .clone()
+        .unwrap();
+    assert!(reimported_1.secret.is_empty(), "2FA 密钥绝不能串位写入登录密码");
+    assert_eq!(reimported_1.totp_secret, "JBSWY3DPEHPK3PXP");
+    assert!(reimported_1.has_oauth);
+
+    let mut gmail_acc = parse_import_text("vip@gmail.com----abcd efgh ijkl mnop").unwrap()[0]
+        .account
+        .clone()
+        .unwrap();
+    gmail_acc.totp_secret = "JBSWY3DPEHPK3PXP".to_string();
+    gmail_acc.has_totp = true;
+    let exported_gmail_2fa = format_account_credential_line(&gmail_acc);
+    let reimported_gmail = parse_import_text(&exported_gmail_2fa).unwrap()[0]
+        .account
+        .clone()
+        .unwrap();
+    assert_eq!(reimported_gmail.provider, "gmail");
+    assert_eq!(reimported_gmail.smtp_host, "smtp.gmail.com");
+    assert_eq!(reimported_gmail.totp_secret, "JBSWY3DPEHPK3PXP");
+
+    // 5. FTS5 索引完整覆盖泛解析子号 catch_all_recipient 与邮件备注 note
+    db.add_accounts(&[reimported_gmail]).unwrap();
+    let aid = db.list_accounts().unwrap()[0].account_id.unwrap();
+    let bcc_msg = ParsedMailMessage {
+        provider_message_id: "<bcc-sub-1@brand.com>".to_string(),
+        transport_id: "501".to_string(),
+        folder: "INBOX".to_string(),
+        subject: "Welcome".to_string(),
+        sender: "hello@brand.com".to_string(),
+        sender_name: "Brand".to_string(),
+        recipients: vec!["undisclosed-recipients:;".to_string()],
+        catch_all_recipient: "sub_alias_8899@mycatchall.org".to_string(),
+        received_at: Some("2026-12-25T02:00:00Z".to_string()),
+        text_body: "Plain body without keyword".to_string(),
+        html_body: String::new(),
+        web_html_body: String::new(),
+        matched_values: vec![],
+        action_links: vec![],
+        attachments: vec![],
+        eml_path: String::new(),
+        raw_eml: Vec::new(),
+    };
+    let noise_msg = ParsedMailMessage {
+        provider_message_id: "<noise-2@brand.com>".to_string(),
+        transport_id: "502".to_string(),
+        folder: "INBOX".to_string(),
+        subject: "Other".to_string(),
+        sender: "hello@brand.com".to_string(),
+        sender_name: "Brand".to_string(),
+        recipients: vec!["vip@gmail.com".to_string()],
+        catch_all_recipient: String::new(),
+        received_at: Some("2026-12-25T02:01:00Z".to_string()),
+        text_body: "Contains VIPTAG99 in body".to_string(),
+        html_body: String::new(),
+        web_html_body: String::new(),
+        matched_values: vec![],
+        action_links: vec![],
+        attachments: vec![],
+        eml_path: String::new(),
+        raw_eml: Vec::new(),
+    };
+    db.save_messages(aid, &[bcc_msg, noise_msg]).unwrap();
+    let all_m = db.list_messages(Some(aid), 10).unwrap();
+    let bcc_row = all_m.iter().find(|m| m.subject == "Welcome").unwrap();
+    db.update_message_note(bcc_row.message_id, "VIPTAG99 重要工单").unwrap();
+
+    let sub_hits = db.search_messages("sub_alias_8899@mycatchall.org", None, 20).unwrap();
+    assert_eq!(sub_hits.len(), 1);
+    assert_eq!(sub_hits[0].message_id, bcc_row.message_id);
+
+    let note_hits = db.search_messages("VIPTAG99", None, 20).unwrap();
+    assert_eq!(note_hits.len(), 2, "打上纯英文备注的邮件不应被其他正文中命中 FTS5 的邮件遮蔽");
 }

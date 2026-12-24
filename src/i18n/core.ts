@@ -1,10 +1,14 @@
 import React, { createContext, useContext } from "react";
-import {
-  EXACT_DICT,
-  JSX_COMPOSITE_DICT,
-  TEMPLATE_DICT,
-  type LocaleTuple7,
-} from "./dictionaries";
+import type { LocaleTuple7 } from "./dictionaries";
+
+interface LoadedDictionaries {
+  EXACT_DICT: Record<string, LocaleTuple7>;
+  TEMPLATE_DICT: Record<string, LocaleTuple7>;
+  JSX_COMPOSITE_DICT: Record<string, LocaleTuple7>;
+}
+
+let loadedDicts: LoadedDictionaries | null = null;
+let loadingDictsPromise: Promise<void> | null = null;
 
 export type AppLanguage =
   | "system"
@@ -110,7 +114,27 @@ export function resolveAppLocale(lang?: string | null): ResolvedLocale {
 }
 
 let activeResolvedLocale: ResolvedLocale = detectSystemLocale();
+let dictReadySeq = 0;
 const localeListeners = new Set<() => void>();
+
+function ensureDictionariesLoaded(): void {
+  if (loadedDicts || loadingDictsPromise) return;
+  loadingDictsPromise = import("./dictionaries")
+    .then((mod) => {
+      loadedDicts = {
+        EXACT_DICT: mod.EXACT_DICT,
+        TEMPLATE_DICT: mod.TEMPLATE_DICT,
+        JSX_COMPOSITE_DICT: mod.JSX_COMPOSITE_DICT,
+      };
+      compiledTemplates = null;
+      translationCache.clear();
+      dictReadySeq += 1;
+      localeListeners.forEach((fn) => fn());
+    })
+    .catch(() => {
+      loadingDictsPromise = null;
+    });
+}
 
 export function getCurrentLocale(): ResolvedLocale {
   return activeResolvedLocale;
@@ -122,6 +146,9 @@ export function setCurrentLocale(
 ): void {
   const changed = activeResolvedLocale !== locale;
   activeResolvedLocale = locale;
+  if (locale !== "zh-CN" && !loadedDicts) {
+    ensureDictionariesLoaded();
+  }
   if (typeof document !== "undefined" && document.documentElement.lang !== locale) {
     document.documentElement.lang = locale;
   }
@@ -147,8 +174,9 @@ function escapeRegexLiteral(s: string): string {
 }
 
 function getCompiledTemplates(): CompiledTemplate[] {
+  if (!loadedDicts) return [];
   if (compiledTemplates) return compiledTemplates;
-  const entries = Object.entries(TEMPLATE_DICT);
+  const entries = Object.entries(loadedDicts.TEMPLATE_DICT);
   // 静态特征越长优先级越高，避免宽泛模板抢先匹配具体模板
   entries.sort((a, b) => {
     const lenA = a[0].replace(/\{\d+\}/g, "").length;
@@ -189,7 +217,7 @@ const translationCache = new Map<string, string | null>();
 const emittedOutputsByLocale = new Map<ResolvedLocale, Set<string>>();
 
 function rememberEmitted(locale: ResolvedLocale, out: string): void {
-  if (!HAS_CJK_RE.test(out) || EXACT_DICT[out]) return;
+  if (!loadedDicts || !HAS_CJK_RE.test(out) || loadedDicts.EXACT_DICT[out]) return;
   let set = emittedOutputsByLocale.get(locale);
   if (!set) {
     set = new Set<string>();
@@ -206,7 +234,7 @@ function leadAndTrailIdentity(raw: string): string {
 }
 
 /**
- * 尝试翻译已知 MailDesk 界面文案；若不属于界面词库（例如用户的邮件主题、发件人、备注），返回 null 绝不误改用户数据。
+ * 尝试翻译已知 MailDesk 界面文案；简体中文模式下零词库加载、零开销直返 null；非中文模式下按需加载八国词库。
  */
 export function tryTranslateUi(
   raw: string,
@@ -214,6 +242,10 @@ export function tryTranslateUi(
   depth = 0,
 ): string | null {
   if (locale === "zh-CN" || !raw || !HAS_CJK_RE.test(raw)) return null;
+  if (!loadedDicts) {
+    ensureDictionariesLoaded();
+    return null;
+  }
 
   const trimmed = raw.trim();
   if (!trimmed) return null;
@@ -229,7 +261,7 @@ export function tryTranslateUi(
   const trail = raw.slice(leadLen + trimmed.length);
 
   // 1. O(1) 精确词库命中
-  const exact = EXACT_DICT[trimmed];
+  const exact = loadedDicts.EXACT_DICT[trimmed];
   if (exact) {
     const out = exact[idx];
     rememberEmitted(locale, out);
@@ -330,7 +362,11 @@ export function tryTranslateJsxComposite(
   locale: ResolvedLocale = activeResolvedLocale,
 ): unknown[] | null {
   if (locale === "zh-CN") return null;
-  const hit = JSX_COMPOSITE_DICT[skeleton];
+  if (!loadedDicts) {
+    ensureDictionariesLoaded();
+    return null;
+  }
+  const hit = loadedDicts.JSX_COMPOSITE_DICT[skeleton];
   if (!hit) return null;
   const idx = TUPLE_IDX[locale];
   const tpl = hit[idx];
@@ -349,30 +385,42 @@ export function tryTranslateJsxComposite(
   return out;
 }
 
-const I18nContext = createContext<ResolvedLocale>(activeResolvedLocale);
+const I18nContext = createContext<string>(`${activeResolvedLocale}:0`);
+
+function subscribeLocaleStore(cb: () => void): () => void {
+  localeListeners.add(cb);
+  return () => {
+    localeListeners.delete(cb);
+  };
+}
 
 export const I18nProvider: React.FC<{
   locale: ResolvedLocale;
   children: React.ReactNode;
 }> = ({ locale, children }) => {
   setCurrentLocale(locale, false);
+  const snap = React.useSyncExternalStore(
+    subscribeLocaleStore,
+    () => `${activeResolvedLocale}:${dictReadySeq}`,
+    () => `${activeResolvedLocale}:${dictReadySeq}`,
+  );
   React.useLayoutEffect(() => {
     setCurrentLocale(locale, true);
     notifyLocaleSubscribers();
   }, [locale]);
-  return React.createElement(I18nContext.Provider, { value: locale }, children);
+  return React.createElement(I18nContext.Provider, { value: snap }, children);
 };
 
-export function useLocale(): ResolvedLocale {
+export function useLocaleSnapshot(): string {
   useContext(I18nContext);
   return React.useSyncExternalStore(
-    (cb) => {
-      localeListeners.add(cb);
-      return () => {
-        localeListeners.delete(cb);
-      };
-    },
-    () => activeResolvedLocale,
-    () => activeResolvedLocale,
+    subscribeLocaleStore,
+    () => `${activeResolvedLocale}:${dictReadySeq}`,
+    () => `${activeResolvedLocale}:${dictReadySeq}`,
   );
+}
+
+export function useLocale(): ResolvedLocale {
+  useLocaleSnapshot();
+  return activeResolvedLocale;
 }

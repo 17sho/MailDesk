@@ -16,6 +16,7 @@ import {
   ZoomOut,
 } from "lucide-react";
 import { api } from "../api";
+import { tr, useLocale } from "../i18n/core";
 import type { AttachmentPreviewPayload, MailAttachment } from "../types";
 import { ModalShell } from "./UiPrimitives";
 
@@ -28,6 +29,7 @@ export const AttachmentPreviewModal: React.FC<{
   onClose: () => void;
   onToast: (msg: string) => void;
 }> = ({ attachment, payload, onSaveToDisk, onClose, onToast }) => {
+  useLocale();
   const [zoom, setZoom] = useState(1);
   const [copied, setCopied] = useState(false);
 
@@ -268,6 +270,7 @@ export const CredentialExportModal: React.FC<{
   onClose: () => void;
   onToast: (msg: string) => void;
 }> = ({ accountIds, scopeLabel, totalCount, onClose, onToast }) => {
+  useLocale();
   const [template, setTemplate] = useState<ExportTemplateKey>("standard_quad");
   const [customSep, setCustomSep] = useState("----");
   const [renderedText, setRenderedText] = useState("");
@@ -335,10 +338,11 @@ export const CredentialExportModal: React.FC<{
       defaultPath: `maildesk-credentials-${totalCount}.${ext}`,
       filters: [
         {
-          name:
+          name: tr(
             ext === "tsv"
               ? "制表符表格 (.tsv / .txt)"
               : "账号凭据文本 (.txt)",
+          ),
           extensions: ext === "tsv" ? ["tsv", "txt"] : ["txt"],
         },
       ],

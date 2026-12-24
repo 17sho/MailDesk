@@ -49,6 +49,31 @@ fn schedule_cleanup_profile_dir(dir: PathBuf) {
     });
 }
 
+/// 启动或深度清理时清扫异常中断残留的隔离浏览器临时缓存目录（已打开窗口正占用的目录会由操作系统锁自动跳过）
+pub fn purge_stale_webview_profiles(paths: &AppPaths) {
+    let root = paths.root.join("webview_profiles");
+    let Ok(entries) = fs::read_dir(&root) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let p = entry.path();
+        if p.is_dir() {
+            let _ = fs::remove_dir_all(&p);
+        } else {
+            let _ = fs::remove_file(&p);
+        }
+    }
+}
+
+/// 主窗口确认退出软件时，一并安全关闭全部隔离授权与养护子窗口，避免子窗口阻止进程退出
+pub fn close_all_auxiliary_webviews(app: &AppHandle) {
+    for (label, win) in app.webview_windows() {
+        if label.starts_with("md_oauth_") || label.starts_with("md_maint_") {
+            let _ = win.close();
+        }
+    }
+}
+
 fn generate_bridge_token() -> String {
     let mut b = [0u8; 24];
     rand::thread_rng().fill_bytes(&mut b);
@@ -384,74 +409,123 @@ pub async fn authorize_oauth_isolated_webview(
         }
     });
 
-    let accept_outcome = tokio::select! {
-        acc_res = timeout(Duration::from_secs(240), listener.accept()) => {
-            match acc_res {
-                Ok(Ok((socket, _))) => Ok(socket),
-                Ok(Err(e)) => Err(format!("接收授权回调失败: {e}")),
-                Err(_) => {
-                    let _ = webview_win.close();
-                    Err("等待隔离浏览器登录超时（4 分钟）".to_string())
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(240);
+    tokio::pin!(closed_rx);
+    let code = loop {
+        let accept_res = tokio::select! {
+            acc_res = tokio::time::timeout_at(deadline, listener.accept()) => acc_res,
+            _ = &mut closed_rx => {
+                return Err("已关闭隔离授权窗口，登录已取消".to_string());
+            }
+        };
+        let mut socket = match accept_res {
+            Ok(Ok((s, _))) => s,
+            Ok(Err(e)) => {
+                let _ = webview_win.close();
+                schedule_cleanup_profile_dir(profile_dir);
+                return Err(format!("接收授权回调失败: {e}"));
+            }
+            Err(_) => {
+                let _ = webview_win.close();
+                schedule_cleanup_profile_dir(profile_dir);
+                return Err("等待隔离浏览器登录超时（4 分钟）".to_string());
+            }
+        };
+
+        let mut buf = vec![0u8; 8192];
+        let Ok(Ok(n)) = timeout(Duration::from_secs(5), socket.read(&mut buf)).await else {
+            // 忽略 WebView2 预连接空闲套接字，继续等待真实回调
+            continue;
+        };
+        if n == 0 {
+            continue;
+        }
+        let req_text = String::from_utf8_lossy(&buf[..n]);
+        let Some(req_path) = req_text
+            .lines()
+            .next()
+            .and_then(|line| line.split_whitespace().nth(1))
+        else {
+            continue;
+        };
+
+        let Ok(parsed_cb) = Url::parse(&format!("http://localhost{req_path}")) else {
+            let _ = socket
+                .write_all(b"HTTP/1.1 400 Bad Request\r\nConnection: close\r\n\r\n")
+                .await;
+            let _ = socket.shutdown().await;
+            continue;
+        };
+        if parsed_cb.path().eq_ignore_ascii_case("/favicon.ico") {
+            let _ = socket
+                .write_all(b"HTTP/1.1 204 No Content\r\nConnection: close\r\n\r\n")
+                .await;
+            let _ = socket.shutdown().await;
+            continue;
+        }
+
+        let mut cb_code = String::new();
+        let mut state_got = String::new();
+        let mut err_code = String::new();
+        let mut err_desc = String::new();
+        let mut has_error = false;
+        for (k, v) in parsed_cb.query_pairs() {
+            match k.as_ref() {
+                "code" => cb_code = v.into_owned(),
+                "state" => state_got = v.into_owned(),
+                "error" => {
+                    has_error = true;
+                    err_code = v.into_owned();
                 }
+                "error_description" => {
+                    has_error = true;
+                    err_desc = v.into_owned();
+                }
+                _ => {}
             }
         }
-        _ = closed_rx => {
-            Err("已关闭隔离授权窗口，登录已取消".to_string())
+        if cb_code.is_empty() && !has_error {
+            let _ = socket
+                .write_all(b"HTTP/1.1 204 No Content\r\nConnection: close\r\n\r\n")
+                .await;
+            let _ = socket.shutdown().await;
+            continue;
         }
-    }?;
 
-    let mut socket = accept_outcome;
-    let mut buf = vec![0u8; 8192];
-    let n = timeout(Duration::from_secs(10), socket.read(&mut buf))
-        .await
-        .map_err(|_| "读取授权回调数据超时".to_string())?
-        .map_err(|e| format!("读取授权回调失败: {e}"))?;
-    let req_text = String::from_utf8_lossy(&buf[..n]);
-    let req_path = req_text
-        .lines()
-        .next()
-        .and_then(|line| line.split_whitespace().nth(1))
-        .unwrap_or("/");
+        let err_msg = if !err_desc.is_empty() {
+            err_desc
+        } else if !err_code.is_empty() {
+            err_code
+        } else if has_error {
+            "access_denied".to_string()
+        } else {
+            String::new()
+        };
 
-    let parsed_cb = Url::parse(&format!("http://localhost{req_path}"))
-        .map_err(|_| "解析授权回调参数失败".to_string())?;
-    let mut code = String::new();
-    let mut state_got = String::new();
-    let mut err_msg = String::new();
-    for (k, v) in parsed_cb.query_pairs() {
-        match k.as_ref() {
-            "code" => code = v.into_owned(),
-            "state" => state_got = v.into_owned(),
-            "error_description" | "error" if err_msg.is_empty() => err_msg = v.into_owned(),
-            _ => {}
+        let ok_page = !has_error && !cb_code.is_empty() && state_got == expected_state;
+        let html_body = if ok_page {
+            "<!doctype html><html lang='zh-CN'><head><meta charset='utf-8'><title>授权成功</title><style>body{font-family:system-ui,sans-serif;background:#0b1120;color:#f8fafc;display:flex;align-items:center;justify-content:center;height:100vh;margin:0}.c{background:#131c31;border:1px solid rgba(56,189,248,.25);border-radius:18px;padding:28px 36px;text-align:center}h3{color:#38bdf8;margin:0 0 8px}p{color:#94a3b8;font-size:13px;margin:0}</style></head><body><div class='c'><h3>✓ 隔离代理授权完成</h3><p>正在为您安全换取离线 Refresh Token 并自动关闭窗口…</p></div></body></html>"
+        } else {
+            "<!doctype html><html lang='zh-CN'><head><meta charset='utf-8'><title>授权未完成</title></head><body style='font-family:system-ui;background:#0b1120;color:#f87171;display:flex;align-items:center;justify-content:center;height:100vh;margin:0'><h3>授权未完成，请返回 MailDesk 查看详情</h3></body></html>"
+        };
+        let http_resp = format!(
+            "HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+            html_body.len(),
+            html_body
+        );
+        let _ = socket.write_all(http_resp.as_bytes()).await;
+        let _ = socket.shutdown().await;
+        let _ = webview_win.close();
+        schedule_cleanup_profile_dir(profile_dir);
+
+        if has_error {
+            return Err(format!("微软/Google 拒绝授权: {err_msg}"));
         }
-    }
-
-    let ok_page = !code.is_empty() && state_got == expected_state;
-    let html_body = if ok_page {
-        "<!doctype html><html lang='zh-CN'><head><meta charset='utf-8'><title>授权成功</title><style>body{font-family:system-ui,sans-serif;background:#0b1120;color:#f8fafc;display:flex;align-items:center;justify-content:center;height:100vh;margin:0}.c{background:#131c31;border:1px solid rgba(56,189,248,.25);border-radius:18px;padding:28px 36px;text-align:center}h3{color:#38bdf8;margin:0 0 8px}p{color:#94a3b8;font-size:13px;margin:0}</style></head><body><div class='c'><h3>✓ 隔离代理授权完成</h3><p>正在为您安全换取离线 Refresh Token 并自动关闭窗口…</p></div></body></html>"
-    } else {
-        "<!doctype html><html lang='zh-CN'><head><meta charset='utf-8'><title>授权未完成</title></head><body style='font-family:system-ui;background:#0b1120;color:#f87171;display:flex;align-items:center;justify-content:center;height:100vh;margin:0'><h3>授权未完成，请返回 MailDesk 查看详情</h3></body></html>"
+        if state_got != expected_state {
+            return Err("OAuth State 安全校验不匹配，已拦截".to_string());
+        }
+        break cb_code;
     };
-    let http_resp = format!(
-        "HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
-        html_body.len(),
-        html_body
-    );
-    let _ = socket.write_all(http_resp.as_bytes()).await;
-    let _ = socket.shutdown().await;
-    let _ = webview_win.close();
-    schedule_cleanup_profile_dir(profile_dir);
-
-    if !err_msg.is_empty() {
-        return Err(format!("微软/Google 拒绝授权: {err_msg}"));
-    }
-    if state_got != expected_state {
-        return Err("OAuth State 安全校验不匹配，已拦截".to_string());
-    }
-    if code.is_empty() {
-        return Err("授权回调未包含 code".to_string());
-    }
 
     let client = build_http_client(proxy.as_ref(), 25)?;
     let token_url = if is_google {
@@ -622,8 +696,8 @@ fn handle_oauth_bridge_call(
     });
 }
 
-/// 打开 Outlook / Microsoft 账号独立代理隔离养护窗口（支持：alias 别名管理 / password 改密自动回写 / security_2fa 辅助邮箱与开启 2FA / unlock 风控辅助解锁）
-pub fn open_outlook_maintenance_webview(
+/// 打开 Outlook / Microsoft 账号独立代理隔离养护窗口（异步在 Tokio 工作池调度创建，避免 Windows WebView2 主线程重入死锁）
+pub async fn open_outlook_maintenance_webview(
     app: AppHandle,
     account_id: i64,
     mode: &str,
@@ -1248,10 +1322,11 @@ fn build_assistant_init_script(
 
     wrap.innerHTML = `
       <div class="row">
-        <span class="badge">🛡️ ${{CFG.badge}}</span>
-        <span class="email">${{CFG.email || "新账号隔离登录"}}</span>
+        <span id="md_badge" class="badge"></span>
+        <span id="md_email" class="email"></span>
         <span id="md_toast" class="toast">人工人机验证请在页面直接完成</span>
         <span class="spacer"></span>
+        <button id="md_dock" title="切换悬浮栏停靠在页面顶部或底部">⇅ 移到底部</button>
         <button id="md_toggle">收起</button>
       </div>
       <div class="body-rows" style="display:flex;flex-direction:column;gap:6px;">
@@ -1267,6 +1342,28 @@ fn build_assistant_init_script(
     shadow.appendChild(style);
     shadow.appendChild(wrap);
     document.documentElement.appendChild(host);
+
+    const badgeEl = shadow.getElementById("md_badge");
+    if (badgeEl) badgeEl.textContent = "🛡️ " + (CFG.badge || "");
+    const emailEl = shadow.getElementById("md_email");
+    if (emailEl) emailEl.textContent = CFG.email || "新账号隔离登录";
+
+    let dockedBottom = false;
+    const dockBtn = shadow.getElementById("md_dock");
+    if (dockBtn) {{
+      dockBtn.onclick = () => {{
+        dockedBottom = !dockedBottom;
+        if (dockedBottom) {{
+          host.style.top = "auto";
+          host.style.bottom = "10px";
+          dockBtn.textContent = "⇅ 移回顶部";
+        }} else {{
+          host.style.bottom = "auto";
+          host.style.top = "8px";
+          dockBtn.textContent = "⇅ 移到底部";
+        }}
+      }};
+    }}
 
     const toastEl = shadow.getElementById("md_toast");
     const showMsg = (msg, isErr) => {{
@@ -1326,12 +1423,13 @@ fn build_assistant_init_script(
     const slot = shadow.getElementById("md_mode_slot");
     if (CFG.mode === "password") {{
       slot.innerHTML = `
-        <input id="md_new_pw" type="text" value="${{initNewPass}}" placeholder="输入或生成新密码" />
+        <input id="md_new_pw" type="text" placeholder="输入或生成新密码" />
         <button id="md_rand_pw">🎲 随机强密</button>
         <button id="md_fill_pw_change" class="primary">⚡ 填旧密+新密</button>
         <button id="md_save_pw_db" class="success">💾 加密回写新密码</button>
       `;
       const pwBox = shadow.getElementById("md_new_pw");
+      if (pwBox) pwBox.value = initNewPass;
       shadow.getElementById("md_rand_pw").onclick = () => {{
         pwBox.value = randomStrongPass();
         showMsg("已生成高强度新密码", false);
@@ -1357,12 +1455,13 @@ fn build_assistant_init_script(
       }};
     }} else if (CFG.mode === "alias") {{
       slot.innerHTML = `
-        <input id="md_alias_val" type="text" value="${{initAlias}}" placeholder="新别名或完整新主邮箱" />
+        <input id="md_alias_val" type="text" placeholder="新别名或完整新主邮箱" />
         <button id="md_rand_alias">🎲 随机前缀</button>
         <button id="md_fill_alias" class="primary">⚡ 填入别名框</button>
         <button id="md_save_alias_db" class="success">💾 同步新主邮箱回库</button>
       `;
       const alBox = shadow.getElementById("md_alias_val");
+      if (alBox) alBox.value = initAlias;
       shadow.getElementById("md_rand_alias").onclick = () => {{
         alBox.value = randomAliasPrefix();
       }};
@@ -1385,11 +1484,12 @@ fn build_assistant_init_script(
       }};
     }} else if (CFG.mode === "security_2fa") {{
       slot.innerHTML = `
-        <input id="md_rec_email" type="text" value="${{initRecEmail}}" placeholder="辅助接码邮箱 (可选)" />
+        <input id="md_rec_email" type="text" placeholder="辅助接码邮箱 (可选)" />
         <button id="md_fill_rec">📧 填辅助邮箱</button>
         <button id="md_sniff_2fa" class="success">🧬 提取页面 2FA 密钥/恢复码并回写</button>
       `;
       const recBox = shadow.getElementById("md_rec_email");
+      if (recBox) recBox.value = initRecEmail;
       shadow.getElementById("md_fill_rec").onclick = () => {{
         const v = recBox.value.trim();
         if (!v) {{ showMsg("请先输入辅助邮箱地址", true); return; }}

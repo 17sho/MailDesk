@@ -131,9 +131,82 @@ pub fn parse_import_text(text: &str) -> Result<Vec<ImportPreviewRow>, String> {
     Ok(rows)
 }
 
+fn strip_2fa_prefix(s: &str) -> Option<&str> {
+    let t = s.trim();
+    if t.len() > 4 && t[..4].eq_ignore_ascii_case("2fa:") {
+        let rest = t[4..].trim();
+        if !rest.is_empty() {
+            return Some(rest);
+        }
+    }
+    if t.len() > 5 && t[..5].eq_ignore_ascii_case("totp:") {
+        let rest = t[5..].trim();
+        if !rest.is_empty() {
+            return Some(rest);
+        }
+    }
+    None
+}
+
+fn normalize_totp_secret(s: &str) -> String {
+    strip_2fa_prefix(s)
+        .unwrap_or_else(|| s.trim())
+        .to_string()
+}
+
+fn looks_like_totp_secret(s: &str) -> bool {
+    if strip_2fa_prefix(s).is_some() {
+        return true;
+    }
+    let clean: String = s
+        .trim()
+        .chars()
+        .filter(|c| !c.is_whitespace() && *c != '-')
+        .collect();
+    let unpadded = clean.trim_end_matches('=');
+    if !(16..=64).contains(&unpadded.len()) {
+        return false;
+    }
+    if !unpadded
+        .chars()
+        .all(|c| matches!(c.to_ascii_uppercase(), 'A'..='Z' | '2'..='7'))
+    {
+        return false;
+    }
+    let upper = unpadded.to_ascii_uppercase();
+    data_encoding::BASE32_NOPAD
+        .decode(upper.as_bytes())
+        .map(|b| b.len() >= 10)
+        .unwrap_or(false)
+}
+
+fn match_preset_for_email_and_host(
+    email: &str,
+    host: &str,
+) -> Option<&'static crate::providers::ProviderPreset> {
+    if let Some(p) = lookup_provider_by_email(email) {
+        if p.imap_host.eq_ignore_ascii_case(host) || p.pop_host.eq_ignore_ascii_case(host) {
+            return Some(p);
+        }
+    }
+    for p in [
+        &crate::providers::EXMAIL_QQ_PRESET,
+        &crate::providers::QIYE_ALIYUN_PRESET,
+        &crate::providers::QIYE_163_PRESET,
+        &crate::providers::FEISHU_PRESET,
+    ] {
+        if p.imap_host.eq_ignore_ascii_case(host) || p.pop_host.eq_ignore_ascii_case(host) {
+            return Some(p);
+        }
+    }
+    crate::providers::PRESET_PROVIDERS
+        .iter()
+        .find(|p| p.imap_host.eq_ignore_ascii_case(host) || p.pop_host.eq_ignore_ascii_case(host))
+}
+
 fn looks_like_inline_proxy_token(tok: &str) -> Option<crate::domain::ProxyConfig> {
     let t = tok.trim();
-    if t.is_empty() || t.len() > 160 || t.contains(' ') {
+    if t.is_empty() || t.len() > 160 || t.contains(' ') || strip_2fa_prefix(t).is_some() {
         return None;
     }
     let low = t.to_ascii_lowercase();
@@ -224,13 +297,23 @@ fn parse_delimited_line(line_number: usize, line: &str) -> ImportPreviewRow {
             SecurityMode::Starttls
         };
         let mut acc = build_base_account(&email);
-        acc.secret = parts[1].to_string();
+        let mut secret = parts[1].to_string();
+        if let Some(preset) = match_preset_for_email_and_host(&email, &host) {
+            acc.provider = preset.key.to_string();
+            acc.smtp_host = preset.smtp_host.to_string();
+            acc.smtp_port = preset.smtp_port;
+            acc.smtp_security = preset.smtp_security;
+            if matches!(preset.key, "gmail" | "yahoo" | "yahoo_jp" | "aol") {
+                secret = secret.chars().filter(|c| !c.is_whitespace()).collect();
+            }
+        }
+        acc.secret = secret;
         acc.host = host;
         acc.port = port;
         acc.protocol = protocol;
         acc.security = security;
         if parts.len() >= 5 {
-            acc.totp_secret = parts[4].to_string();
+            acc.totp_secret = normalize_totp_secret(parts[4]);
         }
         acc.has_totp = !acc.totp_secret.is_empty();
         let auth_label = auth_label_for(&acc);
@@ -260,7 +343,7 @@ fn parse_delimited_line(line_number: usize, line: &str) -> ImportPreviewRow {
             .iter()
             .enumerate()
             .skip(1)
-            .filter(|(i, v)| *i != client_idx && !v.is_empty())
+            .filter(|(i, v)| *i != client_idx && !v.is_empty() && strip_2fa_prefix(v).is_none())
             .max_by_key(|(i, v)| {
                 let token_like = (v.len() >= 80
                     || v.starts_with("0.")
@@ -275,15 +358,60 @@ fn parse_delimited_line(line_number: usize, line: &str) -> ImportPreviewRow {
             return error_row(line_number, masked, "OAuth 行缺少 Refresh Token");
         };
         let mut acc = build_base_account(&email);
-        // 若四件套行同时带有邮箱登录密码/辅助密码（例如 email----password----client_id----refresh_token），一并保存供随时查看与导出
-        if let Some((_, extra_pw)) = parts
+        // 智能区分 OAuth 行中附带的邮箱登录密码与 TOTP 2FA 密钥（同时兼容 2FA: 前缀导出格式及历史裸 Base32 四段/五段格式）
+        let remaining: Vec<(usize, &str)> = parts
             .iter()
             .enumerate()
             .skip(1)
-            .find(|(i, v)| *i != client_idx && *i != rt_idx && !v.is_empty())
+            .filter(|(i, v)| *i != client_idx && *i != rt_idx && !v.is_empty())
+            .map(|(i, &v)| (i, v))
+            .collect();
+
+        if let Some((totp_pos, &(_, totp_raw))) = remaining
+            .iter()
+            .enumerate()
+            .find(|(_, (_, v))| strip_2fa_prefix(v).is_some())
         {
-            acc.secret = (*extra_pw).to_string();
+            acc.totp_secret = normalize_totp_secret(totp_raw);
+            if let Some((_, pw)) = remaining
+                .iter()
+                .enumerate()
+                .find(|(pos, _)| *pos != totp_pos)
+                .map(|(_, pair)| *pair)
+            {
+                acc.secret = pw.to_string();
+            }
+        } else if remaining.len() >= 2 {
+            // 五段式历史导出或号商格式：email----pwd----cid----rt----totp
+            if let Some((totp_pos, &(_, totp_raw))) = remaining
+                .iter()
+                .enumerate()
+                .rev()
+                .find(|(_, (idx, v))| {
+                    (*idx > client_idx && *idx > rt_idx) || looks_like_totp_secret(v)
+                })
+            {
+                acc.totp_secret = normalize_totp_secret(totp_raw);
+                if let Some((_, pw)) = remaining
+                    .iter()
+                    .enumerate()
+                    .find(|(pos, _)| *pos != totp_pos)
+                    .map(|(_, pair)| *pair)
+                {
+                    acc.secret = pw.to_string();
+                }
+            } else {
+                acc.secret = remaining[0].1.to_string();
+                acc.totp_secret = normalize_totp_secret(remaining[1].1);
+            }
+        } else if let Some(&(idx, single_val)) = remaining.first() {
+            if idx > client_idx && idx > rt_idx && looks_like_totp_secret(single_val) {
+                acc.totp_secret = normalize_totp_secret(single_val);
+            } else {
+                acc.secret = single_val.to_string();
+            }
         }
+        acc.has_totp = !acc.totp_secret.is_empty();
         acc.client_id = client_id;
         acc.refresh_token = (*rt).to_string();
         acc.oauth_provider = oauth_prov.to_string();
@@ -334,9 +462,15 @@ fn parse_delimited_line(line_number: usize, line: &str) -> ImportPreviewRow {
     }
 
     if let Some(p) = preset {
+        let mut explicit_totp = String::new();
         let (mut secret, confidence) = if parts.len() >= 3 && !parts[2].is_empty() {
-            warnings.push("已按邮箱服务商使用授权码/应用专用密码字段".to_string());
-            (parts[2].to_string(), "medium")
+            if strip_2fa_prefix(parts[2]).is_some() {
+                explicit_totp = normalize_totp_secret(parts[2]);
+                (parts[1].to_string(), "high")
+            } else {
+                warnings.push("已按邮箱服务商使用授权码/应用专用密码字段".to_string());
+                (parts[2].to_string(), "medium")
+            }
         } else {
             (parts[1].to_string(), "high")
         };
@@ -352,6 +486,10 @@ fn parse_delimited_line(line_number: usize, line: &str) -> ImportPreviewRow {
         acc.smtp_port = p.smtp_port;
         acc.smtp_security = p.smtp_security;
         acc.secret = secret;
+        if !explicit_totp.is_empty() {
+            acc.totp_secret = explicit_totp;
+            acc.has_totp = true;
+        }
         let auth_label = auth_label_for(&acc);
         ImportPreviewRow {
             line_number,
@@ -364,7 +502,8 @@ fn parse_delimited_line(line_number: usize, line: &str) -> ImportPreviewRow {
             auth_label,
         }
     } else {
-        if parts.len() != 2 {
+        let has_2fa_col = parts.len() == 3 && strip_2fa_prefix(parts[2]).is_some();
+        if parts.len() != 2 && !has_2fa_col {
             return error_row(line_number, masked, "自定义域名邮箱需要提供 IMAP 服务器和端口");
         }
         let domain = email.rsplit_once('@').map(|(_, d)| d).unwrap_or("");
@@ -375,6 +514,10 @@ fn parse_delimited_line(line_number: usize, line: &str) -> ImportPreviewRow {
         acc.port = 993;
         acc.security = SecurityMode::Ssl;
         acc.secret = parts[1].to_string();
+        if has_2fa_col {
+            acc.totp_secret = normalize_totp_secret(parts[2]);
+            acc.has_totp = !acc.totp_secret.is_empty();
+        }
         let auth_label = auth_label_for(&acc);
         ImportPreviewRow {
             line_number,
@@ -600,7 +743,7 @@ fn parse_record_map(line_number: usize, map: &HashMap<String, String>) -> Import
         acc.tenant = t.trim().to_string();
     }
     if let Some(totp) = map.get("totp_secret") {
-        acc.totp_secret = totp.trim().to_string();
+        acc.totp_secret = normalize_totp_secret(totp);
         acc.has_totp = !acc.totp_secret.is_empty();
     }
     if let Some(note_val) = map.get("note").filter(|s| !s.trim().is_empty()) {

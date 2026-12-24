@@ -12782,6 +12782,69 @@ export const EXACT_DICT: Record<string, LocaleTuple7> = {
     "Включите подтверждение удалённых изменений для модификации почты",
     "Active la confirmación antes de permitir modificaciones remotas",
     "Veuillez activer la confirmation des modifications distantes"
+  ],
+  "请先添加至少一个邮箱账号后再写信": [
+    "請先新增至少一個郵箱帳號後再寫信",
+    "Please add at least one email account before composing",
+    "メールを作成する前に少なくとも1つのメールアカウントを追加してください",
+    "메일을 작성하기 전에 최소 한 개의 이메일 계정을 추가해 주세요",
+    "Добавьте хотя бы один почтовый аккаунт перед созданием письма",
+    "Añada al menos una cuenta de correo antes de redactar",
+    "Veuillez ajouter au moins un compte mail avant de rédiger"
+  ],
+  "外观主题": [
+    "外觀主題",
+    "Theme",
+    "テーマ",
+    "테마",
+    "Тема",
+    "Tema",
+    "Thème"
+  ],
+  "封": [
+    "封",
+    "msgs",
+    "通",
+    "통",
+    "писем",
+    "correos",
+    "messages"
+  ],
+  "（保存设置后自动生成）": [
+    "（儲存設定後自動產生）",
+    "(Auto-generated after saving settings)",
+    "（設定の保存後に自動生成）",
+    "(설정 저장 후 자동 생성)",
+    "(Создаётся автоматически после сохранения)",
+    "(Se genera automáticamente al guardar)",
+    "(Généré automatiquement après enregistrement)"
+  ],
+  "邮件备注：": [
+    "郵件備註：",
+    "Note:",
+    "メールメモ：",
+    "메일 메모:",
+    "Заметка:",
+    "Nota:",
+    "Note :"
+  ],
+  "收件邮箱：": [
+    "收件郵箱：",
+    "To:",
+    "宛先：",
+    "받는 메일:",
+    "Кому:",
+    "Para:",
+    "À :"
+  ],
+  "时间：": [
+    "時間：",
+    "Date:",
+    "日時：",
+    "시간:",
+    "Дата:",
+    "Fecha:",
+    "Date :"
   ]
 };
 
@@ -16988,6 +17051,24 @@ export const TEMPLATE_DICT: Record<string, LocaleTuple7> = {
     "{0}Обслуживание и облачные правила Outlook",
     "{0}Mantenimiento y reglas nube Outlook",
     "{0}Maintenance & règles cloud Outlook"
+  ],
+  "{0} 封": [
+    "{0} 封",
+    "{0} msgs",
+    "{0} 通",
+    "{0}통",
+    "{0} писем",
+    "{0} correos",
+    "{0} messages"
+  ],
+  "外观主题{0}{1}{2}·{3}{4}": [
+    "外觀主題{0}{1}{2}·{3}{4}",
+    "Theme{0}{1}{2}·{3}{4}",
+    "テーマ{0}{1}{2}·{3}{4}",
+    "테마{0}{1}{2}·{3}{4}",
+    "Тема{0}{1}{2}·{3}{4}",
+    "Tema{0}{1}{2}·{3}{4}",
+    "Thème{0}{1}{2}·{3}{4}"
   ]
 };
 
@@ -17693,15 +17774,6 @@ export const JSX_COMPOSITE_DICT: Record<string, LocaleTuple7> = {
     "{0}Скрыть",
     "{0}Ocultar",
     "{0}Masquer"
-  ],
-  "主题{0}{1}{2}·{3}{4}": [
-    "主旨{0}{1}{2}·{3}{4}",
-    "Subject{0}{1}{2}·{3}{4}",
-    "件名{0}{1}{2}·{3}{4}",
-    "제목{0}{1}{2}·{3}{4}",
-    "Тема{0}{1}{2}·{3}{4}",
-    "Asunto{0}{1}{2}·{3}{4}",
-    "Objet{0}{1}{2}·{3}{4}"
   ],
   "共 {0}条结果（涉及{1}{2}封邮件）": [
     "共 {0} 筆結果（涉及{1}{2}封郵件）",

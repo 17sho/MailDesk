@@ -1,8 +1,9 @@
 import React, { useCallback, useEffect, useMemo, useState } from "react";
-import { motion } from "framer-motion";
+import { AnimatePresence, LayoutGroup, motion } from "framer-motion";
 import {
   AlertTriangle,
   CheckCircle2,
+  ChevronDown,
   Eye,
   EyeOff,
   Forward,
@@ -22,25 +23,25 @@ import {
   X,
 } from "lucide-react";
 import { api } from "../api";
-import type {
-  EmailAccount,
-  EnterpriseSettings,
-  OutlookRulesSnapshot,
+import { useLocale } from "../i18n/core";
+import {
+  isOutlookFamilyAccount,
+  type EmailAccount,
+  type EnterpriseSettings,
+  type OutlookAssistantTab,
+  type OutlookRulesSnapshot,
 } from "../types";
 import {
   AvatarBadge,
   ModalShell,
   ProviderBadge,
+  SPRING_FAST,
   UiSelect,
   UiSwitch,
   useDialog,
 } from "./UiPrimitives";
 
-export type OutlookAssistantTab =
-  | "rescue_oauth"
-  | "cloud_rules"
-  | "alias_password"
-  | "security_unlock";
+export { isOutlookFamilyAccount, type OutlookAssistantTab };
 
 function generateRandomStrongPassword(): string {
   const upper = "ABCDEFGHJKLMNPQRSTUVWXYZ";
@@ -52,24 +53,6 @@ function generateRandomStrongPassword(): string {
   const all = upper + lower + nums;
   for (let i = 0; i < 10; i++) out += pick(all);
   return out;
-}
-
-export function isOutlookFamilyAccount(acc: EmailAccount): boolean {
-  const p = (acc.provider || "").toLowerCase();
-  const op = (acc.oauthProvider || "").toLowerCase();
-  const em = (acc.email || "").toLowerCase();
-  const h = (acc.host || "").toLowerCase();
-  return (
-    p.includes("outlook") ||
-    p.includes("hotmail") ||
-    p.includes("microsoft") ||
-    p.includes("office365") ||
-    op === "microsoft" ||
-    acc.protocol === "graph" ||
-    h.includes("office365.com") ||
-    h.includes("outlook.com") ||
-    /@(outlook|hotmail|live|msn)\./i.test(em)
-  );
 }
 
 export const OutlookAssistantModal: React.FC<{
@@ -92,15 +75,21 @@ export const OutlookAssistantModal: React.FC<{
   onToast,
 }) => {
   const dialog = useDialog();
+  useLocale();
 
   const outlookTargets = useMemo(() => {
-    const filtered = targetAccounts.filter(
-      (a) => a.accountId != null && isOutlookFamilyAccount(a),
-    );
-    return filtered.length > 0
-      ? filtered
-      : targetAccounts.filter((a) => a.accountId != null);
-  }, [targetAccounts]);
+    const liveMap = new Map<number, EmailAccount>();
+    for (const acc of allAccounts) {
+      if (acc.accountId != null) {
+        liveMap.set(acc.accountId, acc);
+      }
+    }
+    const hydrated = targetAccounts
+      .filter((a) => a.accountId != null)
+      .map((a) => liveMap.get(a.accountId!) ?? a);
+    const filtered = hydrated.filter(isOutlookFamilyAccount);
+    return filtered.length > 0 ? filtered : hydrated;
+  }, [targetAccounts, allAccounts]);
 
   const [activeAccountId, setActiveAccountId] = useState<number>(
     outlookTargets[0]?.accountId ?? 0,
@@ -234,6 +223,9 @@ export const OutlookAssistantModal: React.FC<{
           errs.push(`${acc.email}: ${String(e)}`);
         }
       }
+      if (totalMoved > 0) {
+        onReloadAccounts();
+      }
       onToast(
         list.length === 1
           ? `📥 捞信完成：已将 ${totalMoved} 封垃圾箱邮件移回收件箱${
@@ -261,6 +253,7 @@ export const OutlookAssistantModal: React.FC<{
   const [moveToInbox, setMoveToInbox] = useState(false);
   const [stopProcessing, setStopProcessing] = useState(true);
   const [creatingRule, setCreatingRule] = useState(false);
+  const [showCreateRule, setShowCreateRule] = useState(true);
 
   const loadCloudRules = useCallback(async () => {
     if (!activeAccount?.accountId) return;
@@ -482,36 +475,55 @@ export const OutlookAssistantModal: React.FC<{
         </div>
       </div>
 
-      {/* 胶囊分段导航 */}
-      <div className="flex items-center gap-1.5 border-b border-slate-200/60 dark:border-white/[0.06] bg-slate-50/70 dark:bg-white/[0.015] px-5 py-2 shrink-0 overflow-x-auto">
-        {TABS.map((t) => {
-          const Icon = t.icon;
-          const active = activeTab === t.id;
-          return (
-            <button
-              key={t.id}
-              type="button"
-              onClick={() => setActiveTab(t.id)}
-              className={`inline-flex items-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-bold transition cursor-pointer whitespace-nowrap ${
-                active
-                  ? "md-active-pill md-text-accent border shadow-2xs"
-                  : "text-slate-600 dark:text-slate-400 hover:bg-slate-200/50 dark:hover:bg-white/[0.05]"
-              }`}
-            >
-              <Icon className="h-3.5 w-3.5 shrink-0" />
-              {t.label}
-            </button>
-          );
-        })}
-      </div>
+      {/* 胶囊分段导航（弹簧滑动指示器 + 零边框位移抖动） */}
+      <LayoutGroup id="outlook-assistant-tabs">
+        <div className="flex items-center gap-1.5 border-b border-slate-200/60 dark:border-white/[0.06] bg-slate-50/70 dark:bg-white/[0.015] px-5 py-2 shrink-0 overflow-x-auto select-none">
+          {TABS.map((t) => {
+            const Icon = t.icon;
+            const active = activeTab === t.id;
+            return (
+              <button
+                key={t.id}
+                type="button"
+                onClick={() => setActiveTab(t.id)}
+                className={`relative inline-flex items-center gap-1.5 rounded-xl border border-transparent px-3 py-1.5 text-xs font-bold transition-colors cursor-pointer whitespace-nowrap ${
+                  active
+                    ? "md-text-accent"
+                    : "text-slate-600 dark:text-slate-400 hover:bg-slate-200/50 dark:hover:bg-white/[0.05]"
+                }`}
+              >
+                {active && (
+                  <motion.div
+                    layoutId="outlookAssistantTabPill"
+                    transition={SPRING_FAST}
+                    className="md-active-pill absolute inset-0 rounded-xl border shadow-2xs"
+                  />
+                )}
+                <Icon className="relative z-10 h-3.5 w-3.5 shrink-0" />
+                <span className="relative z-10">{t.label}</span>
+              </button>
+            );
+          })}
+        </div>
+      </LayoutGroup>
 
       {/* 主体内容区 */}
-      <div className="flex-1 overflow-y-auto p-5 space-y-4 text-xs">
+      <div className="flex-1 overflow-y-auto p-5 text-xs">
         {!activeAccount ? (
           <div className="py-16 text-center text-slate-400">
             请先添加或选择一个 Outlook / Hotmail / Microsoft 邮箱账号
           </div>
-        ) : activeTab === "rescue_oauth" ? (
+        ) : (
+          <AnimatePresence mode="wait" initial={false}>
+            <motion.div
+              key={activeTab}
+              initial={{ opacity: 0, y: 6 }}
+              animate={{ opacity: 1, y: 0 }}
+              exit={{ opacity: 0, y: -4 }}
+              transition={{ duration: 0.16, ease: [0.22, 1, 0.36, 1] }}
+              className="space-y-4"
+            >
+            {activeTab === "rescue_oauth" ? (
           <>
             {/* 1. 走专属代理 + 独立无痕 WebView2 取完整 OAuth2 令牌 */}
             <div className="rounded-2xl border border-sky-500/25 bg-gradient-to-br from-sky-500/[0.07] via-blue-500/[0.04] to-indigo-500/[0.07] p-4 space-y-3">
@@ -723,131 +735,165 @@ export const OutlookAssistantModal: React.FC<{
             </div>
 
             {/* 2. 新建 / 批量下发微软云端自动转发或白名单规则 */}
-            <div className="rounded-2xl border border-slate-200/85 dark:border-white/[0.08] bg-slate-50/70 dark:bg-white/[0.025] p-4 space-y-3">
-              <div className="flex items-center justify-between">
+            <div className="rounded-2xl border border-slate-200/85 dark:border-white/[0.08] bg-slate-50/70 dark:bg-white/[0.025] p-4">
+              <button
+                type="button"
+                onClick={() => setShowCreateRule((v) => !v)}
+                className="flex w-full items-center justify-between gap-2 text-left cursor-pointer"
+              >
                 <div className="font-bold text-sm text-slate-900 dark:text-white flex items-center gap-2">
                   <Plus className="h-4 w-4 text-sky-500" />
                   <span>新建云端 24h 自动转发 / 发件人白名单规则</span>
                 </div>
-                <span className="md-fs-2xs text-slate-400">
-                  直接写入微软服务器，关闭 MailDesk 后依然全天候生效
-                </span>
-              </div>
+                <div className="flex items-center gap-2 shrink-0">
+                  <span className="md-fs-2xs text-slate-400">
+                    直接写入微软服务器，关闭 MailDesk 后依然全天候生效
+                  </span>
+                  <ChevronDown
+                    className={`h-3.5 w-3.5 text-slate-400 transition-transform ${
+                      showCreateRule ? "rotate-180" : ""
+                    }`}
+                  />
+                </div>
+              </button>
 
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
-                <div>
-                  <label className="md-fs-2xs block mb-1 font-semibold text-slate-500">
-                    规则名称
-                  </label>
-                  <input
-                    value={ruleName}
-                    onChange={(e) => setRuleName(e.target.value)}
-                    placeholder="例如：自动汇总到主收件箱"
-                    className={INPUT_CLS}
-                  />
-                </div>
-                <div>
-                  <label className="md-fs-2xs block mb-1 font-semibold text-slate-500">
-                    发件人包含（留空=所有来信）
-                  </label>
-                  <input
-                    value={senderContains}
-                    onChange={(e) => setSenderContains(e.target.value)}
-                    placeholder="逗号分隔，如 openai.com, steam"
-                    className={INPUT_CLS}
-                  />
-                </div>
-                <div>
-                  <label className="md-fs-2xs block mb-1 font-semibold text-slate-500">
-                    主题包含（可选）
-                  </label>
-                  <input
-                    value={subjectContains}
-                    onChange={(e) => setSubjectContains(e.target.value)}
-                    placeholder="逗号分隔，如 验证码, code"
-                    className={INPUT_CLS}
-                  />
-                </div>
-              </div>
-
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-                <div>
-                  <label className="md-fs-2xs block mb-1 font-semibold text-slate-500">
-                    云端自动转发至邮箱 (ForwardTo，可选)
-                  </label>
-                  <input
-                    value={forwardTo}
-                    onChange={(e) => setForwardTo(e.target.value)}
-                    placeholder="输入汇总主邮箱，多个用逗号分隔"
-                    className={INPUT_CLS}
-                  />
-                </div>
-                <div>
-                  <label className="md-fs-2xs block mb-1 font-semibold text-slate-500">
-                    云端原样重定向至邮箱 (RedirectTo，保留原发件人头，可选)
-                  </label>
-                  <input
-                    value={redirectTo}
-                    onChange={(e) => setRedirectTo(e.target.value)}
-                    placeholder="保留原始发件人重定向至总号"
-                    className={INPUT_CLS}
-                  />
-                </div>
-              </div>
-
-              <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
-                <div className="flex flex-wrap items-center gap-4">
-                  <div className="inline-flex items-center gap-2">
-                    <UiSwitch
-                      size="sm"
-                      checked={moveToInbox}
-                      onChange={setMoveToInbox}
-                    />
-                    <span>强制留存收件箱</span>
-                  </div>
-                  <div className="inline-flex items-center gap-2">
-                    <UiSwitch
-                      size="sm"
-                      checked={markAsRead}
-                      onChange={setMarkAsRead}
-                    />
-                    <span>自动标为已读</span>
-                  </div>
-                  <div className="inline-flex items-center gap-2">
-                    <UiSwitch
-                      size="sm"
-                      checked={stopProcessing}
-                      onChange={setStopProcessing}
-                    />
-                    <span>命中后停止后续规则</span>
-                  </div>
-                </div>
-
-                <div className="flex flex-wrap items-center gap-2">
-                  <motion.button
-                    type="button"
-                    whileTap={{ scale: 0.97 }}
-                    disabled={creatingRule}
-                    onClick={() => void handleDeployCloudRule(false)}
-                    className="inline-flex items-center gap-1.5 rounded-xl bg-sky-600 px-3.5 py-1.5 font-bold text-white hover:bg-sky-500 disabled:opacity-45 transition cursor-pointer"
+              <AnimatePresence initial={false}>
+                {showCreateRule && (
+                  <motion.div
+                    initial={{ opacity: 0, height: 0 }}
+                    animate={{ opacity: 1, height: "auto" }}
+                    exit={{ opacity: 0, height: 0 }}
+                    transition={{ duration: 0.18, ease: [0.22, 1, 0.36, 1] }}
+                    className="overflow-hidden"
                   >
-                    <Forward className="h-3.5 w-3.5" />
-                    {creatingRule ? "写入中…" : "部署到当前账号"}
-                  </motion.button>
+                    <div className="pt-3 space-y-3">
+                      <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                        <div>
+                          <label className="md-fs-2xs block mb-1 font-semibold text-slate-500">
+                            规则名称
+                          </label>
+                          <input
+                            value={ruleName}
+                            onChange={(e) => setRuleName(e.target.value)}
+                            placeholder="例如：自动汇总到主收件箱"
+                            className={INPUT_CLS}
+                          />
+                        </div>
+                        <div>
+                          <label className="md-fs-2xs block mb-1 font-semibold text-slate-500">
+                            发件人包含（留空=所有来信）
+                          </label>
+                          <input
+                            value={senderContains}
+                            onChange={(e) => setSenderContains(e.target.value)}
+                            placeholder="逗号分隔，如 openai.com, steam"
+                            className={INPUT_CLS}
+                          />
+                        </div>
+                        <div>
+                          <label className="md-fs-2xs block mb-1 font-semibold text-slate-500">
+                            主题包含（可选）
+                          </label>
+                          <input
+                            value={subjectContains}
+                            onChange={(e) => setSubjectContains(e.target.value)}
+                            placeholder="逗号分隔，如 验证码, code"
+                            className={INPUT_CLS}
+                          />
+                        </div>
+                      </div>
 
-                  {outlookTargets.length > 1 && (
-                    <motion.button
-                      type="button"
-                      whileTap={{ scale: 0.97 }}
-                      disabled={creatingRule}
-                      onClick={() => void handleDeployCloudRule(true)}
-                      className="inline-flex items-center gap-1.5 rounded-xl border border-sky-500/35 bg-white/90 dark:bg-white/[0.06] px-3.5 py-1.5 font-bold text-sky-700 dark:text-sky-300 hover:bg-white dark:hover:bg-white/10 disabled:opacity-45 transition cursor-pointer"
-                    >
-                      批量下发到已选 {outlookTargets.length} 个账号
-                    </motion.button>
-                  )}
-                </div>
-              </div>
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                        <div>
+                          <label className="md-fs-2xs block mb-1 font-semibold text-slate-500">
+                            云端自动转发至邮箱 (ForwardTo，可选)
+                          </label>
+                          <input
+                            value={forwardTo}
+                            onChange={(e) => setForwardTo(e.target.value)}
+                            placeholder="输入汇总主邮箱，多个用逗号分隔"
+                            className={INPUT_CLS}
+                          />
+                        </div>
+                        <div>
+                          <label className="md-fs-2xs block mb-1 font-semibold text-slate-500">
+                            云端原样重定向至邮箱 (RedirectTo，保留原发件人头，可选)
+                          </label>
+                          <input
+                            value={redirectTo}
+                            onChange={(e) => setRedirectTo(e.target.value)}
+                            placeholder="保留原始发件人重定向至总号"
+                            className={INPUT_CLS}
+                          />
+                        </div>
+                      </div>
+
+                      <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
+                        <div className="flex flex-wrap items-center gap-4">
+                          <div
+                            onClick={() => setMoveToInbox((v) => !v)}
+                            className="inline-flex items-center gap-2 cursor-pointer select-none"
+                          >
+                            <UiSwitch
+                              size="sm"
+                              checked={moveToInbox}
+                              onChange={setMoveToInbox}
+                            />
+                            <span>强制留存收件箱</span>
+                          </div>
+                          <div
+                            onClick={() => setMarkAsRead((v) => !v)}
+                            className="inline-flex items-center gap-2 cursor-pointer select-none"
+                          >
+                            <UiSwitch
+                              size="sm"
+                              checked={markAsRead}
+                              onChange={setMarkAsRead}
+                            />
+                            <span>自动标为已读</span>
+                          </div>
+                          <div
+                            onClick={() => setStopProcessing((v) => !v)}
+                            className="inline-flex items-center gap-2 cursor-pointer select-none"
+                          >
+                            <UiSwitch
+                              size="sm"
+                              checked={stopProcessing}
+                              onChange={setStopProcessing}
+                            />
+                            <span>命中后停止后续规则</span>
+                          </div>
+                        </div>
+
+                        <div className="flex flex-wrap items-center gap-2">
+                          <motion.button
+                            type="button"
+                            whileTap={{ scale: 0.97 }}
+                            disabled={creatingRule}
+                            onClick={() => void handleDeployCloudRule(false)}
+                            className="inline-flex items-center gap-1.5 rounded-xl bg-sky-600 px-3.5 py-1.5 font-bold text-white hover:bg-sky-500 disabled:opacity-45 transition cursor-pointer"
+                          >
+                            <Forward className="h-3.5 w-3.5" />
+                            {creatingRule ? "写入中…" : "部署到当前账号"}
+                          </motion.button>
+
+                          {outlookTargets.length > 1 && (
+                            <motion.button
+                              type="button"
+                              whileTap={{ scale: 0.97 }}
+                              disabled={creatingRule}
+                              onClick={() => void handleDeployCloudRule(true)}
+                              className="inline-flex items-center gap-1.5 rounded-xl border border-sky-500/35 bg-white/90 dark:bg-white/[0.06] px-3.5 py-1.5 font-bold text-sky-700 dark:text-sky-300 hover:bg-white dark:hover:bg-white/10 disabled:opacity-45 transition cursor-pointer"
+                            >
+                              批量下发到已选 {outlookTargets.length} 个账号
+                            </motion.button>
+                          )}
+                        </div>
+                      </div>
+                    </div>
+                  </motion.div>
+                )}
+              </AnimatePresence>
             </div>
           </>
         ) : activeTab === "alias_password" ? (
@@ -868,7 +914,7 @@ export const OutlookAssistantModal: React.FC<{
                   value={presetAlias}
                   onChange={(e) => setPresetAlias(e.target.value)}
                   placeholder="可选：预设想要添加的新别名前缀（留空自动随机生成）"
-                  className={`${INPUT_CLS} !w-72`}
+                  className={`${INPUT_CLS} flex-1 min-w-[16rem]`}
                 />
                 <motion.button
                   type="button"
@@ -897,7 +943,7 @@ export const OutlookAssistantModal: React.FC<{
               </div>
 
               <div className="flex flex-wrap items-center gap-2">
-                <div className="relative w-64">
+                <div className="relative flex-1 min-w-[15.5rem]">
                   <input
                     type={revealPw ? "text" : "password"}
                     value={presetPassword}
@@ -1076,6 +1122,9 @@ export const OutlookAssistantModal: React.FC<{
               </div>
             </div>
           </>
+            )}
+            </motion.div>
+          </AnimatePresence>
         )}
       </div>
     </ModalShell>

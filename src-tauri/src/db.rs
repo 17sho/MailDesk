@@ -468,6 +468,12 @@ impl Database {
 
     /// 校验并自愈 FTS5 全文倒排索引（当历史消息尚未建索引或行数不一致时毫秒级批量补全）
     pub fn ensure_fts5_synced(&self) -> Result<usize, String> {
+        const FTS_SCHEMA_VERSION: i64 = 2;
+        let current_ver = self
+            .get_setting::<i64>("fts5_schema_version")
+            .ok()
+            .flatten()
+            .unwrap_or(0);
         let needs_rebuild = {
             let conn = self.read_conn()?;
             let msg_cnt: i64 = conn
@@ -476,31 +482,35 @@ impl Database {
             let fts_cnt: i64 = conn
                 .query_row("SELECT COUNT(*) FROM messages_fts", [], |r| r.get(0))
                 .unwrap_or(-1);
-            msg_cnt != fts_cnt
+            current_ver < FTS_SCHEMA_VERSION || msg_cnt != fts_cnt
         };
         if !needs_rebuild {
             return Ok(0);
         }
-        let mut conn = self.write_conn()?;
-        let tx = conn.transaction().map_err(|e| e.to_string())?;
-        tx.execute("DELETE FROM messages_fts", [])
-            .map_err(|e| e.to_string())?;
-        let inserted = tx
-            .execute(
-                "INSERT INTO messages_fts(rowid, subject, sender, sender_name, recipients_text, text_body)
-                 SELECT m.id,
-                        m.subject,
-                        m.sender,
-                        m.sender_name,
-                        m.recipients_json || ' ' || m.matched_values_json,
-                        COALESCE(b.text_body, '')
-                 FROM messages m
-                 LEFT JOIN message_bodies b ON b.message_id = m.id",
-                [],
-            )
-            .map_err(|e| e.to_string())?;
-        tx.commit().map_err(|e| e.to_string())?;
-        Ok(inserted)
+        {
+            let mut conn = self.write_conn()?;
+            let tx = conn.transaction().map_err(|e| e.to_string())?;
+            tx.execute("DELETE FROM messages_fts", [])
+                .map_err(|e| e.to_string())?;
+            let inserted = tx
+                .execute(
+                    "INSERT INTO messages_fts(rowid, subject, sender, sender_name, recipients_text, text_body)
+                     SELECT m.id,
+                            m.subject,
+                            m.sender,
+                            m.sender_name,
+                            m.recipients_json || ' ' || COALESCE(m.catch_all_recipient, '') || ' ' || m.matched_values_json || ' ' || COALESCE(m.note, ''),
+                            COALESCE(b.text_body, '')
+                     FROM messages m
+                     LEFT JOIN message_bodies b ON b.message_id = m.id",
+                    [],
+                )
+                .map_err(|e| e.to_string())?;
+            tx.commit().map_err(|e| e.to_string())?;
+            drop(conn);
+            let _ = self.set_setting("fts5_schema_version", &FTS_SCHEMA_VERSION);
+            Ok(inserted)
+        }
     }
 
     /// 非破坏性重算本地邮件的验证码提取缓存与验证/激活链接缓存（清洗历史误提取并补齐链接胶囊）
@@ -576,9 +586,30 @@ impl Database {
                 params![new_matched, new_links, mid],
             )
             .map_err(|e| e.to_string())?;
+            Self::refresh_fts_row_conn(&tx, *mid)?;
         }
         tx.commit().map_err(|e| e.to_string())?;
         Ok(updates.len())
+    }
+
+    fn refresh_fts_row_conn(conn: &Connection, message_id: i64) -> Result<(), String> {
+        conn.execute("DELETE FROM messages_fts WHERE rowid = ?1", params![message_id])
+            .map_err(|e| e.to_string())?;
+        conn.execute(
+            "INSERT INTO messages_fts(rowid, subject, sender, sender_name, recipients_text, text_body)
+             SELECT m.id,
+                    m.subject,
+                    m.sender,
+                    m.sender_name,
+                    m.recipients_json || ' ' || COALESCE(m.catch_all_recipient, '') || ' ' || m.matched_values_json || ' ' || COALESCE(m.note, ''),
+                    COALESCE(b.text_body, '')
+             FROM messages m
+             LEFT JOIN message_bodies b ON b.message_id = m.id
+             WHERE m.id = ?1",
+            params![message_id],
+        )
+        .map_err(|e| e.to_string())?;
+        Ok(())
     }
 
     // ======================== Settings ========================
@@ -1580,8 +1611,18 @@ impl Database {
             if req.clear_oauth_tokens {
                 tx.execute(
                     "UPDATE accounts
-                     SET refresh_token_ciphertext = '', client_id = '', oauth_provider = '',
-                         token_refreshed_at = NULL, updated_at = ?1
+                     SET refresh_token_ciphertext = '',
+                         client_id = '',
+                         oauth_provider = '',
+                         token_refreshed_at = NULL,
+                         protocol = CASE WHEN protocol = 'graph' THEN 'imap' ELSE protocol END,
+                         host = CASE WHEN protocol = 'graph' AND TRIM(host) = '' THEN 'outlook.office365.com' ELSE host END,
+                         port = CASE WHEN protocol = 'graph' AND (port <= 0 OR TRIM(host) = '') THEN 993 ELSE port END,
+                         security = CASE WHEN protocol = 'graph' THEN 'ssl' ELSE security END,
+                         smtp_host = CASE WHEN protocol = 'graph' AND TRIM(smtp_host) = '' THEN 'smtp.office365.com' ELSE smtp_host END,
+                         smtp_port = CASE WHEN protocol = 'graph' AND (smtp_port <= 0 OR TRIM(smtp_host) = '') THEN 587 ELSE smtp_port END,
+                         smtp_security = CASE WHEN protocol = 'graph' AND TRIM(smtp_host) = '' THEN 'starttls' ELSE smtp_security END,
+                         updated_at = ?1
                      WHERE id = ?2",
                     params![&now, aid],
                 )
@@ -1678,6 +1719,25 @@ impl Database {
         Ok(res.map(|(uv, mu)| (uv as u32, mu as u32)).unwrap_or((0, 0)))
     }
 
+    /// 当远端 IMAP 文件夹重建导致 UIDVALIDITY 变更时，清理该目录旧周期残留的数字 UID 删除墓碑，防止误杀重建后同号新邮件
+    pub fn clear_folder_uid_tombstones(
+        &self,
+        account_id: i64,
+        raw_folder: &str,
+        display_folder: &str,
+    ) -> Result<(), String> {
+        let conn = self.write_conn()?;
+        conn.execute(
+            "DELETE FROM deleted_message_tombstones
+             WHERE account_id = ?1
+               AND (LOWER(folder) = LOWER(?2) OR LOWER(folder) = LOWER(?3))
+               AND transport_id GLOB '[0-9]*'",
+            params![account_id, raw_folder, display_folder],
+        )
+        .map_err(|e| e.to_string())?;
+        Ok(())
+    }
+
     pub fn save_folder_sync_state(
         &self,
         account_id: i64,
@@ -1704,14 +1764,32 @@ impl Database {
         account_id: i64,
         messages: &[ParsedMailMessage],
     ) -> Result<usize, String> {
+        self.save_messages_returning_new(account_id, messages)
+            .map(|v| v.len())
+    }
+
+    /// 保存邮件并返回本次真正新入库的邮件列表（供自动化规则与 Webhook 推送精准防重触发，跨目录迁移旧信绝不重复推送）
+    pub fn save_messages_returning_new(
+        &self,
+        account_id: i64,
+        messages: &[ParsedMailMessage],
+    ) -> Result<Vec<ParsedMailMessage>, String> {
         if messages.is_empty() {
-            return Ok(0);
+            return Ok(Vec::new());
         }
         let mut conn = self.write_conn()?;
         let tx = conn.transaction().map_err(|e| e.to_string())?;
-        let mut inserted = 0usize;
+        let mut newly_inserted = Vec::new();
 
         for msg in messages {
+            let existing_any_folder: Option<i64> = tx
+                .query_row(
+                    "SELECT id FROM messages WHERE account_id = ?1 AND provider_message_id = ?2 LIMIT 1",
+                    params![account_id, msg.provider_message_id],
+                    |r| r.get(0),
+                )
+                .optional()
+                .map_err(|e| e.to_string())?;
             let existing_id: Option<i64> = tx
                 .query_row(
                     "SELECT id FROM messages WHERE account_id = ?1 AND provider_message_id = ?2 AND folder = ?3",
@@ -1779,11 +1857,11 @@ impl Database {
             )
             .map_err(|e| format!("写入邮件摘要失败: {e}"))?;
 
-            let message_id: i64 = tx
+            let (message_id, existing_note): (i64, String) = tx
                 .query_row(
-                    "SELECT id FROM messages WHERE account_id = ?1 AND provider_message_id = ?2 AND folder = ?3",
+                    "SELECT id, COALESCE(note, '') FROM messages WHERE account_id = ?1 AND provider_message_id = ?2 AND folder = ?3",
                     params![account_id, msg.provider_message_id, msg.folder],
-                    |r| r.get(0),
+                    |r| Ok((r.get(0)?, r.get(1)?)),
                 )
                 .map_err(|e| e.to_string())?;
 
@@ -1798,12 +1876,14 @@ impl Database {
             )
             .map_err(|e| format!("写入邮件正文失败: {e}"))?;
 
-            // 更新 FTS5 全文检索索引（仅索引纯文本、收件人与提取码元数据，绝不索引 Base64 图片）
-            let recipients_text = if msg.matched_values.is_empty() {
-                msg.recipients.join(" ")
-            } else {
-                format!("{} {}", msg.recipients.join(" "), msg.matched_values.join(" "))
-            };
+            // 更新 FTS5 全文检索索引（完整覆盖收件人、泛解析子号、提取码与邮件备注，绝不索引 Base64 图片）
+            let recipients_text = format!(
+                "{} {} {} {}",
+                msg.recipients.join(" "),
+                msg.catch_all_recipient,
+                msg.matched_values.join(" "),
+                existing_note
+            );
             tx.execute("DELETE FROM messages_fts WHERE rowid = ?1", params![message_id])
                 .map_err(|e| e.to_string())?;
             tx.execute(
@@ -1852,13 +1932,13 @@ impl Database {
                 .map_err(|e| e.to_string())?;
             }
 
-            if existing_id.is_none() {
-                inserted += 1;
+            if existing_id.is_none() && existing_any_folder.is_none() {
+                newly_inserted.push(msg.clone());
             }
         }
 
         tx.commit().map_err(|e| e.to_string())?;
-        Ok(inserted)
+        Ok(newly_inserted)
     }
 
     fn row_to_message_summary(row: &rusqlite::Row<'_>) -> rusqlite::Result<MailMessageSummary> {
@@ -1914,6 +1994,7 @@ impl Database {
             params![&cleaned, message_id],
         )
         .map_err(|e| format!("更新邮件备注失败: {e}"))?;
+        let _ = Self::refresh_fts_row_conn(&conn, message_id);
         Ok(cleaned)
     }
 
@@ -1929,13 +2010,46 @@ impl Database {
             return;
         }
         if let Ok(conn) = self.write_conn() {
-            let _ = conn.execute(
-                "UPDATE messages SET note = ?1
-                 WHERE account_id = ?2 AND provider_message_id = ?3 AND folder = ?4
-                   AND COALESCE(note, '') = ''",
-                params![cleaned, account_id, provider_message_id, folder],
-            );
+            let changed = conn
+                .execute(
+                    "UPDATE messages SET note = ?1
+                     WHERE account_id = ?2 AND provider_message_id = ?3 AND folder = ?4
+                       AND COALESCE(note, '') = ''",
+                    params![cleaned, account_id, provider_message_id, folder],
+                )
+                .unwrap_or(0);
+            if changed > 0 {
+                if let Ok(mid) = conn.query_row(
+                    "SELECT id FROM messages WHERE account_id = ?1 AND provider_message_id = ?2 AND folder = ?3",
+                    params![account_id, provider_message_id, folder],
+                    |r| r.get::<_, i64>(0),
+                ) {
+                    let _ = Self::refresh_fts_row_conn(&conn, mid);
+                }
+            }
         }
+    }
+
+    /// 保存本地发件归档记录并按精确主键将其标记为已读（绝不误标该账号下其他未读收件）
+    pub fn save_local_sent_message_and_mark_read(
+        &self,
+        account_id: i64,
+        sent_msg: &ParsedMailMessage,
+    ) -> Result<Option<i64>, String> {
+        let _ = self.save_messages_returning_new(account_id, std::slice::from_ref(sent_msg))?;
+        let conn = self.write_conn()?;
+        let mid: Option<i64> = conn
+            .query_row(
+                "SELECT id FROM messages WHERE account_id = ?1 AND provider_message_id = ?2 AND folder = ?3",
+                params![account_id, sent_msg.provider_message_id, sent_msg.folder],
+                |r| r.get(0),
+            )
+            .optional()
+            .map_err(|e| e.to_string())?;
+        if let Some(id) = mid {
+            let _ = conn.execute("UPDATE messages SET is_read = 1 WHERE id = ?1", params![id]);
+        }
+        Ok(mid)
     }
 
     pub fn set_message_read(&self, message_id: i64, is_read: bool) -> Result<(), String> {
@@ -2057,8 +2171,11 @@ impl Database {
                 .optional()
                 .map_err(|e| e.to_string())?
             {
-                if !transport_id.trim().is_empty()
-                    && !folder.trim().eq_ignore_ascii_case("Sent (MailDesk)")
+                let tid_trim = transport_id.trim();
+                let fld_trim = folder.trim();
+                if !tid_trim.is_empty()
+                    && !tid_trim.starts_with("local-sent-")
+                    && !fld_trim.eq_ignore_ascii_case("Sent (MailDesk)")
                 {
                     out.push(crate::domain::RemoteDeleteTarget {
                         message_id: id,
@@ -2115,16 +2232,19 @@ impl Database {
                     )
                     .optional()
                 {
+                    let raw_utf7 = crate::protocols_mail::encode_imap_utf7(&folder);
                     if skip_tombstone {
                         if !tid.trim().is_empty() {
                             let _ = tx.execute(
-                                "DELETE FROM deleted_message_tombstones WHERE account_id = ?1 AND folder = ?2 AND transport_id = ?3",
-                                params![aid, folder.to_lowercase(), tid.trim()],
+                                "DELETE FROM deleted_message_tombstones
+                                 WHERE account_id = ?1 AND (LOWER(folder) = LOWER(?2) OR LOWER(folder) = LOWER(?3)) AND transport_id = ?4",
+                                params![aid, &folder, &raw_utf7, tid.trim()],
                             );
                         }
                         let _ = tx.execute(
-                            "DELETE FROM folder_sync_state WHERE account_id = ?1 AND LOWER(folder) = LOWER(?2)",
-                            params![aid, &folder],
+                            "DELETE FROM folder_sync_state
+                             WHERE account_id = ?1 AND (LOWER(folder) = LOWER(?2) OR LOWER(folder) = LOWER(?3))",
+                            params![aid, &folder, &raw_utf7],
                         );
                     } else if !tid.trim().is_empty() {
                         let _ = tx.execute(
@@ -2408,6 +2528,7 @@ impl Database {
                  OR m.sender LIKE ?1 ESCAPE '\\' COLLATE NOCASE
                  OR m.sender_name LIKE ?1 ESCAPE '\\' COLLATE NOCASE
                  OR m.recipients_json LIKE ?1 ESCAPE '\\' COLLATE NOCASE
+                 OR COALESCE(m.catch_all_recipient, '') LIKE ?1 ESCAPE '\\' COLLATE NOCASE
                  OR m.matched_values_json LIKE ?1 ESCAPE '\\' COLLATE NOCASE
                  OR COALESCE(m.note, '') LIKE ?1 ESCAPE '\\' COLLATE NOCASE
                  OR mb.text_body LIKE ?1 ESCAPE '\\' COLLATE NOCASE
@@ -2830,7 +2951,13 @@ impl Database {
             ],
         )
         .map_err(|e| format!("保存代理失败: {e}"))?;
-        let id = tx.last_insert_rowid();
+        let id: i64 = tx
+            .query_row(
+                "SELECT id FROM proxies WHERE proxy_type = ?1 AND host = ?2 AND port = ?3 AND username = ?4",
+                params![proxy.proxy_type.as_str(), host, proxy.port, proxy.username.trim()],
+                |r| r.get(0),
+            )
+            .map_err(|e| format!("查询保存后的代理主键失败: {e}"))?;
         tx.commit().map_err(|e| e.to_string())?;
         Ok(id)
     }
@@ -3434,6 +3561,76 @@ impl Database {
         let conn = self.write_conn()?;
         conn.execute_batch("PRAGMA wal_checkpoint(TRUNCATE); VACUUM; PRAGMA optimize;")
             .map_err(|e| format!("数据库压缩整理失败: {e}"))
+    }
+
+    /// 手动执行服务端垃圾箱捞信后，同步将本地数据库里已缓存的该账号垃圾箱邮件归并迁移至 INBOX（自动消解同名 Message-ID 重复并保留备注/已读/星标/附件）
+    pub fn migrate_local_junk_messages_to_inbox(&self, account_id: i64) -> Result<usize, String> {
+        let mut conn = self.write_conn()?;
+        let tx = conn.transaction().map_err(|e| e.to_string())?;
+        let candidates: Vec<(i64, String, String, String)> = {
+            let mut stmt = tx
+                .prepare(
+                    "SELECT id, folder, provider_message_id, COALESCE(eml_path, '')
+                     FROM messages
+                     WHERE account_id = ?1",
+                )
+                .map_err(|e| e.to_string())?;
+            let rows = stmt
+                .query_map(params![account_id], |r| {
+                    Ok((
+                        r.get::<_, i64>(0)?,
+                        r.get::<_, String>(1)?,
+                        r.get::<_, String>(2)?,
+                        r.get::<_, String>(3)?,
+                    ))
+                })
+                .map_err(|e| e.to_string())?;
+            rows.flatten()
+                .filter(|(_, folder, _, _)| {
+                    !folder.eq_ignore_ascii_case("INBOX")
+                        && crate::protocols_mail::is_true_junk_folder_name(folder)
+                })
+                .collect()
+        };
+
+        let mut migrated = 0usize;
+        let mut orphan_eml_paths: Vec<String> = Vec::new();
+        for (mid, _old_folder, pmid, eml_path) in candidates {
+            let existing_inbox_id: Option<i64> = tx
+                .query_row(
+                    "SELECT id FROM messages
+                     WHERE account_id = ?1 AND provider_message_id = ?2 AND UPPER(folder) = 'INBOX'",
+                    params![account_id, pmid],
+                    |r| r.get(0),
+                )
+                .optional()
+                .map_err(|e| e.to_string())?;
+
+            if existing_inbox_id.is_some() {
+                if !eml_path.trim().is_empty() {
+                    orphan_eml_paths.push(eml_path);
+                }
+                let _ = tx.execute("DELETE FROM messages_fts WHERE rowid = ?1", params![mid]);
+                tx.execute("DELETE FROM messages WHERE id = ?1", params![mid])
+                    .map_err(|e| e.to_string())?;
+            } else {
+                tx.execute(
+                    "UPDATE messages SET folder = 'INBOX', transport_id = '' WHERE id = ?1",
+                    params![mid],
+                )
+                .map_err(|e| e.to_string())?;
+            }
+            migrated += 1;
+        }
+
+        tx.commit().map_err(|e| e.to_string())?;
+        for ep in orphan_eml_paths {
+            let p = std::path::Path::new(ep.trim());
+            if p.is_file() {
+                let _ = std::fs::remove_file(p);
+            }
+        }
+        Ok(migrated)
     }
 
     // ======================== Outlook 养护助手回写与跨号接码辅助 ========================

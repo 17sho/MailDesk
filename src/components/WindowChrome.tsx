@@ -221,11 +221,13 @@ export const CustomTitlebar: React.FC<CustomTitlebarProps> = ({
       setThemeOpen(false);
     };
     window.addEventListener("click", closeMenus);
+    window.addEventListener("maildesk-app-locked", closeMenus);
     return () => {
       if (resizeDebounceRef.current !== null) {
         window.clearTimeout(resizeDebounceRef.current);
       }
       window.removeEventListener("click", closeMenus);
+      window.removeEventListener("maildesk-app-locked", closeMenus);
       unlistenPromise.then((u) => u());
     };
   }, []);
@@ -369,14 +371,14 @@ export const CustomTitlebar: React.FC<CustomTitlebarProps> = ({
       </div>
 
       {/* 中部快捷命令栏（仅实际按钮本身响应点击，四周与间隙空白均可顺滑拖动窗口） */}
-      <div className="flex items-center gap-1.5 shrink-0 whitespace-nowrap">
+      <div className="flex items-center gap-1 sm:gap-1.5 shrink-0 whitespace-nowrap">
         <motion.button
           whileTap={{ scale: 0.96 }}
           onClick={onAddAccount}
-          className="md-hover-accent-border inline-flex items-center gap-1.5 rounded-xl border border-slate-200/80 dark:border-white/10 bg-white/90 dark:bg-white/[0.04] px-2.5 py-1.5 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-50/80 dark:hover:bg-white/[0.08] transition cursor-pointer shadow-2xs whitespace-nowrap"
+          className="md-hover-accent-border inline-flex items-center gap-1.5 rounded-xl border border-slate-200/80 dark:border-white/10 bg-white/90 dark:bg-white/[0.04] px-2 sm:px-2.5 py-1.5 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-50/80 dark:hover:bg-white/[0.08] transition cursor-pointer shadow-2xs whitespace-nowrap"
         >
           <MailPlus className="md-text-accent h-3.5 w-3.5 shrink-0" />
-          <span>添加邮箱</span>
+          <span className="hidden md:inline">添加邮箱</span>
         </motion.button>
 
         {/* 批量导入悬浮菜单 */}
@@ -907,6 +909,7 @@ interface SlimNavRailProps {
   accountsCount: number;
   abnormalCount: number;
   logsOpen: boolean;
+  hasLockPin?: boolean;
   onToggleLogs: () => void;
   onOpenFilter: () => void;
   onExportBundle: (
@@ -923,6 +926,7 @@ export const SlimNavRail: React.FC<SlimNavRailProps> = ({
   accountsCount,
   abnormalCount,
   logsOpen,
+  hasLockPin = false,
   onToggleLogs,
   onOpenFilter,
   onExportBundle,
@@ -936,7 +940,11 @@ export const SlimNavRail: React.FC<SlimNavRailProps> = ({
   useEffect(() => {
     const close = () => setExportOpen(false);
     window.addEventListener("click", close);
-    return () => window.removeEventListener("click", close);
+    window.addEventListener("maildesk-app-locked", close);
+    return () => {
+      window.removeEventListener("click", close);
+      window.removeEventListener("maildesk-app-locked", close);
+    };
   }, []);
 
   const navItems = [
@@ -957,7 +965,7 @@ export const SlimNavRail: React.FC<SlimNavRailProps> = ({
   ];
 
   return (
-    <aside className="md-chrome-surface relative z-20 flex w-[4.15rem] shrink-0 flex-col items-center justify-between border-r border-slate-200/80 dark:border-white/[0.07] py-2.5 select-none">
+    <aside className="md-chrome-surface relative z-20 flex w-[4.45rem] shrink-0 flex-col items-center justify-between border-r border-slate-200/80 dark:border-white/[0.07] py-2.5 select-none">
       <div className="flex flex-col items-center gap-1.5 w-full px-1.5">
         {navItems.map((item) => {
           const Icon = item.icon;
@@ -968,7 +976,7 @@ export const SlimNavRail: React.FC<SlimNavRailProps> = ({
               whileTap={{ scale: 0.93 }}
               onClick={() => onSelectTab(item.id)}
               title={item.label}
-              className={`group relative flex min-h-[2.85rem] w-full flex-col items-center justify-center rounded-xl py-1 px-1 transition cursor-pointer ${
+              className={`group relative flex min-h-[2.85rem] w-full min-w-0 flex-col items-center justify-center rounded-xl py-1 px-0.5 transition cursor-pointer ${
                 active
                   ? "md-text-accent"
                   : "text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white hover:bg-slate-100/80 dark:hover:bg-white/[0.05]"
@@ -1010,7 +1018,7 @@ export const SlimNavRail: React.FC<SlimNavRailProps> = ({
               >
                 <Icon className="h-4.5 w-4.5 shrink-0" />
               </motion.span>
-              <span className="md-fs-2xs relative z-10 mt-0.5 font-semibold whitespace-nowrap">
+              <span className="md-fs-2xs relative z-10 mt-0.5 block w-full max-w-full truncate px-0.5 text-center font-semibold">
                 {item.id === "dashboard" ? "概览" : "邮箱"}
               </span>
               {item.badge > 0 && (
@@ -1030,10 +1038,12 @@ export const SlimNavRail: React.FC<SlimNavRailProps> = ({
           whileTap={{ scale: 0.92 }}
           onClick={onOpenFilter}
           title="内容筛选与提取导出"
-          className="flex min-h-[2.65rem] w-full flex-col items-center justify-center rounded-xl py-1 px-1 text-slate-500 dark:text-slate-400 hover:bg-slate-100/80 dark:hover:bg-white/[0.05] hover:text-slate-900 dark:hover:text-white transition cursor-pointer"
+          className="flex min-h-[2.65rem] w-full min-w-0 overflow-hidden flex-col items-center justify-center rounded-xl py-1 px-0.5 text-slate-500 dark:text-slate-400 hover:bg-slate-100/80 dark:hover:bg-white/[0.05] hover:text-slate-900 dark:hover:text-white transition cursor-pointer"
         >
           <Filter className="h-4 w-4 shrink-0" />
-          <span className="md-fs-2xs mt-0.5 whitespace-nowrap">筛选</span>
+          <span className="md-fs-2xs mt-0.5 block w-full max-w-full truncate px-0.5 text-center">
+            筛选
+          </span>
         </motion.button>
 
         {/* 安全导出悬浮卡片 */}
@@ -1042,14 +1052,16 @@ export const SlimNavRail: React.FC<SlimNavRailProps> = ({
             whileTap={{ scale: 0.92 }}
             onClick={() => setExportOpen((v) => !v)}
             title="安全导出数据与审计报告"
-            className={`flex min-h-[2.65rem] w-full flex-col items-center justify-center rounded-xl py-1 px-1 transition cursor-pointer ${
+            className={`flex min-h-[2.65rem] w-full min-w-0 overflow-hidden flex-col items-center justify-center rounded-xl py-1 px-0.5 transition cursor-pointer ${
               exportOpen
                 ? "md-active-pill md-text-accent border"
                 : "text-slate-500 dark:text-slate-400 hover:bg-slate-100/80 dark:hover:bg-white/[0.05] hover:text-slate-900 dark:hover:text-white"
             }`}
           >
             <Download className="h-4 w-4 shrink-0" />
-            <span className="md-fs-2xs mt-0.5 whitespace-nowrap">导出</span>
+            <span className="md-fs-2xs mt-0.5 block w-full max-w-full truncate px-0.5 text-center">
+              导出
+            </span>
           </motion.button>
 
           <AnimatePresence>
@@ -1141,25 +1153,29 @@ export const SlimNavRail: React.FC<SlimNavRailProps> = ({
         <motion.button
           whileTap={{ scale: 0.92 }}
           onClick={onToggleLogs}
-          title={`显示/收起脱敏运行日志 (${modCombo("L")})`}
-          className={`flex min-h-[2.65rem] w-full flex-col items-center justify-center rounded-xl py-1 px-1 transition cursor-pointer ${
+          title={`显示/收起脱敏运行日志 (${modCombo("L", hasLockPin)})`}
+          className={`flex min-h-[2.65rem] w-full min-w-0 overflow-hidden flex-col items-center justify-center rounded-xl py-1 px-0.5 transition cursor-pointer ${
             logsOpen
               ? "bg-emerald-500/15 text-emerald-600 dark:text-emerald-400"
               : "text-slate-500 dark:text-slate-400 hover:bg-slate-100/80 dark:hover:bg-white/[0.05] hover:text-slate-900 dark:hover:text-white"
           }`}
         >
           <Terminal className="h-4 w-4 shrink-0" />
-          <span className="md-fs-2xs mt-0.5 whitespace-nowrap">日志</span>
+          <span className="md-fs-2xs mt-0.5 block w-full max-w-full truncate px-0.5 text-center">
+            日志
+          </span>
         </motion.button>
 
         <motion.button
           whileTap={{ scale: 0.92, rotate: 20 }}
           onClick={onOpenSettings}
           title="系统设置与企业策略"
-          className="flex min-h-[2.65rem] w-full flex-col items-center justify-center rounded-xl py-1 px-1 text-slate-500 dark:text-slate-400 hover:bg-slate-100/80 dark:hover:bg-white/[0.05] hover:text-slate-900 dark:hover:text-white transition cursor-pointer"
+          className="flex min-h-[2.65rem] w-full min-w-0 overflow-hidden flex-col items-center justify-center rounded-xl py-1 px-0.5 text-slate-500 dark:text-slate-400 hover:bg-slate-100/80 dark:hover:bg-white/[0.05] hover:text-slate-900 dark:hover:text-white transition cursor-pointer"
         >
           <Settings className="h-4 w-4 shrink-0" />
-          <span className="md-fs-2xs mt-0.5 whitespace-nowrap">设置</span>
+          <span className="md-fs-2xs mt-0.5 block w-full max-w-full truncate px-0.5 text-center">
+            设置
+          </span>
         </motion.button>
       </div>
     </aside>

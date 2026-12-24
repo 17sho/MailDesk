@@ -151,6 +151,7 @@ function renderEnhancedPlainText(
   onExternalLink: (url: string) => void,
   onNotify?: (msg: string) => void,
   highlightKeyword?: string,
+  forceLightSurface: boolean = false,
 ): React.ReactNode {
   const cleanCodes = Array.from(
     new Set(codes.map((c) => c.trim()).filter((c) => c.length >= 4)),
@@ -165,39 +166,47 @@ function renderEnhancedPlainText(
   if (escapedKw) branches.push(escapedKw);
   const combined = new RegExp(`(${branches.join("|")})`, "gi");
 
-  const codeSet = new Set(cleanCodes);
+  const codeLowerSet = new Set(cleanCodes.map((c) => c.toLowerCase()));
   const kwLower = kw.toLowerCase();
   const parts = text.split(combined);
   return parts.map((seg, i) => {
     if (!seg) return null;
-    if (seg.startsWith("http://") || seg.startsWith("https://")) {
+    const lowSeg = seg.toLowerCase();
+    if (lowSeg.startsWith("http://") || lowSeg.startsWith("https://")) {
+      const trailMatch = /[.,;:!?。，；！？]+$/.exec(seg);
+      const cleanUrl = trailMatch ? seg.slice(0, -trailMatch[0].length) : seg;
+      const trailPunct = trailMatch ? trailMatch[0] : "";
+      if (!cleanUrl) return <React.Fragment key={i}>{seg}</React.Fragment>;
       return (
-        <a
-          key={i}
-          href={seg}
-          onClick={(e) => {
-            e.preventDefault();
-            onExternalLink(seg);
-          }}
-          title={`在系统默认浏览器打开：${seg}`}
-          className="md-text-accent underline decoration-current/45 underline-offset-2 hover:decoration-current break-all cursor-pointer"
-        >
-          {seg}
-        </a>
+        <React.Fragment key={i}>
+          <a
+            href={cleanUrl}
+            onClick={(e) => {
+              e.preventDefault();
+              onExternalLink(cleanUrl);
+            }}
+            title={`在系统默认浏览器打开：${cleanUrl}`}
+            className="md-text-accent underline decoration-current/45 underline-offset-2 hover:decoration-current break-all cursor-pointer"
+          >
+            {cleanUrl}
+          </a>
+          {trailPunct}
+        </React.Fragment>
       );
     }
-    if (codeSet.has(seg)) {
+    if (codeLowerSet.has(lowSeg)) {
       return (
         <span key={i} className="mx-0.5 inline-block align-baseline">
           <CopyChip
             compact
+            forceLightSurface={forceLightSurface}
             value={seg}
             onCopied={(v) => onNotify?.(`已复制验证码 ${v}`)}
           />
         </span>
       );
     }
-    if (kwLower && seg.toLowerCase() === kwLower) {
+    if (kwLower && lowSeg === kwLower) {
       return (
         <mark
           key={i}
@@ -282,6 +291,10 @@ export const IsolatedEmailFrame: React.FC<IsolatedEmailFrameProps> = ({
   const tryPatchImagesInPlace = (nextFullHtml: string): boolean => {
     const doc = iframeRef.current?.contentDocument;
     if (!doc || !doc.body) return false;
+    const stripImgs = (s: string) => s.replace(/<img\b[^>]*>/gi, "<img/>");
+    if (stripImgs(srcDocState.docHtml) !== stripImgs(nextFullHtml)) {
+      return false;
+    }
     try {
       const parsed = new DOMParser().parseFromString(nextFullHtml, "text/html");
       const liveImgs = doc.querySelectorAll("img");
@@ -300,14 +313,16 @@ export const IsolatedEmailFrame: React.FC<IsolatedEmailFrameProps> = ({
         const nextSrcset = nextImgs[i].getAttribute("srcset");
         if (nextSrcset === null && liveImgs[i].hasAttribute("srcset")) {
           liveImgs[i].removeAttribute("srcset");
+          patchedAny = true;
         } else if (
           nextSrcset !== null &&
           nextSrcset !== liveImgs[i].getAttribute("srcset")
         ) {
           liveImgs[i].setAttribute("srcset", nextSrcset);
+          patchedAny = true;
         }
       }
-      return patchedAny || true;
+      return patchedAny;
     } catch {
       return false;
     }
@@ -357,10 +372,25 @@ export const IsolatedEmailFrame: React.FC<IsolatedEmailFrameProps> = ({
         ev.preventDefault();
         ev.stopPropagation();
         const href = target.getAttribute("href")?.trim() || "";
+        if (href.startsWith("#")) {
+          const id = (() => {
+            try {
+              return decodeURIComponent(href.slice(1));
+            } catch {
+              return href.slice(1);
+            }
+          })();
+          const el = id
+            ? doc.getElementById(id) || doc.getElementsByName(id)[0]
+            : doc.scrollingElement;
+          el?.scrollIntoView({ behavior: "smooth", block: "start" });
+          return;
+        }
+        const lowHref = href.toLowerCase();
         if (
-          href.startsWith("http://") ||
-          href.startsWith("https://") ||
-          href.startsWith("mailto:")
+          lowHref.startsWith("http://") ||
+          lowHref.startsWith("https://") ||
+          lowHref.startsWith("mailto:")
         ) {
           onExternalLink(href);
         }
@@ -383,9 +413,72 @@ export const IsolatedEmailFrame: React.FC<IsolatedEmailFrameProps> = ({
       };
       doc.addEventListener("contextmenu", ctxHandler);
       const keyHandler = (ev: KeyboardEvent) => {
+        if (document.documentElement.getAttribute("data-app-locked") === "1") {
+          ev.preventDefault();
+          return;
+        }
         const k = ev.key.toLowerCase();
+        const forwardToHost = () => {
+          ev.preventDefault();
+          window.dispatchEvent(
+            new KeyboardEvent("keydown", {
+              key: ev.key,
+              code: ev.code,
+              ctrlKey: ev.ctrlKey,
+              metaKey: ev.metaKey,
+              shiftKey: ev.shiftKey,
+              altKey: ev.altKey,
+              bubbles: true,
+              cancelable: true,
+            }),
+          );
+        };
+
+        if (ev.key === "Escape" || ev.key === "F5") {
+          forwardToHost();
+          return;
+        }
         if (
-          ev.key === "F5" ||
+          (ev.ctrlKey || ev.metaKey) &&
+          !ev.altKey &&
+          ["k", "l", ",", "n", "i", "m"].includes(k)
+        ) {
+          forwardToHost();
+          return;
+        }
+        if (!ev.ctrlKey && !ev.metaKey && !ev.altKey) {
+          const activeEl = doc.activeElement as HTMLElement | null;
+          const isEditable =
+            Boolean(activeEl) &&
+            (activeEl!.tagName === "INPUT" ||
+              activeEl!.tagName === "TEXTAREA" ||
+              activeEl!.tagName === "SELECT" ||
+              activeEl!.isContentEditable);
+          const hasSelection =
+            (doc.getSelection()?.toString() ?? "").trim() !== "";
+          const normKey = ev.key.length === 1 ? k : ev.key;
+          if (
+            !isEditable &&
+            !hasSelection &&
+            [
+              "j",
+              "k",
+              "c",
+              "s",
+              "u",
+              "r",
+              "f",
+              "ArrowUp",
+              "ArrowDown",
+              "Delete",
+              "Backspace",
+            ].includes(normKey)
+          ) {
+            forwardToHost();
+            return;
+          }
+        }
+        if (
           ev.key === "F3" ||
           ev.key === "F7" ||
           ev.key === "F12" ||
@@ -459,6 +552,7 @@ export const IsolatedEmailFrame: React.FC<IsolatedEmailFrameProps> = ({
           onExternalLink,
           onNotify,
           highlightKeyword,
+          !darkAdapt,
         )}
       </div>
     );

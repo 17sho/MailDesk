@@ -21,7 +21,8 @@ import {
   X,
 } from "lucide-react";
 import { api } from "../api";
-import { useLocale } from "../i18n/core";
+import { tr, useLocale } from "../i18n/core";
+import { formatFullLocalTime } from "../timeFormat";
 
 export const SPRING_FAST = {
   type: "spring" as const,
@@ -67,6 +68,16 @@ export const TRANSITION_POPOVER_EXIT = {
 
 // ======================== 统一毛玻璃动画弹窗容器 ========================
 
+// 全局模态弹窗层级栈：确保多层叠放（如设置页/养护页上方弹出 Confirm/Prompt 二级确认框）时，按 Esc 仅关闭最顶层弹窗
+const activeModalStack: symbol[] = [];
+
+export function isTopMostModal(id: symbol): boolean {
+  return (
+    activeModalStack.length > 0 &&
+    activeModalStack[activeModalStack.length - 1] === id
+  );
+}
+
 const MODAL_MAX_WIDTH_MAP: Record<string, number> = {
   "max-w-sm": 380,
   "max-w-md": 420,
@@ -94,10 +105,34 @@ export const ModalShell: React.FC<{
   zIndexClass = "z-50",
   children,
 }) => {
+  const modalTokenRef = useRef<symbol | null>(null);
+  if (!modalTokenRef.current) {
+    modalTokenRef.current = Symbol("ModalShell");
+  }
+
+  useEffect(() => {
+    const token = modalTokenRef.current!;
+    activeModalStack.push(token);
+    return () => {
+      const idx = activeModalStack.lastIndexOf(token);
+      if (idx >= 0) {
+        activeModalStack.splice(idx, 1);
+      }
+    };
+  }, []);
+
   useEffect(() => {
     if (!onClose) return;
+    const token = modalTokenRef.current!;
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") onClose();
+      if (e.key === "Escape") {
+        if (document.documentElement.getAttribute("data-app-locked") === "1") {
+          return;
+        }
+        if (!isTopMostModal(token)) return;
+        e.stopPropagation();
+        onClose();
+      }
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
@@ -111,7 +146,7 @@ export const ModalShell: React.FC<{
       return m ? Number(m[1]) : 540;
     })();
 
-  return (
+  const modalNode = (
     <motion.div
       data-no-drag
       initial={{ opacity: 0 }}
@@ -147,6 +182,10 @@ export const ModalShell: React.FC<{
       </motion.div>
     </motion.div>
   );
+
+  return typeof document !== "undefined"
+    ? createPortal(modalNode, document.body)
+    : modalNode;
 };
 
 // ======================== 全局精美 Confirm / Prompt 对话框系统 ========================
@@ -227,6 +266,11 @@ export const DialogProvider: React.FC<{ children: React.ReactNode }> = ({
     const closeEditMenu = () => setEditMenu(null);
 
     const onContextMenu = (e: MouseEvent) => {
+      if (document.documentElement.getAttribute("data-app-locked") === "1") {
+        e.preventDefault();
+        setEditMenu(null);
+        return;
+      }
       if (e.defaultPrevented) {
         setEditMenu(null);
         return;
@@ -289,6 +333,10 @@ export const DialogProvider: React.FC<{ children: React.ReactNode }> = ({
     };
 
     const onIframeContextMenu = (ev: Event) => {
+      if (document.documentElement.getAttribute("data-app-locked") === "1") {
+        setEditMenu(null);
+        return;
+      }
       const detail = (
         ev as CustomEvent<{
           x: number;
@@ -354,6 +402,7 @@ export const DialogProvider: React.FC<{ children: React.ReactNode }> = ({
 
     window.addEventListener("contextmenu", onContextMenu);
     window.addEventListener("maildesk-iframe-contextmenu", onIframeContextMenu);
+    window.addEventListener("maildesk-app-locked", closeEditMenu);
     window.addEventListener("click", closeEditMenu);
     window.addEventListener("keydown", onKeyDown);
     window.addEventListener("wheel", onWheel, { passive: false });
@@ -363,6 +412,7 @@ export const DialogProvider: React.FC<{ children: React.ReactNode }> = ({
         "maildesk-iframe-contextmenu",
         onIframeContextMenu,
       );
+      window.removeEventListener("maildesk-app-locked", closeEditMenu);
       window.removeEventListener("click", closeEditMenu);
       window.removeEventListener("keydown", onKeyDown);
       window.removeEventListener("wheel", onWheel);
@@ -401,8 +451,8 @@ export const DialogProvider: React.FC<{ children: React.ReactNode }> = ({
             transition={TRANSITION_POPOVER}
             style={{
               position: "fixed",
-              top: Math.max(8, Math.min(editMenu.y, window.innerHeight - 165)),
-              left: Math.max(8, Math.min(editMenu.x, window.innerWidth - 156)),
+              top: Math.max(8, Math.min(editMenu.y, window.innerHeight - 170)),
+              left: Math.max(8, Math.min(editMenu.x, window.innerWidth - 196)),
               transformOrigin: "top left",
               zIndex: 140,
             }}
@@ -411,7 +461,7 @@ export const DialogProvider: React.FC<{ children: React.ReactNode }> = ({
               e.stopPropagation();
             }}
             onClick={(e) => e.stopPropagation()}
-            className="md-popover-surface w-36 rounded-xl border border-slate-200/90 dark:border-white/14 p-1 text-xs text-slate-700 dark:text-slate-200 select-none"
+            className="md-popover-surface min-w-[9.25rem] w-max max-w-[16.5rem] rounded-xl border border-slate-200/90 dark:border-white/14 p-1 text-xs text-slate-700 dark:text-slate-200 select-none whitespace-nowrap"
           >
             {editMenu.selectedText && (
               <button
@@ -424,10 +474,10 @@ export const DialogProvider: React.FC<{ children: React.ReactNode }> = ({
                   }
                   setEditMenu(null);
                 }}
-                className="flex w-full items-center justify-between rounded-lg px-2.5 py-1.5 hover:bg-slate-100 dark:hover:bg-white/8 transition cursor-pointer"
+                className="flex w-full items-center justify-between gap-4 rounded-lg px-2.5 py-1.5 hover:bg-slate-100 dark:hover:bg-white/8 transition cursor-pointer"
               >
                 <span>复制</span>
-                <kbd className="md-fs-2xs text-slate-400">Ctrl+C</kbd>
+                <kbd className="md-fs-2xs text-slate-400 shrink-0">Ctrl+C</kbd>
               </button>
             )}
             {editMenu.canCut && editMenu.inputEl && (
@@ -459,10 +509,10 @@ export const DialogProvider: React.FC<{ children: React.ReactNode }> = ({
                   }
                   setEditMenu(null);
                 }}
-                className="flex w-full items-center justify-between rounded-lg px-2.5 py-1.5 hover:bg-slate-100 dark:hover:bg-white/8 transition cursor-pointer"
+                className="flex w-full items-center justify-between gap-4 rounded-lg px-2.5 py-1.5 hover:bg-slate-100 dark:hover:bg-white/8 transition cursor-pointer"
               >
                 <span>剪切</span>
-                <kbd className="md-fs-2xs text-slate-400">Ctrl+X</kbd>
+                <kbd className="md-fs-2xs text-slate-400 shrink-0">Ctrl+X</kbd>
               </button>
             )}
             {editMenu.canPaste && editMenu.inputEl && (
@@ -508,10 +558,10 @@ export const DialogProvider: React.FC<{ children: React.ReactNode }> = ({
                   }
                   setEditMenu(null);
                 }}
-                className="flex w-full items-center justify-between rounded-lg px-2.5 py-1.5 hover:bg-slate-100 dark:hover:bg-white/8 transition cursor-pointer"
+                className="flex w-full items-center justify-between gap-4 rounded-lg px-2.5 py-1.5 hover:bg-slate-100 dark:hover:bg-white/8 transition cursor-pointer"
               >
                 <span>粘贴</span>
-                <kbd className="md-fs-2xs text-slate-400">Ctrl+V</kbd>
+                <kbd className="md-fs-2xs text-slate-400 shrink-0">Ctrl+V</kbd>
               </button>
             )}
             {(editMenu.inputEl || editMenu.iframeDoc) && (
@@ -530,10 +580,10 @@ export const DialogProvider: React.FC<{ children: React.ReactNode }> = ({
                   }
                   setEditMenu(null);
                 }}
-                className="flex w-full items-center justify-between rounded-lg px-2.5 py-1.5 hover:bg-slate-100 dark:hover:bg-white/8 transition cursor-pointer"
+                className="flex w-full items-center justify-between gap-4 rounded-lg px-2.5 py-1.5 hover:bg-slate-100 dark:hover:bg-white/8 transition cursor-pointer"
               >
                 <span>全选</span>
-                <kbd className="md-fs-2xs text-slate-400">Ctrl+A</kbd>
+                <kbd className="md-fs-2xs text-slate-400 shrink-0">Ctrl+A</kbd>
               </button>
             )}
           </motion.div>
@@ -831,7 +881,8 @@ export const CopyChip: React.FC<{
   value: string;
   onCopied?: (val: string) => void;
   compact?: boolean;
-}> = ({ value, onCopied, compact = false }) => {
+  forceLightSurface?: boolean;
+}> = ({ value, onCopied, compact = false, forceLightSurface = false }) => {
   const [copied, setCopied] = useState(false);
 
   const handleClick = async (e: React.MouseEvent) => {
@@ -846,6 +897,14 @@ export const CopyChip: React.FC<{
     }
   };
 
+  const toneCls = forceLightSurface
+    ? copied
+      ? "border-emerald-600/45 bg-emerald-500/22 text-emerald-800"
+      : "border-emerald-600/35 bg-emerald-500/14 text-emerald-800 hover:bg-emerald-500/22"
+    : copied
+      ? "border-emerald-500/40 bg-emerald-500/20 text-emerald-700 dark:text-emerald-300"
+      : "border-emerald-500/25 bg-emerald-500/12 text-emerald-700 dark:text-emerald-300 hover:bg-emerald-500/20";
+
   return (
     <motion.button
       type="button"
@@ -853,11 +912,7 @@ export const CopyChip: React.FC<{
       whileTap={{ scale: 0.94 }}
       onClick={handleClick}
       title="点击一键复制"
-      className={`inline-flex items-center gap-1 rounded-md border transition cursor-pointer whitespace-nowrap ${
-        copied
-          ? "border-emerald-500/40 bg-emerald-500/20 text-emerald-700 dark:text-emerald-300"
-          : "border-emerald-500/25 bg-emerald-500/12 text-emerald-700 dark:text-emerald-300 hover:bg-emerald-500/20"
-      } ${compact ? "md-fs-xs px-1.5 py-0.5" : "px-2 py-0.5 text-xs"} font-bold`}
+      className={`inline-flex items-center gap-1 rounded-md border transition cursor-pointer whitespace-nowrap ${toneCls} ${compact ? "md-fs-xs px-1.5 py-0.5" : "px-2 py-0.5 text-xs"} font-bold`}
     >
       <span>{value}</span>
       <AnimatePresence mode="wait" initial={false}>
@@ -868,7 +923,11 @@ export const CopyChip: React.FC<{
             animate={{ scale: 1, opacity: 1, rotate: 0 }}
             exit={{ scale: 0.7, opacity: 0 }}
             transition={{ duration: 0.15, ease: [0.16, 1, 0.3, 1] }}
-            className="md-fs-2xs inline-flex items-center gap-0.5 font-extrabold text-emerald-600 dark:text-emerald-300"
+            className={`md-fs-2xs inline-flex items-center gap-0.5 font-extrabold ${
+              forceLightSurface
+                ? "text-emerald-700"
+                : "text-emerald-600 dark:text-emerald-300"
+            }`}
           >
             <Check className="h-3 w-3 stroke-[2.75]" />
             <span>已复制</span>
@@ -1293,15 +1352,18 @@ export const UiSelect: React.FC<UiSelectProps> = ({
       }
       updatePosition();
     };
+    const onAppLocked = () => setOpen(false);
     window.addEventListener("mousedown", onPointerDown, true);
     window.addEventListener("keydown", onKey, true);
     window.addEventListener("resize", onResizeOrScroll);
     window.addEventListener("scroll", onResizeOrScroll, true);
+    window.addEventListener("maildesk-app-locked", onAppLocked);
     return () => {
       window.removeEventListener("mousedown", onPointerDown, true);
       window.removeEventListener("keydown", onKey, true);
       window.removeEventListener("resize", onResizeOrScroll);
       window.removeEventListener("scroll", onResizeOrScroll, true);
+      window.removeEventListener("maildesk-app-locked", onAppLocked);
     };
   }, [open, updatePosition]);
 
@@ -1538,10 +1600,22 @@ export interface ToastItem {
 function inferToastTone(item: ToastItem): ToastTone {
   if (item.tone) return item.tone;
   const m = item.message;
-  if (/(失败|错误|异常|无效|无法|拒绝|损坏)/.test(m)) return "error";
-  if (/(警告|跳过|停止|频繁|超时|限流|未连接)/.test(m)) return "warn";
   if (
-    /(成功|已复制|已完成|已保存|已开启|已导出|已更新|已恢复|已添加|已生成|就绪|✅|✨|⚡)/.test(
+    /(失败|错误|异常|无效|无法|拒绝|损坏|失敗|錯誤|異常|無效|無法|拒絕|損壞|\b(?:failed|error|invalid|unable|denied|refused|corrupt)\b|エラー|無効|拒否|실패|오류|무효|거부|ошибк|не удалось|неверн|отказ|falló|no se pudo|inválid|erreur|échec|impossible)/i.test(
+      m,
+    )
+  ) {
+    return "error";
+  }
+  if (
+    /(警告|跳过|停止|频繁|超时|限流|未连接|跳過|超時|未連接|\b(?:warning|skipped|stopped|timeout|rate.?limit)\b|スキップ|タイムアウト|경고|건너뜀|중지|시간 초과|предупрежд|пропущ|останов|тайм-аут|advertencia|omitid|detenid|avertissement|ignoré|arrêté)/i.test(
+      m,
+    )
+  ) {
+    return "warn";
+  }
+  if (
+    /(成功|已复制|已完成|已保存|已开启|已导出|已更新|已恢复|已添加|已生成|就绪|已複製|已儲存|已開啟|已匯出|已恢復|\b(?:success|copied|saved|completed|exported|updated|restored|added|ready)\b|完了|コピーしました|保存しました|성공|복사됨|복사했습니다|저장됨|완료|успеш|скопирован|сохранен|готово|éxito|copiad|guardad|completad|succès|copié|enregistré|terminé|✅|✨|⚡)/i.test(
       m,
     )
   ) {
@@ -1717,26 +1791,57 @@ export function printEmailDetailToPdf(
       .replace(/>/g, "&gt;")
       .replace(/"/g, "&quot;");
 
-  const subj = (translated ? translated.subject : s.subject) || "（无主题）";
+  const subj = (translated ? translated.subject : s.subject) || tr("（无主题）");
   const usesHtml = translated ? translated.usesHtml : detail.usesHtml;
   const htmlBody = translated ? translated.html : detail.sanitizedWebHtml;
   const textBody = translated ? translated.plainText : detail.textBody;
 
-  const renderedBody =
-    usesHtml && htmlBody.trim()
-      ? htmlBody
-      : `<pre style="white-space:pre-wrap;word-break:break-word;font-family:system-ui,'Microsoft YaHei UI',sans-serif;font-size:13.5px;line-height:1.65;margin:0;">${esc(
-          textBody,
-        )}</pre>`;
+  let extraHeadStyles = "";
+  let renderedBody = "";
+  if (usesHtml && htmlBody.trim()) {
+    if (/<(?:!doctype|html|head|body)\b/i.test(htmlBody)) {
+      const parsed = new DOMParser().parseFromString(htmlBody, "text/html");
+      parsed
+        .querySelectorAll("script, meta[http-equiv]")
+        .forEach((el) => el.remove());
+      extraHeadStyles = Array.from(parsed.head.querySelectorAll("style"))
+        .map((st) => st.outerHTML)
+        .join("\n");
+      const bodyStyleAttr = parsed.body?.getAttribute("style");
+      const inner = parsed.body ? parsed.body.innerHTML : htmlBody;
+      renderedBody = bodyStyleAttr
+        ? `<div style="${esc(bodyStyleAttr)}">${inner}</div>`
+        : inner;
+    } else {
+      renderedBody = htmlBody;
+    }
+  } else {
+    renderedBody = `<pre style="white-space:pre-wrap;word-break:break-word;font-family:system-ui,'Microsoft YaHei UI',sans-serif;font-size:13.5px;line-height:1.65;margin:0;">${esc(
+      textBody,
+    )}</pre>`;
+  }
+
+  const formattedTime =
+    formatFullLocalTime(s.receivedAt || s.createdAt) ||
+    s.receivedAt ||
+    s.createdAt ||
+    "";
 
   const noteRow = s.note?.trim()
-    ? `<tr><td style="color:#64748b;width:86px;padding:3px 0;">邮件备注：</td><td style="color:#b45309;font-weight:600;">${esc(
+    ? `<tr><td style="color:#64748b;width:96px;padding:3px 0;">${esc(
+        tr("邮件备注："),
+      )}</td><td style="color:#b45309;font-weight:600;">${esc(
         s.note,
       )}</td></tr>`
     : "";
 
+  const docLang =
+    typeof document !== "undefined" && document.documentElement.lang
+      ? document.documentElement.lang
+      : "zh-CN";
+
   const docHtml = `<!DOCTYPE html>
-<html lang="zh-CN">
+<html lang="${esc(docLang)}">
 <head>
 <meta charset="UTF-8" />
 <title>${esc(subj)}</title>
@@ -1770,20 +1875,21 @@ export function printEmailDetailToPdf(
   .meta td { vertical-align: top; word-break: break-word; }
   img { max-width: 100% !important; height: auto !important; }
 </style>
+${extraHeadStyles}
 </head>
 <body>
   <div class="hdr">
     <h1>${esc(subj)}</h1>
     <table class="meta">
-      <tr><td style="color:#64748b;width:86px;padding:3px 0;">发件人：</td><td>${esc(
-        s.senderDisplay || s.sender,
-      )}</td></tr>
-      <tr><td style="color:#64748b;padding:3px 0;">收件邮箱：</td><td>${esc(
-        s.recipients.join(", ") || s.accountEmail,
-      )}</td></tr>
-      <tr><td style="color:#64748b;padding:3px 0;">时间：</td><td>${esc(
-        s.receivedAt || s.createdAt,
-      )}</td></tr>
+      <tr><td style="color:#64748b;width:96px;padding:3px 0;">${esc(
+        tr("发件人："),
+      )}</td><td>${esc(s.senderDisplay || s.sender)}</td></tr>
+      <tr><td style="color:#64748b;padding:3px 0;">${esc(
+        tr("收件邮箱："),
+      )}</td><td>${esc(s.recipients.join(", ") || s.accountEmail)}</td></tr>
+      <tr><td style="color:#64748b;padding:3px 0;">${esc(
+        tr("时间："),
+      )}</td><td>${esc(formattedTime)}</td></tr>
       ${noteRow}
     </table>
   </div>
@@ -1849,6 +1955,7 @@ export const DeleteMessagesModal: React.FC<{
   onConfirm,
   onClose,
 }) => {
+  useLocale();
   const [deleteRemote, setDeleteRemote] = useState(false);
   const [skipTombstone, setSkipTombstone] = useState(initialSkipTombstone);
 
