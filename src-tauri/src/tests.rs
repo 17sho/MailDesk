@@ -1539,3 +1539,478 @@ fn attachment_inline_preview_and_multi_template_export() {
     let p_bin = build_attachment_preview_payload(f2, ct2, sz2, &b2);
     assert_eq!(p_bin.kind, "unsupported");
 }
+
+#[test]
+fn test_v19_proxy_rotation_max_load_imap_since_and_mail_merge_api() {
+    use crate::crypto::CredentialCipher;
+    use crate::db::Database;
+    use crate::domain::{
+        AccountStatus, EmailAccount, EnterpriseSettings, MailMergeRecipientRow, ProtocolType,
+        ProxyType, SecurityMode,
+    };
+    use crate::local_api::{
+        constant_time_token_eq, generate_local_api_token, render_mail_merge_template,
+    };
+    use crate::net_proxy::{parse_proxy_lines, RouteResolver};
+    use crate::protocols_mail::format_imap_since_date;
+
+    // 1. RFC 3501 IMAP SINCE 英文月份格式校验
+    let since = format_imap_since_date(7);
+    assert_eq!(since.len(), 11);
+    assert!(since.is_ascii());
+    assert_eq!(&since[2..3], "-");
+    assert_eq!(&since[6..7], "-");
+
+    // 2. 多格式代理行解析（含心蓝 5 段式 IP:Port:User:Pass:0/1 与 socks5:// URL）
+    let raw_proxies = "\
+198.51.100.10:1080
+198.51.100.11:1081:alice:pw1:0
+198.51.100.12:1082:bob:pw2:1
+http://carol:pw3@198.51.100.13:8080";
+    let parsed_proxies = parse_proxy_lines(raw_proxies, ProxyType::Socks5).expect("parse proxies");
+    assert_eq!(parsed_proxies.len(), 4);
+    assert_eq!(parsed_proxies[0].proxy_type, ProxyType::Socks5);
+    assert_eq!(parsed_proxies[1].proxy_type, ProxyType::Http);
+    assert_eq!(parsed_proxies[1].username, "alice");
+    assert_eq!(parsed_proxies[2].proxy_type, ProxyType::Socks5);
+    assert_eq!(parsed_proxies[2].password, "pw2");
+    assert_eq!(parsed_proxies[3].proxy_type, ProxyType::Http);
+    assert_eq!(parsed_proxies[3].host, "198.51.100.13");
+    assert_eq!(parsed_proxies[3].port, 8080);
+
+    // 3. 单代理 IP 最大带载邮箱数上限自动轮换 + 保留固定绑定代理清理测试
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let db = Database::new(
+        tmp.path().join("v19_proxy.db"),
+        CredentialCipher::from_raw_key([5u8; 32]),
+    );
+    db.initialize().expect("init db");
+
+    for p in &parsed_proxies[0..3] {
+        db.add_proxy(p).expect("save proxy");
+    }
+    let saved_proxies = db.list_proxies().expect("list proxies");
+    assert_eq!(saved_proxies.len(), 3);
+    let fixed_proxy_id = saved_proxies[2].proxy_id.unwrap();
+
+    let mut ent = EnterpriseSettings::default();
+    ent.proxy_fetch_enabled = true;
+    ent.proxy_max_accounts_per_ip = 1;
+    db.save_enterprise_settings(&ent).expect("save ent");
+
+    let make_acc = |idx: usize, pid: Option<i64>| EmailAccount {
+        account_id: None,
+        email: format!("worker{idx}@example.org"),
+        provider: "custom".into(),
+        protocol: ProtocolType::Imap,
+        host: "imap.example.org".into(),
+        port: 993,
+        security: SecurityMode::Ssl,
+        username: format!("worker{idx}@example.org"),
+        secret: "pw".into(),
+        refresh_token: String::new(),
+        client_id: String::new(),
+        tenant: "common".into(),
+        oauth_provider: String::new(),
+        smtp_host: String::new(),
+        smtp_port: 0,
+        smtp_security: SecurityMode::Ssl,
+        proxy_id: pid,
+        web_auth_status: "not_configured".into(),
+        totp_secret: String::new(),
+        has_totp: false,
+        has_oauth: false,
+        realtime_idle: false,
+        note: String::new(),
+        group_id: None,
+        tags: vec![],
+        status: AccountStatus::Disconnected,
+        status_label: String::new(),
+        status_detail: String::new(),
+        last_fetch_at: None,
+        token_refreshed_at: None,
+        created_at: None,
+        updated_at: None,
+    };
+
+    db.add_accounts(&[
+        make_acc(1, None),
+        make_acc(2, None),
+        make_acc(3, None),
+        make_acc(4, Some(fixed_proxy_id)),
+    ])
+    .expect("insert accounts");
+    let accs = db.list_accounts().expect("list accounts");
+
+    // 清理未绑定池代理时，绑定到 worker4 的 fixed_proxy_id 必须完整保留
+    let removed = db.clear_unbound_pool_proxies().expect("clear unbound");
+    assert_eq!(removed, 2);
+    assert_eq!(db.list_proxies().unwrap().len(), 1);
+
+    // 重新补入 1 个池代理，共 2 个启用代理，单 IP 上限 1 个账号
+    db.add_proxy(&parsed_proxies[0]).unwrap();
+    assert_eq!(db.list_proxies().unwrap().len(), 2);
+
+    let resolver = RouteResolver::new();
+    assert!(!resolver.is_pool_quota_exhausted(&db));
+    let r1 = resolver.resolve(&db, &accs[0]).unwrap();
+    let r1_again = resolver.resolve(&db, &accs[0]).unwrap();
+    assert_eq!(r1.identity, r1_again.identity);
+    let r2 = resolver.resolve(&db, &accs[1]).unwrap();
+    assert_ne!(r1.identity, r2.identity);
+    assert!(resolver.is_pool_quota_exhausted(&db));
+    resolver.reset_ip_loads();
+    assert!(!resolver.is_pool_quota_exhausted(&db));
+
+    // 4. 本地 HTTP API Token 与变量宏渲染引擎校验
+    let tok = generate_local_api_token();
+    assert!(tok.starts_with("mdk_"));
+    assert_eq!(tok.len(), 32);
+    assert!(constant_time_token_eq(&tok, &tok));
+    assert!(!constant_time_token_eq(&tok, "mdk_0000000000000000000000000000"));
+    assert!(!constant_time_token_eq("", ""));
+
+    let mut vars = std::collections::HashMap::new();
+    vars.insert("姓名".to_string(), "张经理".to_string());
+    let row = MailMergeRecipientRow {
+        to: "vip@client.io".to_string(),
+        vars,
+        cols: vec![
+            "vip@client.io".to_string(),
+            "张经理".to_string(),
+            "CODE-7788".to_string(),
+        ],
+    };
+    let rendered = render_mail_merge_template(
+        "致 {{姓名}} ({{email}} / {{$3}})：日期={{date}} 动态码={{rand6}} 串={{rand_str}}",
+        &row,
+    );
+    assert!(rendered.contains("致 张经理 (vip@client.io / CODE-7788)"));
+    assert!(!rendered.contains("{{"));
+}
+
+#[test]
+fn test_v19_advanced_filter_between_delimiters_catch_all_and_batch_attachments() {
+    use crate::crypto::CredentialCipher;
+    use crate::db::Database;
+    use crate::domain::{
+        AccountStatus, AdvancedFilterRequest, AutomationRule, EmailAccount, FilterConditionItem,
+        MailAttachment, ParsedMailMessage, PostAction, ProtocolType, SecurityMode,
+    };
+    use crate::enterprise::{
+        export_matched_attachments_to_dir, extract_between_delimiters, filter_messages_advanced,
+    };
+
+    // 1. 零正则前后特征词夹逼截取器
+    let sample = "尊敬的用户，您的本次登录校验码：【AB-9527】，请勿泄露给他人。备用码：【CD-1314】";
+    let extracted = extract_between_delimiters(sample, "码：【", "】");
+    assert_eq!(extracted, vec!["AB-9527".to_string(), "CD-1314".to_string()]);
+
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let db = Database::new(
+        tmp.path().join("v19_filter.db"),
+        CredentialCipher::from_raw_key([6u8; 32]),
+    );
+    db.initialize().expect("init db");
+
+    // 2. v19 AutomationRule 新增字段持久化回读校验
+    let rule = AutomationRule {
+        rule_id: None,
+        name: "OpenAI 激活自动截取与静默访问".into(),
+        pattern: String::new(),
+        sender_filter: "openai.com".into(),
+        subject_filter: "Verify".into(),
+        extract_before: "code: [".into(),
+        extract_after: "]".into(),
+        auto_visit_links: true,
+        action: PostAction::None,
+        target_folder: String::new(),
+        webhook_id: None,
+        forward_to: String::new(),
+        enabled: true,
+    };
+    let rid = db.upsert_automation_rule(&rule).expect("upsert rule");
+    let saved_rules = db.list_automation_rules().expect("list rules");
+    assert_eq!(saved_rules.len(), 1);
+    assert_eq!(saved_rules[0].rule_id, Some(rid));
+    assert_eq!(saved_rules[0].sender_filter, "openai.com");
+    assert_eq!(saved_rules[0].subject_filter, "Verify");
+    assert_eq!(saved_rules[0].extract_before, "code: [");
+    assert_eq!(saved_rules[0].extract_after, "]");
+    assert!(saved_rules[0].auto_visit_links);
+
+    // 3. 泛解析 Catch-All 子号邮件 + 多条件 AND/OR 筛选 + 附件批量导出
+    let master = EmailAccount {
+        account_id: None,
+        email: "master@catchall.dev".into(),
+        provider: "custom".into(),
+        protocol: ProtocolType::Imap,
+        host: "imap.catchall.dev".into(),
+        port: 993,
+        security: SecurityMode::Ssl,
+        username: "master@catchall.dev".into(),
+        secret: "pw".into(),
+        refresh_token: String::new(),
+        client_id: String::new(),
+        tenant: "common".into(),
+        oauth_provider: String::new(),
+        smtp_host: String::new(),
+        smtp_port: 0,
+        smtp_security: SecurityMode::Ssl,
+        proxy_id: None,
+        web_auth_status: "not_configured".into(),
+        totp_secret: String::new(),
+        has_totp: false,
+        has_oauth: false,
+        realtime_idle: false,
+        note: String::new(),
+        group_id: None,
+        tags: vec![],
+        status: AccountStatus::Success,
+        status_label: String::new(),
+        status_detail: String::new(),
+        last_fetch_at: None,
+        token_refreshed_at: None,
+        created_at: None,
+        updated_at: None,
+    };
+    db.add_accounts(&[master]).unwrap();
+    let aid = db.list_accounts().unwrap()[0].account_id.unwrap();
+
+    let now_iso = chrono::Utc::now().to_rfc3339();
+    let m1 = ParsedMailMessage {
+        provider_message_id: "ca-1".into(),
+        transport_id: "101".into(),
+        folder: "INBOX".into(),
+        subject: "Shop Order Invoice #1".into(),
+        sender: "billing@stripe.com".into(),
+        sender_name: "Stripe".into(),
+        recipients: vec!["sub01@catchall.dev".into()],
+        catch_all_recipient: "sub01@catchall.dev".into(),
+        received_at: Some(now_iso.clone()),
+        text_body: "Hello, your secret pin is <PIN-8811> for order.".into(),
+        html_body: String::new(),
+        web_html_body: String::new(),
+        matched_values: vec!["8811".into()],
+        action_links: vec!["https://verify.stripe.com/confirm?t=abc".into()],
+        attachments: vec![MailAttachment {
+            attachment_id: None,
+            message_id: None,
+            filename: "invoice.txt".into(),
+            content_type: "text/plain".into(),
+            size: 12,
+            content_id: String::new(),
+            disposition: "attachment".into(),
+            provider_attachment_id: String::new(),
+            content: Some(b"INVOICE_0001".to_vec()),
+            is_truncated: false,
+        }],
+        raw_eml: Vec::new(),
+        eml_path: String::new(),
+    };
+    let m2 = ParsedMailMessage {
+        provider_message_id: "ca-2".into(),
+        transport_id: "102".into(),
+        folder: "INBOX".into(),
+        subject: "Shop Order Invoice #2".into(),
+        sender: "billing@stripe.com".into(),
+        sender_name: "Stripe".into(),
+        recipients: vec!["sub02@catchall.dev".into()],
+        catch_all_recipient: "sub02@catchall.dev".into(),
+        received_at: Some(now_iso),
+        text_body: "Hello, your secret pin is <PIN-9922> for order.".into(),
+        html_body: String::new(),
+        web_html_body: String::new(),
+        matched_values: vec!["9922".into()],
+        action_links: vec![],
+        attachments: vec![MailAttachment {
+            attachment_id: None,
+            message_id: None,
+            filename: "invoice.txt".into(),
+            content_type: "text/plain".into(),
+            size: 12,
+            content_id: String::new(),
+            disposition: "attachment".into(),
+            provider_attachment_id: String::new(),
+            content: Some(b"INVOICE_0002".to_vec()),
+            is_truncated: false,
+        }],
+        raw_eml: Vec::new(),
+        eml_path: String::new(),
+    };
+    assert_eq!(db.save_messages(aid, &[m1, m2]).unwrap(), 2);
+
+    // 定向过滤 sub01@catchall.dev + 前后特征词截取 `<` ~ `>`
+    let hits_sub1 = filter_messages_advanced(
+        &db,
+        &AdvancedFilterRequest {
+            logic: "and".into(),
+            conditions: vec![FilterConditionItem {
+                field: "sender".into(),
+                op: "contains".into(),
+                value: "stripe.com".into(),
+            }],
+            query: String::new(),
+            mode: "literal".into(),
+            extract_before: "pin is <".into(),
+            extract_after: ">".into(),
+            recent_days: 3,
+            account_id: Some(aid),
+            folder_scope: Some("inbox".into()),
+            catch_all_recipient: Some("sub01@catchall.dev".into()),
+        },
+    )
+    .expect("filter sub01");
+    assert_eq!(hits_sub1.len(), 1);
+    assert_eq!(hits_sub1[0].matched_content, "PIN-8811");
+    assert_eq!(hits_sub1[0].catch_all_recipient, "sub01@catchall.dev");
+    assert_eq!(
+        hits_sub1[0].action_link,
+        "https://verify.stripe.com/confirm?t=abc"
+    );
+
+    // 批量导出两封邮件中的同名附件 invoice.txt，必须自动防重名写出 2 个文件
+    let all_msg_ids: Vec<i64> = db
+        .list_messages(Some(aid), 10)
+        .unwrap()
+        .into_iter()
+        .map(|s| s.message_id)
+        .collect();
+    let out_dir = tmp.path().join("exported_atts");
+    let export_out =
+        export_matched_attachments_to_dir(&db, &all_msg_ids, &out_dir).expect("export atts");
+    assert_eq!(export_out.exported_files, 2);
+    assert_eq!(export_out.total_bytes, 24);
+}
+
+#[test]
+fn test_v20_deleted_message_tombstones_remote_targets_and_batch_flags() {
+    use crate::crypto::CredentialCipher;
+    use crate::db::Database;
+    use crate::domain::{
+        AccountStatus, EmailAccount, ParsedMailMessage, ProtocolType, SecurityMode,
+    };
+
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let db = Database::new(
+        tmp.path().join("v20_tombstone.db"),
+        CredentialCipher::from_raw_key([7u8; 32]),
+    );
+    db.initialize().expect("init db");
+
+    let acc = EmailAccount {
+        account_id: None,
+        email: "clean@example.org".into(),
+        provider: "custom".into(),
+        protocol: ProtocolType::Imap,
+        host: "imap.example.org".into(),
+        port: 993,
+        security: SecurityMode::Ssl,
+        username: "clean@example.org".into(),
+        secret: "pw".into(),
+        refresh_token: String::new(),
+        client_id: String::new(),
+        tenant: "common".into(),
+        oauth_provider: String::new(),
+        smtp_host: String::new(),
+        smtp_port: 0,
+        smtp_security: SecurityMode::Ssl,
+        proxy_id: None,
+        web_auth_status: "not_configured".into(),
+        totp_secret: String::new(),
+        has_totp: false,
+        has_oauth: false,
+        realtime_idle: false,
+        note: String::new(),
+        group_id: None,
+        tags: vec![],
+        status: AccountStatus::Success,
+        status_label: String::new(),
+        status_detail: String::new(),
+        last_fetch_at: None,
+        token_refreshed_at: None,
+        created_at: None,
+        updated_at: None,
+    };
+    db.add_accounts(&[acc]).unwrap();
+    let aid = db.list_accounts().unwrap()[0].account_id.unwrap();
+
+    let mk_msg = |pid: &str, tid: &str, folder: &str| ParsedMailMessage {
+        provider_message_id: pid.into(),
+        transport_id: tid.into(),
+        folder: folder.into(),
+        subject: format!("Subject {pid}"),
+        sender: "bot@example.org".into(),
+        sender_name: "Bot".into(),
+        recipients: vec!["clean@example.org".into()],
+        catch_all_recipient: String::new(),
+        received_at: Some("2026-12-24T04:00:00Z".into()),
+        text_body: "Body text".into(),
+        html_body: String::new(),
+        web_html_body: String::new(),
+        matched_values: vec![],
+        action_links: vec![],
+        attachments: vec![],
+        raw_eml: vec![],
+        eml_path: String::new(),
+    };
+
+    assert_eq!(
+        db.save_messages(
+            aid,
+            &[
+                mk_msg("m1", "501", "INBOX"),
+                mk_msg("m2", "502", "Junk"),
+                mk_msg("m3", "local-out-1", "Sent (MailDesk)"),
+            ]
+        )
+        .unwrap(),
+        3
+    );
+
+    let list = db.list_messages(Some(aid), 10).unwrap();
+    let all_ids: Vec<i64> = list.iter().map(|m| m.message_id).collect();
+    assert_eq!(all_ids.len(), 3);
+
+    // 1. 批量标记已读与星标
+    assert_eq!(db.set_messages_read_batch(&all_ids, true).unwrap(), 3);
+    assert_eq!(db.set_messages_starred_batch(&all_ids[..2], true).unwrap(), 2);
+    let after_flags = db.list_messages(Some(aid), 10).unwrap();
+    assert!(after_flags.iter().all(|m| m.is_read));
+    assert_eq!(after_flags.iter().filter(|m| m.is_starred).count(), 2);
+
+    // 2. 远端删除目标提取自动排除本地自发归档 Sent (MailDesk)
+    let remote_targets = db.collect_remote_delete_targets(&all_ids).unwrap();
+    assert_eq!(remote_targets.len(), 2);
+
+    // 3. 删除本地邮件后，防重拉墓碑仍然保留 ("inbox","501") 与 ("junk","502")，确保下次刷信不复活
+    assert_eq!(db.delete_messages(&all_ids).unwrap(), 3);
+    assert!(db.list_messages(Some(aid), 10).unwrap().is_empty());
+    let known = db.known_transport_ids(aid).unwrap();
+    assert!(known.contains(&("inbox".to_string(), "501".to_string())));
+    assert!(known.contains(&("junk".to_string(), "502".to_string())));
+
+    // 4. 显式“清空账号邮件缓存并重置游标”时，同步清除防重拉墓碑以允许全量重新拉取
+    db.clear_account_messages(aid).unwrap();
+    assert!(db.known_transport_ids(aid).unwrap().is_empty());
+
+    // 5. Outlook 批量测活双栈切换错误识别（含 HTTP 401/403 带状态短语及 CompactToken 不透明个人令牌）
+    assert!(crate::is_outlook_oauth_protocol_mismatch(
+        "Graph HTTP 403 Authorization_RequestDenied"
+    ));
+    assert!(crate::is_outlook_oauth_protocol_mismatch(
+        "Graph HTTP 401 InvalidAuthenticationToken"
+    ));
+    assert!(crate::is_outlook_oauth_protocol_mismatch(
+        "Graph 连接检查失败 (HTTP 403 Forbidden)"
+    ));
+    assert!(crate::is_outlook_oauth_protocol_mismatch(
+        "Graph 连接检查失败 (HTTP 401 Unauthorized)"
+    ));
+    assert!(crate::is_outlook_oauth_protocol_mismatch(
+        "CompactToken parsing failed with error code: 80049217"
+    ));
+    assert!(!crate::is_outlook_oauth_protocol_mismatch(
+        "OAuth 鉴权失败: AADSTS70000 invalid_grant"
+    ));
+}

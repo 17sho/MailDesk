@@ -16,7 +16,8 @@ import {
   Copy,
   ExternalLink,
   Link2,
-  Sparkles,
+  ShieldCheck,
+  Trash2,
   X,
 } from "lucide-react";
 import { api } from "../api";
@@ -559,7 +560,7 @@ export const DialogProvider: React.FC<{ children: React.ReactNode }> = ({
                   {confirmState.opts.danger ? (
                     <AlertTriangle className="h-4 w-4" />
                   ) : (
-                    <Sparkles className="h-4 w-4" />
+                    <ShieldCheck className="h-4 w-4" />
                   )}
                 </div>
                 <div className="min-w-0 flex-1 pt-0.5">
@@ -1692,5 +1693,132 @@ export const ToastStack: React.FC<{
         ))}
       </AnimatePresence>
     </div>
+  );
+};
+
+// ======================== 统一邮件删除 / 批量删除确认弹窗（支持同步删除服务器原件） ========================
+
+export const DeleteMessagesModal: React.FC<{
+  count: number;
+  scopeLabel?: string;
+  busy?: boolean;
+  onConfirm: (deleteRemote: boolean) => void;
+  onClose: () => void;
+}> = ({ count, scopeLabel, busy = false, onConfirm, onClose }) => {
+  const [deleteRemote, setDeleteRemote] = useState(false);
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (busy) return;
+      if (e.key === "Enter") {
+        e.preventDefault();
+        onConfirm(deleteRemote);
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [busy, deleteRemote, onConfirm]);
+
+  return (
+    <ModalShell
+      onClose={busy ? undefined : onClose}
+      maxWidthClass="max-w-md"
+      zIndexClass="z-[72]"
+    >
+      <div className="flex items-center justify-between border-b border-slate-200/70 dark:border-white/[0.08] px-5 py-3.5">
+        <div className="flex items-center gap-2">
+          <span className="flex h-7 w-7 items-center justify-center rounded-xl bg-red-500/12 text-red-600 dark:text-red-400">
+            <Trash2 className="h-4 w-4" />
+          </span>
+          <h3 className="text-sm font-bold text-slate-900 dark:text-white">
+            {count > 1 ? `批量删除 ${count} 封邮件` : "删除邮件"}
+          </h3>
+        </div>
+        <button
+          type="button"
+          disabled={busy}
+          onClick={onClose}
+          className="rounded-lg p-1 text-slate-400 hover:bg-slate-100 dark:hover:bg-white/8 hover:text-slate-600 disabled:opacity-40 transition cursor-pointer"
+        >
+          <X className="h-4 w-4" />
+        </button>
+      </div>
+
+      <div className="p-5 space-y-3.5 text-xs">
+        <div className="text-slate-600 dark:text-slate-300 leading-relaxed">
+          {scopeLabel ? (
+            <>
+              确认删除 <b className="text-slate-900 dark:text-white">{scopeLabel}</b> 吗？
+            </>
+          ) : count > 1 ? (
+            <>
+              确认删除所选的 <b className="text-slate-900 dark:text-white">{count}</b> 封邮件吗？
+            </>
+          ) : (
+            "确认删除此封邮件吗？"
+          )}
+        </div>
+
+        <div
+          onClick={() => !busy && setDeleteRemote((v) => !v)}
+          className={`flex items-start justify-between gap-3 rounded-2xl border p-3.5 transition cursor-pointer select-none ${
+            deleteRemote
+              ? "border-red-500/40 bg-red-500/10"
+              : "border-slate-200/80 dark:border-white/10 bg-slate-50/80 dark:bg-white/[0.03] hover:bg-slate-100/80 dark:hover:bg-white/[0.05]"
+          }`}
+        >
+          <div className="space-y-1 min-w-0">
+            <div
+              className={`font-bold ${
+                deleteRemote
+                  ? "text-red-700 dark:text-red-300"
+                  : "text-slate-800 dark:text-slate-100"
+              }`}
+            >
+              同时从远端邮箱服务器彻底删除原邮件
+            </div>
+            <p className="md-fs-2xs text-slate-500 dark:text-slate-400 leading-relaxed">
+              {deleteRemote
+                ? "已开启：将通过 IMAP / POP3 / Graph 连接服务器永久删除对应原邮件（不可恢复）"
+                : "默认关闭：仅删除本机缓存并记录防重拉标记（后续刷新取件不会重复拉回，服务器原件安全保留）"}
+            </p>
+          </div>
+          <div className="pt-0.5 shrink-0" onClick={(e) => e.stopPropagation()}>
+            <UiSwitch
+              checked={deleteRemote}
+              disabled={busy}
+              onChange={setDeleteRemote}
+            />
+          </div>
+        </div>
+      </div>
+
+      <div className="flex justify-end gap-2 border-t border-slate-200/70 dark:border-white/[0.08] px-5 py-3 bg-slate-50/60 dark:bg-white/[0.02] text-xs">
+        <button
+          type="button"
+          disabled={busy}
+          onClick={onClose}
+          className="rounded-xl px-3.5 py-1.5 font-medium text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-white/6 disabled:opacity-40 transition cursor-pointer"
+        >
+          取消
+        </button>
+        <motion.button
+          type="button"
+          whileTap={{ scale: 0.96 }}
+          disabled={busy}
+          onClick={() => onConfirm(deleteRemote)}
+          className="inline-flex items-center gap-1.5 rounded-xl bg-gradient-to-r from-red-600 to-rose-600 px-4 py-1.5 font-semibold text-white shadow-sm hover:from-red-500 hover:to-rose-500 disabled:opacity-50 transition cursor-pointer"
+        >
+          <Trash2 className="h-3.5 w-3.5" />
+          {busy
+            ? deleteRemote
+              ? "正在同步删除服务器邮件…"
+              : "正在删除…"
+            : deleteRemote
+              ? `本地 + 服务器彻底删除 (${count})`
+              : `确认删除 (${count})`}
+        </motion.button>
+      </div>
+    </ModalShell>
   );
 };

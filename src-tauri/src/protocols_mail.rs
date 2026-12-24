@@ -439,8 +439,12 @@ impl ImapSession {
         Ok(uids)
     }
 
-    /// 批量拉取 UID 原始邮件（支持 IMAP Literal `{size}\r\n` 精确读取）
-    async fn fetch_uid_batch(&mut self, batch: &[u32]) -> Result<Vec<(u32, Vec<u8>)>, String> {
+    /// 批量拉取 UID 原始邮件（支持完整 RFC822 或极速仅拉取邮件头 `BODY.PEEK[HEADER]` 模式）
+    async fn fetch_uid_batch(
+        &mut self,
+        batch: &[u32],
+        headers_only: bool,
+    ) -> Result<Vec<(u32, Vec<u8>)>, String> {
         if batch.is_empty() {
             return Ok(Vec::new());
         }
@@ -455,9 +459,14 @@ impl ImapSession {
             .collect::<Vec<_>>()
             .join(",");
         let tag = self.next_tag();
+        let body_spec = if headers_only {
+            "BODY.PEEK[HEADER]"
+        } else {
+            "BODY.PEEK[]"
+        };
         self.conn
             .write_line(
-                &format!("{tag} UID FETCH {seq_set} (UID BODY.PEEK[])"),
+                &format!("{tag} UID FETCH {seq_set} (UID {body_spec})"),
                 IMAP_CMD_TIMEOUT,
             )
             .await?;
@@ -548,9 +557,74 @@ pub async fn test_imap_connection(
     account: &EmailAccount,
     proxy: Option<&ProxyConfig>,
 ) -> Result<String, String> {
-    let session = ImapSession::connect(account, proxy).await?;
+    match ImapSession::connect(account, proxy).await {
+        Ok(session) => {
+            session.logout().await;
+            Ok("IMAP 连接成功".to_string())
+        }
+        Err(e) => {
+            let is_timeout = e.contains("超时") || e.to_ascii_lowercase().contains("timeout");
+            if is_timeout {
+                let session = ImapSession::connect(account, proxy).await?;
+                session.logout().await;
+                return Ok("IMAP 连接成功".to_string());
+            }
+            Err(e)
+        }
+    }
+}
+
+/// 在远端 IMAP 服务器上按文件夹批量标记 `\Deleted` 并执行 `EXPUNGE` 永久删除原邮件
+pub async fn delete_remote_imap_messages(
+    account: &EmailAccount,
+    folder_to_uids: &std::collections::HashMap<String, Vec<u32>>,
+    proxy: Option<&ProxyConfig>,
+) -> Result<usize, String> {
+    if folder_to_uids.is_empty() {
+        return Ok(0);
+    }
+    let mut session = ImapSession::connect(account, proxy).await?;
+    let server_folders = session.list_folders().await.unwrap_or_default();
+    let mut deleted_count = 0usize;
+
+    for (folder_label, uids) in folder_to_uids {
+        if uids.is_empty() {
+            continue;
+        }
+        let resolved_raw = server_folders
+            .iter()
+            .find(|f| {
+                f.name.eq_ignore_ascii_case(folder_label)
+                    || f.display_name.eq_ignore_ascii_case(folder_label)
+            })
+            .map(|f| f.name.clone())
+            .unwrap_or_else(|| folder_label.clone());
+
+        if session.select_folder(&resolved_raw, false).await.is_err() {
+            continue;
+        }
+        for chunk in uids.chunks(100) {
+            let uid_set = chunk
+                .iter()
+                .map(u32::to_string)
+                .collect::<Vec<_>>()
+                .join(",");
+            if session
+                .simple_cmd(
+                    &format!("UID STORE {uid_set} +FLAGS.SILENT (\\Deleted)"),
+                    IMAP_CMD_TIMEOUT,
+                )
+                .await
+                .is_ok()
+            {
+                deleted_count += chunk.len();
+            }
+        }
+        let _ = session.simple_cmd("EXPUNGE", IMAP_CMD_TIMEOUT).await;
+    }
+
     session.logout().await;
-    Ok("IMAP 连接成功".to_string())
+    Ok(deleted_count)
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -679,6 +753,17 @@ pub async fn fetch_imap_account(
     Err(last_err)
 }
 
+/// 生成 RFC 3501 标准英文月份 IMAP SINCE 日期（例如 `21-Dec-2026`，不受操作系统本地语言影响）
+pub(crate) fn format_imap_since_date(recent_days: u32) -> String {
+    use chrono::Datelike;
+    const MONTHS: [&str; 12] = [
+        "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
+    ];
+    let dt = (Utc::now() - chrono::Duration::days(i64::from(recent_days.clamp(1, 3650)))).date_naive();
+    let m = MONTHS[(dt.month0() as usize).min(11)];
+    format!("{:02}-{m}-{}", dt.day(), dt.year())
+}
+
 async fn fetch_imap_once(
     db: &Database,
     account: &EmailAccount,
@@ -736,11 +821,17 @@ async fn fetch_imap_once(
             (0, 0)
         };
 
-        // UIDVALIDITY 一致时仅向服务端检索 > max_uid 的新邮件（O(1) 增量带宽）
-        let search_criteria = if uidvalidity > 0 && uidvalidity == stored_uv && stored_max_uid > 0 {
-            format!("UID {}:*", stored_max_uid + 1)
-        } else {
-            "ALL".to_string()
+        // UIDVALIDITY 一致时仅向服务端检索 > max_uid 的新邮件（O(1) 增量带宽），并可叠加 SINCE 最近 N 天过滤
+        let has_inc_uid = uidvalidity > 0 && uidvalidity == stored_uv && stored_max_uid > 0;
+        let search_criteria = match (has_inc_uid, request.recent_days > 0) {
+            (true, true) => format!(
+                "UID {}:* SINCE {}",
+                stored_max_uid + 1,
+                format_imap_since_date(request.recent_days)
+            ),
+            (true, false) => format!("UID {}:*", stored_max_uid + 1),
+            (false, true) => format!("SINCE {}", format_imap_since_date(request.recent_days)),
+            (false, false) => "ALL".to_string(),
         };
 
         let Ok(all_uids) = session.uid_search(&search_criteria).await else {
@@ -767,7 +858,7 @@ async fn fetch_imap_once(
         candidate_uids.reverse();
 
         for batch in candidate_uids.chunks(IMAP_BATCH_SIZE) {
-            let mut fetched_pairs = session.fetch_uid_batch(batch).await?;
+            let mut fetched_pairs = session.fetch_uid_batch(batch, request.headers_only).await?;
             // 按批次内倒序保持最新优先
             fetched_pairs.sort_by(|a, b| b.0.cmp(&a.0));
 
@@ -1006,11 +1097,27 @@ pub async fn fetch_pop3_account(
         candidates.truncate(request.max_messages);
     }
 
+    let cutoff_opt = if request.recent_days > 0 {
+        Some(Utc::now() - chrono::Duration::days(i64::from(request.recent_days.clamp(1, 3650))))
+    } else {
+        None
+    };
+    let mut consecutive_older = 0usize;
     let mut out = Vec::with_capacity(candidates.len());
     for (msg_num, tid) in candidates {
-        conn.write_line(&format!("RETR {msg_num}"), IMAP_CMD_TIMEOUT)
-            .await?;
-        let head = conn.read_line(IMAP_CMD_TIMEOUT).await?;
+        let fetch_cmd = if request.headers_only {
+            format!("TOP {msg_num} 16")
+        } else {
+            format!("RETR {msg_num}")
+        };
+        conn.write_line(&fetch_cmd, IMAP_CMD_TIMEOUT).await?;
+        let mut head = conn.read_line(IMAP_CMD_TIMEOUT).await?;
+        if !head.starts_with("+OK") && request.headers_only {
+            // 部分精简 POP3 服务端不支持 TOP，优雅回退至 RETR
+            conn.write_line(&format!("RETR {msg_num}"), IMAP_CMD_TIMEOUT)
+                .await?;
+            head = conn.read_line(IMAP_CMD_TIMEOUT).await?;
+        }
         if !head.starts_with("+OK") {
             continue;
         }
@@ -1034,6 +1141,18 @@ pub async fn fetch_pop3_account(
             &request.custom_pattern,
             request.include_raw,
         ) {
+            if let (Some(cutoff), Some(ref r_str)) = (cutoff_opt, parsed.received_at.as_ref()) {
+                if let Ok(dt) = chrono::DateTime::parse_from_rfc3339(r_str) {
+                    if dt.with_timezone(&Utc) < cutoff {
+                        consecutive_older += 1;
+                        if consecutive_older >= 4 {
+                            break;
+                        }
+                        continue;
+                    }
+                }
+            }
+            consecutive_older = 0;
             parsed.transport_id = tid;
             if !parsed.matched_values.is_empty()
                 && request.post_action == PostAction::Delete
@@ -1051,6 +1170,106 @@ pub async fn fetch_pop3_account(
     let _ = conn.write_line("QUIT", Duration::from_secs(5)).await;
     let _ = conn.read_line(Duration::from_secs(5)).await;
     Ok(out)
+}
+
+/// 在远端 POP3 服务器上按持久 `UIDL` 匹配邮件编号并执行 `DELE` + `QUIT` 提交删除
+pub async fn delete_remote_pop3_messages(
+    account: &EmailAccount,
+    target_uidls: &HashSet<String>,
+    proxy: Option<&ProxyConfig>,
+) -> Result<usize, String> {
+    if target_uidls.is_empty() {
+        return Ok(0);
+    }
+    let stream = connect_mail_stream(
+        &account.host,
+        account.port,
+        account.security,
+        proxy,
+        CONNECT_TIMEOUT,
+    )
+    .await?;
+    let mut conn = ProtoConn::new(stream);
+    let banner = conn.read_line(CONNECT_TIMEOUT).await?;
+    if !banner.starts_with("+OK") {
+        return Err(format!("POP3 服务器拒绝连接: {banner}"));
+    }
+    if account.security == SecurityMode::Starttls {
+        conn.write_line("STLS", CONNECT_TIMEOUT).await?;
+        let stls_resp = conn.read_line(CONNECT_TIMEOUT).await?;
+        if !stls_resp.starts_with("+OK") {
+            return Err(format!("POP3 STLS 升级失败: {stls_resp}"));
+        }
+        conn.upgrade_tls(&account.host, CONNECT_TIMEOUT).await?;
+    }
+    let user = if account.username.trim().is_empty() {
+        account.email.as_str()
+    } else {
+        account.username.as_str()
+    };
+    conn.write_line(&format!("USER {user}"), CONNECT_TIMEOUT)
+        .await?;
+    let u_resp = conn.read_line(CONNECT_TIMEOUT).await?;
+    if !u_resp.starts_with("+OK") {
+        return Err(format!("POP3 用户名被拒绝: {u_resp}"));
+    }
+    conn.write_line(&format!("PASS {}", account.secret), CONNECT_TIMEOUT)
+        .await?;
+    let p_resp = conn.read_line(CONNECT_TIMEOUT).await?;
+    if !p_resp.starts_with("+OK") {
+        return Err(format!("POP3 密码鉴权失败: {p_resp}"));
+    }
+
+    conn.write_line("STAT", CONNECT_TIMEOUT).await?;
+    let stat_line = conn.read_line(CONNECT_TIMEOUT).await?;
+    if !stat_line.starts_with("+OK") {
+        return Err(format!("POP3 STAT 失败: {stat_line}"));
+    }
+    let count: usize = stat_line
+        .split_whitespace()
+        .nth(1)
+        .and_then(|s| s.parse().ok())
+        .unwrap_or(0);
+    if count == 0 {
+        let _ = conn.write_line("QUIT", Duration::from_secs(5)).await;
+        return Ok(0);
+    }
+
+    let mut items: Vec<(usize, String)> = Vec::new();
+    conn.write_line("UIDL", IMAP_CMD_TIMEOUT).await?;
+    let uidl_head = conn.read_line(IMAP_CMD_TIMEOUT).await?;
+    if uidl_head.starts_with("+OK") {
+        loop {
+            let line = conn.read_line(IMAP_CMD_TIMEOUT).await?;
+            if line == "." {
+                break;
+            }
+            let mut sp = line.split_whitespace();
+            if let (Some(num_s), Some(uidl_s)) = (sp.next(), sp.next()) {
+                if let Ok(num) = num_s.parse::<usize>() {
+                    items.push((num, uidl_s.to_string()));
+                }
+            }
+        }
+    } else {
+        items = (1..=count).map(|n| (n, n.to_string())).collect();
+    }
+
+    let mut deleted = 0usize;
+    for (msg_num, uidl) in items {
+        if target_uidls.contains(&uidl) {
+            conn.write_line(&format!("DELE {msg_num}"), CONNECT_TIMEOUT)
+                .await?;
+            let resp = conn.read_line(CONNECT_TIMEOUT).await?;
+            if resp.starts_with("+OK") {
+                deleted += 1;
+            }
+        }
+    }
+
+    conn.write_line("QUIT", Duration::from_secs(5)).await?;
+    let _ = conn.read_line(Duration::from_secs(5)).await;
+    Ok(deleted)
 }
 
 // ======================== SMTP 发信、自检与 EML 转发 ========================

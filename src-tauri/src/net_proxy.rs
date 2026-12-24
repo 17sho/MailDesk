@@ -24,16 +24,49 @@ pub struct ProxyRoute {
 
 pub struct RouteResolver {
     rr_counter: AtomicUsize,
+    /// 记录每个代理出口已累计分配的邮箱账号集合（用于「单 IP 最大带载邮箱数」自动轮换防封）
+    ip_account_loads: Mutex<HashMap<String, std::collections::HashSet<i64>>>,
 }
 
 impl RouteResolver {
     pub fn new() -> Self {
         Self {
             rr_counter: AtomicUsize::new(0),
+            ip_account_loads: Mutex::new(HashMap::new()),
         }
     }
 
-    /// 解析账号网络路由：若绑定固定代理但代理不可用，严禁回退直连泄露本机 IP
+    pub fn reset_ip_loads(&self) {
+        if let Ok(mut g) = self.ip_account_loads.lock() {
+            g.clear();
+        }
+    }
+
+    /// 检查当前动态代理池是否全部达到单 IP 最大带载上限（达到上限时可触发动态 API 自动换池）
+    pub fn is_pool_quota_exhausted(&self, db: &Database) -> bool {
+        let settings = db.load_enterprise_settings();
+        if !settings.proxy_fetch_enabled || settings.proxy_max_accounts_per_ip == 0 {
+            return false;
+        }
+        let Ok(list) = db.list_proxies() else {
+            return true;
+        };
+        let enabled: Vec<_> = list.into_iter().filter(|p| p.enabled).collect();
+        if enabled.is_empty() {
+            return true;
+        }
+        let Ok(loads) = self.ip_account_loads.lock() else {
+            return false;
+        };
+        enabled.iter().all(|p| {
+            loads
+                .get(&p.identity())
+                .map(|set| set.len() >= settings.proxy_max_accounts_per_ip)
+                .unwrap_or(false)
+        })
+    }
+
+    /// 解析账号网络路由：若绑定固定代理但代理不可用，严禁回退直连泄露本机 IP；全局池支持单 IP 带载上限轮换
     pub fn resolve(&self, db: &Database, account: &EmailAccount) -> Result<ProxyRoute, String> {
         if let Some(pid) = account.proxy_id {
             let proxy = db
@@ -56,6 +89,38 @@ impl RouteResolver {
                 .filter(|p| p.enabled)
                 .collect();
             if !enabled_proxies.is_empty() {
+                let max_load = settings.proxy_max_accounts_per_ip;
+                let aid = account.account_id.unwrap_or(0);
+                if max_load > 0 && aid > 0 {
+                    if let Ok(mut loads) = self.ip_account_loads.lock() {
+                        // 1. 若该账号此前已分配过某个在役代理，继续复用同一出口，不重复扣减名额
+                        if let Some(existing) = enabled_proxies.iter().find(|p| {
+                            loads
+                                .get(&p.identity())
+                                .map(|s| s.contains(&aid))
+                                .unwrap_or(false)
+                        }) {
+                            return Ok(ProxyRoute {
+                                identity: format!("proxy:{}", existing.identity()),
+                                proxy: Some(existing.clone()),
+                            });
+                        }
+                        // 2. 轮询选取尚未达到单 IP 带载邮箱上限的代理节点
+                        let start = self.rr_counter.fetch_add(1, Ordering::Relaxed);
+                        for offset in 0..enabled_proxies.len() {
+                            let cand = &enabled_proxies[(start + offset) % enabled_proxies.len()];
+                            let key = cand.identity();
+                            let count = loads.get(&key).map(|s| s.len()).unwrap_or(0);
+                            if count < max_load {
+                                loads.entry(key.clone()).or_default().insert(aid);
+                                return Ok(ProxyRoute {
+                                    identity: format!("proxy:{key}"),
+                                    proxy: Some(cand.clone()),
+                                });
+                            }
+                        }
+                    }
+                }
                 let idx = self.rr_counter.fetch_add(1, Ordering::Relaxed) % enabled_proxies.len();
                 let chosen = enabled_proxies[idx].clone();
                 return Ok(ProxyRoute {
@@ -398,18 +463,78 @@ pub fn build_http_client(
         .map_err(|e| format!("构建 HTTP 客户端失败: {e}"))
 }
 
-/// 解析多行代理导入文本：`IP:Port` 或 `IP:Port:User:Pass`
+/// 解析多行代理导入文本：兼容 `IP:Port`、`IP:Port:User:Pass`、`IP:Port:User:Pass:0|1(心蓝格式)` 以及 `socks5://user:pass@ip:port` URL
 pub fn parse_proxy_lines(text: &str, proxy_type: ProxyType) -> Result<Vec<ProxyConfig>, String> {
     let mut out = Vec::new();
     for (idx, raw) in text.lines().enumerate() {
-        let trimmed = raw.trim();
+        let trimmed = raw.trim().trim_end_matches(',');
         if trimmed.is_empty() || trimmed.starts_with('#') {
             continue;
         }
         if out.len() >= 10_000 {
             return Err("单次最多导入 10000 条代理".to_string());
         }
-        let parts: Vec<&str> = trimmed.splitn(4, ':').collect();
+
+        if trimmed.contains("://") {
+            let parsed_url = url::Url::parse(trimmed)
+                .map_err(|e| format!("第 {} 行代理 URL 格式错误: {e}", idx + 1))?;
+            let ptype = if parsed_url.scheme().to_ascii_lowercase().starts_with("socks") {
+                ProxyType::Socks5
+            } else {
+                ProxyType::Http
+            };
+            let host = parsed_url
+                .host_str()
+                .filter(|s| !s.is_empty())
+                .ok_or_else(|| format!("第 {} 行代理缺少主机地址", idx + 1))?
+                .to_string();
+            let port = parsed_url
+                .port()
+                .filter(|&p| p > 0)
+                .ok_or_else(|| format!("第 {} 行代理端口无效", idx + 1))?;
+            let username = parsed_url.username().to_string();
+            let password = parsed_url.password().unwrap_or("").to_string();
+            if username.is_empty() != password.is_empty() {
+                return Err(format!("第 {} 行代理用户名和密码必须同时提供", idx + 1));
+            }
+            out.push(ProxyConfig {
+                proxy_id: None,
+                name: String::new(),
+                proxy_type: ptype,
+                host,
+                port,
+                has_auth: !username.is_empty(),
+                username,
+                password,
+                enabled: true,
+                is_default: false,
+                latency_ms: None,
+                last_checked_at: None,
+            });
+            continue;
+        }
+
+        let raw_cols: Vec<&str> = trimmed.split(':').collect();
+        // 兼容心蓝五段格式 IP:Port:User:Pass:Type(0=HTTP, 1=SOCKS5, 2=HTTPS)
+        let (effective_type, parts): (ProxyType, Vec<String>) = if raw_cols.len() == 5
+            && matches!(raw_cols[4].trim(), "0" | "1" | "2")
+        {
+            let t = if raw_cols[4].trim() == "1" {
+                ProxyType::Socks5
+            } else {
+                ProxyType::Http
+            };
+            (
+                t,
+                raw_cols[..4].iter().map(|s| (*s).to_string()).collect(),
+            )
+        } else {
+            (
+                proxy_type,
+                trimmed.splitn(4, ':').map(|s| s.to_string()).collect(),
+            )
+        };
+
         if parts.len() < 2 || parts.len() == 3 {
             return Err(format!(
                 "第 {} 行代理格式错误：必须为 IP:Port 或 IP:Port:User:Pass（用户名与密码必须同时提供）",
@@ -436,7 +561,7 @@ pub fn parse_proxy_lines(text: &str, proxy_type: ProxyType) -> Result<Vec<ProxyC
         out.push(ProxyConfig {
             proxy_id: None,
             name: String::new(),
-            proxy_type,
+            proxy_type: effective_type,
             host: host.to_string(),
             port,
             has_auth: !username.is_empty(),
@@ -449,6 +574,96 @@ pub fn parse_proxy_lines(text: &str, proxy_type: ProxyType) -> Result<Vec<ProxyC
         });
     }
     Ok(out)
+}
+
+/// 从远程动态代理商 API URL 拉取短效代理列表（兼容纯文本按行 `IP:Port` 及常见代理商 JSON `data` 数组）
+pub async fn fetch_proxies_from_remote_api(
+    api_url: &str,
+    default_type: ProxyType,
+) -> Result<Vec<ProxyConfig>, String> {
+    let trimmed_url = api_url.trim();
+    if trimmed_url.is_empty() {
+        return Err("动态代理 API 提取链接不能为空".to_string());
+    }
+    let parsed_u = url::Url::parse(trimmed_url)
+        .map_err(|e| format!("动态代理 API 链接格式无效: {e}"))?;
+    if !matches!(parsed_u.scheme(), "http" | "https") {
+        return Err("动态代理 API 链接仅支持 http:// 或 https://".to_string());
+    }
+    let host = parsed_u
+        .host_str()
+        .ok_or_else(|| "动态代理 API 缺少域名或主机".to_string())?;
+    let port = parsed_u.port_or_known_default().unwrap_or(80);
+    crate::enterprise::verify_host_resolves_public(host, port)?;
+
+    let client = build_http_client(None, 15)?;
+    let resp = client
+        .get(trimmed_url)
+        .header("User-Agent", "MailDesk/1.5")
+        .send()
+        .await
+        .map_err(|e| format!("请求动态代理 API 失败: {e}"))?;
+    let status = resp.status();
+    let body = resp
+        .text()
+        .await
+        .map_err(|e| format!("读取代理 API 响应失败: {e}"))?;
+    if !status.is_success() {
+        let brief: String = body.chars().take(160).collect();
+        return Err(format!("代理 API 返回 HTTP {status}: {brief}"));
+    }
+
+    let trimmed_body = body.trim();
+    if trimmed_body.starts_with('{') || trimmed_body.starts_with('[') {
+        if let Ok(val) = serde_json::from_str::<serde_json::Value>(trimmed_body) {
+            let mut extracted_lines = Vec::new();
+            let arr_opt = val
+                .as_array()
+                .or_else(|| val.get("data").and_then(|d| d.as_array()))
+                .or_else(|| val.get("list").and_then(|d| d.as_array()))
+                .or_else(|| {
+                    val.get("data")
+                        .and_then(|d| d.get("proxy_list").or_else(|| d.get("list")))
+                        .and_then(|l| l.as_array())
+                });
+            if let Some(arr) = arr_opt {
+                for item in arr {
+                    if let Some(s) = item.as_str() {
+                        extracted_lines.push(s.to_string());
+                    } else if let Some(obj) = item.as_object() {
+                        let ip = obj
+                            .get("ip")
+                            .or_else(|| obj.get("host"))
+                            .or_else(|| obj.get("server"))
+                            .and_then(|v| v.as_str())
+                            .unwrap_or("");
+                        let port_str = obj
+                            .get("port")
+                            .map(|v| {
+                                v.as_u64()
+                                    .map(|n| n.to_string())
+                                    .or_else(|| v.as_str().map(|s| s.to_string()))
+                                    .unwrap_or_default()
+                            })
+                            .unwrap_or_default();
+                        if !ip.is_empty() && !port_str.is_empty() {
+                            extracted_lines.push(format!("{ip}:{port_str}"));
+                        }
+                    }
+                }
+            }
+            if !extracted_lines.is_empty() {
+                return parse_proxy_lines(&extracted_lines.join("\n"), default_type);
+            }
+        }
+    }
+
+    let parsed = parse_proxy_lines(trimmed_body, default_type)?;
+    if parsed.is_empty() {
+        let brief: String = trimmed_body.chars().take(120).collect();
+        return Err(format!("代理 API 未返回有效 IP:Port 内容（响应预览: {brief}）"));
+    }
+    Ok(parsed)
 }
 
 /// 探测单条 HTTP / SOCKS5 代理隧道的真实连通性与端到端握手延迟

@@ -1,13 +1,17 @@
 import React, { useEffect, useRef, useState } from "react";
 import { AnimatePresence, motion } from "framer-motion";
 import {
+  ChevronDown,
   Clock,
+  Copy,
+  Eye,
+  EyeOff,
   FileText,
   Gauge,
   Globe,
+  HardDrive,
   Inbox,
   Languages,
-  LayoutDashboard,
   Lock,
   Minus,
   Monitor,
@@ -16,14 +20,16 @@ import {
   Play,
   Plus,
   RefreshCw,
+  Server,
   ShieldCheck,
   ShieldX,
-  Sparkles,
+  SlidersHorizontal,
   Sun,
   Trash2,
   Webhook,
   Workflow,
   X,
+  Zap,
 } from "lucide-react";
 import { api } from "../api";
 import { BrandLogoMark } from "./BrandLogo";
@@ -40,6 +46,7 @@ import {
   TRANSLATION_LANGUAGES,
   type AutomationRule,
   type EnterpriseSettings,
+  type LocalApiStatus,
   type PostAction,
   type ProxyConfig,
   type ProxyType,
@@ -50,12 +57,7 @@ import {
   type WebhookConfig,
   type WebhookPlatform,
 } from "../types";
-import {
-  ModalShell,
-  SPRING_FAST,
-  UiSelect,
-  UiSwitch,
-} from "./UiPrimitives";
+import { ModalShell, UiSelect, UiSwitch } from "./UiPrimitives";
 
 interface SettingsModalProps {
   initialEnterprise: EnterpriseSettings;
@@ -81,20 +83,108 @@ interface SettingsModalProps {
   onToast: (msg: string) => void;
 }
 
-const NAV_TABS = [
-  { id: "appearance", label: "主题与外观", icon: Palette },
-  { id: "fetch", label: "收件与接码", icon: Inbox },
-  { id: "proxy", label: "代理与测速", icon: Globe },
-  { id: "schedule", label: "调度与节流", icon: Clock },
-  { id: "webhook", label: "手机推送", icon: Webhook },
-  { id: "automation", label: "自动化规则", icon: Workflow },
-  { id: "translation", label: "邮件翻译", icon: Languages },
-  { id: "dashboard", label: "自启与热键", icon: LayoutDashboard },
-  { id: "update", label: "更新与存储", icon: RefreshCw },
+/** 左侧语义化分组导航：4 大分区、职责清晰、告别扁平杂乱 */
+const NAV_GROUPS: Array<{
+  group: string;
+  items: Array<{
+    id: string;
+    label: string;
+    icon: React.ComponentType<{ className?: string }>;
+  }>;
+}> = [
+  {
+    group: "常规与视觉",
+    items: [
+      { id: "appearance", label: "外观与主题", icon: Palette },
+      { id: "dashboard", label: "常规与安全", icon: ShieldCheck },
+      { id: "translation", label: "阅读与翻译", icon: Languages },
+    ],
+  },
+  {
+    group: "收信与网络",
+    items: [
+      { id: "fetch", label: "收件与接码", icon: Inbox },
+      { id: "proxy", label: "代理池管理", icon: Globe },
+      { id: "schedule", label: "定时与保活", icon: Clock },
+    ],
+  },
+  {
+    group: "自动化与接口",
+    items: [
+      { id: "webhook", label: "手机强提醒", icon: Webhook },
+      { id: "automation", label: "自动化规则", icon: Workflow },
+      { id: "local_api", label: "本地 API", icon: Server },
+    ],
+  },
+  {
+    group: "系统维护",
+    items: [{ id: "update", label: "存储与更新", icon: HardDrive }],
+  },
 ];
 
+const FLAT_NAV_TABS = NAV_GROUPS.flatMap((g) => g.items);
+
+const NAV_INDICATOR_SPRING = {
+  type: "spring" as const,
+  stiffness: 500,
+  damping: 38,
+  mass: 0.72,
+};
+
+/**
+ * 右侧面板独立层无重影切换动画：
+ * - 旧面板 80ms 快速离场淡出，绝不与新面板表单文字重叠产生重影
+ * - 新面板微延迟 30ms 后以 Apple/Linear 级 Expo-Out 曲线 10px 轻盈滑入，零缩放模糊、零滚动条跳动
+ */
+const SETTINGS_PANE_VARIANTS = {
+  enter: (dir: number) => ({
+    opacity: 0,
+    y: dir * 10,
+  }),
+  center: {
+    opacity: 1,
+    y: 0,
+    transition: {
+      y: { duration: 0.23, ease: [0.16, 1, 0.3, 1] as const },
+      opacity: {
+        duration: 0.19,
+        delay: 0.03,
+        ease: [0.22, 1, 0.36, 1] as const,
+      },
+    },
+  },
+  exit: (dir: number) => ({
+    opacity: 0,
+    y: dir * -6,
+    pointerEvents: "none" as const,
+    transition: {
+      duration: 0.08,
+      ease: [0.4, 0, 1, 1] as const,
+    },
+  }),
+};
+
 const INPUT_CLS =
-  "md-input w-full rounded-xl border border-slate-200/90 dark:border-white/10 bg-white/90 dark:bg-white/[0.045] px-3 py-1.5 text-xs text-slate-900 dark:text-white";
+  "md-input w-full rounded-xl border border-slate-200/90 dark:border-white/10 bg-white/95 dark:bg-white/[0.045] px-3 py-1.5 text-xs text-slate-900 dark:text-white";
+
+/** 右侧每个分类顶部的清爽锚点标题栏 */
+const PaneHeader: React.FC<{
+  title: string;
+  subtitle: string;
+  extra?: React.ReactNode;
+}> = ({ title, subtitle, extra }) => (
+  <div className="flex items-start justify-between gap-3 pb-1">
+    <div className="min-w-0">
+      <h4 className="text-sm font-bold text-slate-900 dark:text-white leading-snug">
+        {title}
+      </h4>
+      <p className="md-fs-xs mt-0.5 text-slate-500 dark:text-slate-400">
+        {subtitle}
+      </p>
+    </div>
+    {extra && <div className="shrink-0 pt-0.5">{extra}</div>}
+  </div>
+);
 
 /** 分组设置卡片容器 */
 const SettingGroup: React.FC<{
@@ -106,7 +196,7 @@ const SettingGroup: React.FC<{
     {(title || extra) && (
       <div className="flex items-center justify-between gap-2 px-1">
         {title && (
-          <span className="md-fs-xs font-bold tracking-wide text-slate-500 dark:text-slate-400">
+          <span className="md-fs-xs font-semibold text-slate-500 dark:text-slate-400">
             {title}
           </span>
         )}
@@ -119,76 +209,47 @@ const SettingGroup: React.FC<{
   </div>
 );
 
-/** 标准左右排布设置行（左侧标题+副标题，右侧滑动开关或下拉控件） */
+/** 统一克制排版的设置行（告别红绿花哨标题，保持纯净易扫读的层级） */
 const SettingRow: React.FC<{
   title: string;
+  badge?: string;
   desc?: string;
-  accentTone?: "emerald" | "amber";
   onClickRow?: () => void;
   disabled?: boolean;
   children: React.ReactNode;
-}> = ({ title, desc, accentTone, onClickRow, disabled = false, children }) => {
-  const titleCls =
-    accentTone === "emerald"
-      ? "text-emerald-700 dark:text-emerald-300"
-      : accentTone === "amber"
-        ? "text-amber-700 dark:text-amber-300"
-        : "text-slate-800 dark:text-slate-100";
-
-  return (
-    <div
-      onClick={() => {
-        if (!disabled && onClickRow) onClickRow();
-      }}
-      className={`flex items-center justify-between gap-4 px-3.5 py-2.5 transition-colors ${
-        onClickRow && !disabled
-          ? "hover:bg-slate-100/60 dark:hover:bg-white/[0.025] cursor-pointer"
-          : ""
-      } ${disabled ? "opacity-45" : ""}`}
-    >
-      <div className="min-w-0 flex-1">
-        <div className={`text-xs font-semibold leading-snug ${titleCls}`}>
+}> = ({ title, badge, desc, onClickRow, disabled = false, children }) => (
+  <div
+    onClick={() => {
+      if (!disabled && onClickRow) onClickRow();
+    }}
+    className={`flex items-center justify-between gap-4 px-4 py-2.5 transition-colors ${
+      onClickRow && !disabled
+        ? "hover:bg-slate-100/65 dark:hover:bg-white/[0.028] cursor-pointer"
+        : ""
+    } ${disabled ? "opacity-45" : ""}`}
+  >
+    <div className="min-w-0 flex-1">
+      <div className="flex items-center gap-1.5">
+        <span className="text-xs font-semibold leading-snug text-slate-800 dark:text-slate-100">
           {title}
-        </div>
-        {desc && (
-          <div className="md-fs-xs mt-0.5 text-slate-500 dark:text-slate-400 leading-relaxed">
-            {desc}
-          </div>
+        </span>
+        {badge && (
+          <span className="md-fs-2xs rounded-md bg-slate-200/75 dark:bg-white/10 px-1.5 py-0.5 font-medium text-slate-600 dark:text-slate-300">
+            {badge}
+          </span>
         )}
       </div>
-      <div className="shrink-0" onClick={(e) => e.stopPropagation()}>
-        {children}
-      </div>
+      {desc && (
+        <div className="md-fs-xs mt-0.5 text-slate-500 dark:text-slate-400 leading-relaxed">
+          {desc}
+        </div>
+      )}
     </div>
-  );
-};
-
-const SETTINGS_PANE_VARIANTS = {
-  enter: (dir: number) => ({
-    opacity: 0,
-    y: dir * 18,
-    scale: 0.992,
-  }),
-  center: {
-    opacity: 1,
-    y: 0,
-    scale: 1,
-    transition: {
-      type: "spring" as const,
-      stiffness: 380,
-      damping: 31,
-      mass: 0.8,
-      opacity: { duration: 0.19, ease: [0.22, 1, 0.36, 1] as const },
-    },
-  },
-  exit: (dir: number) => ({
-    opacity: 0,
-    y: dir * -14,
-    scale: 0.992,
-    pointerEvents: "none" as const,
-    transition: { duration: 0.15, ease: [0.32, 0, 0.67, 0] as const },
-  }),
-};
+    <div className="shrink-0" onClick={(e) => e.stopPropagation()}>
+      {children}
+    </div>
+  </div>
+);
 
 export const SettingsModal: React.FC<SettingsModalProps> = ({
   initialEnterprise,
@@ -207,22 +268,21 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   onOpenChangelog,
   onToast,
 }) => {
-  const [activeNav, setActiveNav] = useState("appearance");
+  const [activeNav, setActiveNav] = useState<string>("appearance");
   const [navDir, setNavDir] = useState<1 | -1>(1);
-  const rightPaneRef = useRef<HTMLDivElement | null>(null);
   const [ent, setEnt] = useState<EnterpriseSettings>(initialEnterprise);
+  const [ui, setUi] = useState<UiPreferences>(initialUi);
+
+  const didMountSyncRef = useRef(false);
+  const extrasLoadedRef = useRef(false);
 
   const handleSelectNav = (nextId: string) => {
     if (nextId === activeNav) return;
-    const curIdx = NAV_TABS.findIndex((x) => x.id === activeNav);
-    const nextIdx = NAV_TABS.findIndex((x) => x.id === nextId);
+    const curIdx = FLAT_NAV_TABS.findIndex((x) => x.id === activeNav);
+    const nextIdx = FLAT_NAV_TABS.findIndex((x) => x.id === nextId);
     setNavDir(nextIdx >= curIdx ? 1 : -1);
     setActiveNav(nextId);
-    rightPaneRef.current?.scrollTo({ top: 0 });
   };
-  const [ui, setUi] = useState<UiPreferences>(initialUi);
-  const didMountSyncRef = useRef(false);
-  const extrasLoadedRef = useRef(false);
 
   useEffect(() => {
     if (!didMountSyncRef.current) {
@@ -253,7 +313,10 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     });
   };
 
-  // 代理新增、批量导入与并发测速状态
+  // 代理管理：三合一分段式导入（避免多表单同时堆叠）
+  const [proxyAddTab, setProxyAddTab] = useState<"batch" | "api" | "single">(
+    () => ((initialEnterprise.proxyApiUrl ?? "").trim() ? "api" : "batch"),
+  );
   const [proxyBatchText, setProxyBatchText] = useState("");
   const [newProxyName, setNewProxyName] = useState("");
   const [newProxyType, setNewProxyType] = useState<ProxyType>("socks5");
@@ -263,10 +326,13 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   const [newProxyPass, setNewProxyPass] = useState("");
   const [newProxyDefault, setNewProxyDefault] = useState(false);
   const [testingProxies, setTestingProxies] = useState(false);
+  const [fetchingProxyApi, setFetchingProxyApi] = useState(false);
 
-  // 手机强提醒推送模板与自动化规则列表
+  // 手机推送与自动化规则（按需展开表单，已有列表优先呈现）
   const [webhooks, setWebhooks] = useState<WebhookConfig[]>([]);
   const [rules, setRules] = useState<AutomationRule[]>([]);
+  const [showWebhookForm, setShowWebhookForm] = useState(false);
+  const [showWhWhitelist, setShowWhWhitelist] = useState(false);
   const [editingWhId, setEditingWhId] = useState<number | null>(null);
   const [whPlatform, setWhPlatform] = useState<WebhookPlatform>("telegram");
   const [whName, setWhName] = useState("");
@@ -276,20 +342,42 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   const [whPushAllCodes, setWhPushAllCodes] = useState(true);
   const [testingWhKey, setTestingWhKey] = useState<string | null>(null);
 
+  const [showRuleForm, setShowRuleForm] = useState(false);
   const [ruleName, setRuleName] = useState("");
   const [rulePattern, setRulePattern] = useState("");
+  const [ruleSenderFilter, setRuleSenderFilter] = useState("");
+  const [ruleSubjectFilter, setRuleSubjectFilter] = useState("");
+  const [ruleExtractBefore, setRuleExtractBefore] = useState("");
+  const [ruleExtractAfter, setRuleExtractAfter] = useState("");
+  const [ruleAutoVisitLinks, setRuleAutoVisitLinks] = useState(false);
   const [ruleAction] = useState<PostAction>("none");
   const [ruleTarget] = useState("");
   const [ruleWebhookId, setRuleWebhookId] = useState<string>("");
   const [ruleForward, setRuleForward] = useState("");
 
+  // 本地 API 状态与代码示例切换
+  const [localApiStatus, setLocalApiStatus] = useState<LocalApiStatus | null>(
+    null,
+  );
+  const [showApiToken, setShowApiToken] = useState(false);
+  const [apiGuideTab, setApiGuideTab] = useState<
+    "direct" | "catchall" | "python"
+  >("direct");
+
+  // 文本列表输入与渐进展开控制
   const [foldersInput, setFoldersInput] = useState(ent.folders.join(", "));
   const [keywordsInput, setKeywordsInput] = useState(
     ent.extractKeywords.join(", "),
   );
   const [whHostsInput, setWhHostsInput] = useState(ent.webhookHosts.join(", "));
+  const [showAdvancedExtract, setShowAdvancedExtract] = useState(() =>
+    Boolean(initialEnterprise.extractPattern.trim()),
+  );
+
+  // 存储与 PIN 锁编辑状态
   const [storageStats, setStorageStats] = useState<StorageStats | null>(null);
   const [optimizingStorage, setOptimizingStorage] = useState(false);
+  const [showPinEditor, setShowPinEditor] = useState(false);
   const [currentPinInput, setCurrentPinInput] = useState("");
   const [newPinInput, setNewPinInput] = useState("");
   const [savingPin, setSavingPin] = useState(false);
@@ -312,7 +400,20 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 
   useEffect(() => {
     if (activeNav === "update") {
-      api.getStorageStats().then(setStorageStats).catch(() => {});
+      api
+        .getStorageStats()
+        .then(setStorageStats)
+        .catch(() => {});
+    } else if (activeNav === "local_api") {
+      api
+        .getLocalApiStatus()
+        .then((st) => {
+          setLocalApiStatus(st);
+          if (st.token && !ent.localApiToken) {
+            setEnt((prev) => ({ ...prev, localApiToken: st.token }));
+          }
+        })
+        .catch(() => {});
     } else if (
       (activeNav === "webhook" || activeNav === "automation") &&
       !extrasLoadedRef.current
@@ -320,7 +421,24 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
       extrasLoadedRef.current = true;
       reloadExtras().catch(() => {});
     }
-  }, [activeNav]);
+  }, [activeNav, ent.localApiToken]);
+
+  const buildCleanedEnterprise = (): EnterpriseSettings => ({
+    ...ent,
+    folders: foldersInput
+      .split(/[,，\n]+/)
+      .map((s) => s.trim())
+      .filter(Boolean),
+    extractKeywords: keywordsInput
+      .split(/[,，\n]+/)
+      .map((s) => s.trim())
+      .filter(Boolean)
+      .slice(0, 100),
+    webhookHosts: whHostsInput
+      .split(/[,，\n]+/)
+      .map((s) => s.trim().toLowerCase())
+      .filter(Boolean),
+  });
 
   const handleToggleLaunchAnim = (on: boolean) => {
     setUi((prev) => ({ ...prev, launchAnimation: on }));
@@ -328,22 +446,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   };
 
   const handlePreviewLaunchAnimClick = async () => {
-    const nextEnt: EnterpriseSettings = {
-      ...ent,
-      folders: foldersInput
-        .split(/[,，\n]+/)
-        .map((s) => s.trim())
-        .filter(Boolean),
-      extractKeywords: keywordsInput
-        .split(/[,，\n]+/)
-        .map((s) => s.trim())
-        .filter(Boolean)
-        .slice(0, 100),
-      webhookHosts: whHostsInput
-        .split(/[,，\n]+/)
-        .map((s) => s.trim().toLowerCase())
-        .filter(Boolean),
-    };
+    const nextEnt = buildCleanedEnterprise();
     try {
       await api.saveAllSettings(nextEnt, ui, null);
       onSaved(nextEnt, ui);
@@ -354,22 +457,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   };
 
   const handleSaveAll = async () => {
-    const nextEnt: EnterpriseSettings = {
-      ...ent,
-      folders: foldersInput
-        .split(/[,，\n]+/)
-        .map((s) => s.trim())
-        .filter(Boolean),
-      extractKeywords: keywordsInput
-        .split(/[,，\n]+/)
-        .map((s) => s.trim())
-        .filter(Boolean)
-        .slice(0, 100),
-      webhookHosts: whHostsInput
-        .split(/[,，\n]+/)
-        .map((s) => s.trim().toLowerCase())
-        .filter(Boolean),
-    };
+    const nextEnt = buildCleanedEnterprise();
     try {
       await api.saveAllSettings(nextEnt, ui, null);
       onSaved(nextEnt, ui);
@@ -399,7 +487,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
       setNewProxyUser("");
       setNewProxyPass("");
       onProxiesChanged();
-      onToast("代理已添加");
+      onToast("代理节点已添加");
     } catch (e) {
       onToast(String(e));
     }
@@ -440,6 +528,28 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     }
   };
 
+  const handleFetchProxyApiNow = async () => {
+    const url = (ent.proxyApiUrl ?? "").trim();
+    if (!url) {
+      onToast("请先填写动态代理 API 提取链接");
+      return;
+    }
+    setFetchingProxyApi(true);
+    try {
+      const cnt = await api.fetchProxiesFromApi(
+        url,
+        ent.proxyType,
+        ent.proxyApiReplacePool ?? true,
+      );
+      onProxiesChanged();
+      onToast(`动态代理提取成功：已载入 ${cnt} 条最新代理节点`);
+    } catch (e) {
+      onToast(`动态代理提取失败：${String(e)}`);
+    } finally {
+      setFetchingProxyApi(false);
+    }
+  };
+
   const resetWebhookForm = (nextPlatform?: WebhookPlatform) => {
     setEditingWhId(null);
     if (nextPlatform) setWhPlatform(nextPlatform);
@@ -471,8 +581,9 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
       await api.saveAllSettings({ ...ent, webhookHosts: hosts }, ui, null);
       await api.saveWebhook(buildDraftWebhook());
       resetWebhookForm();
+      setShowWebhookForm(false);
       reloadExtras();
-      onToast("推送通道已通过安全校验并保存");
+      onToast("推送通道已保存");
     } catch (e) {
       onToast(String(e));
     }
@@ -482,7 +593,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     setTestingWhKey(key);
     try {
       await api.testWebhookPush(target);
-      onToast(`⚡ 测试验证码 (849206) 已推送至「${target.name}」，请查看手机或群消息`);
+      onToast(`测试验证码 (849206) 已推送至「${target.name}」`);
     } catch (e) {
       onToast(`测试推送失败：${String(e)}`);
     } finally {
@@ -496,6 +607,11 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
         ruleId: null,
         name: ruleName.trim(),
         pattern: rulePattern.trim(),
+        senderFilter: ruleSenderFilter.trim(),
+        subjectFilter: ruleSubjectFilter.trim(),
+        extractBefore: ruleExtractBefore.trim(),
+        extractAfter: ruleExtractAfter.trim(),
+        autoVisitLinks: ruleAutoVisitLinks,
         action: ruleAction,
         targetFolder: ruleTarget.trim(),
         webhookId: ruleWebhookId ? Number(ruleWebhookId) : null,
@@ -504,7 +620,13 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
       });
       setRuleName("");
       setRulePattern("");
+      setRuleSenderFilter("");
+      setRuleSubjectFilter("");
+      setRuleExtractBefore("");
+      setRuleExtractAfter("");
+      setRuleAutoVisitLinks(false);
       setRuleForward("");
+      setShowRuleForm(false);
       reloadExtras();
       onToast("自动化规则已保存");
     } catch (e) {
@@ -515,15 +637,17 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   return (
     <ModalShell
       onClose={onClose}
-      maxWidthPx={660}
-      heightClass="h-[min(calc(520px*var(--md-scale,1)),84vh)]"
+      maxWidthPx={740}
+      heightClass="h-[min(calc(560px*var(--md-scale,1)),86vh)]"
     >
-      {/* 紧凑精致顶栏 */}
+      {/* 纯净克制顶栏：使用专属控制滑块徽标，彻底告别 Gemini 四角星图标 */}
       <div className="flex items-center justify-between border-b border-slate-200/70 dark:border-white/[0.08] px-4 py-2.5 shrink-0">
-        <div className="flex items-center gap-2">
-          <Sparkles className="md-text-accent h-4 w-4 shrink-0" />
+        <div className="flex items-center gap-2.5">
+          <div className="md-active-pill flex h-6 w-6 shrink-0 items-center justify-center rounded-lg border">
+            <SlidersHorizontal className="md-text-accent h-3.5 w-3.5" />
+          </div>
           <h3 className="text-sm font-bold text-slate-900 dark:text-white">
-            偏好设置与策略中心
+            系统设置
           </h3>
         </div>
         <button
@@ -535,504 +659,664 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
       </div>
 
       <div className="flex-1 flex min-h-0">
-        {/* 左侧精简分类导航（基于 rem 随全局字号等比伸缩，14pt-18pt 大字号下绝不截断） */}
-        <nav className="w-[10.2rem] shrink-0 border-r border-slate-200/70 dark:border-white/[0.08] p-2 space-y-0.5 bg-slate-50/65 dark:bg-white/[0.018] overflow-y-auto select-none">
-          {NAV_TABS.map((t) => {
-            const Icon = t.icon;
-            const active = activeNav === t.id;
-            return (
-              <button
-                key={t.id}
-                onClick={() => handleSelectNav(t.id)}
-                className={`relative flex w-full items-center gap-2 rounded-xl px-2.5 py-2 text-left text-xs whitespace-nowrap transition cursor-pointer ${
-                  active
-                    ? "md-text-accent font-bold"
-                    : "font-medium text-slate-600 dark:text-slate-300 hover:bg-slate-100/80 dark:hover:bg-white/[0.04]"
-                }`}
-              >
-                {active && (
-                  <motion.div
-                    layoutId="settingsActiveNav"
-                    transition={SPRING_FAST}
-                    className="md-active-pill absolute inset-0 rounded-xl border"
-                  />
-                )}
-                <Icon className="relative z-10 h-3.5 w-3.5 shrink-0" />
-                <span className="relative z-10 truncate">{t.label}</span>
-              </button>
-            );
-          })}
+        {/* 左侧分区式导航栏 */}
+        <nav className="w-[11rem] shrink-0 border-r border-slate-200/70 dark:border-white/[0.08] px-2.5 py-2.5 space-y-3 bg-slate-50/70 dark:bg-white/[0.018] overflow-y-auto select-none">
+          {NAV_GROUPS.map((grp) => (
+            <div key={grp.group} className="space-y-0.5">
+              <div className="md-fs-2xs px-2.5 pb-1 font-semibold tracking-wider text-slate-400 dark:text-slate-500">
+                {grp.group}
+              </div>
+              {grp.items.map((t) => {
+                const Icon = t.icon;
+                const active = activeNav === t.id;
+                return (
+                  <button
+                    key={t.id}
+                    type="button"
+                    onClick={() => handleSelectNav(t.id)}
+                    className={`relative flex w-full items-center gap-2 rounded-xl px-2.5 py-1.5 text-left text-xs whitespace-nowrap transition-colors cursor-pointer ${
+                      active
+                        ? "md-text-accent font-bold"
+                        : "font-medium text-slate-600 dark:text-slate-300 hover:bg-slate-200/55 dark:hover:bg-white/[0.045]"
+                    }`}
+                  >
+                    {active && (
+                      <motion.div
+                        layoutId="settingsActiveNav"
+                        transition={NAV_INDICATOR_SPRING}
+                        className="md-active-pill absolute inset-0 rounded-xl border"
+                      />
+                    )}
+                    <Icon className="relative z-10 h-3.5 w-3.5 shrink-0" />
+                    <span className="relative z-10 truncate">{t.label}</span>
+                  </button>
+                );
+              })}
+            </div>
+          ))}
         </nav>
 
-        {/* 右侧模块化分组设置区（零等待方向感知丝滑叠移） */}
-        <div
-          ref={rightPaneRef}
-          className="flex-1 min-w-0 overflow-y-auto p-4 text-xs"
-        >
-          <div className="grid">
-            <AnimatePresence custom={navDir} initial={false}>
-              <motion.div
-                key={activeNav}
-                custom={navDir}
-                variants={SETTINGS_PANE_VARIANTS}
-                initial="enter"
-                animate="center"
-                exit="exit"
-                className="col-start-1 row-start-1 space-y-3.5"
-              >
-              {activeNav === "appearance" && (() => {
-                const curTheme = getThemeById(ui.themeId);
-                const lightThemeDef = getThemeById(
-                  ui.preferredLightTheme ||
-                    (curTheme.isDark
-                      ? PAIRED_THEME_MAP[curTheme.id]
-                      : curTheme.id),
-                );
-                const darkThemeDef = getThemeById(
-                  ui.preferredDarkTheme ||
-                    (curTheme.isDark
-                      ? curTheme.id
-                      : PAIRED_THEME_MAP[curTheme.id]),
-                );
-                const activeMode: ThemeMode =
-                  ui.themeMode === "system" ||
-                  ui.themeMode === "light" ||
-                  ui.themeMode === "dark"
-                    ? ui.themeMode
-                    : curTheme.isDark
-                      ? "dark"
-                      : "light";
+        {/* 右侧独立滚动舞台：每个面板独占绝对定位层，零高度跳变、零文字叠影 */}
+        <div className="relative flex-1 min-w-0 overflow-hidden">
+          <AnimatePresence custom={navDir} initial={false}>
+            <motion.div
+              key={activeNav}
+              custom={navDir}
+              variants={SETTINGS_PANE_VARIANTS}
+              initial="enter"
+              animate="center"
+              exit="exit"
+              className="absolute inset-0 overflow-y-auto px-5 py-4 text-xs space-y-4"
+            >
+              {/* ==================== 1. 外观与主题 ==================== */}
+              {activeNav === "appearance" &&
+                (() => {
+                  const curTheme = getThemeById(ui.themeId);
+                  const lightThemeDef = getThemeById(
+                    ui.preferredLightTheme ||
+                      (curTheme.isDark
+                        ? PAIRED_THEME_MAP[curTheme.id]
+                        : curTheme.id),
+                  );
+                  const darkThemeDef = getThemeById(
+                    ui.preferredDarkTheme ||
+                      (curTheme.isDark
+                        ? curTheme.id
+                        : PAIRED_THEME_MAP[curTheme.id]),
+                  );
+                  const activeMode: ThemeMode =
+                    ui.themeMode === "system" ||
+                    ui.themeMode === "light" ||
+                    ui.themeMode === "dark"
+                      ? ui.themeMode
+                      : curTheme.isDark
+                        ? "dark"
+                        : "light";
 
-                return (
-                <>
-                  {/* 外观明暗模式（跟随系统 / 浅色 / 深色）与日夜配对联动 */}
-                  <SettingGroup title="外观模式与日夜配对">
-                    <SettingRow
-                      title="外观明暗模式"
-                      desc={`配对组合：${lightThemeDef.name}（浅色）⇄ ${darkThemeDef.name}（深色）`}
-                    >
-                      <div className="inline-flex items-center rounded-xl bg-slate-200/65 dark:bg-white/[0.06] p-0.5">
-                        {(
-                          [
-                            {
-                              id: "system" as const,
-                              label: "跟随系统",
-                              Icon: Monitor,
-                            },
-                            { id: "light" as const, label: "浅色", Icon: Sun },
-                            { id: "dark" as const, label: "深色", Icon: Moon },
-                          ] as const
-                        ).map(({ id, label, Icon }) => {
-                          const modeActive = activeMode === id;
-                          return (
-                            <button
-                              key={id}
-                              type="button"
-                              onClick={(ev) => {
-                                const rect = (
-                                  ev.currentTarget as HTMLElement
-                                ).getBoundingClientRect();
-                                setUi((prev) =>
-                                  computeUiAfterSettingMode(prev, id),
-                                );
-                                onSelectThemeModeLive(id, {
-                                  x: rect.left + rect.width / 2,
-                                  y: rect.top + rect.height / 2,
-                                });
-                              }}
-                              className={`md-fs-xs inline-flex items-center gap-1 rounded-lg px-2.5 py-1 font-bold transition cursor-pointer whitespace-nowrap ${
-                                modeActive
-                                  ? "md-pane-1 md-text-accent shadow-2xs"
-                                  : "text-slate-500 dark:text-slate-400 hover:text-slate-800 dark:hover:text-slate-200"
-                              }`}
-                            >
-                              <Icon className="h-3.5 w-3.5 shrink-0" />
-                              <span>{label}</span>
-                            </button>
-                          );
-                        })}
-                      </div>
-                    </SettingRow>
-                  </SettingGroup>
+                  return (
+                    <>
+                      <PaneHeader
+                        title="外观与主题"
+                        subtitle="定制应用明暗联动、主题色彩与全局界面排版比例"
+                      />
 
-                  {/* 4×2 对称双排主题画廊（上排 4 浅色 + 下排 4 深色，无孤行、无打勾） */}
-                  <div className="space-y-1.5">
-                    <div className="flex items-center justify-between px-1">
-                      <span className="md-fs-xs font-bold text-slate-500 dark:text-slate-400">
-                        界面主题（4 款浅色 · 4 款深色）
-                      </span>
-                      <span className="md-fs-2xs text-slate-400">
-                        点选任意浅色/深色将自动记忆为日夜配对主题
-                      </span>
-                    </div>
-                    <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
-                      {THEMES.map((t) => {
-                        const active = ui.themeId === t.id;
-                        const paired =
-                          !active &&
-                          (t.id === lightThemeDef.id ||
-                            t.id === darkThemeDef.id);
-                        return (
-                          <motion.button
-                            key={t.id}
-                            type="button"
-                            whileHover={{ y: -1.5 }}
-                            whileTap={{ scale: 0.97 }}
-                            onClick={(ev) => {
-                              const rect = (
-                                ev.currentTarget as HTMLElement
-                              ).getBoundingClientRect();
-                              setUi((prev) =>
-                                computeUiAfterPickingTheme(prev, t.id),
-                              );
-                              onSelectThemeLive(t.id, {
-                                x: rect.left + rect.width / 2,
-                                y: rect.top + rect.height / 2,
-                              });
-                            }}
-                            style={
-                              active
-                                ? {
-                                    borderColor: t.accentSwatch,
-                                    boxShadow: `0 0 0 1px ${t.accentSwatch}40`,
-                                  }
-                                : undefined
-                            }
-                            className={`relative flex flex-col rounded-xl border p-2 text-left transition cursor-pointer ${
-                              active
-                                ? "md-active-pill"
-                                : paired
-                                  ? "border-slate-300/90 dark:border-white/18 bg-slate-100/50 dark:bg-white/[0.035]"
-                                  : "border-slate-200/80 dark:border-white/10 bg-slate-50/40 dark:bg-white/[0.02] hover:border-slate-300 dark:hover:border-white/20"
-                            }`}
-                          >
-                            <div
-                              className="mb-1.5 h-9 w-full rounded-lg border border-black/10 dark:border-white/10 p-1.5 flex flex-col justify-between overflow-hidden"
-                              style={{ backgroundColor: t.canvasSwatch }}
-                            >
-                              <div className="flex items-center justify-between">
-                                <div className="flex items-center gap-1">
-                                  <BrandLogoMark
-                                    themeId={t.id}
-                                    className="h-3.5 w-3.5 shrink-0"
-                                    withShadow={false}
-                                  />
-                                  <span
-                                    className="h-1.5 w-1.5 rounded-full"
-                                    style={{ backgroundColor: t.accentSwatch }}
-                                  />
-                                </div>
-                                <span
-                                  className={`md-fs-2xs rounded px-1 font-bold leading-tight ${
-                                    t.isDark
-                                      ? "bg-white/15 text-white"
-                                      : "bg-black/8 text-slate-700"
+                      <SettingGroup title="主题与日夜联动">
+                        <SettingRow
+                          title="明暗切换模式"
+                          desc={`当前日夜配对：${lightThemeDef.name} ⇄ ${darkThemeDef.name}`}
+                        >
+                          <div className="inline-flex items-center rounded-xl bg-slate-200/65 dark:bg-white/[0.06] p-0.5">
+                            {(
+                              [
+                                {
+                                  id: "system" as const,
+                                  label: "跟随系统",
+                                  Icon: Monitor,
+                                },
+                                {
+                                  id: "light" as const,
+                                  label: "浅色",
+                                  Icon: Sun,
+                                },
+                                {
+                                  id: "dark" as const,
+                                  label: "深色",
+                                  Icon: Moon,
+                                },
+                              ] as const
+                            ).map(({ id, label, Icon }) => {
+                              const modeActive = activeMode === id;
+                              return (
+                                <button
+                                  key={id}
+                                  type="button"
+                                  onClick={(ev) => {
+                                    const rect = (
+                                      ev.currentTarget as HTMLElement
+                                    ).getBoundingClientRect();
+                                    setUi((prev) =>
+                                      computeUiAfterSettingMode(prev, id),
+                                    );
+                                    onSelectThemeModeLive(id, {
+                                      x: rect.left + rect.width / 2,
+                                      y: rect.top + rect.height / 2,
+                                    });
+                                  }}
+                                  className={`md-fs-xs inline-flex items-center gap-1 rounded-lg px-2.5 py-1 font-bold transition cursor-pointer whitespace-nowrap ${
+                                    modeActive
+                                      ? "md-pane-1 md-text-accent shadow-2xs"
+                                      : "text-slate-500 dark:text-slate-400 hover:text-slate-800 dark:hover:text-slate-200"
                                   }`}
                                 >
-                                  {paired
-                                    ? t.isDark
-                                      ? "夜间配对"
-                                      : "日间配对"
-                                    : t.isDark
-                                      ? "深色"
-                                      : "浅色"}
-                                </span>
-                              </div>
-                              <div
-                                className="h-3 w-full rounded border border-black/5 dark:border-white/10 flex items-center px-1"
-                                style={{ backgroundColor: t.cardSwatch }}
-                              >
-                                <div
-                                  className="h-1 w-6 rounded-full"
-                                  style={{
-                                    background: `linear-gradient(90deg, ${t.accentSwatch}, ${t.accentSecondary})`,
-                                  }}
-                                />
-                              </div>
-                            </div>
+                                  <Icon className="h-3.5 w-3.5 shrink-0" />
+                                  <span>{label}</span>
+                                </button>
+                              );
+                            })}
+                          </div>
+                        </SettingRow>
 
-                            <div className="flex items-center justify-between gap-1">
-                              <span className="font-bold text-slate-900 dark:text-white truncate">
-                                {t.name}
-                              </span>
-                              {active ? (
-                                <span
-                                  className="h-2 w-2 shrink-0 rounded-full"
-                                  style={{
-                                    backgroundColor: t.accentSwatch,
-                                    boxShadow: `0 0 6px ${t.accentSwatch}`,
-                                  }}
-                                />
-                              ) : paired ? (
-                                <span
-                                  className="h-1.5 w-1.5 shrink-0 rounded-full opacity-75"
-                                  style={{ backgroundColor: t.accentSwatch }}
-                                />
-                              ) : null}
-                            </div>
-                            <span className="md-fs-2xs text-slate-400 truncate">
-                              {t.subtitle}
+                        <div className="p-3.5 space-y-2">
+                          <div className="flex items-center justify-between">
+                            <span className="md-fs-xs font-medium text-slate-500 dark:text-slate-400">
+                              点选卡片即时预览（上排 4 款浅色 · 下排 4 款深色）
                             </span>
-                          </motion.button>
-                        );
-                      })}
-                    </div>
-                  </div>
+                          </div>
+                          <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                            {THEMES.map((t) => {
+                              const active = ui.themeId === t.id;
+                              const paired =
+                                !active &&
+                                (t.id === lightThemeDef.id ||
+                                  t.id === darkThemeDef.id);
+                              return (
+                                <motion.button
+                                  key={t.id}
+                                  type="button"
+                                  whileHover={{ y: -1 }}
+                                  whileTap={{ scale: 0.97 }}
+                                  onClick={(ev) => {
+                                    const rect = (
+                                      ev.currentTarget as HTMLElement
+                                    ).getBoundingClientRect();
+                                    setUi((prev) =>
+                                      computeUiAfterPickingTheme(prev, t.id),
+                                    );
+                                    onSelectThemeLive(t.id, {
+                                      x: rect.left + rect.width / 2,
+                                      y: rect.top + rect.height / 2,
+                                    });
+                                  }}
+                                  style={
+                                    active
+                                      ? {
+                                          borderColor: t.accentSwatch,
+                                          boxShadow: `0 0 0 1px ${t.accentSwatch}40`,
+                                        }
+                                      : undefined
+                                  }
+                                  className={`relative flex flex-col rounded-xl border p-2 text-left transition cursor-pointer ${
+                                    active
+                                      ? "md-active-pill"
+                                      : paired
+                                        ? "border-slate-300/90 dark:border-white/18 bg-white/80 dark:bg-white/[0.04]"
+                                        : "border-slate-200/80 dark:border-white/10 bg-white/50 dark:bg-white/[0.02] hover:border-slate-300 dark:hover:border-white/20"
+                                  }`}
+                                >
+                                  <div
+                                    className="mb-1.5 h-8 w-full rounded-lg border border-black/8 dark:border-white/10 p-1.5 flex flex-col justify-between overflow-hidden"
+                                    style={{ backgroundColor: t.canvasSwatch }}
+                                  >
+                                    <div className="flex items-center justify-between">
+                                      <div className="flex items-center gap-1">
+                                        <BrandLogoMark
+                                          themeId={t.id}
+                                          className="h-3 w-3 shrink-0"
+                                          withShadow={false}
+                                        />
+                                        <span
+                                          className="h-1.5 w-1.5 rounded-full"
+                                          style={{
+                                            backgroundColor: t.accentSwatch,
+                                          }}
+                                        />
+                                      </div>
+                                      {paired && (
+                                        <span
+                                          className={`md-fs-2xs rounded px-1 font-semibold leading-tight ${
+                                            t.isDark
+                                              ? "bg-white/15 text-white"
+                                              : "bg-black/8 text-slate-700"
+                                          }`}
+                                        >
+                                          配对
+                                        </span>
+                                      )}
+                                    </div>
+                                    <div
+                                      className="h-2.5 w-full rounded border border-black/5 dark:border-white/10 flex items-center px-1"
+                                      style={{ backgroundColor: t.cardSwatch }}
+                                    >
+                                      <div
+                                        className="h-1 w-5 rounded-full"
+                                        style={{
+                                          background: `linear-gradient(90deg, ${t.accentSwatch}, ${t.accentSecondary})`,
+                                        }}
+                                      />
+                                    </div>
+                                  </div>
 
-                  {/* 字体、字号与阅读器外观分组 */}
-                  <SettingGroup title="排版缩放与阅读器渲染">
-                    <SettingRow
-                      title="全局字号缩放"
-                      desc="表格、大盘与正文随字号实时适配"
-                    >
-                      <div className="flex items-center gap-1.5">
-                        <div className="hidden sm:inline-flex items-center rounded-xl bg-slate-200/65 dark:bg-white/[0.06] p-0.5">
-                          {[9, 10, 12, 14, 16].map((pt) => {
-                            const active = ui.fontSize === pt;
-                            return (
+                                  <div className="flex items-center justify-between gap-1">
+                                    <span className="font-bold text-slate-900 dark:text-white truncate">
+                                      {t.name}
+                                    </span>
+                                    {active && (
+                                      <span
+                                        className="h-2 w-2 shrink-0 rounded-full"
+                                        style={{
+                                          backgroundColor: t.accentSwatch,
+                                          boxShadow: `0 0 6px ${t.accentSwatch}`,
+                                        }}
+                                      />
+                                    )}
+                                  </div>
+                                  <span className="md-fs-2xs text-slate-400 truncate">
+                                    {t.subtitle}
+                                  </span>
+                                </motion.button>
+                              );
+                            })}
+                          </div>
+                        </div>
+                      </SettingGroup>
+
+                      <SettingGroup title="字体与视觉动效">
+                        <SettingRow
+                          title="全局字号缩放"
+                          desc="表格、侧栏与卡片布局随字号等比自适应"
+                        >
+                          <div className="flex items-center gap-1.5">
+                            <div className="hidden sm:inline-flex items-center rounded-xl bg-slate-200/65 dark:bg-white/[0.06] p-0.5">
+                              {[10, 12, 14, 16].map((pt) => {
+                                const active = ui.fontSize === pt;
+                                return (
+                                  <button
+                                    key={pt}
+                                    type="button"
+                                    onClick={() =>
+                                      updateUiLive({ fontSize: pt })
+                                    }
+                                    className={`md-fs-xs rounded-lg px-2 py-1 font-bold tabular-nums transition cursor-pointer ${
+                                      active
+                                        ? "md-pane-1 md-text-accent shadow-2xs"
+                                        : "text-slate-500 dark:text-slate-400 hover:text-slate-800 dark:hover:text-slate-200"
+                                    }`}
+                                  >
+                                    {pt}
+                                  </button>
+                                );
+                              })}
+                            </div>
+                            <div className="inline-flex items-center gap-1 rounded-xl border border-slate-200/90 dark:border-white/10 bg-white/85 dark:bg-white/[0.04] px-1.5 py-0.5">
                               <button
-                                key={pt}
                                 type="button"
-                                onClick={() => updateUiLive({ fontSize: pt })}
-                                className={`md-fs-xs rounded-lg px-2 py-1 font-bold tabular-nums transition cursor-pointer ${
-                                  active
-                                    ? "md-pane-1 md-text-accent shadow-2xs"
-                                    : "text-slate-500 dark:text-slate-400 hover:text-slate-800 dark:hover:text-slate-200"
-                                }`}
+                                onClick={() =>
+                                  updateUiLive({
+                                    fontSize: Math.max(9, ui.fontSize - 1),
+                                  })
+                                }
+                                className="rounded-md p-1 text-slate-500 hover:bg-slate-100 dark:hover:bg-white/10 cursor-pointer"
                               >
-                                {pt}
+                                <Minus className="h-3 w-3" />
                               </button>
-                            );
-                          })}
-                        </div>
-                        <div className="inline-flex items-center gap-1 rounded-xl border border-slate-200/90 dark:border-white/10 bg-white/80 dark:bg-white/[0.04] px-1.5 py-0.5">
-                          <button
-                            type="button"
-                            onClick={() =>
-                              updateUiLive({
-                                fontSize: Math.max(9, ui.fontSize - 1),
-                              })
+                              <span className="min-w-[2.6rem] text-center font-bold tabular-nums text-slate-800 dark:text-white">
+                                {ui.fontSize} pt
+                              </span>
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  updateUiLive({
+                                    fontSize: Math.min(18, ui.fontSize + 1),
+                                  })
+                                }
+                                className="rounded-md p-1 text-slate-500 hover:bg-slate-100 dark:hover:bg-white/10 cursor-pointer"
+                              >
+                                <Plus className="h-3 w-3" />
+                              </button>
+                            </div>
+                          </div>
+                        </SettingRow>
+
+                        <SettingRow
+                          title="界面显示字体"
+                          desc="全局中英文无衬线字体族"
+                        >
+                          <UiSelect
+                            size="sm"
+                            className="w-48"
+                            value={ui.fontFamily}
+                            onChange={(val) =>
+                              updateUiLive({ fontFamily: val })
                             }
-                            className="rounded-md p-1 text-slate-500 hover:bg-slate-100 dark:hover:bg-white/10 cursor-pointer"
-                          >
-                            <Minus className="h-3 w-3" />
-                          </button>
-                          <span className="min-w-[2.6rem] text-center font-bold tabular-nums text-slate-800 dark:text-white">
-                            {ui.fontSize} pt
-                          </span>
-                          <button
-                            type="button"
-                            onClick={() =>
-                              updateUiLive({
-                                fontSize: Math.min(18, ui.fontSize + 1),
-                              })
-                            }
-                            className="rounded-md p-1 text-slate-500 hover:bg-slate-100 dark:hover:bg-white/10 cursor-pointer"
-                          >
-                            <Plus className="h-3 w-3" />
-                          </button>
-                        </div>
-                      </div>
+                            options={[
+                              { value: "", label: "系统推荐 (微软雅黑 UI)" },
+                              {
+                                value: '"Microsoft YaHei UI", sans-serif',
+                                label: "Microsoft YaHei UI",
+                              },
+                              {
+                                value: '"Segoe UI", sans-serif',
+                                label: "Segoe UI",
+                              },
+                              {
+                                value: '"Noto Sans CJK SC", sans-serif',
+                                label: "Noto Sans CJK SC",
+                              },
+                            ]}
+                          />
+                        </SettingRow>
+
+                        <SettingRow
+                          title="文字字重"
+                          desc="调节界面整体文字粗细与对比度"
+                        >
+                          <div className="inline-flex items-center rounded-xl bg-slate-200/65 dark:bg-white/[0.06] p-0.5">
+                            {(
+                              [
+                                { w: 400, label: "标准" },
+                                { w: 500, label: "清晰" },
+                                { w: 600, label: "半粗" },
+                              ] as const
+                            ).map((opt) => {
+                              const active = ui.fontWeight === opt.w;
+                              return (
+                                <button
+                                  key={opt.w}
+                                  type="button"
+                                  onClick={() =>
+                                    updateUiLive({ fontWeight: opt.w })
+                                  }
+                                  className={`md-fs-xs rounded-lg px-2.5 py-1 font-semibold transition cursor-pointer ${
+                                    active
+                                      ? "md-pane-1 md-text-accent shadow-2xs"
+                                      : "text-slate-500 dark:text-slate-400 hover:text-slate-800 dark:hover:text-slate-200"
+                                  }`}
+                                >
+                                  {opt.label}
+                                </button>
+                              );
+                            })}
+                          </div>
+                        </SettingRow>
+
+                        <SettingRow
+                          title="启动开场动画"
+                          desc="冷启动时展示简短品牌过渡动画（单击画面可跳过）"
+                          onClickRow={() =>
+                            handleToggleLaunchAnim(ui.launchAnimation === false)
+                          }
+                        >
+                          <div className="flex items-center gap-2">
+                            {onPreviewLaunchAnimation && (
+                              <button
+                                type="button"
+                                onClick={handlePreviewLaunchAnimClick}
+                                className="md-fs-xs md-active-pill md-text-accent inline-flex items-center gap-1 rounded-lg border px-2.5 py-1 font-bold hover:opacity-85 transition cursor-pointer"
+                              >
+                                <Play className="h-3 w-3 fill-current" />
+                                <span>预览</span>
+                              </button>
+                            )}
+                            <UiSwitch
+                              checked={ui.launchAnimation !== false}
+                              onChange={handleToggleLaunchAnim}
+                            />
+                          </div>
+                        </SettingRow>
+                      </SettingGroup>
+                    </>
+                  );
+                })()}
+
+              {/* ==================== 2. 常规与安全 ==================== */}
+              {activeNav === "dashboard" && (
+                <>
+                  <PaneHeader
+                    title="常规与安全"
+                    subtitle="管理开机自启、托盘热键、隐私锁屏防窥与概览快捷入口"
+                  />
+
+                  <SettingGroup
+                    title={`${IS_MAC ? "macOS" : "Windows"} 启动与驻留行为`}
+                  >
+                    <SettingRow
+                      title="开机自动启动"
+                      desc={`登录 ${IS_MAC ? "macOS" : "Windows"} 时自动运行 MailDesk（无需管理员权限）`}
+                      onClickRow={() =>
+                        setEnt({
+                          ...ent,
+                          autoStartEnabled: !ent.autoStartEnabled,
+                        })
+                      }
+                    >
+                      <UiSwitch
+                        checked={ent.autoStartEnabled}
+                        onChange={(on) =>
+                          setEnt({ ...ent, autoStartEnabled: on })
+                        }
+                      />
                     </SettingRow>
 
+                    {ent.autoStartEnabled && (
+                      <SettingRow
+                        title="开机自启时静默隐藏到托盘"
+                        desc="后台保持秒级接码与定时收信，不直接弹出主窗口"
+                        onClickRow={() =>
+                          setEnt({
+                            ...ent,
+                            startMinimized: !ent.startMinimized,
+                          })
+                        }
+                      >
+                        <UiSwitch
+                          checked={ent.startMinimized}
+                          onChange={(on) =>
+                            setEnt({ ...ent, startMinimized: on })
+                          }
+                        />
+                      </SettingRow>
+                    )}
+
                     <SettingRow
-                      title="界面字体"
-                      desc="定制客户端全局中英文无衬线显示字体"
+                      title="关闭主窗口时"
+                      desc="点击右上角关闭按钮的默认行为"
                     >
                       <UiSelect
                         size="sm"
-                        className="w-48"
-                        value={ui.fontFamily}
-                        onChange={(val) => updateUiLive({ fontFamily: val })}
+                        className="w-44"
+                        value={ent.closeAction}
+                        onChange={(val) =>
+                          setEnt({
+                            ...ent,
+                            closeAction: val as "ask" | "tray" | "exit",
+                          })
+                        }
                         options={[
-                          { value: "", label: "系统推荐 (微软雅黑 UI)" },
-                          {
-                            value: '"Microsoft YaHei UI", sans-serif',
-                            label: "Microsoft YaHei UI",
-                          },
-                          {
-                            value: '"Segoe UI", sans-serif',
-                            label: "Segoe UI",
-                          },
-                          {
-                            value: '"Noto Sans CJK SC", sans-serif',
-                            label: "Noto Sans CJK SC",
-                          },
+                          { value: "ask", label: "每次弹窗询问" },
+                          { value: "tray", label: "最小化到系统托盘" },
+                          { value: "exit", label: "直接退出程序" },
                         ]}
                       />
                     </SettingRow>
 
-                    <SettingRow
-                      title="文本字重"
-                      desc="调节整体文字笔画粗细与清晰度"
-                    >
-                      <div className="inline-flex items-center rounded-xl bg-slate-200/65 dark:bg-white/[0.06] p-0.5">
-                        {(
-                          [
-                            { w: 400, label: "标准" },
-                            { w: 500, label: "清晰" },
-                            { w: 600, label: "半粗" },
-                          ] as const
-                        ).map((opt) => {
-                          const active = ui.fontWeight === opt.w;
-                          return (
-                            <button
-                              key={opt.w}
-                              type="button"
-                              onClick={() =>
-                                updateUiLive({ fontWeight: opt.w })
-                              }
-                              className={`md-fs-xs rounded-lg px-2.5 py-1 font-semibold transition cursor-pointer ${
-                                active
-                                  ? "md-pane-1 md-text-accent shadow-2xs"
-                                  : "text-slate-500 dark:text-slate-400 hover:text-slate-800 dark:hover:text-slate-200"
-                              }`}
-                            >
-                              {opt.label}
-                            </button>
-                          );
-                        })}
-                      </div>
-                    </SettingRow>
+                    {!IS_MAC && (
+                      <>
+                        <SettingRow
+                          title="系统全局快捷键"
+                          desc="Alt+X 呼出或隐藏窗口 · Ctrl+Alt+C 一键复制最新验证码"
+                          onClickRow={() =>
+                            setEnt({
+                              ...ent,
+                              globalHotkeysEnabled: !(
+                                ent.globalHotkeysEnabled ?? true
+                              ),
+                            })
+                          }
+                        >
+                          <UiSwitch
+                            checked={ent.globalHotkeysEnabled ?? true}
+                            onChange={(on) =>
+                              setEnt({ ...ent, globalHotkeysEnabled: on })
+                            }
+                          />
+                        </SettingRow>
 
-                    <SettingRow
-                      title="HTML 邮件智能护眼暗色适配"
-                      desc="深色主题下自动柔和反色白底 HTML 邮件，同时保持图片与徽标原色不失真"
-                      onClickRow={() =>
-                        setUi((prev) => ({
-                          ...prev,
-                          emailDarkMode:
-                            prev.emailDarkMode === "light" ? "auto" : "light",
-                        }))
-                      }
-                    >
-                      <UiSwitch
-                        checked={ui.emailDarkMode !== "light"}
-                        onChange={(on) =>
-                          setUi((prev) => ({
-                            ...prev,
-                            emailDarkMode: on ? "auto" : "light",
-                          }))
-                        }
-                      />
-                    </SettingRow>
-
-                    <SettingRow
-                      title="启动开场动画"
-                      desc="冷启动时播放双层棱镜舒展动画与视差叠化入场过渡（单击画面可随时跳过）"
-                      onClickRow={() =>
-                        handleToggleLaunchAnim(ui.launchAnimation === false)
-                      }
-                    >
-                      <div className="flex items-center gap-2">
-                        {onPreviewLaunchAnimation && (
-                          <button
-                            type="button"
-                            onClick={handlePreviewLaunchAnimClick}
-                            className="md-fs-xs md-active-pill md-text-accent inline-flex items-center gap-1 rounded-lg border px-2.5 py-1 font-bold hover:opacity-85 transition cursor-pointer"
-                          >
-                            <Play className="h-3 w-3 fill-current" />
-                            <span>预览动画</span>
-                          </button>
-                        )}
-                        <UiSwitch
-                          checked={ui.launchAnimation !== false}
-                          onChange={handleToggleLaunchAnim}
-                        />
-                      </div>
-                    </SettingRow>
+                        <SettingRow
+                          title="托盘后台深度省内存"
+                          desc="隐藏至托盘超过 25 秒自动修剪进程工作集内存"
+                          onClickRow={() =>
+                            setEnt({
+                              ...ent,
+                              trayMemorySaver: !(ent.trayMemorySaver ?? true),
+                            })
+                          }
+                        >
+                          <UiSwitch
+                            checked={ent.trayMemorySaver ?? true}
+                            onChange={(on) =>
+                              setEnt({ ...ent, trayMemorySaver: on })
+                            }
+                          />
+                        </SettingRow>
+                      </>
+                    )}
                   </SettingGroup>
-                </>
-                );
-              })()}
 
-              {activeNav === "fetch" && (
-                <>
-                  <SettingGroup title="同步文件夹与配额策略">
+                  <SettingGroup title="隐私防窥与剪贴板保护">
                     <SettingRow
-                      title="主扫描文件夹"
-                      desc="多个目录使用逗号分隔，默认包含 INBOX"
+                      title="应用级 PIN 码锁屏"
+                      badge={ent.appLockPinHash ? "已启用" : undefined}
+                      desc="启动软件或按 Ctrl+L 锁定界面，后台收码与刷票照常运行"
                     >
-                      <input
-                        value={foldersInput}
-                        onChange={(e) => setFoldersInput(e.target.value)}
-                        className={`${INPUT_CLS} !w-44`}
-                      />
+                      <button
+                        type="button"
+                        onClick={() => setShowPinEditor((v) => !v)}
+                        className="md-fs-xs rounded-xl border border-slate-200 dark:border-white/12 bg-white/90 dark:bg-white/[0.05] px-3 py-1.5 font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-white/10 transition cursor-pointer"
+                      >
+                        {showPinEditor
+                          ? "收起"
+                          : ent.appLockPinHash
+                            ? "修改 / 关闭"
+                            : "设置 PIN 锁"}
+                      </button>
                     </SettingRow>
 
-                    <SettingRow
-                      title="每文件夹单次最多拉取"
-                      desc="收件箱、垃圾箱与已发送各自独立配额（0 为不限制）"
-                    >
-                      <input
-                        type="number"
-                        min={0}
-                        value={ent.maxMessages}
-                        onChange={(e) =>
-                          setEnt({
-                            ...ent,
-                            maxMessages: Math.max(0, Number(e.target.value)),
-                          })
-                        }
-                        className={`${INPUT_CLS} !w-24 text-center tabular-nums`}
-                      />
-                    </SettingRow>
+                    {showPinEditor && (
+                      <div className="px-4 py-3 bg-white/50 dark:bg-black/15 space-y-2">
+                        <div className="flex flex-wrap items-center gap-2">
+                          {ent.appLockPinHash && (
+                            <input
+                              type="password"
+                              value={currentPinInput}
+                              onChange={(e) =>
+                                setCurrentPinInput(e.target.value)
+                              }
+                              placeholder="当前旧 PIN 码"
+                              className={`${INPUT_CLS} !w-36`}
+                            />
+                          )}
+                          <input
+                            type="password"
+                            value={newPinInput}
+                            onChange={(e) => setNewPinInput(e.target.value)}
+                            placeholder={
+                              ent.appLockPinHash
+                                ? "新 PIN 码 (4-12 位)"
+                                : "输入 PIN 码 (4-12 位)"
+                            }
+                            className={`${INPUT_CLS} !w-44`}
+                          />
+                          <motion.button
+                            type="button"
+                            whileTap={{ scale: 0.96 }}
+                            disabled={
+                              savingPin ||
+                              newPinInput.trim().length < 4 ||
+                              (Boolean(ent.appLockPinHash) &&
+                                !currentPinInput.trim())
+                            }
+                            onClick={async () => {
+                              setSavingPin(true);
+                              try {
+                                const updated = await api.setAppLockPin(
+                                  newPinInput.trim(),
+                                  currentPinInput.trim() || undefined,
+                                );
+                                setEnt((prev) => ({
+                                  ...prev,
+                                  appLockPinHash: updated.appLockPinHash,
+                                }));
+                                onPinSettingsUpdated?.(updated);
+                                setCurrentPinInput("");
+                                setNewPinInput("");
+                                setShowPinEditor(false);
+                                onToast("应用锁 PIN 码已生效");
+                              } catch (e) {
+                                onToast(`设置 PIN 码失败：${String(e)}`);
+                              } finally {
+                                setSavingPin(false);
+                              }
+                            }}
+                            className="md-accent-gradient rounded-xl px-3.5 py-1.5 font-semibold text-white disabled:opacity-40 cursor-pointer whitespace-nowrap"
+                          >
+                            {ent.appLockPinHash ? "确认修改" : "立即启用"}
+                          </motion.button>
+
+                          {ent.appLockPinHash && (
+                            <button
+                              type="button"
+                              disabled={savingPin || !currentPinInput.trim()}
+                              onClick={async () => {
+                                setSavingPin(true);
+                                try {
+                                  const updated = await api.setAppLockPin(
+                                    "",
+                                    currentPinInput.trim(),
+                                  );
+                                  setEnt((prev) => ({
+                                    ...prev,
+                                    appLockPinHash: "",
+                                  }));
+                                  onPinSettingsUpdated?.(updated);
+                                  setCurrentPinInput("");
+                                  setNewPinInput("");
+                                  setShowPinEditor(false);
+                                  onToast("已关闭应用级 PIN 码锁屏");
+                                } catch (e) {
+                                  onToast(`关闭 PIN 锁失败：${String(e)}`);
+                                } finally {
+                                  setSavingPin(false);
+                                }
+                              }}
+                              className="rounded-xl border border-red-200 dark:border-red-500/25 bg-red-500/8 px-3 py-1.5 font-semibold text-red-600 dark:text-red-400 hover:bg-red-500/15 disabled:opacity-40 transition cursor-pointer whitespace-nowrap"
+                            >
+                              关闭锁屏
+                            </button>
+                          )}
+                        </div>
+                      </div>
+                    )}
+
+                    {ent.appLockPinHash && (
+                      <SettingRow
+                        title="闲置无操作自动上锁"
+                        desc="离开电脑超过设定时间自动唤起锁屏"
+                      >
+                        <UiSelect
+                          size="sm"
+                          className="w-44"
+                          value={String(ent.appLockAutoMinutes ?? 0)}
+                          onChange={(val) =>
+                            setEnt({
+                              ...ent,
+                              appLockAutoMinutes: Number(val) || 0,
+                            })
+                          }
+                          options={[
+                            { value: "0", label: "不自动上锁" },
+                            { value: "1", label: "闲置 1 分钟" },
+                            { value: "5", label: "闲置 5 分钟（推荐）" },
+                            { value: "15", label: "闲置 15 分钟" },
+                            { value: "30", label: "闲置 30 分钟" },
+                            { value: "60", label: "闲置 60 分钟" },
+                          ]}
+                        />
+                      </SettingRow>
+                    )}
 
                     <SettingRow
-                      title="自动扫描垃圾箱 / 废件箱"
-                      desc="自动同步 Junk / Spam / Trash 并提取掉入垃圾箱的验证码与链接"
-                      accentTone="amber"
-                      onClickRow={() =>
-                        setEnt({ ...ent, includeSpecial: !ent.includeSpecial })
-                      }
-                    >
-                      <UiSwitch
-                        checked={ent.includeSpecial}
-                        onChange={(on) =>
-                          setEnt({ ...ent, includeSpecial: on })
-                        }
-                      />
-                    </SettingRow>
-
-                    <SettingRow
-                      title="同步“已发送”邮件记录"
-                      desc="同步远端 Sent Items，用于发件归档查看、内容筛选与大盘发件统计"
-                      onClickRow={() =>
-                        setEnt({
-                          ...ent,
-                          includeSent: !(ent.includeSent ?? true),
-                        })
-                      }
-                    >
-                      <UiSwitch
-                        checked={ent.includeSent ?? true}
-                        onChange={(on) => setEnt({ ...ent, includeSent: on })}
-                      />
-                    </SettingRow>
-
-                    <SettingRow
-                      title="秒级接码自动复制验证码"
-                      desc="开启 IMAP IDLE 实时监听的邮箱收到新验证码时自动写入剪贴板"
-                      accentTone="emerald"
-                      onClickRow={() =>
-                        setEnt({
-                          ...ent,
-                          autoCopyCodeOnIdle: !ent.autoCopyCodeOnIdle,
-                        })
-                      }
-                    >
-                      <UiSwitch
-                        checked={ent.autoCopyCodeOnIdle}
-                        onChange={(on) =>
-                          setEnt({ ...ent, autoCopyCodeOnIdle: on })
-                        }
-                      />
-                    </SettingRow>
-
-                    <SettingRow
-                      title="敏感凭据与验证码剪贴板阅后即焚"
-                      desc="复制密码、Refresh Token、2FA 码或验证码后，超时未改动自动清空系统剪贴板，防止敏感令牌残留"
-                      accentTone="emerald"
+                      title="敏感内容剪贴板阅后即焚"
+                      desc="复制密码、Token 或验证码后超时自动清空系统剪贴板"
                       onClickRow={() =>
                         setEnt({
                           ...ent,
@@ -1075,1249 +1359,37 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                         />
                       </div>
                     </SettingRow>
-                  </SettingGroup>
 
-                  <SettingGroup title="验证码提取规则与附件存储">
-                    <div className="px-3.5 py-2.5 space-y-2">
-                      <div>
-                        <label className="md-fs-xs block mb-1 font-semibold text-slate-600 dark:text-slate-300">
-                          提取触发关键词（逗号分隔）
-                        </label>
-                        <input
-                          value={keywordsInput}
-                          onChange={(e) => setKeywordsInput(e.target.value)}
-                          className={INPUT_CLS}
-                        />
-                      </div>
-                      <div>
-                        <label className="md-fs-xs block mb-1 font-semibold text-slate-600 dark:text-slate-300">
-                          自定义提取正则表达式（可选，如 CODE-[0-9]&#123;6&#125;）
-                        </label>
-                        <input
-                          value={ent.extractPattern}
-                          onChange={(e) =>
-                            setEnt({ ...ent, extractPattern: e.target.value })
-                          }
-                          placeholder="留空则使用内置智能验证码与链接提取器"
-                          className={`${INPUT_CLS} font-mono`}
-                        />
-                      </div>
-                    </div>
-
-                    <SettingRow
-                      title="自动安全加载邮件外部图片"
-                      desc="经文件魔数签名与公网 IP 校验通过后渲染远程图片"
-                      onClickRow={() =>
-                        setEnt({ ...ent, autoLoadImages: !ent.autoLoadImages })
-                      }
-                    >
-                      <UiSwitch
-                        checked={ent.autoLoadImages}
-                        onChange={(on) =>
-                          setEnt({ ...ent, autoLoadImages: on })
-                        }
-                      />
-                    </SettingRow>
-
-                    <SettingRow
-                      title="落盘保存原始 .eml 文件"
-                      desc="关闭后仅保存在加密 SQLite 库中，可显著节省长期磁盘空间"
-                      onClickRow={() =>
-                        setEnt({ ...ent, saveEml: !ent.saveEml })
-                      }
-                    >
-                      <UiSwitch
-                        checked={ent.saveEml}
-                        onChange={(on) => setEnt({ ...ent, saveEml: on })}
-                      />
-                    </SettingRow>
-                  </SettingGroup>
-
-                  <SettingGroup title="远端邮件后处理策略">
-                    <SettingRow
-                      title="匹配邮件后处理动作"
-                      desc="默认只读安全不修改远端邮箱"
-                    >
-                      <UiSelect
-                        size="sm"
-                        className="w-48"
-                        value={ent.postAction}
-                        onChange={(val) =>
-                          setEnt({ ...ent, postAction: val as PostAction })
-                        }
-                        options={[
-                          { value: "none", label: "不执行修改（只读安全）" },
-                          { value: "mark_read", label: "标记远端为已读" },
-                          { value: "move", label: "移动至指定文件夹" },
-                          { value: "delete", label: "删除匹配邮件" },
-                        ]}
-                      />
-                    </SettingRow>
-
-                    {ent.postAction === "move" && (
+                    {!IS_MAC && (
                       <SettingRow
-                        title="移动目标文件夹"
-                        desc="远端 IMAP / Graph 目录名称"
+                        title="防截屏与录屏隐私护盾"
+                        badge="Windows"
+                        desc="开启后窗口在截图、OBS 录屏及远程桌面画面中自动隐身"
+                        onClickRow={() =>
+                          setEnt({
+                            ...ent,
+                            privacyScreenShield: !(
+                              ent.privacyScreenShield ?? false
+                            ),
+                          })
+                        }
                       >
-                        <input
-                          value={ent.actionTarget}
-                          onChange={(e) =>
-                            setEnt({ ...ent, actionTarget: e.target.value })
+                        <UiSwitch
+                          checked={ent.privacyScreenShield ?? false}
+                          onChange={(on) =>
+                            setEnt({ ...ent, privacyScreenShield: on })
                           }
-                          placeholder="Archive"
-                          className={`${INPUT_CLS} !w-40`}
                         />
                       </SettingRow>
                     )}
-
-                    <SettingRow
-                      title="允许执行远端修改与自动转发"
-                      desc="开启后方可执行远端已读、移动、删除或 SMTP 自动转发规则"
-                      accentTone="amber"
-                      onClickRow={() =>
-                        setEnt({ ...ent, confirmActions: !ent.confirmActions })
-                      }
-                    >
-                      <UiSwitch
-                        checked={ent.confirmActions}
-                        onChange={(on) =>
-                          setEnt({ ...ent, confirmActions: on })
-                        }
-                      />
-                    </SettingRow>
-                  </SettingGroup>
-                </>
-              )}
-
-              {activeNav === "proxy" && (
-                <>
-                  <SettingGroup
-                    title="代理池策略与并发测速"
-                    extra={
-                      <div className="flex items-center gap-1.5">
-                        <motion.button
-                          type="button"
-                          whileTap={{ scale: 0.96 }}
-                          disabled={testingProxies || proxies.length === 0}
-                          onClick={handleSpeedTestAll}
-                          className="md-fs-xs inline-flex items-center gap-1 rounded-lg bg-emerald-600 hover:bg-emerald-500 px-2.5 py-1 font-semibold text-white shadow-2xs disabled:opacity-40 transition cursor-pointer"
-                        >
-                          <Gauge className="h-3 w-3" />
-                          {testingProxies ? "测速中…" : "全部测速"}
-                        </motion.button>
-                        <motion.button
-                          type="button"
-                          whileTap={{ scale: 0.96 }}
-                          disabled={proxies.length === 0}
-                          onClick={handlePruneDeadProxies}
-                          className="md-fs-xs inline-flex items-center gap-1 rounded-lg border border-red-400/40 bg-red-500/10 px-2 py-1 font-semibold text-red-600 dark:text-red-400 hover:bg-red-500/18 disabled:opacity-40 transition cursor-pointer"
-                        >
-                          <ShieldX className="h-3 w-3" />
-                          禁用失效
-                        </motion.button>
-                      </div>
-                    }
-                  >
-                    <SettingRow
-                      title="启用全局代理池轮询"
-                      desc="对未绑定固定代理的账号自动轮询可用节点；已绑定固定代理的账号始终走专属代理"
-                      onClickRow={() =>
-                        setEnt({
-                          ...ent,
-                          proxyFetchEnabled: !ent.proxyFetchEnabled,
-                        })
-                      }
-                    >
-                      <UiSwitch
-                        checked={ent.proxyFetchEnabled}
-                        onChange={(on) =>
-                          setEnt({ ...ent, proxyFetchEnabled: on })
-                        }
-                      />
-                    </SettingRow>
                   </SettingGroup>
 
-                  <SettingGroup title="新增代理节点">
-                    <div className="p-3 space-y-2">
-                      <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
-                        <input
-                          value={newProxyName}
-                          onChange={(e) => setNewProxyName(e.target.value)}
-                          placeholder="备注（可选）"
-                          className={INPUT_CLS}
-                        />
-                        <UiSelect
-                          size="sm"
-                          value={newProxyType}
-                          onChange={(val) => setNewProxyType(val as ProxyType)}
-                          options={[
-                            { value: "socks5", label: "SOCKS5" },
-                            { value: "http", label: "HTTP" },
-                          ]}
-                        />
-                        <input
-                          value={newProxyHost}
-                          onChange={(e) => setNewProxyHost(e.target.value)}
-                          placeholder="主机 IP / 域名"
-                          className={INPUT_CLS}
-                        />
-                        <input
-                          type="number"
-                          value={newProxyPort}
-                          onChange={(e) =>
-                            setNewProxyPort(Number(e.target.value))
-                          }
-                          placeholder="端口"
-                          className={INPUT_CLS}
-                        />
-                      </div>
-                      <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 items-center">
-                        <input
-                          value={newProxyUser}
-                          onChange={(e) => setNewProxyUser(e.target.value)}
-                          placeholder="账号（可选）"
-                          className={INPUT_CLS}
-                        />
-                        <input
-                          type="password"
-                          value={newProxyPass}
-                          onChange={(e) => setNewProxyPass(e.target.value)}
-                          placeholder="密码（可选）"
-                          className={INPUT_CLS}
-                        />
-                        <div className="flex items-center justify-between gap-2 pl-1">
-                          <div
-                            onClick={() => setNewProxyDefault((v) => !v)}
-                            className="inline-flex items-center gap-1.5 cursor-pointer select-none"
-                          >
-                            <UiSwitch
-                              size="sm"
-                              checked={newProxyDefault}
-                              onChange={setNewProxyDefault}
-                            />
-                            <span className="md-fs-xs text-slate-600 dark:text-slate-300">
-                              默认
-                            </span>
-                          </div>
-                          <motion.button
-                            whileTap={{ scale: 0.96 }}
-                            disabled={!newProxyHost.trim()}
-                            onClick={handleAddSingleProxy}
-                            className="md-accent-gradient inline-flex items-center gap-1 rounded-xl px-3 py-1.5 font-semibold text-white disabled:opacity-40 cursor-pointer"
-                          >
-                            <Plus className="h-3 w-3" /> 添加
-                          </motion.button>
-                        </div>
-                      </div>
-                    </div>
-
-                    <div className="p-3 space-y-2">
-                      <div className="flex items-center justify-between gap-2">
-                        <span className="md-fs-xs font-semibold text-slate-600 dark:text-slate-300">
-                          批量导入（每行 IP:Port 或 IP:Port:User:Pass）
-                        </span>
-                        <UiSelect
-                          size="sm"
-                          className="w-36"
-                          value={ent.proxyType}
-                          onChange={(val) =>
-                            setEnt({ ...ent, proxyType: val as ProxyType })
-                          }
-                          options={[
-                            { value: "socks5", label: "按 SOCKS5" },
-                            { value: "http", label: "按 HTTP" },
-                          ]}
-                        />
-                      </div>
-                      <div className="flex gap-2">
-                        <textarea
-                          rows={2}
-                          value={proxyBatchText}
-                          onChange={(e) => setProxyBatchText(e.target.value)}
-                          placeholder={
-                            "127.0.0.1:1080\n198.51.100.10:1080:user:pass"
-                          }
-                          className={`${INPUT_CLS} flex-1 p-2 font-mono`}
-                        />
-                        <motion.button
-                          whileTap={{ scale: 0.96 }}
-                          disabled={!proxyBatchText.trim()}
-                          onClick={handleBatchImportProxies}
-                          className="rounded-xl border border-slate-200 dark:border-white/10 bg-white/80 dark:bg-white/[0.04] px-3 font-semibold hover:bg-slate-100 dark:hover:bg-white/8 disabled:opacity-40 cursor-pointer shrink-0"
-                        >
-                          导入
-                        </motion.button>
-                      </div>
-                    </div>
-                  </SettingGroup>
-
-                  {proxies.length > 0 && (
-                    <SettingGroup title={`已保存节点 (${proxies.length})`}>
-                      <div className="max-h-40 overflow-y-auto divide-y divide-slate-200/60 dark:divide-white/[0.06]">
-                        {proxies.map((p) => {
-                          const checked = Boolean(p.lastCheckedAt);
-                          const ms = p.latencyMs;
-                          return (
-                            <div
-                              key={p.proxyId}
-                              className="flex items-center justify-between gap-2 px-3.5 py-2"
-                            >
-                              <div className="flex items-center gap-2 min-w-0">
-                                <span className="font-semibold truncate text-slate-800 dark:text-slate-100">
-                                  {p.name || `${p.host}:${p.port}`}
-                                </span>
-                                <span className="md-fs-xs text-slate-400 truncate">
-                                  {p.proxyType.toUpperCase()} · {p.host}:{p.port}
-                                </span>
-                                {p.isDefault && (
-                                  <span className="md-active-pill md-text-accent md-fs-2xs rounded-md border px-1.5 py-0.2 font-bold shrink-0">
-                                    默认
-                                  </span>
-                                )}
-                                {checked &&
-                                  (ms != null ? (
-                                    <span
-                                      className={`md-fs-2xs rounded-full px-2 py-0.5 font-bold shrink-0 ${
-                                        ms < 260
-                                          ? "bg-emerald-500/15 text-emerald-600 dark:text-emerald-300"
-                                          : "bg-amber-500/15 text-amber-600 dark:text-amber-300"
-                                      }`}
-                                    >
-                                      {ms} ms
-                                    </span>
-                                  ) : (
-                                    <span className="md-fs-2xs rounded-full bg-red-500/15 px-2 py-0.5 font-bold text-red-600 dark:text-red-400 shrink-0">
-                                      超时
-                                    </span>
-                                  ))}
-                              </div>
-                              <div className="flex items-center gap-2.5 shrink-0">
-                                {!p.isDefault && (
-                                  <button
-                                    onClick={async () => {
-                                      await api.setDefaultProxy(p.proxyId!);
-                                      onProxiesChanged();
-                                    }}
-                                    className="md-text-accent md-fs-xs font-semibold hover:underline cursor-pointer"
-                                  >
-                                    设默认
-                                  </button>
-                                )}
-                                <UiSwitch
-                                  size="sm"
-                                  checked={p.enabled}
-                                  title={p.enabled ? "已启用" : "已禁用"}
-                                  onChange={async (on) => {
-                                    await api.toggleProxyEnabled(
-                                      p.proxyId!,
-                                      on,
-                                    );
-                                    onProxiesChanged();
-                                  }}
-                                />
-                                <button
-                                  onClick={async () => {
-                                    await api.deleteProxy(p.proxyId!);
-                                    onProxiesChanged();
-                                  }}
-                                  className="text-slate-400 hover:text-red-500 transition cursor-pointer"
-                                >
-                                  <Trash2 className="h-3.5 w-3.5" />
-                                </button>
-                              </div>
-                            </div>
-                          );
-                        })}
-                      </div>
-                    </SettingGroup>
-                  )}
-                </>
-              )}
-
-              {activeNav === "schedule" && (
-                <>
-                  <SettingGroup title="后台周期自动收件">
-                    <SettingRow
-                      title="启用后台定时取件"
-                      desc="按设定周期在后台自动并发同步全部邮箱新邮件"
-                      onClickRow={() =>
-                        setEnt({
-                          ...ent,
-                          scheduleEnabled: !ent.scheduleEnabled,
-                        })
-                      }
-                    >
-                      <UiSwitch
-                        checked={ent.scheduleEnabled}
-                        onChange={(on) =>
-                          setEnt({ ...ent, scheduleEnabled: on })
-                        }
-                      />
-                    </SettingRow>
-
-                    <SettingRow
-                      title="自动收件间隔（分钟）"
-                      desc="支持 1 至 10080 分钟（7 天）"
-                      disabled={!ent.scheduleEnabled}
-                    >
-                      <input
-                        type="number"
-                        min={1}
-                        max={10080}
-                        disabled={!ent.scheduleEnabled}
-                        value={ent.scheduleInterval}
-                        onChange={(e) =>
-                          setEnt({
-                            ...ent,
-                            scheduleInterval: Math.max(
-                              1,
-                              Number(e.target.value),
-                            ),
-                          })
-                        }
-                        className={`${INPUT_CLS} !w-24 text-center tabular-nums`}
-                      />
-                    </SettingRow>
-                  </SettingGroup>
-
-                  <SettingGroup title="Outlook OAuth2 Token 全自动刷新与保活">
-                    <SettingRow
-                      title="自动刷新并保存最新 Outlook Refresh Token"
-                      desc="收发件时自动回写微软滚动签发的新 Refresh Token，并在后台按周期静默刷票保活，防止 90 天未使用过期失效"
-                      accentTone="emerald"
-                      onClickRow={() =>
-                        setEnt({
-                          ...ent,
-                          autoRefreshOutlookToken: !(
-                            ent.autoRefreshOutlookToken ?? true
-                          ),
-                        })
-                      }
-                    >
-                      <UiSwitch
-                        checked={ent.autoRefreshOutlookToken ?? true}
-                        onChange={(on) =>
-                          setEnt({ ...ent, autoRefreshOutlookToken: on })
-                        }
-                      />
-                    </SettingRow>
-
-                    <SettingRow
-                      title="后台自动刷票保活周期"
-                      desc="自动遵循账号代理绑定与单 IP 并发节流规则"
-                      disabled={!(ent.autoRefreshOutlookToken ?? true)}
-                    >
-                      <UiSelect
-                        size="sm"
-                        className="w-[10.5rem]"
-                        value={String(ent.outlookTokenRefreshHours ?? 24)}
-                        onChange={(val) =>
-                          setEnt({
-                            ...ent,
-                            outlookTokenRefreshHours: Number(val) || 24,
-                          })
-                        }
-                        options={[
-                          { value: "6", label: "每 6 小时刷新" },
-                          { value: "12", label: "每 12 小时刷新" },
-                          { value: "24", label: "每 24 小时（推荐）" },
-                          { value: "72", label: "每 3 天刷新" },
-                          { value: "168", label: "每 7 天刷新" },
-                          { value: "360", label: "每 15 天刷新" },
-                        ]}
-                      />
-                    </SettingRow>
-                  </SettingGroup>
-
-                  <SettingGroup title="防风控并发与登录节流">
-                    <SettingRow
-                      title="单出口 IP 最大并发数"
-                      desc="限制同一公网 IP 同时建立的邮箱连接数（1–50）"
-                    >
-                      <input
-                        type="number"
-                        min={1}
-                        max={50}
-                        value={ent.ipConcurrency}
-                        onChange={(e) =>
-                          setEnt({
-                            ...ent,
-                            ipConcurrency: Math.min(
-                              50,
-                              Math.max(1, Number(e.target.value)),
-                            ),
-                          })
-                        }
-                        className={`${INPUT_CLS} !w-24 text-center tabular-nums`}
-                      />
-                    </SettingRow>
-
-                    <SettingRow
-                      title="账号登录最小随机间隔（秒）"
-                      desc="相邻账号发起认证前的最短等待秒数"
-                    >
-                      <input
-                        type="number"
-                        min={0}
-                        max={3600}
-                        value={ent.loginIntervalMin}
-                        onChange={(e) =>
-                          setEnt({
-                            ...ent,
-                            loginIntervalMin: Math.max(
-                              0,
-                              Number(e.target.value),
-                            ),
-                          })
-                        }
-                        className={`${INPUT_CLS} !w-24 text-center tabular-nums`}
-                      />
-                    </SettingRow>
-
-                    <SettingRow
-                      title="账号登录最大随机间隔（秒）"
-                      desc="相邻账号发起认证前的最长抖动秒数"
-                    >
-                      <input
-                        type="number"
-                        min={0}
-                        max={3600}
-                        value={ent.loginIntervalMax}
-                        onChange={(e) =>
-                          setEnt({
-                            ...ent,
-                            loginIntervalMax: Math.max(
-                              0,
-                              Number(e.target.value),
-                            ),
-                          })
-                        }
-                        className={`${INPUT_CLS} !w-24 text-center tabular-nums`}
-                      />
-                    </SettingRow>
-                  </SettingGroup>
-                </>
-              )}
-
-              {activeNav === "webhook" && (
-                <>
-                  <SettingGroup
-                    title={
-                      editingWhId
-                        ? "编辑手机强提醒 / Webhook 推送通道"
-                        : "手机端强提醒与群机器人推送模板"
-                    }
-                    extra={
-                      editingWhId ? (
-                        <button
-                          type="button"
-                          onClick={() => resetWebhookForm()}
-                          className="md-text-accent md-fs-xs font-semibold hover:underline cursor-pointer"
-                        >
-                          取消编辑
-                        </button>
-                      ) : (
-                        <span className="md-fs-2xs text-slate-400">
-                          电脑后台挂机收码 · 手机秒收验证码卡片
-                        </span>
-                      )
-                    }
-                  >
-                    <div className="p-3.5 space-y-3">
-                      {/* 6 款原生推送模板选择胶囊 */}
-                      <div className="grid grid-cols-3 sm:grid-cols-6 gap-1.5">
-                        {(
-                          [
-                            { id: "telegram", label: "Telegram", sub: "Bot 秒推" },
-                            { id: "bark", label: "iOS Bark", sub: "锁屏强提醒" },
-                            { id: "feishu", label: "飞书", sub: "交互卡片" },
-                            { id: "dingtalk", label: "钉钉", sub: "加签机器人" },
-                            { id: "wecom", label: "企业微信", sub: "群机器人" },
-                            { id: "custom", label: "通用 JSON", sub: "自定义接口" },
-                          ] as const
-                        ).map((tpl) => {
-                          const active = whPlatform === tpl.id;
-                          return (
-                            <button
-                              key={tpl.id}
-                              type="button"
-                              onClick={() => setWhPlatform(tpl.id)}
-                              className={`flex flex-col items-center justify-center rounded-xl border px-2 py-1.5 text-center transition cursor-pointer ${
-                                active
-                                  ? "md-active-pill md-text-accent font-bold shadow-2xs"
-                                  : "border-slate-200/80 dark:border-white/10 bg-white/80 dark:bg-white/[0.03] text-slate-600 dark:text-slate-300 hover:bg-slate-100/80 dark:hover:bg-white/[0.06]"
-                              }`}
-                            >
-                              <span className="md-fs-xs leading-tight">
-                                {tpl.label}
-                              </span>
-                              <span className="md-fs-2xs opacity-65 leading-tight mt-0.5">
-                                {tpl.sub}
-                              </span>
-                            </button>
-                          );
-                        })}
-                      </div>
-
-                      <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
-                        <input
-                          value={whName}
-                          onChange={(e) => setWhName(e.target.value)}
-                          placeholder={
-                            whPlatform === "telegram"
-                              ? "通道名称（如：我的 TG 接码号）"
-                              : whPlatform === "bark"
-                                ? "通道名称（如：iPhone 锁屏提醒）"
-                                : "通道名称（如：飞书接码通知群）"
-                          }
-                          className={INPUT_CLS}
-                        />
-                        <input
-                          value={whUrl}
-                          onChange={(e) => setWhUrl(e.target.value)}
-                          placeholder={
-                            whPlatform === "telegram"
-                              ? "直接粘贴 Bot Token (如 123456:AAH...) 或完整 sendMessage URL"
-                              : whPlatform === "bark"
-                                ? "直接粘贴 Bark Device Key 或自建 https://bark.xxx.com/Key"
-                                : whPlatform === "feishu"
-                                  ? "https://open.feishu.cn/open-apis/bot/v2/hook/..."
-                                  : whPlatform === "dingtalk"
-                                    ? "https://oapi.dingtalk.com/robot/send?access_token=..."
-                                    : whPlatform === "wecom"
-                                      ? "https://qyapi.weixin.qq.com/cgi-bin/webhook/send?key=..."
-                                      : "https://hooks.example.com/maildesk"
-                          }
-                          className={`${INPUT_CLS} sm:col-span-2 font-mono`}
-                        />
-                      </div>
-
-                      {(whPlatform === "telegram" || whPlatform === "bark") && (
-                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                          <input
-                            value={whChatId}
-                            onChange={(e) => setWhChatId(e.target.value)}
-                            placeholder={
-                              whPlatform === "telegram"
-                                ? "必填：目标 Chat ID（个人数字 ID 或 -100 开头的群组 ID）"
-                                : "可选：Bark 通知分组名（默认 MailDesk，自动开启下拉一键复制验证码）"
-                            }
-                            className={`${INPUT_CLS} sm:col-span-2 font-mono`}
-                          />
-                        </div>
-                      )}
-
-                      {(whPlatform === "feishu" ||
-                        whPlatform === "dingtalk" ||
-                        whPlatform === "custom") && (
-                        <input
-                          type="password"
-                          value={whSecret}
-                          onChange={(e) => setWhSecret(e.target.value)}
-                          placeholder={
-                            whPlatform === "feishu"
-                              ? "可选：飞书机器人「签名校验」密钥（留空表示未开启签名校验）"
-                              : whPlatform === "dingtalk"
-                                ? "可选：钉钉机器人 SEC... 加签密钥（自动计算 timestamp & sign）"
-                                : "可选：HMAC-SHA256 签名密钥（生成 X-MailDesk-Signature 头）"
-                          }
-                          className={INPUT_CLS}
-                        />
-                      )}
-
-                      <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5">
-                        <div
-                          onClick={() => setWhPushAllCodes((v) => !v)}
-                          className="inline-flex items-center gap-2 cursor-pointer select-none"
-                        >
-                          <UiSwitch
-                            size="sm"
-                            checked={whPushAllCodes}
-                            onChange={setWhPushAllCodes}
-                          />
-                          <span className="md-fs-xs font-semibold text-slate-700 dark:text-slate-200">
-                            提取到新验证码或验证链接时自动推送（免配正则规则）
-                          </span>
-                        </div>
-
-                        <div className="flex items-center gap-1.5">
-                          <motion.button
-                            type="button"
-                            whileTap={{ scale: 0.96 }}
-                            disabled={
-                              !whUrl.trim() ||
-                              (whPlatform === "telegram" && !whChatId.trim()) ||
-                              testingWhKey === "draft"
-                            }
-                            onClick={() =>
-                              handleTestWebhook(buildDraftWebhook(), "draft")
-                            }
-                            className="rounded-xl border border-emerald-500/35 bg-emerald-500/10 px-3 py-1.5 text-xs font-bold text-emerald-700 dark:text-emerald-300 hover:bg-emerald-500/18 disabled:opacity-40 transition cursor-pointer"
-                          >
-                            {testingWhKey === "draft"
-                              ? "推送中…"
-                              : "⚡ 测试推送"}
-                          </motion.button>
-                          <motion.button
-                            type="button"
-                            whileTap={{ scale: 0.96 }}
-                            disabled={
-                              !whUrl.trim() ||
-                              (whPlatform === "telegram" && !whChatId.trim())
-                            }
-                            onClick={handleCreateWebhook}
-                            className="md-accent-gradient rounded-xl px-3.5 py-1.5 font-semibold text-white shrink-0 disabled:opacity-40 cursor-pointer"
-                          >
-                            {editingWhId ? "更新通道" : "保存通道"}
-                          </motion.button>
-                        </div>
-                      </div>
-                    </div>
-                  </SettingGroup>
-
-                  {webhooks.length > 0 && (
-                    <SettingGroup title={`已配置推送通道 (${webhooks.length})`}>
-                      {webhooks.map((w) => {
-                        const plat = (w.platform || "custom") as WebhookPlatform;
-                        const platLabel: Record<WebhookPlatform, string> = {
-                          telegram: "Telegram",
-                          bark: "iOS Bark",
-                          feishu: "飞书",
-                          dingtalk: "钉钉",
-                          wecom: "企业微信",
-                          custom: "通用 JSON",
-                        };
-                        const testKey = `saved-${w.webhookId}`;
-                        return (
-                          <div
-                            key={w.webhookId}
-                            className="flex items-center justify-between gap-2 px-3.5 py-2.5"
-                          >
-                            <div className="min-w-0 space-y-0.5">
-                              <div className="flex items-center gap-1.5 flex-wrap">
-                                <span className="md-active-pill md-text-accent md-fs-2xs rounded-md border px-1.5 py-0.5 font-bold">
-                                  {platLabel[plat] || "Webhook"}
-                                </span>
-                                <span className="font-bold text-slate-800 dark:text-slate-100">
-                                  {w.name}
-                                </span>
-                                {(w.pushAllCodes ?? true) && (
-                                  <span className="md-fs-2xs rounded-md bg-emerald-500/12 px-1.5 py-0.5 font-semibold text-emerald-700 dark:text-emerald-300">
-                                    自动推码
-                                  </span>
-                                )}
-                                {w.chatId && (
-                                  <span className="md-fs-2xs font-mono text-slate-400">
-                                    ID: {w.chatId}
-                                  </span>
-                                )}
-                              </div>
-                              <div className="md-fs-xs text-slate-400 truncate font-mono max-w-[26rem]">
-                                {w.url}
-                              </div>
-                            </div>
-                            <div className="flex items-center gap-2 shrink-0">
-                              <button
-                                type="button"
-                                disabled={testingWhKey === testKey}
-                                onClick={() => handleTestWebhook(w, testKey)}
-                                className="md-fs-xs rounded-lg border border-emerald-500/30 bg-emerald-500/10 px-2 py-1 font-bold text-emerald-700 dark:text-emerald-300 hover:bg-emerald-500/18 disabled:opacity-40 transition cursor-pointer"
-                              >
-                                {testingWhKey === testKey ? "发送中…" : "测试"}
-                              </button>
-                              <button
-                                type="button"
-                                onClick={() => {
-                                  setEditingWhId(w.webhookId);
-                                  setWhPlatform(plat);
-                                  setWhName(w.name);
-                                  setWhUrl(w.url);
-                                  setWhChatId(w.chatId || "");
-                                  setWhSecret("");
-                                  setWhPushAllCodes(w.pushAllCodes ?? true);
-                                }}
-                                className="md-text-accent md-fs-xs font-semibold hover:underline cursor-pointer"
-                              >
-                                编辑
-                              </button>
-                              <UiSwitch
-                                size="sm"
-                                checked={w.enabled}
-                                onChange={async (on) => {
-                                  await api.saveWebhook({ ...w, enabled: on });
-                                  reloadExtras();
-                                }}
-                              />
-                              <button
-                                type="button"
-                                onClick={async () => {
-                                  await api.deleteWebhook(w.webhookId!);
-                                  if (editingWhId === w.webhookId) {
-                                    resetWebhookForm();
-                                  }
-                                  reloadExtras();
-                                }}
-                                className="text-slate-400 hover:text-red-500 transition cursor-pointer"
-                              >
-                                <Trash2 className="h-3.5 w-3.5" />
-                              </button>
-                            </div>
-                          </div>
-                        );
-                      })}
-                    </SettingGroup>
-                  )}
-
-                  <SettingGroup title="自定义域名安全白名单（官方 TG / Bark / 飞书 / 钉钉 / 企微已内置免填）">
-                    <div className="p-3.5 space-y-1.5">
-                      <label className="md-fs-xs block font-semibold text-slate-600 dark:text-slate-300">
-                        额外允许推送的自建公网 HTTPS 域名（保存自建 Bark / Webhook 时也会自动校验加入）
-                      </label>
-                      <input
-                        value={whHostsInput}
-                        onChange={(e) => setWhHostsInput(e.target.value)}
-                        placeholder="bark.yourdomain.com, hooks.example.com"
-                        className={INPUT_CLS}
-                      />
-                    </div>
-                  </SettingGroup>
-                </>
-              )}
-
-              {activeNav === "automation" && (
-                <>
-                  <SettingGroup title="新建收件自动化规则">
-                    <div className="p-3.5 space-y-2.5">
-                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                        <input
-                          value={ruleName}
-                          onChange={(e) => setRuleName(e.target.value)}
-                          placeholder="规则名称（如：验证码推送飞书）"
-                          className={INPUT_CLS}
-                        />
-                        <input
-                          value={rulePattern}
-                          onChange={(e) => setRulePattern(e.target.value)}
-                          placeholder="匹配正则表达式（如 \b\d{6}\b）"
-                          className={`${INPUT_CLS} font-mono`}
-                        />
-                      </div>
-                      <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
-                        <UiSelect
-                          size="sm"
-                          value={ruleWebhookId}
-                          onChange={setRuleWebhookId}
-                          options={[
-                            { value: "", label: "不推送 Webhook" },
-                            ...webhooks.map((w) => ({
-                              value: String(w.webhookId!),
-                              label: `推送：${w.name}`,
-                            })),
-                          ]}
-                        />
-                        <input
-                          value={ruleForward}
-                          onChange={(e) => setRuleForward(e.target.value)}
-                          placeholder="SMTP 转发目标邮箱（可选）"
-                          className={INPUT_CLS}
-                        />
-                        <motion.button
-                          whileTap={{ scale: 0.96 }}
-                          disabled={!ruleName.trim() || !rulePattern.trim()}
-                          onClick={handleCreateRule}
-                          className="md-accent-gradient rounded-xl px-3 py-1.5 font-semibold text-white disabled:opacity-40 cursor-pointer"
-                        >
-                          保存规则
-                        </motion.button>
-                      </div>
-                    </div>
-                  </SettingGroup>
-
-                  {rules.length > 0 ? (
-                    <SettingGroup title={`生效中的规则 (${rules.length})`}>
-                      {rules.map((r) => (
-                        <div
-                          key={r.ruleId}
-                          className="flex items-center justify-between gap-2 px-3.5 py-2.5"
-                        >
-                          <div className="min-w-0">
-                            <span className="font-bold text-slate-800 dark:text-slate-100">
-                              {r.name}
-                            </span>
-                            <code className="md-fs-xs ml-2 rounded bg-slate-200/70 dark:bg-white/10 px-1.5 py-0.5 font-mono">
-                              {r.pattern}
-                            </code>
-                            {r.forwardTo && (
-                              <span className="md-fs-xs ml-2 text-slate-400">
-                                → {r.forwardTo}
-                              </span>
-                            )}
-                          </div>
-                          <button
-                            onClick={async () => {
-                              await api.deleteAutomationRule(r.ruleId!);
-                              reloadExtras();
-                            }}
-                            className="text-slate-400 hover:text-red-500 transition cursor-pointer shrink-0"
-                          >
-                            <Trash2 className="h-3.5 w-3.5" />
-                          </button>
-                        </div>
-                      ))}
-                    </SettingGroup>
-                  ) : (
-                    <div className="rounded-2xl border border-dashed border-slate-200 dark:border-white/10 py-8 text-center text-slate-400">
-                      暂未配置自动化规则，添加后可在取件命中时自动推送 Webhook 或转发邮件
-                    </div>
-                  )}
-                </>
-              )}
-
-              {activeNav === "translation" && (
-                <SettingGroup title="邮件正文一键翻译策略">
-                  <SettingRow
-                    title="默认翻译目标语言"
-                    desc="阅读外文邮件点击“翻译”按钮时的输出语言"
-                  >
-                    <UiSelect
-                      size="sm"
-                      className="w-48"
-                      value={ent.translationLanguage}
-                      onChange={(val) =>
-                        setEnt({ ...ent, translationLanguage: val })
-                      }
-                      options={TRANSLATION_LANGUAGES.map((l) => ({
-                        value: l.code,
-                        label: `${l.label} (${l.code})`,
-                      }))}
-                    />
-                  </SettingRow>
-
-                  <SettingRow
-                    title="调用外部翻译接口前弹窗确认"
-                    desc="防止包含敏感验证码或私密内容的邮件在未确认前发往翻译服务"
-                    onClickRow={() =>
-                      setEnt({
-                        ...ent,
-                        translationConfirm: !ent.translationConfirm,
-                      })
-                    }
-                  >
-                    <UiSwitch
-                      checked={ent.translationConfirm}
-                      onChange={(on) =>
-                        setEnt({ ...ent, translationConfirm: on })
-                      }
-                    />
-                  </SettingRow>
-                </SettingGroup>
-              )}
-
-              {activeNav === "dashboard" && (
-                <>
-                  <SettingGroup
-                    title="应用级隐私 PIN 码锁屏与闲置自动上锁"
-                    extra={
-                      ent.appLockPinHash ? (
-                        <span className="md-fs-2xs inline-flex items-center gap-1 rounded-full border border-emerald-500/30 bg-emerald-500/12 px-2 py-0.5 font-bold text-emerald-700 dark:text-emerald-300">
-                          <Lock className="h-2.5 w-2.5" />
-                          PIN 锁已启用
-                        </span>
-                      ) : (
-                        <span className="md-fs-2xs text-slate-400">未启用</span>
-                      )
-                    }
-                  >
-                    <div className="p-3.5 space-y-2.5">
-                      <p className="md-fs-xs text-slate-500 dark:text-slate-400 leading-relaxed">
-                        启用后，冷启动打开软件或按下{" "}
-                        <kbd className="rounded border border-slate-200 dark:border-white/15 bg-white dark:bg-white/10 px-1.5 py-0.5 font-mono font-bold">
-                          Ctrl+L
-                        </kbd>{" "}
-                        将唤起毛玻璃隐私锁屏遮罩，防止他人偷看明文密码、Refresh Token 与邮件内容；锁定期间后台定时取件、IMAP IDLE 秒级接码与 Token 自动保活仍全速不间断运行。
-                      </p>
-                      <div className="flex flex-wrap items-center gap-2">
-                        {ent.appLockPinHash ? (
-                          <input
-                            type="password"
-                            value={currentPinInput}
-                            onChange={(e) => setCurrentPinInput(e.target.value)}
-                            placeholder="当前旧 PIN 码"
-                            className={`${INPUT_CLS} !w-36`}
-                          />
-                        ) : null}
-                        <input
-                          type="password"
-                          value={newPinInput}
-                          onChange={(e) => setNewPinInput(e.target.value)}
-                          placeholder={
-                            ent.appLockPinHash
-                              ? "输入新 PIN 码 (4-12 位)"
-                              : "设置 PIN 码 (4-12 位)"
-                          }
-                          className={`${INPUT_CLS} !w-44`}
-                        />
-                        <motion.button
-                          type="button"
-                          whileTap={{ scale: 0.96 }}
-                          disabled={
-                            savingPin ||
-                            newPinInput.trim().length < 4 ||
-                            (Boolean(ent.appLockPinHash) &&
-                              !currentPinInput.trim())
-                          }
-                          onClick={async () => {
-                            setSavingPin(true);
-                            try {
-                              const updated = await api.setAppLockPin(
-                                newPinInput.trim(),
-                                currentPinInput.trim() || undefined,
-                              );
-                              setEnt((prev) => ({
-                                ...prev,
-                                appLockPinHash: updated.appLockPinHash,
-                              }));
-                              onPinSettingsUpdated?.(updated);
-                              setCurrentPinInput("");
-                              setNewPinInput("");
-                              onToast("应用锁 PIN 码已设置并生效");
-                            } catch (e) {
-                              onToast(`设置 PIN 码失败：${String(e)}`);
-                            } finally {
-                              setSavingPin(false);
-                            }
-                          }}
-                          className="md-accent-gradient rounded-xl px-3.5 py-1.5 font-semibold text-white disabled:opacity-40 cursor-pointer whitespace-nowrap"
-                        >
-                          {ent.appLockPinHash ? "修改 PIN 码" : "启用 PIN 锁"}
-                        </motion.button>
-
-                        {ent.appLockPinHash ? (
-                          <button
-                            type="button"
-                            disabled={savingPin || !currentPinInput.trim()}
-                            onClick={async () => {
-                              setSavingPin(true);
-                              try {
-                                const updated = await api.setAppLockPin(
-                                  "",
-                                  currentPinInput.trim(),
-                                );
-                                setEnt((prev) => ({
-                                  ...prev,
-                                  appLockPinHash: "",
-                                }));
-                                onPinSettingsUpdated?.(updated);
-                                setCurrentPinInput("");
-                                setNewPinInput("");
-                                onToast("已关闭应用级 PIN 码锁屏");
-                              } catch (e) {
-                                onToast(`关闭 PIN 锁失败：${String(e)}`);
-                              } finally {
-                                setSavingPin(false);
-                              }
-                            }}
-                            title="需先填写左侧当前旧 PIN 码后点击关闭"
-                            className="rounded-xl border border-red-200 dark:border-red-500/25 bg-red-500/8 px-3 py-1.5 font-semibold text-red-600 dark:text-red-400 hover:bg-red-500/15 disabled:opacity-40 transition cursor-pointer whitespace-nowrap"
-                          >
-                            关闭 PIN 锁
-                          </button>
-                        ) : null}
-                      </div>
-                    </div>
-
-                    <SettingRow
-                      title="闲置无操作自动上锁时间"
-                      desc="当鼠标与键盘在设定时间内无操作时自动锁定界面"
-                      disabled={!ent.appLockPinHash}
-                    >
-                      <UiSelect
-                        size="sm"
-                        className="w-48"
-                        disabled={!ent.appLockPinHash}
-                        value={String(ent.appLockAutoMinutes ?? 0)}
-                        onChange={(val) =>
-                          setEnt({
-                            ...ent,
-                            appLockAutoMinutes: Number(val) || 0,
-                          })
-                        }
-                        options={[
-                          { value: "0", label: "不自动上锁（仅手动/启动）" },
-                          { value: "1", label: "闲置 1 分钟自动上锁" },
-                          { value: "5", label: "闲置 5 分钟（推荐）" },
-                          { value: "15", label: "闲置 15 分钟自动上锁" },
-                          { value: "30", label: "闲置 30 分钟自动上锁" },
-                          { value: "60", label: "闲置 60 分钟自动上锁" },
-                        ]}
-                      />
-                    </SettingRow>
-                  </SettingGroup>
-
-                  <SettingGroup
-                    title={`${IS_MAC ? "macOS" : "Windows"} 启动与窗口关闭行为`}
-                  >
-                    <SettingRow
-                      title="启动开场动画"
-                      desc="打开软件时播放双层棱镜展开与视差叠化衔接过渡（关闭后冷启动直接展示主界面）"
-                      onClickRow={() =>
-                        handleToggleLaunchAnim(ui.launchAnimation === false)
-                      }
-                    >
-                      <div className="flex items-center gap-2">
-                        {onPreviewLaunchAnimation && (
-                          <button
-                            type="button"
-                            onClick={handlePreviewLaunchAnimClick}
-                            className="md-fs-xs md-active-pill md-text-accent inline-flex items-center gap-1 rounded-lg border px-2.5 py-1 font-bold hover:opacity-85 transition cursor-pointer"
-                          >
-                            <Play className="h-3 w-3 fill-current" />
-                            <span>预览动画</span>
-                          </button>
-                        )}
-                        <UiSwitch
-                          checked={ui.launchAnimation !== false}
-                          onChange={handleToggleLaunchAnim}
-                        />
-                      </div>
-                    </SettingRow>
-
-                    <SettingRow
-                      title={`登录 ${IS_MAC ? "macOS" : "Windows"} 时自动启动 MailDesk`}
-                      desc={
-                        IS_MAC
-                          ? "写入当前用户 LaunchAgents 自启项，无需管理员权限"
-                          : "写入当前用户自启项，无需管理员权限"
-                      }
-                      onClickRow={() =>
-                        setEnt({
-                          ...ent,
-                          autoStartEnabled: !ent.autoStartEnabled,
-                        })
-                      }
-                    >
-                      <UiSwitch
-                        checked={ent.autoStartEnabled}
-                        onChange={(on) =>
-                          setEnt({ ...ent, autoStartEnabled: on })
-                        }
-                      />
-                    </SettingRow>
-
-                    <SettingRow
-                      title="开机自启时静默隐藏至系统托盘"
-                      desc="不弹出主窗口，后台自动维持 IMAP IDLE 秒级接码与定时收件"
-                      disabled={!ent.autoStartEnabled}
-                      onClickRow={() =>
-                        ent.autoStartEnabled &&
-                        setEnt({
-                          ...ent,
-                          startMinimized: !ent.startMinimized,
-                        })
-                      }
-                    >
-                      <UiSwitch
-                        disabled={!ent.autoStartEnabled}
-                        checked={ent.startMinimized}
-                        onChange={(on) =>
-                          setEnt({ ...ent, startMinimized: on })
-                        }
-                      />
-                    </SettingRow>
-
-                    <SettingRow
-                      title="点击主窗口右上角关闭按钮时"
-                      desc="选择关闭窗口时的默认驻留策略"
-                    >
-                      <UiSelect
-                        size="sm"
-                        className="w-44"
-                        value={ent.closeAction}
-                        onChange={(val) =>
-                          setEnt({
-                            ...ent,
-                            closeAction: val as "ask" | "tray" | "exit",
-                          })
-                        }
-                        options={[
-                          { value: "ask", label: "每次弹窗询问" },
-                          { value: "tray", label: "最小化到系统托盘" },
-                          { value: "exit", label: "直接退出应用程序" },
-                        ]}
-                      />
-                    </SettingRow>
-
-                    {!IS_MAC && (
-                      <>
-                        <SettingRow
-                          title="启用系统级全局快捷键"
-                          desc="Alt+X 任意界面秒呼出/隐藏窗口 · Ctrl+Alt+C 免切出浏览器一键复制最新验证码"
-                          accentTone="emerald"
-                          onClickRow={() =>
-                            setEnt({
-                              ...ent,
-                              globalHotkeysEnabled: !(
-                                ent.globalHotkeysEnabled ?? true
-                              ),
-                            })
-                          }
-                        >
-                          <UiSwitch
-                            checked={ent.globalHotkeysEnabled ?? true}
-                            onChange={(on) =>
-                              setEnt({ ...ent, globalHotkeysEnabled: on })
-                            }
-                          />
-                        </SettingRow>
-
-                        <SettingRow
-                          title="隐藏至托盘时自动深度休眠省内存"
-                          desc="窗口隐藏驻留后台超过 25 秒自动修剪主进程与 WebView2 子进程内存工作集（内存直降 70%+）"
-                          onClickRow={() =>
-                            setEnt({
-                              ...ent,
-                              trayMemorySaver: !(ent.trayMemorySaver ?? true),
-                            })
-                          }
-                        >
-                          <UiSwitch
-                            checked={ent.trayMemorySaver ?? true}
-                            onChange={(on) =>
-                              setEnt({ ...ent, trayMemorySaver: on })
-                            }
-                          />
-                        </SettingRow>
-
-                        <SettingRow
-                          title="防截屏 / 防录屏隐私护盾 (Windows 原生)"
-                          desc="开启后在微信/QQ截图、OBS 录屏及远程桌面共享画面中本窗口将自动隐身，彻底防止明文密码与 Refresh Token 意外入镜泄露"
-                          accentTone="amber"
-                          onClickRow={() =>
-                            setEnt({
-                              ...ent,
-                              privacyScreenShield: !(
-                                ent.privacyScreenShield ?? false
-                              ),
-                            })
-                          }
-                        >
-                          <UiSwitch
-                            checked={ent.privacyScreenShield ?? false}
-                            onChange={(on) =>
-                              setEnt({ ...ent, privacyScreenShield: on })
-                            }
-                          />
-                        </SettingRow>
-                      </>
-                    )}
-                  </SettingGroup>
-
-                  <SettingGroup title="工作台总览 4 个快捷指令槽位">
-                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 p-3.5">
+                  <SettingGroup title="工作台概览页快捷指令槽位">
+                    <div className="grid grid-cols-2 gap-2.5 p-3.5">
                       {[0, 1, 2, 3].map((slot) => (
                         <div key={slot} className="space-y-1">
-                          <span className="md-fs-xs font-semibold text-slate-500 dark:text-slate-400">
-                            快捷指令位 {slot + 1}
+                          <span className="md-fs-2xs font-semibold text-slate-500 dark:text-slate-400">
+                            快捷槽位 {slot + 1}
                           </span>
                           <UiSelect
                             size="sm"
@@ -2346,13 +1418,1778 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 </>
               )}
 
+              {/* ==================== 3. 阅读与翻译 ==================== */}
+              {activeNav === "translation" && (
+                <>
+                  <PaneHeader
+                    title="阅读与翻译"
+                    subtitle="管理邮件正文的深色护眼渲染、远程图片防护与一键翻译"
+                  />
+
+                  <SettingGroup title="正文渲染与图像安全">
+                    <SettingRow
+                      title="深色主题 HTML 邮件智能护眼"
+                      desc="深色模式下柔和反色白底 HTML 邮件，同时保持图片与徽标原色"
+                      onClickRow={() =>
+                        setUi((prev) => ({
+                          ...prev,
+                          emailDarkMode:
+                            prev.emailDarkMode === "light" ? "auto" : "light",
+                        }))
+                      }
+                    >
+                      <UiSwitch
+                        checked={ui.emailDarkMode !== "light"}
+                        onChange={(on) =>
+                          setUi((prev) => ({
+                            ...prev,
+                            emailDarkMode: on ? "auto" : "light",
+                          }))
+                        }
+                      />
+                    </SettingRow>
+
+                    <SettingRow
+                      title="自动安全加载远程图片"
+                      desc="通过文件魔数签名与公网 IP 安全校验后渲染外部图片"
+                      onClickRow={() =>
+                        setEnt({ ...ent, autoLoadImages: !ent.autoLoadImages })
+                      }
+                    >
+                      <UiSwitch
+                        checked={ent.autoLoadImages}
+                        onChange={(on) =>
+                          setEnt({ ...ent, autoLoadImages: on })
+                        }
+                      />
+                    </SettingRow>
+                  </SettingGroup>
+
+                  <SettingGroup title="外文邮件一键翻译">
+                    <SettingRow
+                      title="默认翻译目标语言"
+                      desc="阅读器内点击“翻译”按钮时的输出语种"
+                    >
+                      <UiSelect
+                        size="sm"
+                        className="w-48"
+                        value={ent.translationLanguage}
+                        onChange={(val) =>
+                          setEnt({ ...ent, translationLanguage: val })
+                        }
+                        options={TRANSLATION_LANGUAGES.map((l) => ({
+                          value: l.code,
+                          label: `${l.label} (${l.code})`,
+                        }))}
+                      />
+                    </SettingRow>
+
+                    <SettingRow
+                      title="调用翻译接口前弹窗确认"
+                      desc="防止包含敏感验证码或私密内容的邮件被误发送至翻译服务"
+                      onClickRow={() =>
+                        setEnt({
+                          ...ent,
+                          translationConfirm: !ent.translationConfirm,
+                        })
+                      }
+                    >
+                      <UiSwitch
+                        checked={ent.translationConfirm}
+                        onChange={(on) =>
+                          setEnt({ ...ent, translationConfirm: on })
+                        }
+                      />
+                    </SettingRow>
+                  </SettingGroup>
+                </>
+              )}
+
+              {/* ==================== 4. 收件与接码 ==================== */}
+              {activeNav === "fetch" && (
+                <>
+                  <PaneHeader
+                    title="收件与接码"
+                    subtitle="配置邮件同步目录、极速省流策略、验证码提取与远端后处理"
+                  />
+
+                  <SettingGroup title="同步目录与省流加速">
+                    <SettingRow
+                      title="同时扫描垃圾箱 / 废件箱"
+                      desc="自动同步 Junk / Spam / Trash，防止验证码邮件漏收"
+                      onClickRow={() =>
+                        setEnt({ ...ent, includeSpecial: !ent.includeSpecial })
+                      }
+                    >
+                      <UiSwitch
+                        checked={ent.includeSpecial}
+                        onChange={(on) =>
+                          setEnt({ ...ent, includeSpecial: on })
+                        }
+                      />
+                    </SettingRow>
+
+                    <SettingRow
+                      title="同步“已发送”邮件记录"
+                      desc="用于本地发件归档查阅与工作台发件统计"
+                      onClickRow={() =>
+                        setEnt({
+                          ...ent,
+                          includeSent: !(ent.includeSent ?? true),
+                        })
+                      }
+                    >
+                      <UiSwitch
+                        checked={ent.includeSent ?? true}
+                        onChange={(on) => setEnt({ ...ent, includeSent: on })}
+                      />
+                    </SettingRow>
+
+                    <SettingRow
+                      title="仅接收最近邮件"
+                      desc="服务端直接过滤陈年旧信，大幅加快老号批量取件速度"
+                    >
+                      <div className="inline-flex flex-wrap items-center gap-0.5 rounded-xl bg-slate-200/65 dark:bg-white/[0.06] p-0.5">
+                        {(
+                          [
+                            { d: 0, label: "不限" },
+                            { d: 1, label: "1天" },
+                            { d: 3, label: "3天" },
+                            { d: 7, label: "7天" },
+                            { d: 15, label: "15天" },
+                            { d: 30, label: "30天" },
+                          ] as const
+                        ).map((opt) => {
+                          const active = (ent.fetchRecentDays ?? 0) === opt.d;
+                          return (
+                            <button
+                              key={opt.d}
+                              type="button"
+                              onClick={() =>
+                                setEnt({ ...ent, fetchRecentDays: opt.d })
+                              }
+                              className={`md-fs-xs rounded-lg px-2 py-1 font-semibold transition cursor-pointer ${
+                                active
+                                  ? "md-pane-1 md-text-accent shadow-2xs"
+                                  : "text-slate-500 dark:text-slate-400 hover:text-slate-800 dark:hover:text-slate-200"
+                              }`}
+                            >
+                              {opt.label}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </SettingRow>
+
+                    <SettingRow
+                      title="极速轻量收信（仅拉邮件头与摘要）"
+                      desc="跳过大正文与附件下载，显著节省动态代理流量"
+                      onClickRow={() =>
+                        setEnt({
+                          ...ent,
+                          fetchHeadersOnly: !(ent.fetchHeadersOnly ?? false),
+                        })
+                      }
+                    >
+                      <UiSwitch
+                        checked={ent.fetchHeadersOnly ?? false}
+                        onChange={(on) =>
+                          setEnt({ ...ent, fetchHeadersOnly: on })
+                        }
+                      />
+                    </SettingRow>
+
+                    <SettingRow
+                      title="单目录最多拉取封数"
+                      desc="收件箱、垃圾箱与已发送各自独立计算（0 为不限）"
+                    >
+                      <input
+                        type="number"
+                        min={0}
+                        value={ent.maxMessages}
+                        onChange={(e) =>
+                          setEnt({
+                            ...ent,
+                            maxMessages: Math.max(0, Number(e.target.value)),
+                          })
+                        }
+                        className={`${INPUT_CLS} !w-24 text-center tabular-nums`}
+                      />
+                    </SettingRow>
+
+                    <SettingRow
+                      title="主扫描目录名称"
+                      desc="多个目录用逗号分隔，默认 INBOX"
+                    >
+                      <input
+                        value={foldersInput}
+                        onChange={(e) => setFoldersInput(e.target.value)}
+                        className={`${INPUT_CLS} !w-44`}
+                      />
+                    </SettingRow>
+                  </SettingGroup>
+
+                  <SettingGroup title="验证码提取与归档">
+                    <SettingRow
+                      title="秒级接码自动复制"
+                      desc="开启实时监听的邮箱收到新验证码时自动写入系统剪贴板"
+                      onClickRow={() =>
+                        setEnt({
+                          ...ent,
+                          autoCopyCodeOnIdle: !ent.autoCopyCodeOnIdle,
+                        })
+                      }
+                    >
+                      <UiSwitch
+                        checked={ent.autoCopyCodeOnIdle}
+                        onChange={(on) =>
+                          setEnt({ ...ent, autoCopyCodeOnIdle: on })
+                        }
+                      />
+                    </SettingRow>
+
+                    <SettingRow
+                      title="落盘保存原始 .eml 文件"
+                      desc="关闭后仅存入本地加密数据库，节省长期磁盘占用"
+                      onClickRow={() =>
+                        setEnt({ ...ent, saveEml: !ent.saveEml })
+                      }
+                    >
+                      <UiSwitch
+                        checked={ent.saveEml}
+                        onChange={(on) => setEnt({ ...ent, saveEml: on })}
+                      />
+                    </SettingRow>
+
+                    <div>
+                      <button
+                        type="button"
+                        onClick={() => setShowAdvancedExtract((v) => !v)}
+                        className="flex w-full items-center justify-between px-4 py-2.5 text-left hover:bg-slate-100/65 dark:hover:bg-white/[0.028] transition cursor-pointer"
+                      >
+                        <div className="flex items-center gap-2">
+                          <span className="font-semibold text-slate-800 dark:text-slate-100">
+                            高级提取关键词与自定义正则
+                          </span>
+                          <span className="md-fs-2xs rounded-md bg-slate-200/75 dark:bg-white/10 px-1.5 py-0.5 text-slate-500 dark:text-slate-400">
+                            {ent.extractPattern.trim()
+                              ? "已启用自定义正则"
+                              : "默认内置智能引擎"}
+                          </span>
+                        </div>
+                        <ChevronDown
+                          className={`h-3.5 w-3.5 text-slate-400 transition-transform ${
+                            showAdvancedExtract ? "rotate-180" : ""
+                          }`}
+                        />
+                      </button>
+
+                      {showAdvancedExtract && (
+                        <div className="px-4 pb-3.5 pt-1 space-y-2.5 bg-white/45 dark:bg-black/15">
+                          <div>
+                            <label className="md-fs-2xs block mb-1 font-semibold text-slate-500 dark:text-slate-400">
+                              提取触发关键词（逗号分隔）
+                            </label>
+                            <input
+                              value={keywordsInput}
+                              onChange={(e) => setKeywordsInput(e.target.value)}
+                              className={INPUT_CLS}
+                            />
+                          </div>
+                          <div>
+                            <label className="md-fs-2xs block mb-1 font-semibold text-slate-500 dark:text-slate-400">
+                              自定义提取正则（可选，留空使用内置验证码与激活链接引擎）
+                            </label>
+                            <input
+                              value={ent.extractPattern}
+                              onChange={(e) =>
+                                setEnt({
+                                  ...ent,
+                                  extractPattern: e.target.value,
+                                })
+                              }
+                              placeholder="例如：CODE-[0-9]{6}"
+                              className={`${INPUT_CLS} font-mono`}
+                            />
+                          </div>
+                        </div>
+                      )}
+                    </div>
+                  </SettingGroup>
+
+                  <SettingGroup title="远端服务器后处理">
+                    <SettingRow
+                      title="拉取后对远端邮件执行动作"
+                      desc="默认只读安全模式，不改动服务器原邮件状态"
+                    >
+                      <UiSelect
+                        size="sm"
+                        className="w-48"
+                        value={ent.postAction}
+                        onChange={(val) =>
+                          setEnt({ ...ent, postAction: val as PostAction })
+                        }
+                        options={[
+                          { value: "none", label: "不执行修改（只读安全）" },
+                          { value: "mark_read", label: "标记远端为已读" },
+                          { value: "move", label: "移动至指定目录" },
+                          { value: "delete", label: "删除远端匹配邮件" },
+                        ]}
+                      />
+                    </SettingRow>
+
+                    {ent.postAction === "move" && (
+                      <SettingRow
+                        title="远端目标目录名称"
+                        desc="需已存在于远端 IMAP / Graph 邮箱中"
+                      >
+                        <input
+                          value={ent.actionTarget}
+                          onChange={(e) =>
+                            setEnt({ ...ent, actionTarget: e.target.value })
+                          }
+                          placeholder="Archive"
+                          className={`${INPUT_CLS} !w-40`}
+                        />
+                      </SettingRow>
+                    )}
+
+                    {ent.postAction !== "none" && (
+                      <SettingRow
+                        title="确认允许执行远端修改"
+                        desc="安全锁：开启后上述远端已读、移动或删除动作才会实际执行"
+                        onClickRow={() =>
+                          setEnt({
+                            ...ent,
+                            confirmActions: !ent.confirmActions,
+                          })
+                        }
+                      >
+                        <UiSwitch
+                          checked={ent.confirmActions}
+                          onChange={(on) =>
+                            setEnt({ ...ent, confirmActions: on })
+                          }
+                        />
+                      </SettingRow>
+                    )}
+                  </SettingGroup>
+                </>
+              )}
+
+              {/* ==================== 5. 代理池管理 ==================== */}
+              {activeNav === "proxy" && (
+                <>
+                  <PaneHeader
+                    title="代理池管理"
+                    subtitle="配置全局代理轮询、单 IP 带载上限与节点并发测速"
+                    extra={
+                      <div className="flex items-center gap-1.5">
+                        <motion.button
+                          type="button"
+                          whileTap={{ scale: 0.96 }}
+                          disabled={testingProxies || proxies.length === 0}
+                          onClick={handleSpeedTestAll}
+                          className="md-fs-xs inline-flex items-center gap-1 rounded-xl bg-emerald-600 hover:bg-emerald-500 px-2.5 py-1.5 font-semibold text-white shadow-2xs disabled:opacity-40 transition cursor-pointer"
+                        >
+                          <Gauge className="h-3 w-3" />
+                          {testingProxies ? "测速中…" : "全部测速"}
+                        </motion.button>
+                        <motion.button
+                          type="button"
+                          whileTap={{ scale: 0.96 }}
+                          disabled={proxies.length === 0}
+                          onClick={handlePruneDeadProxies}
+                          className="md-fs-xs inline-flex items-center gap-1 rounded-xl border border-red-400/35 bg-red-500/8 px-2.5 py-1.5 font-semibold text-red-600 dark:text-red-400 hover:bg-red-500/15 disabled:opacity-40 transition cursor-pointer"
+                        >
+                          <ShieldX className="h-3 w-3" />
+                          剔除失效
+                        </motion.button>
+                      </div>
+                    }
+                  />
+
+                  <SettingGroup title="轮询策略">
+                    <SettingRow
+                      title="启用全局代理池轮询"
+                      desc="未绑定专属代理的账号自动轮换可用节点；已绑定账号固定走专属代理"
+                      onClickRow={() =>
+                        setEnt({
+                          ...ent,
+                          proxyFetchEnabled: !ent.proxyFetchEnabled,
+                        })
+                      }
+                    >
+                      <UiSwitch
+                        checked={ent.proxyFetchEnabled}
+                        onChange={(on) =>
+                          setEnt({ ...ent, proxyFetchEnabled: on })
+                        }
+                      />
+                    </SettingRow>
+
+                    <SettingRow
+                      title="单 IP 最大带载邮箱数"
+                      desc="单个节点累计服务达 N 个账号后自动切换下一 IP，池满自动调 API 补池（0 为不限）"
+                    >
+                      <input
+                        type="number"
+                        min={0}
+                        max={10000}
+                        value={ent.proxyMaxAccountsPerIp ?? 0}
+                        onChange={(e) =>
+                          setEnt({
+                            ...ent,
+                            proxyMaxAccountsPerIp: Math.max(
+                              0,
+                              Number(e.target.value) || 0,
+                            ),
+                          })
+                        }
+                        className={`${INPUT_CLS} !w-24 text-center tabular-nums`}
+                      />
+                    </SettingRow>
+                  </SettingGroup>
+
+                  <SettingGroup
+                    title="添加与获取代理节点"
+                    extra={
+                      <div className="inline-flex items-center rounded-xl bg-slate-200/70 dark:bg-white/[0.06] p-0.5">
+                        {(
+                          [
+                            { id: "batch" as const, label: "批量粘贴" },
+                            { id: "api" as const, label: "动态 API" },
+                            { id: "single" as const, label: "单条添加" },
+                          ] as const
+                        ).map((tab) => {
+                          const active = proxyAddTab === tab.id;
+                          return (
+                            <button
+                              key={tab.id}
+                              type="button"
+                              onClick={() => setProxyAddTab(tab.id)}
+                              className={`md-fs-2xs rounded-lg px-2.5 py-1 font-bold transition cursor-pointer ${
+                                active
+                                  ? "md-pane-1 md-text-accent shadow-2xs"
+                                  : "text-slate-500 dark:text-slate-400 hover:text-slate-800 dark:hover:text-slate-200"
+                              }`}
+                            >
+                              {tab.label}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    }
+                  >
+                    {proxyAddTab === "batch" && (
+                      <div className="p-3.5 space-y-2.5">
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="md-fs-xs text-slate-500 dark:text-slate-400">
+                            每行一条：支持{" "}
+                            <code className="font-mono">IP:Port</code> 或{" "}
+                            <code className="font-mono">IP:Port:User:Pass</code>
+                          </span>
+                          <UiSelect
+                            size="sm"
+                            className="w-32"
+                            value={ent.proxyType}
+                            onChange={(val) =>
+                              setEnt({ ...ent, proxyType: val as ProxyType })
+                            }
+                            options={[
+                              { value: "socks5", label: "SOCKS5 协议" },
+                              { value: "http", label: "HTTP 协议" },
+                            ]}
+                          />
+                        </div>
+                        <div className="flex gap-2">
+                          <textarea
+                            rows={3}
+                            value={proxyBatchText}
+                            onChange={(e) => setProxyBatchText(e.target.value)}
+                            placeholder={
+                              "127.0.0.1:1080\n198.51.100.10:1080:user:pass"
+                            }
+                            className={`${INPUT_CLS} flex-1 p-2.5 font-mono`}
+                          />
+                          <motion.button
+                            type="button"
+                            whileTap={{ scale: 0.96 }}
+                            disabled={!proxyBatchText.trim()}
+                            onClick={handleBatchImportProxies}
+                            className="md-accent-gradient self-end rounded-xl px-4 py-2 font-semibold text-white disabled:opacity-40 cursor-pointer shrink-0"
+                          >
+                            批量导入
+                          </motion.button>
+                        </div>
+                      </div>
+                    )}
+
+                    {proxyAddTab === "api" && (
+                      <div className="p-3.5 space-y-2.5">
+                        <div className="flex gap-2">
+                          <UiSelect
+                            size="sm"
+                            className="w-28 shrink-0"
+                            value={ent.proxyType}
+                            onChange={(val) =>
+                              setEnt({ ...ent, proxyType: val as ProxyType })
+                            }
+                            options={[
+                              { value: "socks5", label: "SOCKS5" },
+                              { value: "http", label: "HTTP" },
+                            ]}
+                          />
+                          <input
+                            value={ent.proxyApiUrl ?? ""}
+                            onChange={(e) =>
+                              setEnt({ ...ent, proxyApiUrl: e.target.value })
+                            }
+                            placeholder="粘贴动态代理商 API 提取链接（支持按行 TXT 或 JSON）"
+                            className={`${INPUT_CLS} flex-1 font-mono`}
+                          />
+                          <motion.button
+                            type="button"
+                            whileTap={{ scale: 0.96 }}
+                            disabled={
+                              fetchingProxyApi ||
+                              !(ent.proxyApiUrl ?? "").trim()
+                            }
+                            onClick={handleFetchProxyApiNow}
+                            className="md-accent-gradient inline-flex items-center gap-1 rounded-xl px-3.5 py-1.5 font-semibold text-white shrink-0 disabled:opacity-40 cursor-pointer"
+                          >
+                            <Zap className="h-3.5 w-3.5" />
+                            {fetchingProxyApi ? "提取中…" : "立即提取"}
+                          </motion.button>
+                        </div>
+                        <div
+                          onClick={() =>
+                            setEnt({
+                              ...ent,
+                              proxyApiReplacePool: !(
+                                ent.proxyApiReplacePool ?? true
+                              ),
+                            })
+                          }
+                          className="flex items-center justify-between gap-2 pt-0.5 cursor-pointer select-none"
+                        >
+                          <span className="md-fs-xs text-slate-500 dark:text-slate-400">
+                            提取新 IP 时自动清理未绑定账号的旧池节点
+                          </span>
+                          <UiSwitch
+                            size="sm"
+                            checked={ent.proxyApiReplacePool ?? true}
+                            onChange={(on) =>
+                              setEnt({ ...ent, proxyApiReplacePool: on })
+                            }
+                          />
+                        </div>
+                      </div>
+                    )}
+
+                    {proxyAddTab === "single" && (
+                      <div className="p-3.5 space-y-2.5">
+                        <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                          <UiSelect
+                            size="sm"
+                            value={newProxyType}
+                            onChange={(val) =>
+                              setNewProxyType(val as ProxyType)
+                            }
+                            options={[
+                              { value: "socks5", label: "SOCKS5" },
+                              { value: "http", label: "HTTP" },
+                            ]}
+                          />
+                          <input
+                            value={newProxyHost}
+                            onChange={(e) => setNewProxyHost(e.target.value)}
+                            placeholder="主机 IP / 域名"
+                            className={INPUT_CLS}
+                          />
+                          <input
+                            type="number"
+                            value={newProxyPort}
+                            onChange={(e) =>
+                              setNewProxyPort(Number(e.target.value))
+                            }
+                            placeholder="端口"
+                            className={INPUT_CLS}
+                          />
+                          <input
+                            value={newProxyName}
+                            onChange={(e) => setNewProxyName(e.target.value)}
+                            placeholder="备注名称（可选）"
+                            className={INPUT_CLS}
+                          />
+                        </div>
+                        <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 items-center">
+                          <input
+                            value={newProxyUser}
+                            onChange={(e) => setNewProxyUser(e.target.value)}
+                            placeholder="认证账号（可选）"
+                            className={INPUT_CLS}
+                          />
+                          <input
+                            type="password"
+                            value={newProxyPass}
+                            onChange={(e) => setNewProxyPass(e.target.value)}
+                            placeholder="认证密码（可选）"
+                            className={INPUT_CLS}
+                          />
+                          <div className="flex items-center justify-between gap-2 pl-1">
+                            <div
+                              onClick={() => setNewProxyDefault((v) => !v)}
+                              className="inline-flex items-center gap-1.5 cursor-pointer select-none"
+                            >
+                              <UiSwitch
+                                size="sm"
+                                checked={newProxyDefault}
+                                onChange={setNewProxyDefault}
+                              />
+                              <span className="md-fs-xs text-slate-600 dark:text-slate-300">
+                                设为默认
+                              </span>
+                            </div>
+                            <motion.button
+                              type="button"
+                              whileTap={{ scale: 0.96 }}
+                              disabled={!newProxyHost.trim()}
+                              onClick={handleAddSingleProxy}
+                              className="md-accent-gradient inline-flex items-center gap-1 rounded-xl px-3.5 py-1.5 font-semibold text-white disabled:opacity-40 cursor-pointer"
+                            >
+                              <Plus className="h-3 w-3" /> 添加
+                            </motion.button>
+                          </div>
+                        </div>
+                      </div>
+                    )}
+                  </SettingGroup>
+
+                  <SettingGroup title={`节点列表 (${proxies.length})`}>
+                    {proxies.length > 0 ? (
+                      <div className="max-h-44 overflow-y-auto divide-y divide-slate-200/60 dark:divide-white/[0.06]">
+                        {proxies.map((p) => {
+                          const checked = Boolean(p.lastCheckedAt);
+                          const ms = p.latencyMs;
+                          return (
+                            <div
+                              key={p.proxyId}
+                              className="flex items-center justify-between gap-2 px-4 py-2"
+                            >
+                              <div className="flex items-center gap-2 min-w-0">
+                                <span className="font-semibold truncate text-slate-800 dark:text-slate-100">
+                                  {p.name || `${p.host}:${p.port}`}
+                                </span>
+                                <span className="md-fs-xs text-slate-400 truncate font-mono">
+                                  {p.proxyType.toUpperCase()} · {p.host}:
+                                  {p.port}
+                                </span>
+                                {p.isDefault && (
+                                  <span className="md-active-pill md-text-accent md-fs-2xs rounded-md border px-1.5 py-0.2 font-bold shrink-0">
+                                    默认
+                                  </span>
+                                )}
+                                {checked &&
+                                  (ms != null ? (
+                                    <span
+                                      className={`md-fs-2xs rounded-full px-2 py-0.5 font-bold shrink-0 ${
+                                        ms < 260
+                                          ? "bg-emerald-500/15 text-emerald-600 dark:text-emerald-300"
+                                          : "bg-amber-500/15 text-amber-600 dark:text-amber-300"
+                                      }`}
+                                    >
+                                      {ms} ms
+                                    </span>
+                                  ) : (
+                                    <span className="md-fs-2xs rounded-full bg-red-500/15 px-2 py-0.5 font-bold text-red-600 dark:text-red-400 shrink-0">
+                                      超时
+                                    </span>
+                                  ))}
+                              </div>
+                              <div className="flex items-center gap-2.5 shrink-0">
+                                {!p.isDefault && (
+                                  <button
+                                    type="button"
+                                    onClick={async () => {
+                                      await api.setDefaultProxy(p.proxyId!);
+                                      onProxiesChanged();
+                                    }}
+                                    className="md-text-accent md-fs-xs font-semibold hover:underline cursor-pointer"
+                                  >
+                                    设默认
+                                  </button>
+                                )}
+                                <UiSwitch
+                                  size="sm"
+                                  checked={p.enabled}
+                                  title={p.enabled ? "已启用" : "已禁用"}
+                                  onChange={async (on) => {
+                                    await api.toggleProxyEnabled(
+                                      p.proxyId!,
+                                      on,
+                                    );
+                                    onProxiesChanged();
+                                  }}
+                                />
+                                <button
+                                  type="button"
+                                  onClick={async () => {
+                                    await api.deleteProxy(p.proxyId!);
+                                    onProxiesChanged();
+                                  }}
+                                  className="text-slate-400 hover:text-red-500 transition cursor-pointer"
+                                >
+                                  <Trash2 className="h-3.5 w-3.5" />
+                                </button>
+                              </div>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    ) : (
+                      <div className="py-6 text-center text-slate-400 md-fs-xs">
+                        暂无代理节点，可通过上方批量粘贴或动态 API 导入
+                      </div>
+                    )}
+                  </SettingGroup>
+                </>
+              )}
+
+              {/* ==================== 6. 定时与保活 ==================== */}
+              {activeNav === "schedule" && (
+                <>
+                  <PaneHeader
+                    title="定时与保活"
+                    subtitle="管理后台周期收信、Outlook 令牌静默保活与防风控登录节流"
+                  />
+
+                  <SettingGroup title="后台周期自动收信">
+                    <SettingRow
+                      title="启用后台定时取件"
+                      desc="按设定周期自动并发同步全部邮箱新邮件"
+                      onClickRow={() =>
+                        setEnt({
+                          ...ent,
+                          scheduleEnabled: !ent.scheduleEnabled,
+                        })
+                      }
+                    >
+                      <UiSwitch
+                        checked={ent.scheduleEnabled}
+                        onChange={(on) =>
+                          setEnt({ ...ent, scheduleEnabled: on })
+                        }
+                      />
+                    </SettingRow>
+
+                    <SettingRow
+                      title="自动收件间隔（分钟）"
+                      desc="支持快捷预设或自定义分钟数"
+                      disabled={!ent.scheduleEnabled}
+                    >
+                      <div className="flex items-center gap-1.5">
+                        <div className="hidden sm:inline-flex items-center rounded-xl bg-slate-200/65 dark:bg-white/[0.06] p-0.5">
+                          {[5, 15, 30, 60].map((m) => {
+                            const active = ent.scheduleInterval === m;
+                            return (
+                              <button
+                                key={m}
+                                type="button"
+                                disabled={!ent.scheduleEnabled}
+                                onClick={() =>
+                                  setEnt({ ...ent, scheduleInterval: m })
+                                }
+                                className={`md-fs-2xs rounded-lg px-2 py-1 font-bold transition cursor-pointer ${
+                                  active
+                                    ? "md-pane-1 md-text-accent shadow-2xs"
+                                    : "text-slate-500 dark:text-slate-400 hover:text-slate-800 dark:hover:text-slate-200"
+                                }`}
+                              >
+                                {m}分
+                              </button>
+                            );
+                          })}
+                        </div>
+                        <input
+                          type="number"
+                          min={1}
+                          max={10080}
+                          disabled={!ent.scheduleEnabled}
+                          value={ent.scheduleInterval}
+                          onChange={(e) =>
+                            setEnt({
+                              ...ent,
+                              scheduleInterval: Math.max(
+                                1,
+                                Number(e.target.value),
+                              ),
+                            })
+                          }
+                          className={`${INPUT_CLS} !w-20 text-center tabular-nums`}
+                        />
+                      </div>
+                    </SettingRow>
+                  </SettingGroup>
+
+                  <SettingGroup title="Outlook OAuth2 自动刷票保活">
+                    <SettingRow
+                      title="自动刷新并保存最新 Refresh Token"
+                      desc="收发信与后台定时静默换取新令牌，防止 90 天闲置失效"
+                      onClickRow={() =>
+                        setEnt({
+                          ...ent,
+                          autoRefreshOutlookToken: !(
+                            ent.autoRefreshOutlookToken ?? true
+                          ),
+                        })
+                      }
+                    >
+                      <UiSwitch
+                        checked={ent.autoRefreshOutlookToken ?? true}
+                        onChange={(on) =>
+                          setEnt({ ...ent, autoRefreshOutlookToken: on })
+                        }
+                      />
+                    </SettingRow>
+
+                    <SettingRow
+                      title="静默刷票保活周期"
+                      desc="遵循各账号绑定的代理与并发节流规则"
+                      disabled={!(ent.autoRefreshOutlookToken ?? true)}
+                    >
+                      <UiSelect
+                        size="sm"
+                        className="w-44"
+                        disabled={!(ent.autoRefreshOutlookToken ?? true)}
+                        value={String(ent.outlookTokenRefreshHours ?? 24)}
+                        onChange={(val) =>
+                          setEnt({
+                            ...ent,
+                            outlookTokenRefreshHours: Number(val) || 24,
+                          })
+                        }
+                        options={[
+                          { value: "6", label: "每 6 小时" },
+                          { value: "12", label: "每 12 小时" },
+                          { value: "24", label: "每 24 小时（推荐）" },
+                          { value: "72", label: "每 3 天" },
+                          { value: "168", label: "每 7 天" },
+                          { value: "360", label: "每 15 天" },
+                        ]}
+                      />
+                    </SettingRow>
+                  </SettingGroup>
+
+                  <SettingGroup title="防风控并发与登录节流">
+                    <SettingRow
+                      title="单出口 IP 最大并发连接"
+                      desc="同一公网 IP 同时建立的最大邮箱连接数（1–50）"
+                    >
+                      <input
+                        type="number"
+                        min={1}
+                        max={50}
+                        value={ent.ipConcurrency}
+                        onChange={(e) =>
+                          setEnt({
+                            ...ent,
+                            ipConcurrency: Math.min(
+                              50,
+                              Math.max(1, Number(e.target.value)),
+                            ),
+                          })
+                        }
+                        className={`${INPUT_CLS} !w-20 text-center tabular-nums`}
+                      />
+                    </SettingRow>
+
+                    <SettingRow
+                      title="相邻账号登录随机抖动间隔"
+                      desc="在最小与最大秒数之间随机等待，规避批量并发风控"
+                    >
+                      <div className="flex items-center gap-1.5">
+                        <input
+                          type="number"
+                          min={0}
+                          max={3600}
+                          value={ent.loginIntervalMin}
+                          onChange={(e) =>
+                            setEnt({
+                              ...ent,
+                              loginIntervalMin: Math.max(
+                                0,
+                                Number(e.target.value),
+                              ),
+                            })
+                          }
+                          className={`${INPUT_CLS} !w-16 text-center tabular-nums`}
+                        />
+                        <span className="text-slate-400">~</span>
+                        <input
+                          type="number"
+                          min={0}
+                          max={3600}
+                          value={ent.loginIntervalMax}
+                          onChange={(e) =>
+                            setEnt({
+                              ...ent,
+                              loginIntervalMax: Math.max(
+                                0,
+                                Number(e.target.value),
+                              ),
+                            })
+                          }
+                          className={`${INPUT_CLS} !w-16 text-center tabular-nums`}
+                        />
+                        <span className="md-fs-xs text-slate-500">秒</span>
+                      </div>
+                    </SettingRow>
+                  </SettingGroup>
+                </>
+              )}
+
+              {/* ==================== 7. 手机强提醒 ==================== */}
+              {activeNav === "webhook" &&
+                (() => {
+                  const formVisible =
+                    webhooks.length === 0 ||
+                    editingWhId !== null ||
+                    showWebhookForm;
+                  return (
+                    <>
+                      <PaneHeader
+                        title="手机强提醒与群机器人"
+                        subtitle="电脑后台挂机接码，验证码与激活链接实时秒推手机或群聊"
+                        extra={
+                          webhooks.length > 0 && editingWhId === null ? (
+                            <button
+                              type="button"
+                              onClick={() => setShowWebhookForm((v) => !v)}
+                              className="md-accent-gradient md-fs-xs inline-flex items-center gap-1 rounded-xl px-3 py-1.5 font-semibold text-white cursor-pointer"
+                            >
+                              <Plus className="h-3.5 w-3.5" />
+                              {showWebhookForm ? "收起表单" : "新增通道"}
+                            </button>
+                          ) : undefined
+                        }
+                      />
+
+                      {webhooks.length > 0 && (
+                        <SettingGroup
+                          title={`已配置推送通道 (${webhooks.length})`}
+                        >
+                          {webhooks.map((w) => {
+                            const plat = (w.platform ||
+                              "custom") as WebhookPlatform;
+                            const platLabel: Record<WebhookPlatform, string> = {
+                              telegram: "Telegram",
+                              bark: "iOS Bark",
+                              feishu: "飞书",
+                              dingtalk: "钉钉",
+                              wecom: "企业微信",
+                              custom: "通用 JSON",
+                            };
+                            const testKey = `saved-${w.webhookId}`;
+                            return (
+                              <div
+                                key={w.webhookId}
+                                className="flex items-center justify-between gap-2 px-4 py-2.5"
+                              >
+                                <div className="min-w-0 space-y-0.5">
+                                  <div className="flex items-center gap-1.5 flex-wrap">
+                                    <span className="md-active-pill md-text-accent md-fs-2xs rounded-md border px-1.5 py-0.5 font-bold">
+                                      {platLabel[plat] || "Webhook"}
+                                    </span>
+                                    <span className="font-bold text-slate-800 dark:text-slate-100">
+                                      {w.name}
+                                    </span>
+                                    {(w.pushAllCodes ?? true) && (
+                                      <span className="md-fs-2xs rounded-md bg-emerald-500/12 px-1.5 py-0.5 font-semibold text-emerald-700 dark:text-emerald-300">
+                                        自动推码
+                                      </span>
+                                    )}
+                                    {w.chatId && (
+                                      <span className="md-fs-2xs font-mono text-slate-400">
+                                        ID: {w.chatId}
+                                      </span>
+                                    )}
+                                  </div>
+                                  <div className="md-fs-xs text-slate-400 truncate font-mono max-w-[26rem]">
+                                    {w.url}
+                                  </div>
+                                </div>
+                                <div className="flex items-center gap-2 shrink-0">
+                                  <button
+                                    type="button"
+                                    disabled={testingWhKey === testKey}
+                                    onClick={() =>
+                                      handleTestWebhook(w, testKey)
+                                    }
+                                    className="md-fs-xs rounded-lg border border-emerald-500/30 bg-emerald-500/10 px-2 py-1 font-bold text-emerald-700 dark:text-emerald-300 hover:bg-emerald-500/18 disabled:opacity-40 transition cursor-pointer"
+                                  >
+                                    {testingWhKey === testKey
+                                      ? "发送中…"
+                                      : "测试"}
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      setEditingWhId(w.webhookId);
+                                      setWhPlatform(plat);
+                                      setWhName(w.name);
+                                      setWhUrl(w.url);
+                                      setWhChatId(w.chatId || "");
+                                      setWhSecret("");
+                                      setWhPushAllCodes(w.pushAllCodes ?? true);
+                                      setShowWebhookForm(true);
+                                    }}
+                                    className="md-text-accent md-fs-xs font-semibold hover:underline cursor-pointer"
+                                  >
+                                    编辑
+                                  </button>
+                                  <UiSwitch
+                                    size="sm"
+                                    checked={w.enabled}
+                                    onChange={async (on) => {
+                                      await api.saveWebhook({
+                                        ...w,
+                                        enabled: on,
+                                      });
+                                      reloadExtras();
+                                    }}
+                                  />
+                                  <button
+                                    type="button"
+                                    onClick={async () => {
+                                      await api.deleteWebhook(w.webhookId!);
+                                      if (editingWhId === w.webhookId) {
+                                        resetWebhookForm();
+                                      }
+                                      reloadExtras();
+                                    }}
+                                    className="text-slate-400 hover:text-red-500 transition cursor-pointer"
+                                  >
+                                    <Trash2 className="h-3.5 w-3.5" />
+                                  </button>
+                                </div>
+                              </div>
+                            );
+                          })}
+                        </SettingGroup>
+                      )}
+
+                      {formVisible && (
+                        <SettingGroup
+                          title={
+                            editingWhId ? "编辑推送通道" : "添加新推送通道"
+                          }
+                          extra={
+                            editingWhId ? (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  resetWebhookForm();
+                                  setShowWebhookForm(false);
+                                }}
+                                className="md-text-accent md-fs-xs font-semibold hover:underline cursor-pointer"
+                              >
+                                取消编辑
+                              </button>
+                            ) : undefined
+                          }
+                        >
+                          <div className="p-3.5 space-y-3">
+                            <div className="grid grid-cols-3 sm:grid-cols-6 gap-1.5">
+                              {(
+                                [
+                                  { id: "telegram", label: "Telegram" },
+                                  { id: "bark", label: "iOS Bark" },
+                                  { id: "feishu", label: "飞书" },
+                                  { id: "dingtalk", label: "钉钉" },
+                                  { id: "wecom", label: "企业微信" },
+                                  { id: "custom", label: "通用 JSON" },
+                                ] as const
+                              ).map((tpl) => {
+                                const active = whPlatform === tpl.id;
+                                return (
+                                  <button
+                                    key={tpl.id}
+                                    type="button"
+                                    onClick={() => setWhPlatform(tpl.id)}
+                                    className={`rounded-xl border px-2 py-1.5 text-center md-fs-xs transition cursor-pointer ${
+                                      active
+                                        ? "md-active-pill md-text-accent font-bold shadow-2xs"
+                                        : "border-slate-200/80 dark:border-white/10 bg-white/80 dark:bg-white/[0.03] text-slate-600 dark:text-slate-300 hover:bg-slate-100/80 dark:hover:bg-white/[0.06]"
+                                    }`}
+                                  >
+                                    {tpl.label}
+                                  </button>
+                                );
+                              })}
+                            </div>
+
+                            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                              <input
+                                value={whName}
+                                onChange={(e) => setWhName(e.target.value)}
+                                placeholder="通道备注名称"
+                                className={INPUT_CLS}
+                              />
+                              <input
+                                value={whUrl}
+                                onChange={(e) => setWhUrl(e.target.value)}
+                                placeholder={
+                                  whPlatform === "telegram"
+                                    ? "Bot Token (123456:AAH...) 或完整接口 URL"
+                                    : whPlatform === "bark"
+                                      ? "Bark Device Key 或自建 https://bark.xxx/Key"
+                                      : whPlatform === "feishu"
+                                        ? "https://open.feishu.cn/open-apis/bot/v2/hook/..."
+                                        : whPlatform === "dingtalk"
+                                          ? "https://oapi.dingtalk.com/robot/send?access_token=..."
+                                          : whPlatform === "wecom"
+                                            ? "https://qyapi.weixin.qq.com/cgi-bin/webhook/send?key=..."
+                                            : "https://hooks.example.com/maildesk"
+                                }
+                                className={`${INPUT_CLS} sm:col-span-2 font-mono`}
+                              />
+                            </div>
+
+                            {(whPlatform === "telegram" ||
+                              whPlatform === "bark") && (
+                              <input
+                                value={whChatId}
+                                onChange={(e) => setWhChatId(e.target.value)}
+                                placeholder={
+                                  whPlatform === "telegram"
+                                    ? "必填：目标 Chat ID（个人数字 ID 或 -100 开头群组 ID）"
+                                    : "可选：Bark 通知分组名（默认 MailDesk）"
+                                }
+                                className={`${INPUT_CLS} font-mono`}
+                              />
+                            )}
+
+                            {(whPlatform === "feishu" ||
+                              whPlatform === "dingtalk" ||
+                              whPlatform === "custom") && (
+                              <input
+                                type="password"
+                                value={whSecret}
+                                onChange={(e) => setWhSecret(e.target.value)}
+                                placeholder="可选：机器人加签 / 签名校验密钥"
+                                className={INPUT_CLS}
+                              />
+                            )}
+
+                            <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5">
+                              <div
+                                onClick={() => setWhPushAllCodes((v) => !v)}
+                                className="inline-flex items-center gap-2 cursor-pointer select-none"
+                              >
+                                <UiSwitch
+                                  size="sm"
+                                  checked={whPushAllCodes}
+                                  onChange={setWhPushAllCodes}
+                                />
+                                <span className="md-fs-xs font-medium text-slate-700 dark:text-slate-200">
+                                  提取到新验证码或验证链接时自动推送
+                                </span>
+                              </div>
+
+                              <div className="flex items-center gap-1.5">
+                                <motion.button
+                                  type="button"
+                                  whileTap={{ scale: 0.96 }}
+                                  disabled={
+                                    !whUrl.trim() ||
+                                    (whPlatform === "telegram" &&
+                                      !whChatId.trim()) ||
+                                    testingWhKey === "draft"
+                                  }
+                                  onClick={() =>
+                                    handleTestWebhook(
+                                      buildDraftWebhook(),
+                                      "draft",
+                                    )
+                                  }
+                                  className="rounded-xl border border-emerald-500/35 bg-emerald-500/10 px-3 py-1.5 text-xs font-bold text-emerald-700 dark:text-emerald-300 hover:bg-emerald-500/18 disabled:opacity-40 transition cursor-pointer"
+                                >
+                                  {testingWhKey === "draft"
+                                    ? "推送中…"
+                                    : "测试推送"}
+                                </motion.button>
+                                <motion.button
+                                  type="button"
+                                  whileTap={{ scale: 0.96 }}
+                                  disabled={
+                                    !whUrl.trim() ||
+                                    (whPlatform === "telegram" &&
+                                      !whChatId.trim())
+                                  }
+                                  onClick={handleCreateWebhook}
+                                  className="md-accent-gradient rounded-xl px-3.5 py-1.5 font-semibold text-white shrink-0 disabled:opacity-40 cursor-pointer"
+                                >
+                                  {editingWhId ? "更新通道" : "保存通道"}
+                                </motion.button>
+                              </div>
+                            </div>
+                          </div>
+                        </SettingGroup>
+                      )}
+
+                      <SettingGroup>
+                        <button
+                          type="button"
+                          onClick={() => setShowWhWhitelist((v) => !v)}
+                          className="flex w-full items-center justify-between px-4 py-2.5 text-left hover:bg-slate-100/65 dark:hover:bg-white/[0.028] transition cursor-pointer"
+                        >
+                          <span className="md-fs-xs font-semibold text-slate-600 dark:text-slate-300">
+                            高级：自建 HTTPS 域名安全白名单（官方平台已内置免填）
+                          </span>
+                          <ChevronDown
+                            className={`h-3.5 w-3.5 text-slate-400 transition-transform ${
+                              showWhWhitelist ? "rotate-180" : ""
+                            }`}
+                          />
+                        </button>
+                        {showWhWhitelist && (
+                          <div className="px-4 pb-3.5 pt-1 bg-white/45 dark:bg-black/15">
+                            <input
+                              value={whHostsInput}
+                              onChange={(e) => setWhHostsInput(e.target.value)}
+                              placeholder="bark.yourdomain.com, hooks.example.com"
+                              className={INPUT_CLS}
+                            />
+                          </div>
+                        )}
+                      </SettingGroup>
+                    </>
+                  );
+                })()}
+
+              {/* ==================== 8. 自动化规则 ==================== */}
+              {activeNav === "automation" &&
+                (() => {
+                  const ruleFormOpen = rules.length === 0 || showRuleForm;
+                  return (
+                    <>
+                      <PaneHeader
+                        title="自动化规则"
+                        subtitle="按发件人、主题或特征词定向截取内容、静默激活链接或自动转发"
+                        extra={
+                          rules.length > 0 ? (
+                            <button
+                              type="button"
+                              onClick={() => setShowRuleForm((v) => !v)}
+                              className="md-accent-gradient md-fs-xs inline-flex items-center gap-1 rounded-xl px-3 py-1.5 font-semibold text-white cursor-pointer"
+                            >
+                              <Plus className="h-3.5 w-3.5" />
+                              {showRuleForm ? "收起表单" : "新建规则"}
+                            </button>
+                          ) : undefined
+                        }
+                      />
+
+                      {rules.length > 0 && (
+                        <SettingGroup title={`生效中的规则 (${rules.length})`}>
+                          {rules.map((r) => (
+                            <div
+                              key={r.ruleId}
+                              className="flex items-center justify-between gap-2 px-4 py-2.5"
+                            >
+                              <div className="min-w-0 space-y-0.5">
+                                <div className="flex flex-wrap items-center gap-1.5">
+                                  <span className="font-bold text-slate-800 dark:text-slate-100">
+                                    {r.name}
+                                  </span>
+                                  {r.senderFilter && (
+                                    <span className="md-fs-2xs rounded bg-sky-500/12 px-1.5 py-0.5 font-semibold text-sky-700 dark:text-sky-300">
+                                      发件人: {r.senderFilter}
+                                    </span>
+                                  )}
+                                  {r.subjectFilter && (
+                                    <span className="md-fs-2xs rounded bg-indigo-500/12 px-1.5 py-0.5 font-semibold text-indigo-700 dark:text-indigo-300">
+                                      主题: {r.subjectFilter}
+                                    </span>
+                                  )}
+                                  {(r.extractBefore || r.extractAfter) && (
+                                    <span className="md-fs-2xs rounded bg-amber-500/15 px-1.5 py-0.5 font-mono text-amber-700 dark:text-amber-300">
+                                      截取: {r.extractBefore || "^"} …{" "}
+                                      {r.extractAfter || "$"}
+                                    </span>
+                                  )}
+                                  {r.pattern && r.pattern !== ".*" && (
+                                    <code className="md-fs-2xs rounded bg-slate-200/70 dark:bg-white/10 px-1.5 py-0.5 font-mono">
+                                      {r.pattern}
+                                    </code>
+                                  )}
+                                  {r.autoVisitLinks && (
+                                    <span className="md-fs-2xs rounded bg-emerald-500/15 px-1.5 py-0.5 font-bold text-emerald-700 dark:text-emerald-300">
+                                      自动激活链接
+                                    </span>
+                                  )}
+                                  {r.forwardTo && (
+                                    <span className="md-fs-xs text-slate-400">
+                                      → {r.forwardTo}
+                                    </span>
+                                  )}
+                                </div>
+                              </div>
+                              <button
+                                type="button"
+                                onClick={async () => {
+                                  await api.deleteAutomationRule(r.ruleId!);
+                                  reloadExtras();
+                                }}
+                                className="text-slate-400 hover:text-red-500 transition cursor-pointer shrink-0"
+                              >
+                                <Trash2 className="h-3.5 w-3.5" />
+                              </button>
+                            </div>
+                          ))}
+                        </SettingGroup>
+                      )}
+
+                      {ruleFormOpen && (
+                        <SettingGroup title="新建自动化规则">
+                          <div className="p-3.5 space-y-3">
+                            <div className="space-y-1">
+                              <span className="md-fs-2xs font-semibold text-slate-500 dark:text-slate-400">
+                                1. 规则名称与过滤条件
+                              </span>
+                              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                                <input
+                                  value={ruleName}
+                                  onChange={(e) => setRuleName(e.target.value)}
+                                  placeholder="规则名称（必填）"
+                                  className={INPUT_CLS}
+                                />
+                                <input
+                                  value={ruleSenderFilter}
+                                  onChange={(e) =>
+                                    setRuleSenderFilter(e.target.value)
+                                  }
+                                  placeholder="发件人包含（可选）"
+                                  className={INPUT_CLS}
+                                />
+                                <input
+                                  value={ruleSubjectFilter}
+                                  onChange={(e) =>
+                                    setRuleSubjectFilter(e.target.value)
+                                  }
+                                  placeholder="主题包含（可选）"
+                                  className={INPUT_CLS}
+                                />
+                              </div>
+                            </div>
+
+                            <div className="space-y-1">
+                              <span className="md-fs-2xs font-semibold text-slate-500 dark:text-slate-400">
+                                2. 内容截取规则（免正则前后词或高级正则）
+                              </span>
+                              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                                <input
+                                  value={ruleExtractBefore}
+                                  onChange={(e) =>
+                                    setRuleExtractBefore(e.target.value)
+                                  }
+                                  placeholder="前特征词（如：验证码：）"
+                                  className={INPUT_CLS}
+                                />
+                                <input
+                                  value={ruleExtractAfter}
+                                  onChange={(e) =>
+                                    setRuleExtractAfter(e.target.value)
+                                  }
+                                  placeholder="后特征词（如：，请勿）"
+                                  className={INPUT_CLS}
+                                />
+                                <input
+                                  value={rulePattern}
+                                  onChange={(e) =>
+                                    setRulePattern(e.target.value)
+                                  }
+                                  placeholder="正则（可选，如 \b\d{6}\b）"
+                                  className={`${INPUT_CLS} font-mono`}
+                                />
+                              </div>
+                            </div>
+
+                            <div className="space-y-2">
+                              <span className="md-fs-2xs font-semibold text-slate-500 dark:text-slate-400">
+                                3. 命中后触发动作
+                              </span>
+                              <div
+                                onClick={() => setRuleAutoVisitLinks((v) => !v)}
+                                className="flex items-center justify-between gap-2 rounded-xl border border-slate-200/80 dark:border-white/10 bg-white/75 dark:bg-white/[0.03] px-3 py-2 cursor-pointer select-none"
+                              >
+                                <div>
+                                  <div className="font-semibold text-slate-800 dark:text-slate-100">
+                                    自动静默请求验证 / 激活链接
+                                  </div>
+                                  <div className="md-fs-2xs text-slate-500 dark:text-slate-400">
+                                    通过该账号绑定的代理 IP 自动发起安全 GET
+                                    完成激活
+                                  </div>
+                                </div>
+                                <UiSwitch
+                                  size="sm"
+                                  checked={ruleAutoVisitLinks}
+                                  onChange={setRuleAutoVisitLinks}
+                                />
+                              </div>
+
+                              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                                <UiSelect
+                                  size="sm"
+                                  value={ruleWebhookId}
+                                  onChange={setRuleWebhookId}
+                                  options={[
+                                    { value: "", label: "不推送指定通道" },
+                                    ...webhooks.map((w) => ({
+                                      value: String(w.webhookId!),
+                                      label: `推送：${w.name}`,
+                                    })),
+                                  ]}
+                                />
+                                <input
+                                  value={ruleForward}
+                                  onChange={(e) =>
+                                    setRuleForward(e.target.value)
+                                  }
+                                  placeholder="SMTP 自动转发邮箱（可选）"
+                                  className={INPUT_CLS}
+                                />
+                                <motion.button
+                                  type="button"
+                                  whileTap={{ scale: 0.96 }}
+                                  disabled={
+                                    !ruleName.trim() ||
+                                    (!rulePattern.trim() &&
+                                      !ruleSenderFilter.trim() &&
+                                      !ruleSubjectFilter.trim() &&
+                                      !ruleExtractBefore.trim() &&
+                                      !ruleExtractAfter.trim() &&
+                                      !ruleAutoVisitLinks)
+                                  }
+                                  onClick={handleCreateRule}
+                                  className="md-accent-gradient rounded-xl px-3 py-1.5 font-semibold text-white disabled:opacity-40 cursor-pointer"
+                                >
+                                  保存规则
+                                </motion.button>
+                              </div>
+
+                              {ruleForward.trim() && !ent.confirmActions && (
+                                <div
+                                  onClick={() =>
+                                    setEnt({ ...ent, confirmActions: true })
+                                  }
+                                  className="flex items-center justify-between rounded-xl border border-amber-400/35 bg-amber-500/8 px-3 py-1.5 cursor-pointer"
+                                >
+                                  <span className="md-fs-2xs text-amber-700 dark:text-amber-300">
+                                    需同时开启「允许远端修改与自动转发」方可自动发送转发邮件
+                                  </span>
+                                  <UiSwitch
+                                    size="sm"
+                                    checked={ent.confirmActions}
+                                    onChange={(on) =>
+                                      setEnt({ ...ent, confirmActions: on })
+                                    }
+                                  />
+                                </div>
+                              )}
+                            </div>
+                          </div>
+                        </SettingGroup>
+                      )}
+                    </>
+                  );
+                })()}
+
+              {/* ==================== 9. 本地 API ==================== */}
+              {activeNav === "local_api" &&
+                (() => {
+                  const portNum = ent.localApiPort || 17880;
+                  const tok =
+                    ent.localApiToken ||
+                    localApiStatus?.token ||
+                    "保存后自动生成";
+                  const maskedTok =
+                    tok.length > 10 && !showApiToken
+                      ? `${tok.slice(0, 6)}••••••••••••••••${tok.slice(-4)}`
+                      : tok;
+                  const shownTokInCode = showApiToken ? tok : "••••••";
+                  const sampleDirectUrl = `http://127.0.0.1:${portNum}/api/v1/code?email=example@outlook.com&refresh=1&token=${tok}`;
+                  const sampleCatchAllUrl = `http://127.0.0.1:${portNum}/api/v1/code?to=sub01@yourdomain.com&format=text&token=${tok}`;
+                  const samplePy = `import requests\nr = requests.get("http://127.0.0.1:${portNum}/api/v1/code", params={"email": "example@outlook.com", "refresh": "1"}, headers={"Authorization": "Bearer ${tok}"})\nprint(r.json()["code"])`;
+
+                  return (
+                    <>
+                      <PaneHeader
+                        title="本地 HTTP API"
+                        subtitle="供本机外部脚本、指纹浏览器自动化导号、刷信与秒取验证码"
+                        extra={
+                          localApiStatus?.running ? (
+                            <span className="md-fs-2xs inline-flex items-center gap-1.5 rounded-full bg-emerald-500/15 px-2.5 py-1 font-bold text-emerald-600 dark:text-emerald-300">
+                              <span className="h-1.5 w-1.5 rounded-full bg-emerald-500 animate-pulse" />
+                              监听中 127.0.0.1:{localApiStatus.port}
+                            </span>
+                          ) : (
+                            <span className="md-fs-2xs rounded-full bg-slate-200/80 dark:bg-white/10 px-2.5 py-1 font-semibold text-slate-500 dark:text-slate-400">
+                              {ent.localApiEnabled
+                                ? "保存设置后立即启动"
+                                : "未启用"}
+                            </span>
+                          )
+                        }
+                      />
+
+                      <SettingGroup title="服务监听与访问令牌">
+                        <SettingRow
+                          title="启用本地 HTTP 接口"
+                          desc="仅安全绑定本机环回地址 127.0.0.1，拒绝局域网外部访问"
+                          onClickRow={() =>
+                            setEnt({
+                              ...ent,
+                              localApiEnabled: !(ent.localApiEnabled ?? false),
+                            })
+                          }
+                        >
+                          <UiSwitch
+                            checked={ent.localApiEnabled ?? false}
+                            onChange={(on) =>
+                              setEnt({ ...ent, localApiEnabled: on })
+                            }
+                          />
+                        </SettingRow>
+
+                        <SettingRow
+                          title="监听端口号"
+                          desc="默认 17880（有效范围 1024–65534）"
+                        >
+                          <input
+                            type="number"
+                            min={1024}
+                            max={65534}
+                            value={portNum}
+                            onChange={(e) =>
+                              setEnt({
+                                ...ent,
+                                localApiPort: Math.max(
+                                  1024,
+                                  Math.min(
+                                    65534,
+                                    Number(e.target.value) || 17880,
+                                  ),
+                                ),
+                              })
+                            }
+                            className={`${INPUT_CLS} !w-28 text-center font-mono tabular-nums`}
+                          />
+                        </SettingRow>
+
+                        <div className="px-4 py-3 space-y-2">
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="font-semibold text-slate-800 dark:text-slate-100">
+                              鉴权 Token（支持 Bearer 请求头或 ?token= 参数）
+                            </span>
+                            <div className="flex items-center gap-1.5">
+                              <button
+                                type="button"
+                                onClick={() => setShowApiToken((v) => !v)}
+                                className="md-fs-xs inline-flex items-center gap-1 rounded-lg border border-slate-200 dark:border-white/10 px-2 py-1 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-white/8 cursor-pointer"
+                              >
+                                {showApiToken ? (
+                                  <>
+                                    <EyeOff className="h-3 w-3" /> 隐藏
+                                  </>
+                                ) : (
+                                  <>
+                                    <Eye className="h-3 w-3" /> 显示
+                                  </>
+                                )}
+                              </button>
+                              <button
+                                type="button"
+                                onClick={async () => {
+                                  await api.writeClipboardText(tok);
+                                  onToast("API Token 已复制到剪贴板");
+                                }}
+                                className="md-fs-xs inline-flex items-center gap-1 rounded-lg border border-slate-200 dark:border-white/10 px-2 py-1 font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-white/8 cursor-pointer"
+                              >
+                                <Copy className="h-3 w-3" /> 复制
+                              </button>
+                              <button
+                                type="button"
+                                onClick={async () => {
+                                  try {
+                                    const next =
+                                      await api.regenerateLocalApiToken();
+                                    setLocalApiStatus(next);
+                                    setEnt((prev) => ({
+                                      ...prev,
+                                      localApiToken: next.token,
+                                    }));
+                                    onToast("已重新生成新的 API 访问令牌");
+                                  } catch (e) {
+                                    onToast(String(e));
+                                  }
+                                }}
+                                className="md-fs-xs inline-flex items-center gap-1 rounded-lg border border-amber-400/40 bg-amber-500/10 px-2 py-1 font-semibold text-amber-700 dark:text-amber-300 hover:bg-amber-500/18 cursor-pointer"
+                              >
+                                <RefreshCw className="h-3 w-3" /> 重置
+                              </button>
+                            </div>
+                          </div>
+                          <div className="rounded-xl border border-slate-200/80 dark:border-white/10 bg-white/85 dark:bg-black/25 px-3 py-1.5 font-mono text-xs text-slate-700 dark:text-slate-200 select-all break-all">
+                            {maskedTok}
+                          </div>
+                          {localApiStatus?.error && (
+                            <div className="md-fs-xs text-red-500">
+                              {localApiStatus.error}
+                            </div>
+                          )}
+                        </div>
+                      </SettingGroup>
+
+                      <SettingGroup
+                        title="快速接入示例（右键任意邮箱也可直接复制专属直链）"
+                        extra={
+                          <div className="inline-flex items-center rounded-xl bg-slate-200/70 dark:bg-white/[0.06] p-0.5">
+                            {(
+                              [
+                                { id: "direct" as const, label: "单号取码" },
+                                {
+                                  id: "catchall" as const,
+                                  label: "泛解析与 2FA",
+                                },
+                                { id: "python" as const, label: "Python" },
+                              ] as const
+                            ).map((tab) => {
+                              const active = apiGuideTab === tab.id;
+                              return (
+                                <button
+                                  key={tab.id}
+                                  type="button"
+                                  onClick={() => setApiGuideTab(tab.id)}
+                                  className={`md-fs-2xs rounded-lg px-2.5 py-1 font-bold transition cursor-pointer ${
+                                    active
+                                      ? "md-pane-1 md-text-accent shadow-2xs"
+                                      : "text-slate-500 dark:text-slate-400 hover:text-slate-800 dark:hover:text-slate-200"
+                                  }`}
+                                >
+                                  {tab.label}
+                                </button>
+                              );
+                            })}
+                          </div>
+                        }
+                      >
+                        <div className="p-3.5 space-y-2">
+                          {apiGuideTab === "direct" && (
+                            <>
+                              <div className="flex items-center justify-between">
+                                <span className="md-fs-xs text-slate-500 dark:text-slate-400">
+                                  实时触发单号收信并返回最新验证码 / 激活链接
+                                  JSON
+                                </span>
+                                <button
+                                  type="button"
+                                  onClick={async () => {
+                                    await api.writeClipboardText(
+                                      sampleDirectUrl,
+                                    );
+                                    onToast("已复制直链 API 示例");
+                                  }}
+                                  className="md-text-accent md-fs-xs font-semibold hover:underline cursor-pointer"
+                                >
+                                  复制直链
+                                </button>
+                              </div>
+                              <div className="rounded-xl bg-slate-900/95 text-emerald-300 px-3 py-2.5 font-mono md-fs-2xs break-all">
+                                GET http://127.0.0.1:{portNum}
+                                /api/v1/code?email=example@outlook.com&amp;refresh=1&amp;token=
+                                {shownTokInCode}
+                              </div>
+                            </>
+                          )}
+
+                          {apiGuideTab === "catchall" && (
+                            <>
+                              <div className="flex items-center justify-between">
+                                <span className="md-fs-xs text-slate-500 dark:text-slate-400">
+                                  泛解析子号纯文本取码、2FA 动态码与批量导号接口
+                                </span>
+                                <button
+                                  type="button"
+                                  onClick={async () => {
+                                    await api.writeClipboardText(
+                                      sampleCatchAllUrl,
+                                    );
+                                    onToast("已复制泛解析子号取码直链");
+                                  }}
+                                  className="md-text-accent md-fs-xs font-semibold hover:underline cursor-pointer"
+                                >
+                                  复制示例
+                                </button>
+                              </div>
+                              <div className="rounded-xl bg-slate-900/95 text-sky-300 px-3 py-2.5 font-mono md-fs-2xs break-all space-y-1">
+                                <div>
+                                  GET
+                                  /api/v1/code?to=sub01@yourdomain.com&amp;format=text
+                                </div>
+                                <div>
+                                  GET /api/v1/totp?email=example@outlook.com
+                                </div>
+                                <div>
+                                  POST /api/v1/accounts/import &#123;"text":
+                                  "a@b.com----pass"&#125;
+                                </div>
+                              </div>
+                            </>
+                          )}
+
+                          {apiGuideTab === "python" && (
+                            <>
+                              <div className="flex items-center justify-between">
+                                <span className="md-fs-xs text-slate-500 dark:text-slate-400">
+                                  使用 Bearer 请求头安全获取最新验证码
+                                </span>
+                                <button
+                                  type="button"
+                                  onClick={async () => {
+                                    await api.writeClipboardText(samplePy);
+                                    onToast("已复制 Python 示例代码");
+                                  }}
+                                  className="md-text-accent md-fs-xs font-semibold hover:underline cursor-pointer"
+                                >
+                                  复制代码
+                                </button>
+                              </div>
+                              <pre className="rounded-xl bg-slate-900/95 text-amber-200 px-3 py-2.5 font-mono md-fs-2xs whitespace-pre-wrap break-all">
+                                {`import requests\nr = requests.get("http://127.0.0.1:${portNum}/api/v1/code", params={"email": "example@outlook.com", "refresh": "1"}, headers={"Authorization": "Bearer ${shownTokInCode}"})\nprint(r.json()["code"])`}
+                              </pre>
+                            </>
+                          )}
+                        </div>
+                      </SettingGroup>
+                    </>
+                  );
+                })()}
+
+              {/* ==================== 10. 存储与更新 ==================== */}
               {activeNav === "update" && (
                 <>
-                  <SettingGroup title="Ed25519 签名验证全自动在线更新">
+                  <PaneHeader
+                    title="存储与更新"
+                    subtitle="管理应用在线无感更新、本地加密数据库瘦身与日志维护"
+                  />
+
+                  <SettingGroup title="版本更新与签名保护">
                     <SettingRow
-                      title="后台自动静默下载并在退出 / 重启时无感升级"
-                      desc="发现新版本后自动在后台完成下载与签名校验，无需手动卸载旧版、零安装向导弹窗，退出或点击重启时秒级替换生效"
-                      accentTone="emerald"
+                      title="后台静默下载并无感升级"
+                      desc="通过 Ed25519 公钥与 SHA-256 验签后，在退出或重启时原位升级（不影响 MailDesk Data 数据）"
                       onClickRow={() =>
                         setEnt({
                           ...ent,
@@ -2368,69 +3205,60 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                       />
                     </SettingRow>
 
-                    <div className="p-3.5 space-y-2.5">
-                      <div className="flex items-start gap-3">
-                        <div className="md-active-pill md-text-accent flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border">
-                          <ShieldCheck className="h-4.5 w-4.5" />
-                        </div>
-                        <div className="space-y-1">
-                          <div className="font-bold text-slate-900 dark:text-white">
-                            MailDesk · 双重加密验签与原位热替换保护
-                          </div>
-                          <p className="md-fs-xs text-slate-500 dark:text-slate-400 leading-relaxed">
-                            仅信任通过内置 Ed25519 公钥签名校验且 SHA-256 摘要完全一致的 GitHub 官方发行包。无论是安装版还是便携版均自动原位静默升级，绝不修改同级目录中的{" "}
-                            <code className="rounded bg-slate-200/70 dark:bg-white/10 px-1.5 py-0.5 font-mono">
-                              MailDesk Data
-                            </code>{" "}
-                            用户数据库。
-                          </p>
-                        </div>
-                      </div>
-                      <div className="pt-0.5 flex flex-wrap items-center gap-2">
-                        <motion.button
-                          whileTap={{ scale: 0.96 }}
-                          onClick={onCheckUpdate}
-                          className="md-accent-gradient inline-flex items-center gap-1.5 rounded-xl px-3.5 py-1.5 font-semibold text-white shadow-sm cursor-pointer"
-                        >
-                          <RefreshCw className="h-3.5 w-3.5" />
-                          立即检查更新
-                        </motion.button>
+                    <div className="flex flex-wrap items-center justify-between gap-2 px-4 py-3">
+                      <span className="md-fs-xs text-slate-500 dark:text-slate-400">
+                        手动检测最新发行版或查阅版本改动记录
+                      </span>
+                      <div className="flex items-center gap-2">
                         {onOpenChangelog && (
                           <motion.button
                             whileTap={{ scale: 0.96 }}
                             type="button"
                             onClick={onOpenChangelog}
-                            className="md-active-pill md-text-accent inline-flex items-center gap-1.5 rounded-xl border px-3.5 py-1.5 font-bold hover:opacity-85 transition cursor-pointer"
+                            className="md-active-pill md-text-accent inline-flex items-center gap-1.5 rounded-xl border px-3 py-1.5 font-bold hover:opacity-85 transition cursor-pointer"
                           >
                             <FileText className="h-3.5 w-3.5" />
-                            查看版本更新说明
+                            更新说明
                           </motion.button>
                         )}
+                        <motion.button
+                          type="button"
+                          whileTap={{ scale: 0.96 }}
+                          onClick={onCheckUpdate}
+                          className="md-accent-gradient inline-flex items-center gap-1.5 rounded-xl px-3.5 py-1.5 font-semibold text-white shadow-2xs cursor-pointer"
+                        >
+                          <RefreshCw className="h-3.5 w-3.5" />
+                          检查更新
+                        </motion.button>
                       </div>
                     </div>
                   </SettingGroup>
 
                   <SettingGroup
-                    title="本地数据存储空间与数据库一键瘦身"
+                    title="本地数据占用与维护"
                     extra={
                       <button
                         type="button"
                         onClick={() =>
-                          api.openDataDirectory().catch((e) =>
-                            onToast(`打开目录失败：${String(e)}`),
-                          )
+                          api
+                            .openDataDirectory()
+                            .catch((e) =>
+                              onToast(`打开目录失败：${String(e)}`),
+                            )
                         }
-                        className="md-fs-xs font-semibold text-blue-600 dark:text-sky-400 hover:underline cursor-pointer"
+                        className="md-text-accent md-fs-xs font-semibold hover:underline cursor-pointer"
                       >
-                        打开 MailDesk Data 目录 ↗
+                        打开数据目录 ↗
                       </button>
                     }
                   >
                     <div className="p-3.5 space-y-3">
                       <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
                         <div className="rounded-xl border border-slate-200/80 dark:border-white/10 bg-white/85 dark:bg-white/[0.03] px-2.5 py-2">
-                          <div className="md-fs-2xs text-slate-400">SQLite 数据库</div>
-                          <div className="md-fs-sm font-bold text-slate-800 dark:text-white mt-0.5">
+                          <div className="md-fs-2xs text-slate-400">
+                            SQLite 数据库
+                          </div>
+                          <div className="md-fs-sm font-bold text-slate-800 dark:text-white mt-0.5 tabular-nums">
                             {storageStats
                               ? formatBytes(storageStats.databaseBytes)
                               : "读取中…"}
@@ -2438,17 +3266,19 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                         </div>
                         <div className="rounded-xl border border-slate-200/80 dark:border-white/10 bg-white/85 dark:bg-white/[0.03] px-2.5 py-2">
                           <div className="md-fs-2xs text-slate-400">
-                            EML 原件 ({storageStats?.emlCount ?? 0} 封)
+                            EML 原件 ({storageStats?.emlCount ?? 0})
                           </div>
-                          <div className="md-fs-sm font-bold text-slate-800 dark:text-white mt-0.5">
+                          <div className="md-fs-sm font-bold text-slate-800 dark:text-white mt-0.5 tabular-nums">
                             {storageStats
                               ? formatBytes(storageStats.emlBytes)
                               : "—"}
                           </div>
                         </div>
                         <div className="rounded-xl border border-slate-200/80 dark:border-white/10 bg-white/85 dark:bg-white/[0.03] px-2.5 py-2">
-                          <div className="md-fs-2xs text-slate-400">日志与更新暂存</div>
-                          <div className="md-fs-sm font-bold text-slate-800 dark:text-white mt-0.5">
+                          <div className="md-fs-2xs text-slate-400">
+                            日志与缓存
+                          </div>
+                          <div className="md-fs-sm font-bold text-slate-800 dark:text-white mt-0.5 tabular-nums">
                             {storageStats
                               ? formatBytes(
                                   storageStats.logsBytes +
@@ -2461,7 +3291,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                           <div className="md-fs-2xs text-emerald-600 dark:text-emerald-400">
                             总占用空间
                           </div>
-                          <div className="md-fs-sm font-extrabold text-emerald-700 dark:text-emerald-300 mt-0.5">
+                          <div className="md-fs-sm font-extrabold text-emerald-700 dark:text-emerald-300 mt-0.5 tabular-nums">
                             {storageStats
                               ? formatBytes(storageStats.totalBytes)
                               : "—"}
@@ -2471,6 +3301,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 
                       <div className="flex flex-wrap items-center gap-2">
                         <motion.button
+                          type="button"
                           whileTap={{ scale: 0.96 }}
                           disabled={optimizingStorage}
                           onClick={async () => {
@@ -2483,8 +3314,8 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                               setStorageStats(out.stats);
                               onToast(
                                 out.freedBytes > 0
-                                  ? `已完成数据库 VACUUM 碎片压缩与内存修剪，释放 ${formatBytes(out.freedBytes)}`
-                                  : "已完成数据库 VACUUM 碎片整理与运行内存释放",
+                                  ? `已完成数据库碎片压缩与内存释放，节省 ${formatBytes(out.freedBytes)}`
+                                  : "已完成数据库碎片整理与运行内存释放",
                               );
                             } catch (e) {
                               onToast(`压缩整理失败：${String(e)}`);
@@ -2494,10 +3325,10 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                           }}
                           className="md-hover-accent-border inline-flex items-center gap-1.5 rounded-xl border border-slate-200/90 dark:border-white/12 bg-white dark:bg-white/[0.06] px-3 py-1.5 font-semibold text-slate-800 dark:text-slate-100 disabled:opacity-50 transition cursor-pointer shadow-2xs"
                         >
-                          <Sparkles className="h-3.5 w-3.5 text-emerald-500" />
+                          <HardDrive className="md-text-accent h-3.5 w-3.5" />
                           {optimizingStorage
                             ? "正在整理压缩…"
-                            : "一键压缩数据库 (VACUUM) 并释放闲置内存"}
+                            : "压缩数据库并释放闲置内存"}
                         </motion.button>
 
                         <button
@@ -2521,28 +3352,29 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                           className="inline-flex items-center gap-1 rounded-xl border border-slate-200/80 dark:border-white/10 px-3 py-1.5 font-medium text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-white/[0.06] disabled:opacity-50 transition cursor-pointer"
                         >
                           <Trash2 className="h-3.5 w-3.5 text-slate-400" />
-                          清理日志文件
+                          清理运行日志
                         </button>
                       </div>
                     </div>
                   </SettingGroup>
                 </>
               )}
-              </motion.div>
-            </AnimatePresence>
-          </div>
+            </motion.div>
+          </AnimatePresence>
         </div>
       </div>
 
       {/* 底部操作栏 */}
       <div className="flex items-center justify-end gap-2 border-t border-slate-200/70 dark:border-white/[0.08] px-4 py-2.5 bg-slate-50/60 dark:bg-white/[0.02] text-xs shrink-0">
         <button
+          type="button"
           onClick={onClose}
           className="rounded-xl px-3.5 py-1.5 font-medium text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-white/6 transition cursor-pointer"
         >
           取消
         </button>
         <motion.button
+          type="button"
           whileTap={{ scale: 0.96 }}
           onClick={handleSaveAll}
           className="md-accent-gradient rounded-xl px-4 py-1.5 font-semibold text-white shadow-sm transition cursor-pointer"

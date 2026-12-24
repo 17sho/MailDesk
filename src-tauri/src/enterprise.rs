@@ -2,9 +2,10 @@ use crate::config::{redact_text, AppLogger};
 use crate::crypto::{decrypt_portable_backup, encrypt_portable_backup};
 use crate::db::Database;
 use crate::domain::{
-    AutomationRule, BackupRestoreOutcome, ContentFilterHit, DeviceCodeChallenge, EmailAccount,
-    EnterpriseSettings, Group, MailMessageSummary, ParsedMailMessage, ProxyConfig,
-    SecurityAuditOutcome, SecurityFinding, Tag, TotpLivePreview, UiPreferences,
+    AdvancedFilterRequest, AutomationRule, BackupRestoreOutcome, BatchAttachmentExportOutcome,
+    BatchLinkVisitItem, BatchLinkVisitOutcome, ContentFilterHit, DeviceCodeChallenge, EmailAccount,
+    EnterpriseSettings, FilterConditionItem, Group, MailMessageSummary, ParsedMailMessage,
+    ProxyConfig, SecurityAuditOutcome, SecurityFinding, Tag, TotpLivePreview, UiPreferences,
     UpdateCheckOutcome, WebhookConfig,
 };
 use crate::mail_parser::{extract_matches, validate_custom_regex};
@@ -908,6 +909,182 @@ pub async fn push_formatted_webhook(
     Ok("推送成功".to_string())
 }
 
+/// 零正则门槛「前特征词 + 后特征词」夹逼截取器（支持大小写不敏感匹配与 `\n` 行尾标记）
+pub fn extract_between_delimiters(text: &str, before: &str, after: &str) -> Vec<String> {
+    let b = before.trim();
+    let a = if after == "\\n" { "\n" } else { after.trim() };
+    if b.is_empty() && a.is_empty() {
+        return Vec::new();
+    }
+
+    let mut out = Vec::new();
+    let mut seen = HashSet::new();
+
+    if !b.is_empty() {
+        let re_str = if !a.is_empty() && a != "\n" {
+            format!("(?is){}\\s*(.+?)\\s*{}", regex::escape(b), regex::escape(a))
+        } else {
+            format!("(?im){}[ \\t]*([^\\r\\n]+)", regex::escape(b))
+        };
+        if let Ok(re) = Regex::new(&re_str) {
+            for cap in re.captures_iter(text).take(20) {
+                if let Some(m) = cap.get(1) {
+                    let val: String = m
+                        .as_str()
+                        .trim()
+                        .chars()
+                        .take(320)
+                        .collect();
+                    if !val.is_empty() && seen.insert(val.to_lowercase()) {
+                        out.push(val);
+                    }
+                }
+            }
+        }
+    } else if !a.is_empty() {
+        let re_str = format!("(?im)([^\\r\\n]+?)[ \\t]*{}", regex::escape(a));
+        if let Ok(re) = Regex::new(&re_str) {
+            for cap in re.captures_iter(text).take(20) {
+                if let Some(m) = cap.get(1) {
+                    let val: String = m
+                        .as_str()
+                        .trim()
+                        .chars()
+                        .take(320)
+                        .collect();
+                    if !val.is_empty() && seen.insert(val.to_lowercase()) {
+                        out.push(val);
+                    }
+                }
+            }
+        }
+    }
+    out
+}
+
+/// 受控 SSRF 防护的验证/激活链接静默访问（自动阻断内网/本机/云元数据 IP，可选绑定邮箱代理出口）
+pub async fn visit_activation_link_safely(
+    url_str: &str,
+    proxy: Option<&ProxyConfig>,
+) -> BatchLinkVisitItem {
+    let trimmed = url_str.trim();
+    let parsed = match Url::parse(trimmed) {
+        Ok(u) if matches!(u.scheme(), "http" | "https") => u,
+        _ => {
+            return BatchLinkVisitItem {
+                url: trimmed.to_string(),
+                ok: false,
+                status_code: 0,
+                detail: "仅支持 http:// 或 https:// 协议链接".to_string(),
+            };
+        }
+    };
+    let Some(host) = parsed.host_str() else {
+        return BatchLinkVisitItem {
+            url: trimmed.to_string(),
+            ok: false,
+            status_code: 0,
+            detail: "链接缺少有效域名".to_string(),
+        };
+    };
+    let port = parsed.port_or_known_default().unwrap_or(443);
+    if let Err(e) = verify_host_resolves_public(host, port) {
+        return BatchLinkVisitItem {
+            url: trimmed.to_string(),
+            ok: false,
+            status_code: 0,
+            detail: format!("安全阻断: {e}"),
+        };
+    }
+    let client = match build_http_client(proxy, 15) {
+        Ok(c) => c,
+        Err(e) => {
+            return BatchLinkVisitItem {
+                url: trimmed.to_string(),
+                ok: false,
+                status_code: 0,
+                detail: e,
+            };
+        }
+    };
+
+    match client
+        .get(trimmed)
+        .header("User-Agent", BROWSER_TRANSLATE_UA)
+        .header(
+            "Accept",
+            "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+        )
+        .send()
+        .await
+    {
+        Ok(resp) => {
+            let code = resp.status().as_u16();
+            let ok = resp.status().is_success() || resp.status().is_redirection();
+            BatchLinkVisitItem {
+                url: trimmed.to_string(),
+                ok,
+                status_code: code,
+                detail: format!("HTTP {code}"),
+            }
+        }
+        Err(e) => BatchLinkVisitItem {
+            url: trimmed.to_string(),
+            ok: false,
+            status_code: 0,
+            detail: format!("请求失败: {e}"),
+        },
+    }
+}
+
+pub async fn batch_visit_action_links(
+    urls: &[String],
+    proxy: Option<&ProxyConfig>,
+) -> BatchLinkVisitOutcome {
+    let mut unique_urls = Vec::new();
+    let mut seen = HashSet::new();
+    for u in urls {
+        let t = u.trim();
+        if !t.is_empty() && seen.insert(t.to_string()) {
+            unique_urls.push(t.to_string());
+            if unique_urls.len() >= 100 {
+                break;
+            }
+        }
+    }
+
+    let sem = Arc::new(tokio::sync::Semaphore::new(6));
+    let mut handles = Vec::with_capacity(unique_urls.len());
+    for u in unique_urls {
+        let sem_c = sem.clone();
+        let proxy_c = proxy.cloned();
+        handles.push(tokio::spawn(async move {
+            let _p = sem_c.acquire_owned().await.ok();
+            visit_activation_link_safely(&u, proxy_c.as_ref()).await
+        }));
+    }
+
+    let mut items = Vec::with_capacity(handles.len());
+    let mut succeeded = 0usize;
+    let mut failed = 0usize;
+    for h in handles {
+        if let Ok(item) = h.await {
+            if item.ok {
+                succeeded += 1;
+            } else {
+                failed += 1;
+            }
+            items.push(item);
+        }
+    }
+    BatchLinkVisitOutcome {
+        total: items.len(),
+        succeeded,
+        failed,
+        items,
+    }
+}
+
 pub async fn run_automation_for_messages(
     db: &Database,
     account: &EmailAccount,
@@ -929,16 +1106,61 @@ pub async fn run_automation_for_messages(
     for msg in messages {
         let mut pushed_webhook_ids: HashSet<i64> = HashSet::new();
         let text = format!("{}\n{}", msg.subject, msg.text_body);
+        let sender_low = format!("{} {}", msg.sender, msg.sender_name).to_lowercase();
+        let subject_low = msg.subject.to_lowercase();
+
         for rule in &active_rules {
-            let Ok(matches) = extract_matches(&text, &[], &rule.pattern) else {
+            if !rule.sender_filter.trim().is_empty()
+                && !sender_low.contains(&rule.sender_filter.trim().to_lowercase())
+            {
                 continue;
+            }
+            if !rule.subject_filter.trim().is_empty()
+                && !subject_low.contains(&rule.subject_filter.trim().to_lowercase())
+            {
+                continue;
+            }
+
+            let mut matches = if !rule.extract_before.trim().is_empty()
+                || !rule.extract_after.trim().is_empty()
+            {
+                extract_between_delimiters(&text, &rule.extract_before, &rule.extract_after)
+            } else {
+                Vec::new()
             };
+
             if matches.is_empty() {
-                continue;
+                let pat = rule.pattern.trim();
+                if !pat.is_empty() && pat != ".*" {
+                    let Ok(re_hits) = extract_matches(&text, &[], pat) else {
+                        continue;
+                    };
+                    if re_hits.is_empty() {
+                        continue;
+                    }
+                    matches = re_hits;
+                } else if !rule.extract_before.trim().is_empty()
+                    || !rule.extract_after.trim().is_empty()
+                {
+                    // 配置了前后截取词但未截取到结果，视为未命中
+                    continue;
+                } else {
+                    matches = msg.matched_values.clone();
+                }
             }
 
             let mut rule_ok = true;
             let mut detail_notes = Vec::new();
+
+            if rule.auto_visit_links {
+                if let Some(first_link) = msg.action_links.first() {
+                    let visit_res = visit_activation_link_safely(first_link, proxy).await;
+                    if !visit_res.ok {
+                        rule_ok = false;
+                    }
+                    detail_notes.push(format!("auto_visit={}", visit_res.detail));
+                }
+            }
 
             if let Some(wh_id) = rule.webhook_id {
                 if let Some(wh) = webhooks.iter().find(|w| w.webhook_id == Some(wh_id) && w.enabled)
@@ -1804,43 +2026,126 @@ pub fn sanitize_csv_cell(val: &str) -> String {
     trimmed
 }
 
-pub fn filter_messages_content(
+fn eval_single_filter_condition(
+    cond: &FilterConditionItem,
+    summary: &MailMessageSummary,
+    text_body: &str,
+) -> Result<bool, String> {
+    let val = cond.value.trim();
+    if val.is_empty() {
+        return Ok(true);
+    }
+    let val_low = val.to_lowercase();
+    let recips_joined = format!(
+        "{} {} {}",
+        summary.account_email,
+        summary.catch_all_recipient,
+        summary.recipients.join(" ")
+    );
+    let target = match cond.field.as_str() {
+        "sender" => format!("{} {}", summary.sender, summary.sender_name),
+        "recipient" => recips_joined,
+        "subject" => summary.subject.clone(),
+        "body" => text_body.to_string(),
+        _ => format!(
+            "{} {} {} {} {}",
+            summary.account_email,
+            summary.catch_all_recipient,
+            summary.sender,
+            summary.subject,
+            text_body
+        ),
+    };
+    let target_low = target.to_lowercase();
+
+    match cond.op.as_str() {
+        "not_contains" => Ok(!target_low.contains(&val_low)),
+        "equals" => Ok(target_low.trim() == val_low),
+        "starts_with" => Ok(target_low.trim_start().starts_with(&val_low)),
+        "regex" => {
+            let re = validate_custom_regex(val)?
+                .ok_or_else(|| "正则条件不能为空".to_string())?;
+            Ok(re.is_match(&target))
+        }
+        _ => Ok(target_low.contains(&val_low)),
+    }
+}
+
+/// 多条件组合筛选 + 前后特征词傻瓜截取 + 泛解析子邮箱与最近 N 天过滤
+pub fn filter_messages_advanced(
     db: &Database,
-    query: &str,
-    mode: &str, // "literal" | "wildcard" | "regex"
-    account_id: Option<i64>,
-    folder_scope: Option<&str>, // None/"all" | "inbox" | "junk" | "sent"
+    req: &AdvancedFilterRequest,
 ) -> Result<Vec<ContentFilterHit>, String> {
-    let q = query.trim();
-    if q.is_empty() || q.chars().count() > 500 {
-        return Err("筛选关键词不能为空且不超过 500 字符".to_string());
+    let active_conds: Vec<&FilterConditionItem> = req
+        .conditions
+        .iter()
+        .filter(|c| !c.value.trim().is_empty())
+        .collect();
+    let q = req.query.trim();
+    let has_between =
+        !req.extract_before.trim().is_empty() || !req.extract_after.trim().is_empty();
+
+    if q.is_empty() && active_conds.is_empty() && !has_between {
+        return Err("请至少输入筛选关键词、添加一条过滤条件，或填写前后截取特征词".to_string());
+    }
+    if q.chars().count() > 500 {
+        return Err("筛选关键词长度不能超过 500 字符".to_string());
     }
 
-    let compiled_re = match mode {
-        "literal" => Regex::new(&format!("(?i){}", regex::escape(q))).map_err(|e| e.to_string())?,
-        "wildcard" => {
-            if q.chars().all(|c| c == '*' || c == '?') {
-                return Err("通配符查询不能仅包含 * 或 ?".to_string());
+    let mode = if req.mode.trim().is_empty() {
+        "literal"
+    } else {
+        req.mode.trim()
+    };
+    let compiled_re_opt = if !q.is_empty() {
+        Some(match mode {
+            "literal" => {
+                Regex::new(&format!("(?i){}", regex::escape(q))).map_err(|e| e.to_string())?
             }
-            let escaped = regex::escape(q)
-                .replace(r"\*", ".*?")
-                .replace(r"\?", ".");
-            Regex::new(&format!("(?i){escaped}")).map_err(|e| e.to_string())?
-        }
-        "regex" => validate_custom_regex(q)?
-            .ok_or_else(|| "正则表达式不能为空".to_string())?,
-        _ => return Err("不支持的匹配模式".to_string()),
+            "wildcard" => {
+                if q.chars().all(|c| c == '*' || c == '?') {
+                    return Err("通配符查询不能仅包含 * 或 ?".to_string());
+                }
+                let escaped = regex::escape(q)
+                    .replace(r"\*", ".*?")
+                    .replace(r"\?", ".");
+                Regex::new(&format!("(?i){escaped}")).map_err(|e| e.to_string())?
+            }
+            "regex" => validate_custom_regex(q)?
+                .ok_or_else(|| "正则表达式不能为空".to_string())?,
+            _ => return Err("不支持的匹配模式".to_string()),
+        })
+    } else {
+        None
     };
 
     let stripped_q: String = q.chars().filter(|&c| c != '*' && c != '?').collect();
     let domain_probe =
         Regex::new(r"(?i)^(?:https?://)?(?:[\w-]+\.)+[a-z]{2,}(?:[/:?].*)?$").unwrap();
-    let is_link_mode = stripped_q.contains("://") || domain_probe.is_match(&stripped_q);
+    let is_link_mode = !q.is_empty() && (stripped_q.contains("://") || domain_probe.is_match(&stripped_q));
     let url_re = Regex::new(r#"https?://[^\s<>"']+"#).unwrap();
     let href_re = Regex::new(r#"(?i)href\s*=\s*["'](https?://[^"']+)["']"#).unwrap();
 
-    let rows = db.iter_messages_for_filter(account_id, 5000)?;
-    let scope = folder_scope.unwrap_or("all").trim().to_ascii_lowercase();
+    let cutoff_opt = if req.recent_days > 0 {
+        Some(Utc::now() - chrono::Duration::days(i64::from(req.recent_days.clamp(1, 3650))))
+    } else {
+        None
+    };
+    let catch_all_filter = req
+        .catch_all_recipient
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(|s| s.to_lowercase());
+    let use_or_logic = req.logic.trim().eq_ignore_ascii_case("or");
+
+    let rows = db.iter_messages_for_filter(req.account_id, 8000)?;
+    let scope = req
+        .folder_scope
+        .as_deref()
+        .unwrap_or("all")
+        .trim()
+        .to_ascii_lowercase();
     let mut seen = HashSet::new();
     let mut hits = Vec::new();
 
@@ -1851,11 +2156,109 @@ pub fn filter_messages_content(
                 continue;
             }
         }
+        if let Some(ref sub_addr) = catch_all_filter {
+            let matched_sub = summary.catch_all_recipient.to_lowercase() == *sub_addr
+                || summary
+                    .recipients
+                    .iter()
+                    .any(|r| r.to_lowercase() == *sub_addr);
+            if !matched_sub {
+                continue;
+            }
+        }
         let received = summary
             .received_at
             .clone()
             .unwrap_or_else(|| summary.created_at.clone());
+        if let Some(cutoff) = cutoff_opt {
+            if let Ok(dt) = chrono::DateTime::parse_from_rfc3339(&received) {
+                if dt.with_timezone(&Utc) < cutoff {
+                    continue;
+                }
+            }
+        }
 
+        if !active_conds.is_empty() {
+            let mut cond_passed = if use_or_logic { false } else { true };
+            for c in &active_conds {
+                let ok = eval_single_filter_condition(c, &summary, &text_body)?;
+                if use_or_logic {
+                    if ok {
+                        cond_passed = true;
+                        break;
+                    }
+                } else if !ok {
+                    cond_passed = false;
+                    break;
+                }
+            }
+            if !cond_passed {
+                continue;
+            }
+        }
+
+        let primary_link = summary.action_links.first().cloned().unwrap_or_default();
+        let make_hit = |matched: String, link_override: Option<String>| ContentFilterHit {
+            message_id: summary.message_id,
+            account_email: summary.account_email.clone(),
+            catch_all_recipient: summary.catch_all_recipient.clone(),
+            folder: summary.folder.clone(),
+            subject: summary.subject.clone(),
+            sender: summary.sender.clone(),
+            matched_content: matched,
+            action_link: link_override.unwrap_or_else(|| primary_link.clone()),
+            attachment_count: summary.attachment_count,
+            received_at: received.clone(),
+        };
+
+        // 1. 若填写了前后特征词夹逼截取器，优先输出精准夹逼截取的内容
+        if has_between {
+            let full_text = format!("{}\n{}", summary.subject, text_body);
+            if let Some(ref re) = compiled_re_opt {
+                if !re.is_match(&full_text) {
+                    continue;
+                }
+            }
+            let extracted =
+                extract_between_delimiters(&full_text, &req.extract_before, &req.extract_after);
+            for item in extracted {
+                if seen.insert((summary.message_id, item.to_lowercase())) {
+                    hits.push(make_hit(item, None));
+                    if hits.len() >= 2000 {
+                        return Ok(hits);
+                    }
+                }
+            }
+            continue;
+        }
+
+        // 2. 若仅设置了多维组合条件但未填搜索词，则输出提取到的验证码/激活链接或邮件摘要
+        let Some(ref compiled_re) = compiled_re_opt else {
+            let fallback_match = summary
+                .matched_values
+                .first()
+                .cloned()
+                .or_else(|| summary.action_links.first().cloned())
+                .unwrap_or_else(|| {
+                    text_body
+                        .lines()
+                        .map(str::trim)
+                        .find(|l| !l.is_empty())
+                        .unwrap_or(summary.subject.as_str())
+                        .chars()
+                        .take(180)
+                        .collect()
+                });
+            if seen.insert((summary.message_id, fallback_match.to_lowercase())) {
+                hits.push(make_hit(fallback_match, None));
+                if hits.len() >= 2000 {
+                    return Ok(hits);
+                }
+            }
+            continue;
+        };
+
+        // 3. 域名 / URL 完整链接提取模式与常规关键词/正则扫描模式
         if is_link_mode {
             let mut candidate_urls = Vec::new();
             for c in href_re.captures_iter(&html_body) {
@@ -1872,15 +2275,7 @@ pub fn filter_messages_content(
                 if compiled_re.is_match(&u) {
                     let clipped: String = u.chars().take(1000).collect();
                     if seen.insert((summary.message_id, clipped.to_lowercase())) {
-                        hits.push(ContentFilterHit {
-                            message_id: summary.message_id,
-                            account_email: summary.account_email.clone(),
-                            folder: summary.folder.clone(),
-                            subject: summary.subject.clone(),
-                            sender: summary.sender.clone(),
-                            matched_content: clipped,
-                            received_at: received.clone(),
-                        });
+                        hits.push(make_hit(clipped.clone(), Some(clipped)));
                         if hits.len() >= 2000 {
                             return Ok(hits);
                         }
@@ -1890,6 +2285,7 @@ pub fn filter_messages_content(
         } else {
             let mut lines_to_scan = vec![
                 summary.account_email.as_str(),
+                summary.catch_all_recipient.as_str(),
                 summary.subject.as_str(),
                 summary.sender.as_str(),
             ];
@@ -1914,15 +2310,7 @@ pub fn filter_messages_content(
                     if !snippet.is_empty()
                         && seen.insert((summary.message_id, snippet.to_lowercase()))
                     {
-                        hits.push(ContentFilterHit {
-                            message_id: summary.message_id,
-                            account_email: summary.account_email.clone(),
-                            folder: summary.folder.clone(),
-                            subject: summary.subject.clone(),
-                            sender: summary.sender.clone(),
-                            matched_content: snippet,
-                            received_at: received.clone(),
-                        });
+                        hits.push(make_hit(snippet, None));
                         if hits.len() >= 2000 {
                             return Ok(hits);
                         }
@@ -1932,6 +2320,91 @@ pub fn filter_messages_content(
         }
     }
     Ok(hits)
+}
+
+pub fn filter_messages_content(
+    db: &Database,
+    query: &str,
+    mode: &str,
+    account_id: Option<i64>,
+    folder_scope: Option<&str>,
+) -> Result<Vec<ContentFilterHit>, String> {
+    filter_messages_advanced(
+        db,
+        &AdvancedFilterRequest {
+            logic: "and".to_string(),
+            conditions: Vec::new(),
+            query: query.to_string(),
+            mode: mode.to_string(),
+            extract_before: String::new(),
+            extract_after: String::new(),
+            recent_days: 0,
+            account_id,
+            folder_scope: folder_scope.map(|s| s.to_string()),
+            catch_all_recipient: None,
+        },
+    )
+}
+
+/// 一键批量导出指定邮件集合内的全部附件到本地目标文件夹（自动安全清洗文件名并处理重名编号）
+pub fn export_matched_attachments_to_dir(
+    db: &Database,
+    message_ids: &[i64],
+    target_dir: &Path,
+) -> Result<BatchAttachmentExportOutcome, String> {
+    fs::create_dir_all(target_dir)
+        .map_err(|e| format!("无法创建目标附件导出目录 {}: {e}", target_dir.display()))?;
+    let rows = db.list_attachments_blobs_for_messages(message_ids)?;
+    let mut exported_files = 0usize;
+    let mut total_bytes = 0usize;
+    let mut used_names: HashSet<String> = HashSet::new();
+
+    for (_mid, acc_email, raw_name, bytes) in rows {
+        let safe_name = crate::mail_parser::safe_attachment_filename(&raw_name, &mut HashSet::new());
+        let acc_prefix: String = acc_email
+            .split('@')
+            .next()
+            .unwrap_or("mail")
+            .chars()
+            .filter(|c| c.is_ascii_alphanumeric() || *c == '_' || *c == '-')
+            .take(20)
+            .collect();
+        let base_candidate = if acc_prefix.is_empty() {
+            safe_name.clone()
+        } else {
+            format!("{acc_prefix}_{safe_name}")
+        };
+
+        let final_name = if used_names.insert(base_candidate.to_lowercase())
+            && !target_dir.join(&base_candidate).exists()
+        {
+            base_candidate
+        } else {
+            let (stem, ext) = match base_candidate.rsplit_once('.') {
+                Some((s, e)) if !s.is_empty() => (s.to_string(), format!(".{e}")),
+                _ => (base_candidate.clone(), String::new()),
+            };
+            let mut n = 2usize;
+            loop {
+                let cand = format!("{stem} ({n}){ext}");
+                if used_names.insert(cand.to_lowercase()) && !target_dir.join(&cand).exists() {
+                    break cand;
+                }
+                n += 1;
+            }
+        };
+
+        fs::write(target_dir.join(&final_name), &bytes)
+            .map_err(|e| format!("写入附件文件 {final_name} 失败: {e}"))?;
+        exported_files += 1;
+        total_bytes += bytes.len();
+    }
+
+    Ok(BatchAttachmentExportOutcome {
+        exported_files,
+        total_bytes,
+        target_dir: target_dir.to_string_lossy().into_owned(),
+    })
 }
 
 fn build_context_snippet(line: &str, byte_start: usize, byte_end: usize) -> String {

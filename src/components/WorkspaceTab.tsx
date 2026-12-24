@@ -33,6 +33,7 @@ import {
   KeyRound,
   Languages,
   Link2,
+  ListChecks,
   Mail,
   MailOpen,
   Maximize2,
@@ -80,6 +81,7 @@ import {
   ActionLinkChip,
   AvatarBadge,
   CopyChip,
+  DeleteMessagesModal,
   ProviderBadge,
   SPRING_FAST,
   TotpCountdownChip,
@@ -168,9 +170,14 @@ interface WorkspaceTabProps {
   onReplyMessage: (detail: MailMessageDetail) => void;
   onForwardMessage: (detail: MailMessageDetail) => void;
   onToggleMessageRead: (messageId: number, isRead: boolean) => void;
+  onBatchSetMessagesRead?: (messageIds: number[], isRead: boolean) => void;
   onMarkAllRead: (accountId: number | null) => void;
   onToggleMessageStar: (messageId: number, isStarred: boolean) => void;
-  onDeleteMessages?: (messageIds: number[]) => void;
+  onBatchSetMessagesStar?: (messageIds: number[], isStarred: boolean) => void;
+  onDeleteMessages?: (
+    messageIds: number[],
+    deleteRemote?: boolean,
+  ) => Promise<void> | void;
   onClearJunkMessages?: (accountId: number | null) => void;
   onClearAccountMessages?: (accountId: number) => void;
   fontSize?: number;
@@ -187,6 +194,79 @@ const OPTIONAL_COLUMNS = [
   { key: "lastFetch", label: "最近收件" },
   { key: "status", label: "状态" },
 ];
+
+const PUBLIC_FREEMAIL_DOMAINS = new Set([
+  "gmail.com",
+  "googlemail.com",
+  "outlook.com",
+  "hotmail.com",
+  "live.com",
+  "msn.com",
+  "outlook.jp",
+  "hotmail.co.uk",
+  "hotmail.fr",
+  "live.cn",
+  "qq.com",
+  "foxmail.com",
+  "163.com",
+  "126.com",
+  "yeah.net",
+  "sina.com",
+  "sina.cn",
+  "sohu.com",
+  "aliyun.com",
+  "139.com",
+  "189.cn",
+  "88.com",
+  "21cn.com",
+  "yahoo.com",
+  "yahoo.co.jp",
+  "yahoo.co.uk",
+  "aol.com",
+  "icloud.com",
+  "me.com",
+  "mac.com",
+  "mail.ru",
+  "bk.ru",
+  "inbox.ru",
+  "list.ru",
+  "rambler.ru",
+  "yandex.com",
+  "yandex.ru",
+  "gmx.com",
+  "gmx.de",
+  "web.de",
+  "mail.com",
+  "zoho.com",
+  "zoho.com.cn",
+  "fastmail.com",
+  "proton.me",
+  "protonmail.com",
+]);
+
+function extractGenuineCatchAllSub(m: MailMessageSummary): string | null {
+  if (classifyFolderKind(m.folder) === "sent") return null;
+  const sub = (m.catchAllRecipient || "").trim();
+  const owner = (m.accountEmail || "").trim().toLowerCase();
+  if (!sub || !sub.includes("@") || !owner || !owner.includes("@")) return null;
+  const subLow = sub.toLowerCase();
+  if (subLow === owner) return null;
+
+  const [subLocal, subDom] = subLow.split("@");
+  const [ownerLocal, ownerDom] = owner.split("@");
+  if (!subLocal || !subDom || !ownerLocal || !ownerDom) return null;
+
+  // 1. 同邮箱 +号别名子地址 (如 user+shop1@gmail.com)
+  if (subDom === ownerDom && subLocal.startsWith(`${ownerLocal}+`)) {
+    return sub;
+  }
+  // 2. 排除大众公共免费邮箱域名（公共邮箱不支持 *@gmail.com 泛解析，通常为抄送或群发他人地址）
+  if (PUBLIC_FREEMAIL_DOMAINS.has(subDom)) {
+    return null;
+  }
+  // 3. 自有域名泛解析 (*@yourdomain.com 直收或 Cloudflare 路由转发至主号)
+  return sub;
+}
 
 export const WorkspaceTab: React.FC<WorkspaceTabProps> = (props) => {
   const {
@@ -394,6 +474,24 @@ export const WorkspaceTab: React.FC<WorkspaceTabProps> = (props) => {
   const [mailViewFilter, setMailViewFilter] = useState<
     "all" | "otp" | "unread" | "junk" | "sent" | "starred"
   >("all");
+  const [selectedCatchAllSub, setSelectedCatchAllSub] = useState<string>("");
+  const [visitingScopeLinks, setVisitingScopeLinks] = useState<boolean>(false);
+  const [mailBatchMode, setMailBatchMode] = useState<boolean>(false);
+  const [checkedMailIds, setCheckedMailIds] = useState<Set<number>>(
+    () => new Set(),
+  );
+  const lastCheckedMailIdxRef = useRef<number | null>(null);
+  const [pendingDeleteMails, setPendingDeleteMails] = useState<{
+    ids: number[];
+    label?: string;
+  } | null>(null);
+  const [deletingMails, setDeletingMails] = useState<boolean>(false);
+
+  useEffect(() => {
+    setSelectedCatchAllSub("");
+    setCheckedMailIds(new Set());
+    lastCheckedMailIdxRef.current = null;
+  }, [selectedAccountId]);
 
   useEffect(() => {
     if (props.mailFilterExternal) {
@@ -426,7 +524,7 @@ export const WorkspaceTab: React.FC<WorkspaceTabProps> = (props) => {
     [messages],
   );
 
-  const visibleMessages = useMemo(() => {
+  const baseFilteredMessages = useMemo(() => {
     if (mailViewFilter === "otp") {
       return messages.filter(
         (m) => m.matchedValues.length > 0 || (m.actionLinks?.length ?? 0) > 0,
@@ -447,17 +545,210 @@ export const WorkspaceTab: React.FC<WorkspaceTabProps> = (props) => {
     return messages;
   }, [messages, mailViewFilter]);
 
+  // 泛解析域名邮箱（Catch-All *@domain.com / +号别名子号）独立子邮箱自动归集统计
+  const catchAllSubBoxes = useMemo(() => {
+    const counts = new Map<string, { display: string; count: number }>();
+    for (const m of baseFilteredMessages) {
+      const sub = extractGenuineCatchAllSub(m);
+      if (!sub) continue;
+      const key = sub.toLowerCase();
+      const prev = counts.get(key);
+      if (prev) {
+        prev.count += 1;
+      } else {
+        counts.set(key, { display: sub, count: 1 });
+      }
+    }
+    return Array.from(counts.entries())
+      .map(([key, v]) => ({ key, sub: v.display, count: v.count }))
+      .sort((a, b) => b.count - a.count || a.sub.localeCompare(b.sub));
+  }, [baseFilteredMessages]);
+
+  const visibleMessages = useMemo(() => {
+    if (!selectedCatchAllSub) return baseFilteredMessages;
+    const target = selectedCatchAllSub.toLowerCase();
+    return baseFilteredMessages.filter(
+      (m) => extractGenuineCatchAllSub(m)?.toLowerCase() === target,
+    );
+  }, [baseFilteredMessages, selectedCatchAllSub]);
+
+  const uniqueActionLinksInScope = useMemo(() => {
+    const set = new Set<string>();
+    for (const m of visibleMessages) {
+      for (const link of m.actionLinks ?? []) {
+        if (/^https?:\/\//i.test(link)) {
+          set.add(link.trim());
+        }
+      }
+    }
+    return Array.from(set);
+  }, [visibleMessages]);
+
+  const checkedVisibleMailIds = useMemo(
+    () =>
+      checkedMailIds.size === 0
+        ? []
+        : visibleMessages
+            .map((m) => m.messageId)
+            .filter((id) => checkedMailIds.has(id)),
+    [visibleMessages, checkedMailIds],
+  );
+  const allVisibleMailsChecked =
+    visibleMessages.length > 0 &&
+    checkedVisibleMailIds.length === visibleMessages.length;
+  const someVisibleMailsChecked =
+    checkedVisibleMailIds.length > 0 &&
+    checkedVisibleMailIds.length < visibleMessages.length;
+
+  const toggleAllVisibleMails = () => {
+    const next = new Set(checkedMailIds);
+    if (allVisibleMailsChecked) {
+      for (const m of visibleMessages) next.delete(m.messageId);
+    } else {
+      for (const m of visibleMessages) next.add(m.messageId);
+    }
+    setCheckedMailIds(next);
+  };
+
+  const toggleOneMailCheck = (
+    messageId: number,
+    rowIdx?: number,
+    shiftKey: boolean = false,
+  ) => {
+    const next = new Set(checkedMailIds);
+    const shouldCheck = !next.has(messageId);
+    if (
+      shiftKey &&
+      rowIdx !== undefined &&
+      lastCheckedMailIdxRef.current !== null &&
+      lastCheckedMailIdxRef.current !== rowIdx
+    ) {
+      const start = Math.min(lastCheckedMailIdxRef.current, rowIdx);
+      const end = Math.max(lastCheckedMailIdxRef.current, rowIdx);
+      for (let i = start; i <= end; i++) {
+        const mid = visibleMessages[i]?.messageId;
+        if (mid != null) {
+          if (shouldCheck) next.add(mid);
+          else next.delete(mid);
+        }
+      }
+    } else {
+      if (shouldCheck) next.add(messageId);
+      else next.delete(messageId);
+    }
+    if (rowIdx !== undefined) {
+      lastCheckedMailIdxRef.current = rowIdx;
+    }
+    setCheckedMailIds(next);
+  };
+
+  const openMailDeleteModal = (ids: number[], label?: string) => {
+    if (!props.onDeleteMessages || ids.length === 0) return;
+    setPendingDeleteMails({ ids, label });
+  };
+
+  const executePendingMailDelete = async (deleteRemote: boolean) => {
+    if (!pendingDeleteMails || !props.onDeleteMessages) return;
+    const targetIds = pendingDeleteMails.ids;
+    setDeletingMails(true);
+    try {
+      await props.onDeleteMessages(targetIds, deleteRemote);
+      setCheckedMailIds((prev) => {
+        if (prev.size === 0) return prev;
+        const next = new Set(prev);
+        for (const id of targetIds) next.delete(id);
+        return next;
+      });
+      setPendingDeleteMails(null);
+    } finally {
+      setDeletingMails(false);
+    }
+  };
+
+  const handleCopyDirectApiCodeUrl = async (opts: {
+    email?: string;
+    catchAllSub?: string;
+  }) => {
+    try {
+      const st = await api.getLocalApiStatus();
+      const qs = new URLSearchParams();
+      if (opts.email) qs.set("email", opts.email);
+      if (opts.catchAllSub) qs.set("to", opts.catchAllSub);
+      qs.set("refresh", "1");
+      qs.set("token", st.token);
+      const url = `${st.baseUrl}/api/v1/code?${qs.toString()}`;
+      await api.writeClipboardText(url, true);
+      if (st.running) {
+        onToast(
+          opts.catchAllSub
+            ? `🔗 已复制泛解析子号 [${opts.catchAllSub}] 取码 API 直链`
+            : `🔗 已复制 [${opts.email}] 专属取码 API 直链`,
+        );
+      } else {
+        onToast(
+          "🔗 已复制取码 API 直链（提示：请先在「设置 → 本地 API」开启服务开关）",
+        );
+      }
+    } catch (e) {
+      onToast(`生成 API 直链失败：${String(e)}`);
+    }
+  };
+
+  const handleSilentVisitSingleLink = async (url: string) => {
+    try {
+      onToast("⚡ 正在后台静默请求激活链接…");
+      const out = await api.batchVisitActionLinks([url], true);
+      const first = out.items[0];
+      if (first?.ok) {
+        onToast(`✅ 静默激活成功（HTTP ${first.statusCode}）`);
+      } else {
+        onToast(`静默请求返回：${first?.detail || "未成功"}`);
+      }
+    } catch (e) {
+      onToast(`静默请求失败：${String(e)}`);
+    }
+  };
+
+  const handleBatchVisitScopeLinks = async () => {
+    if (uniqueActionLinksInScope.length === 0 || visitingScopeLinks) return;
+    const ok = await dialog.confirm({
+      title: "批量静默请求验证 / 激活链接",
+      message: `即将对当前邮件列表提取到的 ${uniqueActionLinksInScope.length} 条验证/激活链接执行后台静默 HTTP GET 请求（已开启代理池时自动轮换代理 IP，并自动拦截私网地址）。是否立即执行？`,
+      confirmLabel: "立即批量激活",
+    });
+    if (!ok) return;
+    setVisitingScopeLinks(true);
+    try {
+      const out = await api.batchVisitActionLinks(
+        uniqueActionLinksInScope,
+        true,
+      );
+      onToast(
+        `⚡ 批量静默激活完成：成功 ${out.succeeded} / ${out.total}${
+          out.failed > 0 ? `，失败 ${out.failed}` : ""
+        }`,
+      );
+    } catch (e) {
+      onToast(`批量静默激活异常：${String(e)}`);
+    } finally {
+      setVisitingScopeLinks(false);
+    }
+  };
+
   const mailListParentRef = useRef<HTMLDivElement | null>(null);
   const mailVirtualizer = useVirtualizer({
     count: visibleMessages.length,
     getScrollElement: () => mailListParentRef.current,
+    getItemKey: (index) => visibleMessages[index]?.messageId ?? index,
     estimateSize: () => fontMetrics.mailCardEstimateHeight,
+    measureElement: (el) => (el as HTMLElement).offsetHeight,
     overscan: 10,
   });
 
   useEffect(() => {
     mailVirtualizer.measure();
-  }, [fontMetrics.mailCardEstimateHeight, effectiveMailListWidth, mailVirtualizer]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [fontMetrics.mailCardEstimateHeight, effectiveMailListWidth]);
 
   // Superhuman 风格全键盘极速刷信流 (F5 单号极速刷新、J/K/↑/↓ 翻信、C 复制验证码、S 星标、U 未读、R 回复、F 转发)
   useEffect(() => {
@@ -550,11 +841,21 @@ export const WorkspaceTab: React.FC<WorkspaceTabProps> = (props) => {
         props.onForwardMessage(selectedMessageDetail);
       } else if (
         (e.key === "Delete" || e.key === "Backspace") &&
-        selectedMessageDetail &&
         props.onDeleteMessages
       ) {
-        e.preventDefault();
-        props.onDeleteMessages([selectedMessageDetail.summary.messageId]);
+        if (checkedVisibleMailIds.length > 0) {
+          e.preventDefault();
+          openMailDeleteModal(
+            checkedVisibleMailIds,
+            `已勾选的 ${checkedVisibleMailIds.length} 封邮件`,
+          );
+        } else if (selectedMessageDetail) {
+          e.preventDefault();
+          openMailDeleteModal(
+            [selectedMessageDetail.summary.messageId],
+            selectedMessageDetail.summary.subject || "（无主题）",
+          );
+        }
       }
     };
     window.addEventListener("keydown", onKey);
@@ -788,9 +1089,11 @@ export const WorkspaceTab: React.FC<WorkspaceTabProps> = (props) => {
 
   const checkedList = useMemo(
     () =>
-      filteredAccounts
-        .map((a) => a.accountId!)
-        .filter((id) => id != null && checkedIds.has(id)),
+      checkedIds.size === 0
+        ? []
+        : filteredAccounts
+            .map((a) => a.accountId!)
+            .filter((id) => id != null && checkedIds.has(id)),
     [filteredAccounts, checkedIds],
   );
 
@@ -868,7 +1171,8 @@ export const WorkspaceTab: React.FC<WorkspaceTabProps> = (props) => {
 
   useEffect(() => {
     rowVirtualizer.measure();
-  }, [fontMetrics.accountRowHeight, rowVirtualizer]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [fontMetrics.accountRowHeight]);
 
   useEffect(() => {
     if (props.externalCheckedIds && props.externalCheckedIds.length > 0) {
@@ -2186,6 +2490,7 @@ export const WorkspaceTab: React.FC<WorkspaceTabProps> = (props) => {
                           width: "100%",
                           height: `${virtualRow.size}px`,
                           transform: `translateY(${virtualRow.start}px)`,
+                          willChange: "transform",
                           gridTemplateColumns:
                             accountGridSpec.gridTemplateColumns,
                         }}
@@ -2642,23 +2947,33 @@ export const WorkspaceTab: React.FC<WorkspaceTabProps> = (props) => {
             style={{ width: `${effectiveMailListWidth}px` }}
             className="md-pane-1 shrink-0 flex flex-col"
           >
-            <div className="flex items-center justify-between gap-2 px-3.5 py-2 border-b border-slate-200/70 dark:border-white/[0.06]">
-              <div className="flex items-center gap-1.5 min-w-0">
-                <span className="truncate text-xs font-bold text-slate-800 dark:text-slate-100">
-                  {activeAccount ? activeAccount.email : "全部已收邮件"}
+            {/* 顶栏：宽裕标题 + 一体化紧凑操作胶囊槽（不挤压标题、不混杂多种按钮框型） */}
+            <div className="flex min-h-[2.5rem] items-center justify-between gap-2 px-3 py-1.5 border-b border-slate-200/70 dark:border-white/[0.06]">
+              <div className="flex items-center gap-1.5 min-w-0 flex-1">
+                <span
+                  title={activeAccount ? activeAccount.email : "全部收件"}
+                  className="truncate text-xs font-bold text-slate-800 dark:text-slate-100"
+                >
+                  {activeAccount ? activeAccount.email : "全部收件"}
                 </span>
-                {activeAccount && (
+                {activeAccount ? (
                   <button
                     type="button"
                     onClick={() => onSelectAccount(null)}
-                    title="切回查看全部邮箱的已收邮件"
-                    className="md-fs-2xs shrink-0 rounded-md border border-slate-200/80 dark:border-white/10 px-1.5 py-0.5 font-semibold text-slate-500 hover:bg-slate-100 dark:hover:bg-white/8 hover:text-slate-800 dark:hover:text-white transition cursor-pointer"
+                    title="切回查看全部邮箱的邮件"
+                    className="md-fs-2xs shrink-0 inline-flex items-center gap-0.5 rounded-md border border-slate-200/80 dark:border-white/10 bg-slate-100/70 dark:bg-white/[0.05] px-1.5 py-0.5 font-semibold text-slate-500 hover:bg-slate-200/70 dark:hover:bg-white/10 hover:text-slate-800 dark:hover:text-white transition cursor-pointer"
                   >
+                    <X className="h-2.5 w-2.5" />
                     全部
                   </button>
+                ) : (
+                  <span className="md-fs-2xs shrink-0 rounded-full bg-slate-100 dark:bg-white/[0.07] px-1.5 py-0.5 font-semibold tabular-nums text-slate-500 dark:text-slate-400">
+                    {visibleMessages.length}
+                  </span>
                 )}
               </div>
-              <div className="flex items-center gap-1 shrink-0 whitespace-nowrap">
+
+              <div className="inline-flex items-center gap-0.5 shrink-0 rounded-xl border border-slate-200/80 dark:border-white/10 bg-slate-50/80 dark:bg-white/[0.035] p-0.5">
                 {activeAccount?.accountId && props.onQuickFetchAccount && (
                   <button
                     type="button"
@@ -2668,21 +2983,19 @@ export const WorkspaceTab: React.FC<WorkspaceTabProps> = (props) => {
                     onClick={() =>
                       props.onQuickFetchAccount?.(activeAccount.accountId!)
                     }
-                    title="原地极速刷新该账号新邮件 (快捷键 F5)"
-                    className="md-active-pill md-text-accent md-fs-xs inline-flex items-center gap-1 rounded-lg border px-2 py-0.5 font-bold hover:opacity-90 disabled:opacity-50 transition cursor-pointer"
+                    title="原地极速刷新此邮箱新邮件 (快捷键 F5)"
+                    className="rounded-lg p-1 text-slate-500 dark:text-slate-400 hover:bg-white dark:hover:bg-white/10 hover:text-[var(--md-accent)] disabled:opacity-45 transition cursor-pointer"
                   >
                     <RefreshCw
-                      className={`h-3 w-3 shrink-0 ${
+                      className={`h-3.5 w-3.5 ${
                         props.quickFetchingIds?.has(activeAccount.accountId)
-                          ? "animate-spin"
+                          ? "animate-spin text-[var(--md-accent)]"
                           : ""
                       }`}
                     />
-                    {props.quickFetchingIds?.has(activeAccount.accountId)
-                      ? "刷新中"
-                      : "刷此号 F5"}
                   </button>
                 )}
+
                 {mailViewFilter === "junk" &&
                   junkCountInScope > 0 &&
                   props.onClearJunkMessages && (
@@ -2701,42 +3014,91 @@ export const WorkspaceTab: React.FC<WorkspaceTabProps> = (props) => {
                           props.onClearJunkMessages?.(selectedAccountId);
                         }
                       }}
-                      title="一键清空本地已归档的垃圾箱邮件"
-                      className="md-fs-xs inline-flex items-center gap-1 rounded-lg border border-red-200/80 dark:border-red-500/25 bg-red-500/8 px-1.5 py-0.5 font-semibold text-red-600 dark:text-red-400 hover:bg-red-500/15 transition cursor-pointer"
+                      title={`一键清空垃圾箱 (${junkCountInScope} 封)`}
+                      className="md-fs-2xs inline-flex items-center gap-0.5 rounded-lg px-1.5 py-1 font-semibold text-red-600 dark:text-red-400 hover:bg-red-500/12 transition cursor-pointer"
                     >
-                      <Trash2 className="h-3 w-3 shrink-0" />
-                      清空垃圾箱
+                      <Trash2 className="h-3.5 w-3.5" />
+                      <span>清空</span>
                     </button>
                   )}
+
                 {unreadCountInScope > 0 && (
                   <button
+                    type="button"
                     onClick={() => props.onMarkAllRead(selectedAccountId)}
-                    title="将当前范围全部未读邮件标为已读"
-                    className="md-fs-xs inline-flex items-center gap-1 rounded-lg px-1.5 py-0.5 font-semibold text-slate-500 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-white/8 hover:text-slate-800 dark:hover:text-slate-100 transition cursor-pointer"
+                    title={`全部标为已读（当前 ${unreadCountInScope} 封未读）`}
+                    className="rounded-lg p-1 text-slate-500 dark:text-slate-400 hover:bg-white dark:hover:bg-white/10 hover:text-slate-800 dark:hover:text-white transition cursor-pointer"
                   >
-                    <CheckCheck className="h-3 w-3 shrink-0" />
-                    全部已读
+                    <CheckCheck className="h-3.5 w-3.5" />
                   </button>
                 )}
+
+                {uniqueActionLinksInScope.length > 0 && (
+                  <button
+                    type="button"
+                    disabled={visitingScopeLinks}
+                    onClick={handleBatchVisitScopeLinks}
+                    title={`一键后台静默激活当前列表提取的 ${uniqueActionLinksInScope.length} 条验证链接（支持代理池轮换）`}
+                    className="md-fs-2xs inline-flex items-center gap-0.5 rounded-lg px-1.5 py-1 font-bold text-indigo-600 dark:text-indigo-300 hover:bg-indigo-500/12 disabled:opacity-45 transition cursor-pointer tabular-nums"
+                  >
+                    <Zap className="h-3 w-3 shrink-0" />
+                    <span>
+                      {visitingScopeLinks
+                        ? "…"
+                        : uniqueActionLinksInScope.length}
+                    </span>
+                  </button>
+                )}
+
+                {visibleMessages.length > 0 && props.onDeleteMessages && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (mailBatchMode || checkedMailIds.size > 0) {
+                        setMailBatchMode(false);
+                        setCheckedMailIds(new Set());
+                        lastCheckedMailIdxRef.current = null;
+                      } else {
+                        setMailBatchMode(true);
+                      }
+                    }}
+                    title={
+                      mailBatchMode || checkedMailIds.size > 0
+                        ? "退出批量勾选模式"
+                        : "批量勾选管理（支持全选、Shift 连选、批量删除、批量已读/星标）"
+                    }
+                    className={`rounded-lg p-1 transition cursor-pointer ${
+                      mailBatchMode || checkedMailIds.size > 0
+                        ? "md-active-pill md-text-accent"
+                        : "text-slate-500 dark:text-slate-400 hover:bg-white dark:hover:bg-white/10 hover:text-slate-800 dark:hover:text-white"
+                    }`}
+                  >
+                    <ListChecks className="h-3.5 w-3.5" />
+                  </button>
+                )}
+
+                <span className="mx-0.5 h-3.5 w-px bg-slate-200/80 dark:bg-white/10" />
+
                 <button
+                  type="button"
                   onClick={() => props.onOpenContentFilter(selectedAccountId)}
-                  title="内容筛选与提取导出"
-                  className="md-text-accent md-fs-sm inline-flex items-center gap-1 rounded-lg px-2 py-0.5 font-semibold hover:bg-black/5 dark:hover:bg-white/8 transition cursor-pointer"
+                  title="多条件组合筛选、前后特征词截取、批量导出附件与批删"
+                  className="md-text-accent md-fs-xs inline-flex items-center gap-1 rounded-lg px-2 py-1 font-semibold hover:bg-white dark:hover:bg-white/10 transition cursor-pointer whitespace-nowrap"
                 >
                   <Filter className="h-3 w-3 shrink-0" />
-                  提取
+                  <span>提取</span>
                 </button>
               </div>
             </div>
 
-            <div className="p-2 space-y-1.5 border-b border-slate-100 dark:border-white/[0.05]">
+            <div className="px-2.5 py-2 space-y-1.5 border-b border-slate-100 dark:border-white/[0.05]">
               <div className="relative">
                 <Search className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-slate-400" />
                 <input
                   value={messageQuery}
                   onChange={(e) => onMessageQueryChange(e.target.value)}
-                  placeholder="搜索主题、发件人或纯文本…"
-                  className="md-input w-full rounded-xl border border-slate-200/80 dark:border-white/10 bg-slate-50 dark:bg-white/[0.04] pl-8 pr-7 py-1 text-xs text-slate-800 dark:text-slate-100"
+                  placeholder="搜索主题、发件人或验证码…"
+                  className="md-input w-full rounded-xl border border-slate-200/80 dark:border-white/10 bg-slate-50/90 dark:bg-white/[0.04] pl-8 pr-7 py-1 text-xs text-slate-800 dark:text-slate-100"
                 />
                 {messageQuery && (
                   <button
@@ -2750,52 +3112,210 @@ export const WorkspaceTab: React.FC<WorkspaceTabProps> = (props) => {
                 )}
               </div>
 
-              {/* 全部 / 验证码 / 未读 / 垃圾箱 / 已发送 / 星标 分段快速筛选胶囊（弹簧滑块跟随 + 自适应折行不溢出） */}
-              <div className="flex items-center justify-between gap-1">
-                <LayoutGroup id="mail-filter-group">
-                  <div className="md-fs-xs relative flex flex-1 flex-wrap items-center gap-1 rounded-xl bg-slate-100/90 dark:bg-white/[0.04] p-1">
-                    {(
-                      [
-                        { id: "all", text: "全部", count: messages.length },
-                        { id: "otp", text: "验证码", count: otpCountInScope },
-                        { id: "unread", text: "未读", count: unreadCountInScope },
-                        { id: "junk", text: "垃圾箱", count: junkCountInScope },
-                        { id: "sent", text: "已发", count: sentCountInScope },
-                        { id: "starred", text: "★", count: starredCountInScope },
-                      ] as const
-                    ).map((seg) => {
-                      const active = mailViewFilter === seg.id;
-                      return (
-                        <button
-                          key={seg.id}
-                          type="button"
-                          onClick={() => setMailViewFilter(seg.id)}
-                          className={`relative flex-1 min-w-[2.95rem] rounded-lg px-1.5 py-1 text-center font-semibold transition cursor-pointer whitespace-nowrap ${
-                            active
-                              ? "md-text-accent"
-                              : "text-slate-500 dark:text-slate-400 hover:text-slate-800 dark:hover:text-slate-200"
-                          }`}
-                        >
-                          {active && (
-                            <motion.div
-                              layoutId="mailFilterPill"
-                              transition={SPRING_FAST}
-                              className="md-pane-1 absolute inset-0 rounded-lg shadow-2xs border border-slate-200/70 dark:border-white/10"
-                            />
-                          )}
-                          <span className="relative z-10 inline-flex items-center justify-center gap-0.5">
-                            <span>{seg.text}</span>
-                            <span className="tabular-nums opacity-80">
+              {/* 单行永不折行的等宽分段快速筛选槽（全部 / 接码 / 未读 / 垃圾 / 已发 / ★） */}
+              <LayoutGroup id="mail-filter-group">
+                <div className="md-fs-xs relative flex w-full flex-nowrap items-center gap-0.5 rounded-xl bg-slate-100/90 dark:bg-white/[0.045] p-0.5 select-none">
+                  {(
+                    [
+                      { id: "all", text: "全部", count: messages.length },
+                      { id: "otp", text: "接码", count: otpCountInScope },
+                      { id: "unread", text: "未读", count: unreadCountInScope },
+                      { id: "junk", text: "垃圾", count: junkCountInScope },
+                      { id: "sent", text: "已发", count: sentCountInScope },
+                      { id: "starred", text: "★", count: starredCountInScope },
+                    ] as const
+                  ).map((seg) => {
+                    const active = mailViewFilter === seg.id;
+                    const showCount =
+                      seg.id === "all" ? active && seg.count > 0 : seg.count > 0;
+                    return (
+                      <button
+                        key={seg.id}
+                        type="button"
+                        onClick={() => setMailViewFilter(seg.id)}
+                        title={
+                          seg.id === "starred"
+                            ? `星标收藏 (${seg.count})`
+                            : `${seg.text} (${seg.count})`
+                        }
+                        className={`relative flex-1 min-w-0 rounded-lg px-1 py-1 text-center font-semibold transition cursor-pointer whitespace-nowrap ${
+                          seg.id === "starred" ? "flex-[0.68]" : "flex-1"
+                        } ${
+                          active
+                            ? "md-text-accent"
+                            : "text-slate-500 dark:text-slate-400 hover:text-slate-800 dark:hover:text-slate-200"
+                        }`}
+                      >
+                        {active && (
+                          <motion.div
+                            layoutId="mailFilterPill"
+                            transition={SPRING_FAST}
+                            className="md-pane-1 absolute inset-0 rounded-lg shadow-2xs border border-slate-200/70 dark:border-white/10"
+                          />
+                        )}
+                        <span className="relative z-10 inline-flex items-center justify-center gap-0.5">
+                          <span>{seg.text}</span>
+                          {showCount && (
+                            <span className="md-fs-2xs tabular-nums opacity-75">
                               {seg.count}
                             </span>
-                          </span>
-                        </button>
-                      );
-                    })}
-                  </div>
-                </LayoutGroup>
-              </div>
+                          )}
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </LayoutGroup>
+
+              {/* 真实泛解析域名邮箱（Catch-All *@domain.com / +别名）下拉归集器（零横向滚动条） */}
+              {catchAllSubBoxes.length > 0 && (
+                <div className="flex items-center gap-1.5">
+                  <UiSelect
+                    size="sm"
+                    className="flex-1 min-w-0"
+                    value={selectedCatchAllSub}
+                    onChange={setSelectedCatchAllSub}
+                    options={[
+                      {
+                        value: "",
+                        label: `泛解析子号：全部 (${catchAllSubBoxes.length} 个子号)`,
+                      },
+                      ...catchAllSubBoxes.map((item) => ({
+                        value: item.sub,
+                        label: item.sub,
+                        badge: `${item.count}`,
+                      })),
+                    ]}
+                  />
+                  {selectedCatchAllSub && (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        handleCopyDirectApiCodeUrl({
+                          catchAllSub: selectedCatchAllSub,
+                        })
+                      }
+                      title={`复制子邮箱 [${selectedCatchAllSub}] 的专属取码 API 直链`}
+                      className="md-fs-2xs shrink-0 inline-flex items-center gap-1 rounded-xl border border-emerald-500/35 bg-emerald-500/12 px-2 py-1 font-bold text-emerald-700 dark:text-emerald-300 hover:bg-emerald-500/20 cursor-pointer"
+                    >
+                      <Link2 className="h-3 w-3" />
+                      API直链
+                    </button>
+                  )}
+                </div>
+              )}
             </div>
+
+            {/* 邮件多选批量操作胶囊栏（支持全选、批量已读/未读/星标、批量删除与一键清空当前筛选列表） */}
+            <AnimatePresence initial={false}>
+              {(mailBatchMode || checkedVisibleMailIds.length > 0) &&
+                visibleMessages.length > 0 && (
+                  <motion.div
+                    key="mail-batch-toolbar"
+                    initial={{ height: 0, opacity: 0 }}
+                    animate={{ height: "auto", opacity: 1 }}
+                    exit={{ height: 0, opacity: 0 }}
+                    transition={{ duration: 0.16, ease: "easeOut" }}
+                    className="overflow-hidden border-b border-slate-200/70 dark:border-white/[0.07]"
+                  >
+                    <div className="md-pane-subtle flex flex-wrap items-center justify-between gap-1.5 px-2.5 py-1.5 text-xs">
+                      <div
+                        onClick={toggleAllVisibleMails}
+                        className="inline-flex items-center gap-1.5 cursor-pointer select-none"
+                      >
+                        <UiRowSelector
+                          checked={allVisibleMailsChecked}
+                          indeterminate={someVisibleMailsChecked}
+                          onChange={toggleAllVisibleMails}
+                          title="全选 / 取消全选当前列表邮件"
+                        />
+                        <span className="md-fs-xs font-bold text-slate-700 dark:text-slate-200 tabular-nums">
+                          {checkedVisibleMailIds.length > 0
+                            ? `已选 ${checkedVisibleMailIds.length}/${visibleMessages.length}`
+                            : `全选 (${visibleMessages.length})`}
+                        </span>
+                      </div>
+
+                      <div className="flex flex-wrap items-center gap-1">
+                        {checkedVisibleMailIds.length > 0 ? (
+                          <>
+                            {props.onBatchSetMessagesRead && (
+                              <>
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    props.onBatchSetMessagesRead?.(
+                                      checkedVisibleMailIds,
+                                      true,
+                                    )
+                                  }
+                                  className="md-fs-2xs rounded-lg border border-slate-200/85 dark:border-white/10 bg-white dark:bg-white/[0.04] px-2 py-0.5 font-semibold text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-white/8 cursor-pointer"
+                                >
+                                  已读
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    props.onBatchSetMessagesRead?.(
+                                      checkedVisibleMailIds,
+                                      false,
+                                    )
+                                  }
+                                  className="md-fs-2xs rounded-lg border border-slate-200/85 dark:border-white/10 bg-white dark:bg-white/[0.04] px-2 py-0.5 font-semibold text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-white/8 cursor-pointer"
+                                >
+                                  未读
+                                </button>
+                              </>
+                            )}
+                            {props.onBatchSetMessagesStar && (
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  props.onBatchSetMessagesStar?.(
+                                    checkedVisibleMailIds,
+                                    true,
+                                  )
+                                }
+                                title="批量标上星标"
+                                className="md-fs-2xs rounded-lg border border-slate-200/85 dark:border-white/10 bg-white dark:bg-white/[0.04] px-1.5 py-0.5 font-semibold text-amber-500 hover:bg-amber-500/10 cursor-pointer"
+                              >
+                                ★
+                              </button>
+                            )}
+                            <button
+                              type="button"
+                              onClick={() =>
+                                openMailDeleteModal(
+                                  checkedVisibleMailIds,
+                                  `已勾选的 ${checkedVisibleMailIds.length} 封邮件`,
+                                )
+                              }
+                              className="md-fs-2xs inline-flex items-center gap-1 rounded-lg border border-red-300/80 dark:border-red-500/35 bg-red-500/12 px-2 py-0.5 font-bold text-red-600 dark:text-red-400 hover:bg-red-500/20 cursor-pointer"
+                            >
+                              <Trash2 className="h-3 w-3" />
+                              删除 ({checkedVisibleMailIds.length})
+                            </button>
+                          </>
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              openMailDeleteModal(
+                                visibleMessages.map((m) => m.messageId),
+                                `当前列表全部 ${visibleMessages.length} 封邮件`,
+                              )
+                            }
+                            className="md-fs-2xs inline-flex items-center gap-1 rounded-lg border border-red-300/80 dark:border-red-500/35 bg-red-500/10 px-2 py-0.5 font-bold text-red-600 dark:text-red-400 hover:bg-red-500/18 cursor-pointer"
+                          >
+                            <Trash2 className="h-3 w-3" />
+                            清空当前列表 ({visibleMessages.length})
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  </motion.div>
+                )}
+            </AnimatePresence>
 
             <div
               ref={mailListParentRef}
@@ -2819,12 +3339,15 @@ export const WorkspaceTab: React.FC<WorkspaceTabProps> = (props) => {
                               ? "暂无星标收藏邮件"
                               : "暂无邮件记录"}
                   </span>
-                  {(messageQuery.trim() || mailViewFilter !== "all") && (
+                  {(messageQuery.trim() ||
+                    mailViewFilter !== "all" ||
+                    Boolean(selectedCatchAllSub)) && (
                     <button
                       type="button"
                       onClick={() => {
                         onMessageQueryChange("");
                         setMailViewFilter("all");
+                        setSelectedCatchAllSub("");
                       }}
                       className="md-active-pill md-text-accent md-fs-xs mt-1 rounded-xl border px-3 py-1 font-bold hover:opacity-90 transition cursor-pointer"
                     >
@@ -2863,12 +3386,32 @@ export const WorkspaceTab: React.FC<WorkspaceTabProps> = (props) => {
                         className="pb-1"
                       >
                         <div
-                          onClick={() => onSelectMessage(m.messageId)}
+                          onClick={(e) => {
+                            if (e.shiftKey || e.ctrlKey || e.metaKey) {
+                              e.preventDefault();
+                              setMailBatchMode(true);
+                              toggleOneMailCheck(
+                                m.messageId,
+                                virtualItem.index,
+                                e.shiftKey,
+                              );
+                              return;
+                            }
+                            if (mailBatchMode) {
+                              toggleOneMailCheck(
+                                m.messageId,
+                                virtualItem.index,
+                                false,
+                              );
+                              return;
+                            }
+                            onSelectMessage(m.messageId);
+                          }}
                           onContextMenu={(e) => {
                             e.preventDefault();
                             setCtxMenu(null);
                             const estW = Math.round(248 * fontMetrics.scale);
-                            const estH = Math.round(320 * fontMetrics.scale);
+                            const estH = Math.round(340 * fontMetrics.scale);
                             const pad = 10;
                             setMailCtxMenuPos({
                               left:
@@ -2894,13 +3437,15 @@ export const WorkspaceTab: React.FC<WorkspaceTabProps> = (props) => {
                               props.onOpenStandaloneViewer(owner, m.messageId);
                             }
                           }}
-                          className={`group relative overflow-hidden rounded-xl p-2.5 transition cursor-pointer border ${
-                            active
-                              ? "md-active-pill pl-3"
-                              : "border-transparent hover:bg-slate-100/75 dark:hover:bg-white/[0.035]"
+                          className={`group relative overflow-hidden rounded-xl px-2.5 py-2 transition cursor-pointer border ${
+                            checkedMailIds.has(m.messageId)
+                              ? "md-selected-row border-[var(--md-accent)]/40"
+                              : active
+                                ? "md-active-pill pl-3"
+                                : "border-slate-200/45 dark:border-white/[0.04] bg-white/40 dark:bg-white/[0.012] hover:border-slate-200/90 dark:hover:border-white/[0.09] hover:bg-slate-100/75 dark:hover:bg-white/[0.038]"
                           }`}
                         >
-                          {active && (
+                          {active && !checkedMailIds.has(m.messageId) && (
                             <span
                               className="pointer-events-none absolute left-0 top-2 bottom-2 w-[3px] rounded-r-full"
                               style={{ backgroundColor: "var(--md-accent)" }}
@@ -2908,6 +3453,19 @@ export const WorkspaceTab: React.FC<WorkspaceTabProps> = (props) => {
                           )}
                           <div className="flex items-center justify-between gap-1.5">
                             <div className="flex items-center gap-1.5 min-w-0">
+                              {(mailBatchMode || checkedMailIds.size > 0) && (
+                                <UiRowSelector
+                                  checked={checkedMailIds.has(m.messageId)}
+                                  title="单击勾选；按住 Shift 单击可连续区间批量勾选"
+                                  onChange={(ev) =>
+                                    toggleOneMailCheck(
+                                      m.messageId,
+                                      virtualItem.index,
+                                      Boolean(ev?.shiftKey),
+                                    )
+                                  }
+                                />
+                              )}
                               {!m.isRead && (
                                 <span
                                   title="未读邮件"
@@ -2947,6 +3505,22 @@ export const WorkspaceTab: React.FC<WorkspaceTabProps> = (props) => {
                                   }`}
                                 />
                               </button>
+                              {props.onDeleteMessages && (
+                                <button
+                                  type="button"
+                                  title="删除此邮件 (支持选择同步删除服务器原件)"
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    openMailDeleteModal(
+                                      [m.messageId],
+                                      m.subject || "（无主题）",
+                                    );
+                                  }}
+                                  className="rounded p-0.5 text-slate-300 dark:text-slate-600 opacity-0 group-hover:opacity-100 hover:bg-red-500/12 hover:text-red-500 transition cursor-pointer"
+                                >
+                                  <Trash2 className="h-3.5 w-3.5" />
+                                </button>
+                              )}
                               {(() => {
                                 const fk = classifyFolderKind(m.folder);
                                 if (fk === "junk") {
@@ -2989,6 +3563,28 @@ export const WorkspaceTab: React.FC<WorkspaceTabProps> = (props) => {
                                   {m.accountEmail}
                                 </span>
                               )}
+                              {(() => {
+                                const genuineSub = extractGenuineCatchAllSub(m);
+                                if (!genuineSub) return null;
+                                return (
+                                  <button
+                                    type="button"
+                                    onClick={(e) => {
+                                      e.stopPropagation();
+                                      setSelectedCatchAllSub((cur) =>
+                                        cur.toLowerCase() ===
+                                        genuineSub.toLowerCase()
+                                          ? ""
+                                          : genuineSub,
+                                      );
+                                    }}
+                                    title={`泛解析投递子号：${genuineSub}（点击按此子号过滤）`}
+                                    className="md-fs-2xs shrink-0 max-w-[8.8rem] truncate rounded bg-violet-500/15 px-1.5 py-0.5 leading-none font-mono font-semibold text-violet-700 dark:text-violet-300 hover:bg-violet-500/25 cursor-pointer"
+                                  >
+                                    子号 {genuineSub}
+                                  </button>
+                                );
+                              })()}
                               <span
                                 title={m.senderDisplay || undefined}
                                 className="truncate"
@@ -3306,11 +3902,13 @@ export const WorkspaceTab: React.FC<WorkspaceTabProps> = (props) => {
                             <button
                               type="button"
                               onClick={() =>
-                                props.onDeleteMessages?.([
-                                  selectedMessageDetail.summary.messageId,
-                                ])
+                                openMailDeleteModal(
+                                  [selectedMessageDetail.summary.messageId],
+                                  selectedMessageDetail.summary.subject ||
+                                    "（无主题）",
+                                )
                               }
-                              title="删除此本地邮件缓存 (快捷键 Delete)"
+                              title="删除此邮件 (快捷键 Delete，可选同步删除服务器原件)"
                               className="rounded-lg p-1.5 text-slate-500 dark:text-slate-400 hover:bg-red-500/12 hover:text-red-500 transition cursor-pointer"
                             >
                               <Trash2 className="h-3.5 w-3.5" />
@@ -3749,6 +4347,17 @@ export const WorkspaceTab: React.FC<WorkspaceTabProps> = (props) => {
                   : "开启秒级接码监听 (IDLE)"}
               </button>
             )}
+
+            <button
+              onClick={() => {
+                const email = ctxMenu.account.email;
+                setCtxMenu(null);
+                handleCopyDirectApiCodeUrl({ email });
+              }}
+              className="flex w-full items-center gap-2 rounded-xl px-2.5 py-1.5 hover:bg-slate-100 dark:hover:bg-white/8 transition cursor-pointer"
+            >
+              <Link2 className="h-3.5 w-3.5 text-emerald-500" /> 复制专属取码 API 直链
+            </button>
 
             <button
               onClick={() => {
@@ -4193,6 +4802,17 @@ export const WorkspaceTab: React.FC<WorkspaceTabProps> = (props) => {
                   onClick={() => {
                     const link = mailCtxMenu.mail.actionLinks![0];
                     setMailCtxMenu(null);
+                    handleSilentVisitSingleLink(link);
+                  }}
+                  className="flex w-full items-center gap-2 rounded-xl px-2.5 py-1.5 font-semibold text-indigo-600 dark:text-indigo-300 hover:bg-indigo-500/10 transition cursor-pointer"
+                >
+                  <Zap className="h-3.5 w-3.5 shrink-0" />
+                  <span>静默请求激活此链接</span>
+                </button>
+                <button
+                  onClick={() => {
+                    const link = mailCtxMenu.mail.actionLinks![0];
+                    setMailCtxMenu(null);
                     props.onExternalLink(link);
                   }}
                   className="flex w-full items-center gap-2 rounded-xl px-2.5 py-1.5 hover:bg-slate-100 dark:hover:bg-white/8 transition cursor-pointer"
@@ -4202,6 +4822,25 @@ export const WorkspaceTab: React.FC<WorkspaceTabProps> = (props) => {
                 </button>
               </>
             )}
+
+            {(() => {
+              const genuineCtxSub = extractGenuineCatchAllSub(mailCtxMenu.mail);
+              if (!genuineCtxSub) return null;
+              return (
+                <button
+                  onClick={() => {
+                    setMailCtxMenu(null);
+                    handleCopyDirectApiCodeUrl({ catchAllSub: genuineCtxSub });
+                  }}
+                  className="flex w-full items-center gap-2 rounded-xl px-2.5 py-1.5 font-semibold text-violet-600 dark:text-violet-300 hover:bg-violet-500/10 transition cursor-pointer"
+                >
+                  <Link2 className="h-3.5 w-3.5 shrink-0" />
+                  <span className="truncate">
+                    复制子号取码直链 ({genuineCtxSub})
+                  </span>
+                </button>
+              );
+            })()}
 
             <button
               onClick={() => {
@@ -4305,16 +4944,62 @@ export const WorkspaceTab: React.FC<WorkspaceTabProps> = (props) => {
                   onClick={() => {
                     const mid = mailCtxMenu.mail.messageId;
                     setMailCtxMenu(null);
-                    props.onDeleteMessages?.([mid]);
+                    setMailBatchMode(true);
+                    setCheckedMailIds((prev) => {
+                      const next = new Set(prev);
+                      next.add(mid);
+                      return next;
+                    });
+                  }}
+                  className="flex w-full items-center gap-2 rounded-xl px-2.5 py-1.5 hover:bg-slate-100 dark:hover:bg-white/8 transition cursor-pointer"
+                >
+                  <CheckCheck className="h-3.5 w-3.5 shrink-0 md-text-accent" />
+                  <span>进入批量勾选管理</span>
+                </button>
+                <button
+                  onClick={() => {
+                    const mid = mailCtxMenu.mail.messageId;
+                    const subj = mailCtxMenu.mail.subject || "（无主题）";
+                    setMailCtxMenu(null);
+                    openMailDeleteModal([mid], subj);
                   }}
                   className="flex w-full items-center gap-2 rounded-xl px-2.5 py-1.5 text-red-600 dark:text-red-400 hover:bg-red-500/10 transition cursor-pointer"
                 >
                   <Trash2 className="h-3.5 w-3.5 shrink-0" />
-                  <span>删除此本地邮件 (Del)</span>
+                  <span>删除此邮件 (Del)</span>
                 </button>
+                {visibleMessages.length > 1 && (
+                  <button
+                    onClick={() => {
+                      const allIds = visibleMessages.map((x) => x.messageId);
+                      setMailCtxMenu(null);
+                      openMailDeleteModal(
+                        allIds,
+                        `当前列表中的全部 ${allIds.length} 封邮件`,
+                      );
+                    }}
+                    className="flex w-full items-center gap-2 rounded-xl px-2.5 py-1.5 text-red-600 dark:text-red-400 hover:bg-red-500/10 transition cursor-pointer"
+                  >
+                    <Trash2 className="h-3.5 w-3.5 shrink-0" />
+                    <span>清空当前列表 ({visibleMessages.length} 封)</span>
+                  </button>
+                )}
               </>
             )}
           </motion.div>
+        )}
+      </AnimatePresence>
+
+      <AnimatePresence>
+        {pendingDeleteMails && (
+          <DeleteMessagesModal
+            key="workspace-delete-mails-modal"
+            count={pendingDeleteMails.ids.length}
+            scopeLabel={pendingDeleteMails.label}
+            busy={deletingMails}
+            onConfirm={executePendingMailDelete}
+            onClose={() => !deletingMails && setPendingDeleteMails(null)}
+          />
         )}
       </AnimatePresence>
     </div>

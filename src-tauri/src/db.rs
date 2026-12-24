@@ -160,6 +160,14 @@ CREATE TABLE IF NOT EXISTS folder_sync_state (
     PRIMARY KEY(account_id, folder)
 );
 
+CREATE TABLE IF NOT EXISTS deleted_message_tombstones (
+    account_id INTEGER NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+    folder TEXT NOT NULL,
+    transport_id TEXT NOT NULL,
+    deleted_at TEXT NOT NULL,
+    PRIMARY KEY(account_id, folder, transport_id)
+);
+
 CREATE TABLE IF NOT EXISTS schedules (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     group_id INTEGER REFERENCES groups(id) ON DELETE CASCADE,
@@ -187,6 +195,11 @@ CREATE TABLE IF NOT EXISTS automation_rules (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     name TEXT NOT NULL UNIQUE,
     pattern TEXT NOT NULL,
+    sender_filter TEXT NOT NULL DEFAULT '',
+    subject_filter TEXT NOT NULL DEFAULT '',
+    extract_before TEXT NOT NULL DEFAULT '',
+    extract_after TEXT NOT NULL DEFAULT '',
+    auto_visit_links INTEGER NOT NULL DEFAULT 0,
     action TEXT NOT NULL DEFAULT 'none',
     target_folder TEXT NOT NULL DEFAULT '',
     webhook_id INTEGER REFERENCES webhooks(id) ON DELETE SET NULL,
@@ -396,10 +409,30 @@ impl Database {
                 "ALTER TABLE webhooks ADD COLUMN push_all_codes INTEGER NOT NULL DEFAULT 1",
                 [],
             );
+            let _ = conn.execute(
+                "ALTER TABLE automation_rules ADD COLUMN sender_filter TEXT NOT NULL DEFAULT ''",
+                [],
+            );
+            let _ = conn.execute(
+                "ALTER TABLE automation_rules ADD COLUMN subject_filter TEXT NOT NULL DEFAULT ''",
+                [],
+            );
+            let _ = conn.execute(
+                "ALTER TABLE automation_rules ADD COLUMN extract_before TEXT NOT NULL DEFAULT ''",
+                [],
+            );
+            let _ = conn.execute(
+                "ALTER TABLE automation_rules ADD COLUMN extract_after TEXT NOT NULL DEFAULT ''",
+                [],
+            );
+            let _ = conn.execute(
+                "ALTER TABLE automation_rules ADD COLUMN auto_visit_links INTEGER NOT NULL DEFAULT 0",
+                [],
+            );
             let v: i32 = conn
                 .query_row("PRAGMA user_version", [], |r| r.get(0))
                 .unwrap_or(0);
-            conn.execute_batch("PRAGMA user_version = 18;")
+            conn.execute_batch("PRAGMA user_version = 20;")
                 .map_err(|e| format!("写入数据库版本失败: {e}"))?;
             v
         };
@@ -1471,6 +1504,9 @@ impl Database {
         let mut stmt = conn
             .prepare(
                 "SELECT folder, transport_id FROM messages
+                 WHERE account_id = ?1 AND transport_id <> ''
+                 UNION
+                 SELECT folder, transport_id FROM deleted_message_tombstones
                  WHERE account_id = ?1 AND transport_id <> ''",
             )
             .map_err(|e| e.to_string())?;
@@ -1754,7 +1790,107 @@ impl Database {
         Ok(())
     }
 
-    /// 批量或单封删除本地邮件（同步清理正文、附件、FTS5 全文索引以及磁盘 `.eml` 原件）
+    pub fn set_messages_read_batch(
+        &self,
+        message_ids: &[i64],
+        is_read: bool,
+    ) -> Result<usize, String> {
+        if message_ids.is_empty() {
+            return Ok(0);
+        }
+        let mut conn = self.write_conn()?;
+        let tx = conn.transaction().map_err(|e| e.to_string())?;
+        let mut updated = 0usize;
+        for &mid in message_ids {
+            if mid > 0 {
+                updated += tx
+                    .execute(
+                        "UPDATE messages SET is_read = ?1 WHERE id = ?2",
+                        params![is_read as i32, mid],
+                    )
+                    .map_err(|e| e.to_string())?;
+            }
+        }
+        tx.commit().map_err(|e| e.to_string())?;
+        Ok(updated)
+    }
+
+    pub fn set_messages_starred_batch(
+        &self,
+        message_ids: &[i64],
+        is_starred: bool,
+    ) -> Result<usize, String> {
+        if message_ids.is_empty() {
+            return Ok(0);
+        }
+        let mut conn = self.write_conn()?;
+        let tx = conn.transaction().map_err(|e| e.to_string())?;
+        let mut updated = 0usize;
+        for &mid in message_ids {
+            if mid > 0 {
+                updated += tx
+                    .execute(
+                        "UPDATE messages SET is_starred = ?1 WHERE id = ?2",
+                        params![is_starred as i32, mid],
+                    )
+                    .map_err(|e| e.to_string())?;
+            }
+        }
+        tx.commit().map_err(|e| e.to_string())?;
+        Ok(updated)
+    }
+
+    /// 收集待删除邮件的远端服务端同步定位元数据（供同步删除服务器原件使用）
+    pub fn collect_remote_delete_targets(
+        &self,
+        message_ids: &[i64],
+    ) -> Result<Vec<crate::domain::RemoteDeleteTarget>, String> {
+        let unique: Vec<i64> = message_ids
+            .iter()
+            .copied()
+            .filter(|&id| id > 0)
+            .collect::<HashSet<_>>()
+            .into_iter()
+            .collect();
+        if unique.is_empty() {
+            return Ok(Vec::new());
+        }
+        let conn = self.read_conn()?;
+        let mut out = Vec::new();
+        let mut stmt = conn
+            .prepare(
+                "SELECT id, account_id, folder, transport_id FROM messages WHERE id = ?1",
+            )
+            .map_err(|e| e.to_string())?;
+        for mid in unique {
+            if let Some((id, account_id, folder, transport_id)) = stmt
+                .query_row(params![mid], |r| {
+                    Ok((
+                        r.get::<_, i64>(0)?,
+                        r.get::<_, i64>(1)?,
+                        r.get::<_, String>(2)?,
+                        r.get::<_, String>(3)?,
+                    ))
+                })
+                .optional()
+                .map_err(|e| e.to_string())?
+            {
+                if !transport_id.trim().is_empty()
+                    && !folder.trim().eq_ignore_ascii_case("Sent (MailDesk)")
+                {
+                    out.push(crate::domain::RemoteDeleteTarget {
+                        message_id: id,
+                        account_id,
+                        folder,
+                        transport_id,
+                    });
+                }
+            }
+        }
+        Ok(out)
+    }
+
+    /// 批量或单封删除本地邮件（自动记录防重拉墓碑，同步清理正文、附件、FTS5 全文索引以及磁盘 `.eml` 原件）
     pub fn delete_messages(&self, message_ids: &[i64]) -> Result<usize, String> {
         let unique: Vec<i64> = message_ids
             .iter()
@@ -1769,18 +1905,33 @@ impl Database {
 
         let mut eml_paths: Vec<String> = Vec::new();
         let mut deleted = 0usize;
+        let now = now_iso();
         {
             let mut conn = self.write_conn()?;
             let tx = conn.transaction().map_err(|e| e.to_string())?;
             for &mid in &unique {
-                if let Ok(Some(ep)) = tx
+                if let Ok(Some((aid, folder, tid, ep))) = tx
                     .query_row(
-                        "SELECT eml_path FROM messages WHERE id = ?1",
+                        "SELECT account_id, folder, transport_id, eml_path FROM messages WHERE id = ?1",
                         params![mid],
-                        |r| r.get::<_, String>(0),
+                        |r| {
+                            Ok((
+                                r.get::<_, i64>(0)?,
+                                r.get::<_, String>(1)?,
+                                r.get::<_, String>(2)?,
+                                r.get::<_, String>(3)?,
+                            ))
+                        },
                     )
                     .optional()
                 {
+                    if !tid.trim().is_empty() {
+                        let _ = tx.execute(
+                            "INSERT OR REPLACE INTO deleted_message_tombstones(account_id, folder, transport_id, deleted_at)
+                             VALUES (?1, ?2, ?3, ?4)",
+                            params![aid, folder.to_lowercase(), tid.trim(), &now],
+                        );
+                    }
                     if !ep.trim().is_empty() {
                         eml_paths.push(ep);
                     }
@@ -1864,6 +2015,10 @@ impl Database {
             let conn = self.write_conn()?;
             let _ = conn.execute(
                 "DELETE FROM folder_sync_state WHERE account_id = ?1",
+                params![account_id],
+            );
+            let _ = conn.execute(
+                "DELETE FROM deleted_message_tombstones WHERE account_id = ?1",
                 params![account_id],
             );
         }
@@ -2205,6 +2360,53 @@ impl Database {
         .map(|opt| opt.flatten())
     }
 
+    /// 批量读取指定邮件集合下所有本地已存储的可见附件（返回 `(message_id, account_email, filename, bytes)`）
+    pub fn list_attachments_blobs_for_messages(
+        &self,
+        message_ids: &[i64],
+    ) -> Result<Vec<(i64, String, String, Vec<u8>)>, String> {
+        if message_ids.is_empty() {
+            return Ok(Vec::new());
+        }
+        let conn = self.read_conn()?;
+        let mut stmt = conn
+            .prepare(
+                "SELECT a.message_id, COALESCE(acc.email, 'mail'), a.filename, a.content_blob
+                 FROM attachments a
+                 JOIN messages m ON m.id = a.message_id
+                 LEFT JOIN accounts acc ON acc.id = m.account_id
+                 WHERE a.message_id = ?1
+                   AND a.content_blob IS NOT NULL
+                   AND (a.disposition = 'attachment' OR COALESCE(a.content_id, '') = '')
+                 ORDER BY a.id ASC",
+            )
+            .map_err(|e| e.to_string())?;
+        let mut out = Vec::new();
+        let mut seen_msg_ids = HashSet::new();
+        for &mid in message_ids {
+            if !seen_msg_ids.insert(mid) {
+                continue;
+            }
+            let rows = stmt
+                .query_map(params![mid], |r| {
+                    Ok((
+                        r.get::<_, i64>(0)?,
+                        r.get::<_, String>(1)?,
+                        r.get::<_, String>(2)?,
+                        r.get::<_, Vec<u8>>(3)?,
+                    ))
+                })
+                .map_err(|e| e.to_string())?;
+            for item in rows {
+                let row = item.map_err(|e| e.to_string())?;
+                if !row.3.is_empty() {
+                    out.push(row);
+                }
+            }
+        }
+        Ok(out)
+    }
+
     pub fn get_attachment_full(
         &self,
         attachment_id: i64,
@@ -2442,6 +2644,16 @@ impl Database {
         Ok(())
     }
 
+    /// 清理未绑定固定邮箱账号的动态池代理（用于动态代理 API 自动换池时保留用户固定绑定的专线代理）
+    pub fn clear_unbound_pool_proxies(&self) -> Result<usize, String> {
+        let conn = self.write_conn()?;
+        conn.execute(
+            "DELETE FROM proxies WHERE id NOT IN (SELECT DISTINCT proxy_id FROM accounts WHERE proxy_id IS NOT NULL)",
+            [],
+        )
+        .map_err(|e| e.to_string())
+    }
+
     // ======================== Webhooks, Rules & Schedules ========================
 
     pub fn list_webhooks(&self) -> Result<Vec<WebhookConfig>, String> {
@@ -2574,7 +2786,10 @@ impl Database {
         let conn = self.read_conn()?;
         let mut stmt = conn
             .prepare(
-                "SELECT id, name, pattern, action, target_folder, webhook_id, forward_to, enabled
+                "SELECT id, name, pattern, action, target_folder, webhook_id, forward_to, enabled,
+                        COALESCE(sender_filter, ''), COALESCE(subject_filter, ''),
+                        COALESCE(extract_before, ''), COALESCE(extract_after, ''),
+                        COALESCE(auto_visit_links, 0)
                  FROM automation_rules ORDER BY id ASC",
             )
             .map_err(|e| e.to_string())?;
@@ -2585,6 +2800,11 @@ impl Database {
                     rule_id: Some(r.get(0)?),
                     name: r.get(1)?,
                     pattern: r.get(2)?,
+                    sender_filter: r.get(8)?,
+                    subject_filter: r.get(9)?,
+                    extract_before: r.get(10)?,
+                    extract_after: r.get(11)?,
+                    auto_visit_links: r.get::<_, i32>(12)? != 0,
                     action: PostAction::from_str_lossy(&act),
                     target_folder: r.get(4)?,
                     webhook_id: r.get(5)?,
@@ -2598,19 +2818,40 @@ impl Database {
 
     pub fn upsert_automation_rule(&self, rule: &AutomationRule) -> Result<i64, String> {
         let name = rule.name.trim();
-        let pattern = rule.pattern.trim();
-        if name.is_empty() || pattern.is_empty() || pattern.chars().count() > 500 {
-            return Err("自动化规则名称和匹配模式（<=500字符）不能为空".to_string());
+        let raw_pattern = rule.pattern.trim();
+        let has_struct_filter = !rule.sender_filter.trim().is_empty()
+            || !rule.subject_filter.trim().is_empty()
+            || !rule.extract_before.trim().is_empty()
+            || !rule.extract_after.trim().is_empty()
+            || rule.auto_visit_links;
+        if name.is_empty()
+            || (raw_pattern.is_empty() && !has_struct_filter)
+            || raw_pattern.chars().count() > 500
+        {
+            return Err("自动化规则名称不能为空，且至少配置一项匹配正则、发件人/主题条件或前后截取词".to_string());
         }
+        let pattern = if raw_pattern.is_empty() {
+            ".*"
+        } else {
+            raw_pattern
+        };
         if rule.action == PostAction::Move && rule.target_folder.trim().is_empty() {
             return Err("移动邮件动作必须填写目标文件夹".to_string());
         }
         let conn = self.write_conn()?;
         conn.execute(
-            "INSERT INTO automation_rules(name, pattern, action, target_folder, webhook_id, forward_to, enabled, created_at)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)
+            "INSERT INTO automation_rules(
+                 name, pattern, sender_filter, subject_filter, extract_before, extract_after,
+                 auto_visit_links, action, target_folder, webhook_id, forward_to, enabled, created_at
+             )
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)
              ON CONFLICT(name) DO UPDATE SET
                  pattern = excluded.pattern,
+                 sender_filter = excluded.sender_filter,
+                 subject_filter = excluded.subject_filter,
+                 extract_before = excluded.extract_before,
+                 extract_after = excluded.extract_after,
+                 auto_visit_links = excluded.auto_visit_links,
                  action = excluded.action,
                  target_folder = excluded.target_folder,
                  webhook_id = excluded.webhook_id,
@@ -2619,6 +2860,11 @@ impl Database {
             params![
                 name,
                 pattern,
+                rule.sender_filter.trim(),
+                rule.subject_filter.trim(),
+                rule.extract_before.trim(),
+                rule.extract_after.trim(),
+                rule.auto_visit_links as i32,
                 rule.action.as_str(),
                 rule.target_folder.trim(),
                 rule.webhook_id,

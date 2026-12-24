@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
+import { listen } from "@tauri-apps/api/event";
 import { open as openDialog, save as saveDialog } from "@tauri-apps/plugin-dialog";
-import { motion } from "framer-motion";
+import { AnimatePresence, motion } from "framer-motion";
 import {
   AlertTriangle,
   Bold,
@@ -16,6 +17,7 @@ import {
   EyeOff,
   FileText,
   Filter,
+  FolderOpen,
   Image as ImageIcon,
   Italic,
   KeyRound,
@@ -26,6 +28,7 @@ import {
   Moon,
   Paperclip,
   Play,
+  Plus,
   RefreshCw,
   Search,
   Send,
@@ -34,6 +37,7 @@ import {
   Sun,
   Trash2,
   Upload,
+  Users,
   X,
   Zap,
 } from "lucide-react";
@@ -48,9 +52,12 @@ import {
   DeviceCodeChallenge,
   EmailAccount,
   EnterpriseSettings,
+  type FilterConditionItem,
   Group,
   ImportPreviewRow,
   MailAttachment,
+  type MailMergeProgressEvent,
+  type MailMergeRecipientRow,
   MailMessageDetail,
   MailMessageSummary,
   OutgoingAttachment,
@@ -74,6 +81,7 @@ import {
   ActionLinkChip,
   AvatarBadge,
   CopyChip,
+  DeleteMessagesModal,
   ModalShell,
   ProviderBadge,
   SPRING_FAST,
@@ -1555,20 +1563,135 @@ function blobToBase64(blob: Blob): Promise<string> {
   });
 }
 
-// ======================== 3. 写邮件 / 批量发件弹窗 ========================
+// ======================== 3. 写邮件 / 批量轮换变量群发弹窗 ========================
+
+function splitMailMergeLine(line: string, delimiter: "----" | "\t" | "," | ";"): string[] {
+  if (delimiter === "----") {
+    return line.split("----").map((c) => c.trim());
+  }
+  if (delimiter === "\t") {
+    return line.split("\t").map((c) => c.trim());
+  }
+  const ch = delimiter;
+  const cells: string[] = [];
+  let cur = "";
+  let inQuotes = false;
+  for (let i = 0; i < line.length; i++) {
+    const c = line[i];
+    if (c === '"') {
+      if (inQuotes && line[i + 1] === '"') {
+        cur += '"';
+        i++;
+      } else {
+        inQuotes = !inQuotes;
+      }
+    } else if (c === ch && !inQuotes) {
+      cells.push(cur.trim());
+      cur = "";
+    } else {
+      cur += c;
+    }
+  }
+  cells.push(cur.trim());
+  return cells;
+}
+
+function parseMailMergeRecipients(rawText: string): {
+  rows: MailMergeRecipientRow[];
+  headerCols: string[];
+  maxColCount: number;
+} {
+  const cleaned = rawText.replace(/^\uFEFF/, "");
+  const lines = cleaned
+    .split(/\r?\n/)
+    .map((l) => l.trim())
+    .filter(Boolean);
+  if (lines.length === 0) {
+    return { rows: [], headerCols: [], maxColCount: 0 };
+  }
+
+  const first = lines[0];
+  const delimiter: "----" | "\t" | "," | ";" = first.includes("----")
+    ? "----"
+    : first.includes("\t")
+      ? "\t"
+      : first.includes(",")
+        ? ","
+        : ";";
+
+  const firstCells = splitMailMergeLine(first, delimiter);
+  const secondCells =
+    lines.length > 1 ? splitMailMergeLine(lines[1], delimiter) : [];
+  const firstHasEmail = firstCells.some((c) => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(c));
+  const secondHasEmail = secondCells.some((c) => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(c));
+  const hasHeader = !firstHasEmail && secondHasEmail;
+
+  const headerCols = hasHeader
+    ? firstCells.map((h, idx) => h.trim() || `col${idx + 1}`)
+    : [];
+  const dataLines = hasHeader ? lines.slice(1) : lines;
+
+  const rows: MailMergeRecipientRow[] = [];
+  let maxColCount = 0;
+
+  for (const line of dataLines) {
+    const cells = splitMailMergeLine(line, delimiter);
+    const emailIdx = cells.findIndex((c) => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(c));
+    if (emailIdx < 0) continue;
+    const to = cells[emailIdx];
+    const vars: Record<string, string> = {};
+    headerCols.forEach((hName, idx) => {
+      if (hName && cells[idx] !== undefined) {
+        vars[hName] = cells[idx];
+      }
+    });
+    maxColCount = Math.max(maxColCount, cells.length);
+    rows.push({
+      to,
+      vars,
+      cols: cells,
+    });
+  }
+
+  return { rows, headerCols, maxColCount };
+}
 
 export const ComposeModal: React.FC<{
   senderAccounts: EmailAccount[];
+  allAccounts?: EmailAccount[];
   initialSeed?: ComposeInitialSeed | null;
   onSent?: () => void;
   onClose: () => void;
   onToast: (msg: string) => void;
-}> = ({ senderAccounts, initialSeed, onSent, onClose, onToast }) => {
+}> = ({
+  senderAccounts,
+  allAccounts = [],
+  initialSeed,
+  onSent,
+  onClose,
+  onToast,
+}) => {
   const dialog = useDialog();
   const initialDraft = useMemo(
     () => (!initialSeed ? loadSavedComposeDraft() : null),
     [initialSeed],
   );
+  const [composeMode, setComposeMode] = useState<"standard" | "merge">(
+    "standard",
+  );
+  const [mergeSenderPool, setMergeSenderPool] = useState<
+    "selected" | "healthy" | "all"
+  >(senderAccounts.length > 1 ? "selected" : allAccounts.length > 1 ? "healthy" : "selected");
+  const [mergeRawText, setMergeRawText] = useState("");
+  const [minDelaySec, setMinDelaySec] = useState(2);
+  const [maxDelaySec, setMaxDelaySec] = useState(5);
+  const [mergeProgress, setMergeProgress] =
+    useState<MailMergeProgressEvent | null>(null);
+  const [lastFocusedField, setLastFocusedField] = useState<"subject" | "body">(
+    "body",
+  );
+  const csvFileInputRef = useRef<HTMLInputElement | null>(null);
+
   const [draftRestored, setDraftRestored] = useState<boolean>(
     Boolean(initialDraft),
   );
@@ -1592,6 +1715,50 @@ export const ComposeModal: React.FC<{
       : initialDraft?.editorMode ?? "plain",
   );
   const [previewHtml, setPreviewHtml] = useState(false);
+
+  const healthyPoolAccounts = useMemo(
+    () =>
+      allAccounts.filter(
+        (a) =>
+          a.accountId &&
+          (a.status === "success" || a.status === "disconnected"),
+      ),
+    [allAccounts],
+  );
+  const allValidAccounts = useMemo(
+    () => allAccounts.filter((a) => Boolean(a.accountId)),
+    [allAccounts],
+  );
+
+  const effectiveMergeSenders = useMemo(() => {
+    if (mergeSenderPool === "healthy" && healthyPoolAccounts.length > 0) {
+      return healthyPoolAccounts;
+    }
+    if (mergeSenderPool === "all" && allValidAccounts.length > 0) {
+      return allValidAccounts;
+    }
+    return senderAccounts.filter((a) => Boolean(a.accountId));
+  }, [mergeSenderPool, healthyPoolAccounts, allValidAccounts, senderAccounts]);
+
+  const parsedMerge = useMemo(
+    () => parseMailMergeRecipients(mergeRawText),
+    [mergeRawText],
+  );
+
+  useEffect(() => {
+    if (composeMode !== "merge") return;
+    let unlistenFn: (() => void) | null = null;
+    listen<MailMergeProgressEvent>("mail-merge-progress", (ev) => {
+      setMergeProgress(ev.payload);
+    })
+      .then((fn) => {
+        unlistenFn = fn;
+      })
+      .catch(() => {});
+    return () => {
+      unlistenFn?.();
+    };
+  }, [composeMode]);
 
   // 非特定回复/转发种子场景下，自动后台防抖暂存发件草稿，防止误按 ESC 或关闭丢字
   useEffect(() => {
@@ -1803,6 +1970,36 @@ export const ComposeModal: React.FC<{
     setBody((prev) => `${prev}${openTag}内容${closeTag}`);
   };
 
+  const insertMacroToken = (token: string) => {
+    if (lastFocusedField === "subject") {
+      setSubject((prev) => `${prev}${token}`);
+    } else {
+      setBody((prev) => `${prev}${token}`);
+    }
+  };
+
+  const handleCsvFileImport = async (
+    e: React.ChangeEvent<HTMLInputElement>,
+  ) => {
+    const file = e.target.files?.[0];
+    e.target.value = "";
+    if (!file) return;
+    try {
+      const text = await file.text();
+      setMergeRawText(text);
+      const parsed = parseMailMergeRecipients(text);
+      onToast(
+        `已导入名单「${file.name}」：识别 ${parsed.rows.length} 位有效收件人${
+          parsed.headerCols.length > 0
+            ? `（表头变量：${parsed.headerCols.join(", ")}）`
+            : ""
+        }`,
+      );
+    } catch (err) {
+      onToast(`读取名单文件失败：${String(err)}`);
+    }
+  };
+
   const buildEffectiveHtml = (): string => {
     if (editorMode !== "html") return "";
     if (body.includes("<p") || body.includes("<div") || body.includes("<br")) {
@@ -1844,7 +2041,76 @@ export const ComposeModal: React.FC<{
     }
   };
 
+  const handleSendMailMerge = async () => {
+    if (effectiveMergeSenders.length === 0) {
+      onToast("请至少选择一个发件邮箱账号");
+      return;
+    }
+    if (parsedMerge.rows.length === 0) {
+      onToast("请粘贴或导入至少一位有效收件人名单");
+      return;
+    }
+    if (!body.trim()) {
+      onToast("请输入群发邮件正文模板");
+      return;
+    }
+    const lowDelay = Math.max(0, Math.min(minDelaySec, maxDelaySec));
+    const highDelay = Math.max(lowDelay, maxDelaySec);
+
+    const confirmed = await dialog.confirm({
+      title: "确认启动轮换变量群发",
+      message: `即将使用 ${effectiveMergeSenders.length} 个发件箱轮流轮换，向 ${parsedMerge.rows.length} 位收件人一对一渲染变量并投递（随机间隔 ${lowDelay}~${highDelay} 秒，附件 ${attachments.length} 个）。是否立即开始？`,
+      confirmLabel: "开始轮换群发",
+    });
+    if (!confirmed) return;
+
+    setSending(true);
+    setMergeProgress({
+      completed: 0,
+      total: parsedMerge.rows.length,
+      succeeded: 0,
+      failed: 0,
+      currentTo: parsedMerge.rows[0]?.to ?? "",
+      senderEmail: effectiveMergeSenders[0]?.email ?? "",
+      finished: false,
+    });
+    try {
+      const htmlOut = buildEffectiveHtml();
+      const plainOut =
+        editorMode === "html"
+          ? body.replace(/<[^>]+>/g, "").trim() || body
+          : body;
+      const outcome = await api.sendMailMergeBatch({
+        senderAccountIds: effectiveMergeSenders.map((a) => a.accountId!),
+        recipients: parsedMerge.rows,
+        subjectTemplate: subject,
+        textTemplate: plainOut,
+        htmlTemplate: htmlOut,
+        attachments,
+        minDelaySec: lowDelay,
+        maxDelaySec: highDelay,
+      });
+      onToast(
+        `轮换变量群发完成：成功 ${outcome.succeeded} / ${outcome.total}${
+          outcome.failed > 0 ? `，失败 ${outcome.failed}` : ""
+        }`,
+      );
+      onSent?.();
+      if (outcome.succeeded > 0 && outcome.failed === 0) {
+        onClose();
+      }
+    } catch (e) {
+      onToast(`轮换群发异常：${String(e)}`);
+    } finally {
+      setSending(false);
+    }
+  };
+
   const handleSend = async () => {
+    if (composeMode === "merge") {
+      await handleSendMailMerge();
+      return;
+    }
     const to = splitAddrs(toInput);
     const cc = splitAddrs(ccInput);
     const bcc = splitAddrs(bccInput);
@@ -1907,30 +2173,84 @@ export const ComposeModal: React.FC<{
     }
   };
 
+  const macroPills = useMemo(() => {
+    const base = [
+      { token: "{{email}}", label: "收件邮箱 {{email}}" },
+      { token: "{{$1}}", label: "第1列 {{$1}}" },
+      { token: "{{$2}}", label: "第2列 {{$2}}" },
+      { token: "{{$3}}", label: "第3列 {{$3}}" },
+      { token: "{{date}}", label: "当前日期 {{date}}" },
+      { token: "{{rand6}}", label: "随机6位码 {{rand6}}" },
+      { token: "{{rand_str}}", label: "随机8位串 {{rand_str}}" },
+    ];
+    for (const colName of parsedMerge.headerCols) {
+      if (colName && colName.toLowerCase() !== "email") {
+        base.push({
+          token: `{{${colName}}}`,
+          label: `表头 · {{${colName}}}`,
+        });
+      }
+    }
+    return base;
+  }, [parsedMerge.headerCols]);
+
   return (
     <ModalShell onClose={onClose} maxWidthClass="max-w-2xl">
-      <div className="flex items-center justify-between border-b border-slate-200/70 dark:border-white/[0.08] px-5 py-3.5">
+      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200/70 dark:border-white/[0.08] px-5 py-3.5">
         <div className="flex items-center gap-2.5">
-          {senderAccounts.length === 1 && (
+          {composeMode === "standard" && senderAccounts.length === 1 && (
             <AvatarBadge
               seed={senderAccounts[0].email}
               sizeClass="h-7 w-7 md-fs-xs"
             />
           )}
           <h3 className="text-sm font-bold text-slate-900 dark:text-white">
-            {initialSeed?.modeLabel
-              ? `${initialSeed.modeLabel} · ${senderAccounts[0]?.email ?? ""}`
-              : senderAccounts.length > 1
-                ? `批量发件（共 ${senderAccounts.length} 个发件账号）`
-                : `写邮件 · ${senderAccounts[0]?.email ?? ""}`}
+            {composeMode === "merge"
+              ? `多发件箱轮换群发 · 变量宏 (${effectiveMergeSenders.length} 发件箱)`
+              : initialSeed?.modeLabel
+                ? `${initialSeed.modeLabel} · ${senderAccounts[0]?.email ?? ""}`
+                : senderAccounts.length > 1
+                  ? `批量发件（共 ${senderAccounts.length} 个发件账号）`
+                  : `写邮件 · ${senderAccounts[0]?.email ?? ""}`}
           </h3>
         </div>
-        <button
-          onClick={onClose}
-          className="rounded-lg p-1 text-slate-400 hover:bg-slate-100 dark:hover:bg-white/8 hover:text-slate-600 transition cursor-pointer"
-        >
-          <X className="h-4 w-4" />
-        </button>
+        <div className="flex items-center gap-2">
+          {!initialSeed && (
+            <div className="md-fs-xs inline-flex rounded-xl border border-slate-200/80 dark:border-white/10 bg-slate-100/90 dark:bg-white/[0.06] p-0.5">
+              <button
+                type="button"
+                disabled={sending}
+                onClick={() => setComposeMode("standard")}
+                className={`rounded-lg px-2.5 py-1 font-semibold transition cursor-pointer ${
+                  composeMode === "standard"
+                    ? "md-pane-1 md-text-accent shadow-2xs"
+                    : "text-slate-500 hover:text-slate-700 dark:hover:text-slate-200"
+                }`}
+              >
+                常规写信
+              </button>
+              <button
+                type="button"
+                disabled={sending}
+                onClick={() => setComposeMode("merge")}
+                className={`inline-flex items-center gap-1 rounded-lg px-2.5 py-1 font-semibold transition cursor-pointer ${
+                  composeMode === "merge"
+                    ? "md-pane-1 md-text-accent shadow-2xs"
+                    : "text-slate-500 hover:text-slate-700 dark:hover:text-slate-200"
+                }`}
+              >
+                <Users className="h-3 w-3" />
+                轮换群发 · 变量宏
+              </button>
+            </div>
+          )}
+          <button
+            onClick={onClose}
+            className="rounded-lg p-1 text-slate-400 hover:bg-slate-100 dark:hover:bg-white/8 hover:text-slate-600 transition cursor-pointer"
+          >
+            <X className="h-4 w-4" />
+          </button>
+        </div>
       </div>
 
       <div
@@ -1946,7 +2266,7 @@ export const ComposeModal: React.FC<{
           </div>
         )}
 
-        {draftRestored && !initialSeed && (
+        {draftRestored && !initialSeed && composeMode === "standard" && (
           <div className="flex items-center justify-between gap-2 rounded-xl border border-amber-500/30 bg-amber-500/10 px-3 py-1.5 text-amber-800 dark:text-amber-300">
             <span className="md-fs-xs font-semibold">
               已自动恢复上次未发送的草稿（输入内容将实时自动暂存，发送成功后自动清除）
@@ -2002,49 +2322,268 @@ export const ComposeModal: React.FC<{
           </div>
         </div>
 
+        {composeMode === "merge" ? (
+          <div className="space-y-3 rounded-2xl border border-slate-200/80 dark:border-white/[0.09] bg-slate-50/75 dark:bg-white/[0.025] p-3.5">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <span className="font-bold text-slate-800 dark:text-slate-100">
+                  发件箱自动轮换池
+                </span>
+                <p className="md-fs-2xs text-slate-500 mt-0.5">
+                  多账号依次轮流一对一发送，大幅分散单号发信频次、规避 SMTP 限流
+                </p>
+              </div>
+              <div className="md-fs-xs flex flex-wrap items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => setMergeSenderPool("selected")}
+                  className={`rounded-xl border px-2.5 py-1 font-semibold transition cursor-pointer ${
+                    mergeSenderPool === "selected"
+                      ? "md-active-pill md-text-accent"
+                      : "border-slate-200/80 dark:border-white/10 bg-white dark:bg-white/[0.04] text-slate-600 dark:text-slate-300"
+                  }`}
+                >
+                  当前所选 ({senderAccounts.length})
+                </button>
+                {healthyPoolAccounts.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => setMergeSenderPool("healthy")}
+                    className={`rounded-xl border px-2.5 py-1 font-semibold transition cursor-pointer ${
+                      mergeSenderPool === "healthy"
+                        ? "md-active-pill md-text-accent"
+                        : "border-slate-200/80 dark:border-white/10 bg-white dark:bg-white/[0.04] text-slate-600 dark:text-slate-300"
+                    }`}
+                  >
+                    全部健康邮箱 ({healthyPoolAccounts.length})
+                  </button>
+                )}
+                {allValidAccounts.length > 1 && (
+                  <button
+                    type="button"
+                    onClick={() => setMergeSenderPool("all")}
+                    className={`rounded-xl border px-2.5 py-1 font-semibold transition cursor-pointer ${
+                      mergeSenderPool === "all"
+                        ? "md-active-pill md-text-accent"
+                        : "border-slate-200/80 dark:border-white/10 bg-white dark:bg-white/[0.04] text-slate-600 dark:text-slate-300"
+                    }`}
+                  >
+                    全部邮箱 ({allValidAccounts.length})
+                  </button>
+                )}
+              </div>
+            </div>
+
+            <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-slate-200/60 dark:border-white/[0.06]">
+              <span className="font-semibold text-slate-700 dark:text-slate-200">
+                防风控随机投递间隔（秒）
+              </span>
+              <div className="flex flex-wrap items-center gap-1.5">
+                {[
+                  { label: "极速 0~1s", min: 0, max: 1 },
+                  { label: "稳健 2~5s", min: 2, max: 5 },
+                  { label: "拟人 5~12s", min: 5, max: 12 },
+                ].map((preset) => (
+                  <button
+                    key={preset.label}
+                    type="button"
+                    onClick={() => {
+                      setMinDelaySec(preset.min);
+                      setMaxDelaySec(preset.max);
+                    }}
+                    className={`md-fs-2xs rounded-lg border px-2 py-0.5 font-semibold cursor-pointer ${
+                      minDelaySec === preset.min && maxDelaySec === preset.max
+                        ? "md-active-pill md-text-accent"
+                        : "border-slate-200 dark:border-white/10 text-slate-500"
+                    }`}
+                  >
+                    {preset.label}
+                  </button>
+                ))}
+                <input
+                  type="number"
+                  min={0}
+                  max={300}
+                  value={minDelaySec}
+                  onChange={(e) =>
+                    setMinDelaySec(Math.max(0, Number(e.target.value) || 0))
+                  }
+                  className="md-input w-14 rounded-lg border border-slate-200 dark:border-white/10 bg-white dark:bg-white/[0.05] px-2 py-0.5 text-center tabular-nums"
+                />
+                <span className="text-slate-400">~</span>
+                <input
+                  type="number"
+                  min={0}
+                  max={300}
+                  value={maxDelaySec}
+                  onChange={(e) =>
+                    setMaxDelaySec(Math.max(0, Number(e.target.value) || 0))
+                  }
+                  className="md-input w-14 rounded-lg border border-slate-200 dark:border-white/10 bg-white dark:bg-white/[0.05] px-2 py-0.5 text-center tabular-nums"
+                />
+                <span className="md-fs-2xs text-slate-400">秒</span>
+              </div>
+            </div>
+
+            <div className="space-y-1.5 pt-2 border-t border-slate-200/60 dark:border-white/[0.06]">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-2">
+                  <label className="font-semibold text-slate-800 dark:text-slate-100">
+                    收件人变量名单（CSV / TXT / 多行粘贴）
+                  </label>
+                  <span
+                    className={`md-fs-2xs rounded-full px-2 py-0.5 font-bold ${
+                      parsedMerge.rows.length > 0
+                        ? "bg-emerald-500/15 text-emerald-700 dark:text-emerald-300"
+                        : "bg-slate-200/70 dark:bg-white/10 text-slate-500"
+                    }`}
+                  >
+                    已识别 {parsedMerge.rows.length} 人
+                  </span>
+                </div>
+                <div className="flex items-center gap-1.5">
+                  <input
+                    ref={csvFileInputRef}
+                    type="file"
+                    accept=".csv,.txt,.tsv"
+                    onChange={handleCsvFileImport}
+                    className="hidden"
+                  />
+                  {!mergeRawText.trim() && (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setMergeRawText(
+                          "email,姓名,专属码\nalice@example.com,张经理,VIP-8821\nbob@example.com,李总监,VIP-9930",
+                        )
+                      }
+                      className="md-fs-xs rounded-lg border border-slate-200 dark:border-white/10 px-2 py-1 text-slate-500 hover:bg-white dark:hover:bg-white/8 cursor-pointer"
+                    >
+                      填入示例
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => csvFileInputRef.current?.click()}
+                    className="md-hover-accent-border md-fs-xs inline-flex items-center gap-1 rounded-xl border border-slate-200/90 dark:border-white/10 bg-white dark:bg-white/[0.06] px-2.5 py-1 font-semibold text-slate-700 dark:text-slate-200 cursor-pointer"
+                  >
+                    <Upload className="h-3 w-3 md-text-accent" />
+                    导入 CSV / TXT
+                  </button>
+                </div>
+              </div>
+              <textarea
+                rows={4}
+                value={mergeRawText}
+                onChange={(e) => setMergeRawText(e.target.value)}
+                placeholder={
+                  "每行一位收件人，支持逗号、Tab 或 ---- 分隔多列变量：\nemail,姓名,激活码\nalice@example.com,张经理,VIP-8821\nbob@example.com,李总监,VIP-9930"
+                }
+                className={`${INPUT_CLS} font-mono md-fs-xs p-2.5`}
+              />
+              <div className="flex flex-wrap items-center gap-1 pt-0.5">
+                <span className="md-fs-2xs text-slate-400 mr-1">
+                  点击插入变量宏到{lastFocusedField === "subject" ? "「主题」" : "「正文」"}：
+                </span>
+                {macroPills.map((m) => (
+                  <button
+                    key={m.token}
+                    type="button"
+                    onClick={() => insertMacroToken(m.token)}
+                    className="md-fs-2xs rounded-lg border border-slate-200/85 dark:border-white/10 bg-white dark:bg-white/[0.05] px-2 py-0.5 font-mono text-slate-700 dark:text-slate-200 hover:border-[var(--md-accent)] md-hover-accent-text transition cursor-pointer"
+                  >
+                    {m.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            {sending && mergeProgress && (
+              <div className="space-y-1.5 rounded-xl border border-[var(--md-accent)]/35 bg-[var(--md-accent-soft)] p-2.5">
+                <div className="flex items-center justify-between md-fs-xs font-bold">
+                  <span className="md-text-accent truncate">
+                    正在轮换投递 ({mergeProgress.completed}/{mergeProgress.total}) ·{" "}
+                    {mergeProgress.senderEmail} → {mergeProgress.currentTo}
+                  </span>
+                  <span className="tabular-nums shrink-0">
+                    成功 {mergeProgress.succeeded} · 失败 {mergeProgress.failed}
+                  </span>
+                </div>
+                <div className="h-1.5 w-full overflow-hidden rounded-full bg-slate-200/80 dark:bg-white/10">
+                  <div
+                    className="md-accent-gradient h-full transition-all duration-300"
+                    style={{
+                      width: `${Math.min(
+                        100,
+                        Math.round(
+                          (mergeProgress.completed /
+                            Math.max(1, mergeProgress.total)) *
+                            100,
+                        ),
+                      )}%`,
+                    }}
+                  />
+                </div>
+              </div>
+            )}
+          </div>
+        ) : (
+          <>
+            <div>
+              <label className="block mb-1 font-semibold">
+                收件人（支持逗号、分号或换行分隔）
+              </label>
+              <input
+                autoFocus
+                value={toInput}
+                onChange={(e) => setToInput(e.target.value)}
+                placeholder="recipient@example.com"
+                className={INPUT_CLS}
+              />
+            </div>
+            <div className="grid grid-cols-2 gap-3">
+              <div>
+                <label className="block mb-1 font-semibold">抄送 (Cc)</label>
+                <input
+                  value={ccInput}
+                  onChange={(e) => setCcInput(e.target.value)}
+                  className={INPUT_CLS}
+                />
+              </div>
+              <div>
+                <label className="block mb-1 font-semibold">密送 (Bcc)</label>
+                <input
+                  value={bccInput}
+                  onChange={(e) => setBccInput(e.target.value)}
+                  className={INPUT_CLS}
+                />
+              </div>
+            </div>
+          </>
+        )}
+
         <div>
           <label className="block mb-1 font-semibold">
-            收件人（支持逗号、分号或换行分隔）
+            {composeMode === "merge" ? "邮件主题（支持变量宏）" : "主题"}
           </label>
           <input
-            autoFocus
-            value={toInput}
-            onChange={(e) => setToInput(e.target.value)}
-            placeholder="recipient@example.com"
-            className={INPUT_CLS}
-          />
-        </div>
-        <div className="grid grid-cols-2 gap-3">
-          <div>
-            <label className="block mb-1 font-semibold">抄送 (Cc)</label>
-            <input
-              value={ccInput}
-              onChange={(e) => setCcInput(e.target.value)}
-              className={INPUT_CLS}
-            />
-          </div>
-          <div>
-            <label className="block mb-1 font-semibold">密送 (Bcc)</label>
-            <input
-              value={bccInput}
-              onChange={(e) => setBccInput(e.target.value)}
-              className={INPUT_CLS}
-            />
-          </div>
-        </div>
-        <div>
-          <label className="block mb-1 font-semibold">主题</label>
-          <input
             value={subject}
+            onFocus={() => setLastFocusedField("subject")}
             onChange={(e) => setSubject(e.target.value)}
-            placeholder="输入邮件主题"
+            placeholder={
+              composeMode === "merge"
+                ? "例如：您好 {{$2}}，您的专属激活码为 {{$3}}"
+                : "输入邮件主题"
+            }
             className={INPUT_CLS}
           />
         </div>
         <div className="space-y-1.5">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="flex items-center gap-2">
-              <label className="font-semibold">正文</label>
+              <label className="font-semibold">
+                {composeMode === "merge" ? "正文模板（支持变量宏）" : "正文"}
+              </label>
               <div className="md-fs-xs inline-flex rounded-lg bg-slate-100 dark:bg-white/8 p-0.5">
                 <button
                   type="button"
@@ -2133,18 +2672,21 @@ export const ComposeModal: React.FC<{
 
           {previewHtml && editorMode === "html" ? (
             <div
-              className="min-h-[180px] rounded-xl border border-slate-200 dark:border-white/10 bg-white text-slate-900 p-4 prose prose-sm max-w-none overflow-auto"
+              className="min-h-[160px] rounded-xl border border-slate-200 dark:border-white/10 bg-white text-slate-900 p-4 prose prose-sm max-w-none overflow-auto"
               dangerouslySetInnerHTML={{ __html: buildEffectiveHtml() }}
             />
           ) : (
             <textarea
-              rows={8}
+              rows={composeMode === "merge" ? 6 : 8}
               value={body}
+              onFocus={() => setLastFocusedField("body")}
               onChange={(e) => setBody(e.target.value)}
               placeholder={
-                editorMode === "html"
-                  ? "支持输入 HTML 标签或使用右上角快捷格式按钮…"
-                  : "输入邮件正文…"
+                composeMode === "merge"
+                  ? "支持嵌入 {{email}}、{{$2}}、{{date}}、{{rand6}} 等变量宏，每位收件人独立渲染…"
+                  : editorMode === "html"
+                    ? "支持输入 HTML 标签或使用右上角快捷格式按钮…"
+                    : "输入邮件正文…"
               }
               className={`${INPUT_CLS} p-3 ${editorMode === "html" ? "font-mono" : ""}`}
             />
@@ -2203,7 +2745,7 @@ export const ComposeModal: React.FC<{
           )}
         </div>
 
-        {senderAccounts.length > 1 && (
+        {composeMode === "standard" && senderAccounts.length > 1 && (
           <div
             onClick={() => setBatchConfirmed((v) => !v)}
             className="flex items-center justify-between gap-3 rounded-xl border border-amber-500/20 bg-amber-500/10 p-3 text-amber-800 dark:text-amber-300 font-medium cursor-pointer select-none"
@@ -2218,32 +2760,48 @@ export const ComposeModal: React.FC<{
 
       <div className="flex justify-end gap-2 border-t border-slate-200/70 dark:border-white/[0.08] px-5 py-3 bg-slate-50/60 dark:bg-white/[0.02]">
         <button
+          disabled={sending}
           onClick={onClose}
-          className="rounded-xl px-3.5 py-1.5 text-xs font-medium text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-white/6 transition cursor-pointer"
+          className="rounded-xl px-3.5 py-1.5 text-xs font-medium text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-white/6 disabled:opacity-40 transition cursor-pointer"
         >
           取消
         </button>
         <motion.button
           whileTap={{ scale: 0.96 }}
-          disabled={sending || !batchConfirmed || !body.trim()}
+          disabled={
+            sending ||
+            !body.trim() ||
+            (composeMode === "standard"
+              ? !batchConfirmed
+              : parsedMerge.rows.length === 0 ||
+                effectiveMergeSenders.length === 0)
+          }
           onClick={handleSend}
           className="md-accent-gradient inline-flex items-center gap-1.5 rounded-xl px-4 py-1.5 text-xs font-semibold text-white shadow-sm hover:opacity-92 disabled:opacity-40 transition cursor-pointer"
         >
           <Send className="h-3.5 w-3.5" />
-          {sending ? "发送中…" : "确认发送"}
+          {sending
+            ? composeMode === "merge"
+              ? `轮换发送中 (${mergeProgress?.completed ?? 0}/${parsedMerge.rows.length})…`
+              : "发送中…"
+            : composeMode === "merge"
+              ? `开始轮换群发 (${parsedMerge.rows.length} 人)`
+              : "确认发送"}
         </motion.button>
       </div>
     </ModalShell>
   );
 };
 
-// ======================== 4. 内容筛选与导出弹窗 ========================
+// ======================== 4. 多条件内容筛选、傻瓜截取与批量附件/激活弹窗 ========================
 
 export const ContentFilterModal: React.FC<{
   currentAccount: EmailAccount | null;
+  onMessagesChanged?: () => void;
   onClose: () => void;
   onToast: (msg: string) => void;
-}> = ({ currentAccount, onClose, onToast }) => {
+}> = ({ currentAccount, onMessagesChanged, onClose, onToast }) => {
+  const dialog = useDialog();
   const [query, setQuery] = useState("");
   const [mode, setMode] = useState<"literal" | "wildcard" | "regex">("literal");
   const [scope, setScope] = useState<"all" | "current">(
@@ -2252,20 +2810,122 @@ export const ContentFilterModal: React.FC<{
   const [folderScope, setFolderScope] = useState<
     "all" | "inbox" | "junk" | "sent"
   >("all");
+  const [recentDays, setRecentDays] = useState<number>(0);
+  const [showAdvanced, setShowAdvanced] = useState(false);
+  const [logic, setLogic] = useState<"and" | "or">("and");
+  const [conditions, setConditions] = useState<FilterConditionItem[]>([]);
+  const [extractBefore, setExtractBefore] = useState("");
+  const [extractAfter, setExtractAfter] = useState("");
+  const [catchAllFilter, setCatchAllFilter] = useState("");
+
   const [hits, setHits] = useState<ContentFilterHit[]>([]);
   const [loading, setLoading] = useState(false);
+  const [exportingAtt, setExportingAtt] = useState(false);
+  const [visitingLinks, setVisitingLinks] = useState(false);
+  const [pendingDeleteIds, setPendingDeleteIds] = useState<number[] | null>(
+    null,
+  );
+  const [deletingMatched, setDeletingMatched] = useState(false);
+
+  const activeConditions = useMemo(
+    () => conditions.filter((c) => c.value.trim().length > 0),
+    [conditions],
+  );
+
+  const canRun = useMemo(
+    () =>
+      Boolean(
+        query.trim() ||
+          activeConditions.length > 0 ||
+          extractBefore.trim() ||
+          extractAfter.trim() ||
+          catchAllFilter.trim() ||
+          recentDays > 0,
+      ),
+    [
+      query,
+      activeConditions.length,
+      extractBefore,
+      extractAfter,
+      catchAllFilter,
+      recentDays,
+    ],
+  );
+
+  const uniqueMatchedMessageIds = useMemo(() => {
+    const ids = new Set<number>();
+    for (const h of hits) {
+      if (h.messageId > 0) ids.add(h.messageId);
+    }
+    return Array.from(ids);
+  }, [hits]);
+
+  const totalMatchedAttachments = useMemo(() => {
+    const seen = new Map<number, number>();
+    for (const h of hits) {
+      if (h.messageId > 0 && (h.attachmentCount ?? 0) > 0) {
+        seen.set(h.messageId, h.attachmentCount ?? 0);
+      }
+    }
+    let sum = 0;
+    for (const cnt of seen.values()) sum += cnt;
+    return sum;
+  }, [hits]);
+
+  const uniqueActionLinks = useMemo(() => {
+    const urls = new Set<string>();
+    for (const h of hits) {
+      if (h.actionLink && /^https?:\/\//i.test(h.actionLink)) {
+        urls.add(h.actionLink.trim());
+      } else if (/^https?:\/\/\S+$/i.test(h.matchedContent.trim())) {
+        urls.add(h.matchedContent.trim());
+      }
+    }
+    return Array.from(urls);
+  }, [hits]);
+
+  const handleAddCondition = () => {
+    setShowAdvanced(true);
+    setConditions((prev) => [
+      ...prev,
+      { field: "sender", op: "contains", value: "" },
+    ]);
+  };
+
+  const handleUpdateCondition = (
+    idx: number,
+    patch: Partial<FilterConditionItem>,
+  ) => {
+    setConditions((prev) =>
+      prev.map((item, i) => (i === idx ? { ...item, ...patch } : item)),
+    );
+  };
+
+  const handleRemoveCondition = (idx: number) => {
+    setConditions((prev) => prev.filter((_, i) => i !== idx));
+  };
 
   const handleRun = async () => {
+    if (!canRun) return;
     setLoading(true);
     try {
-      const res = await api.runContentFilter(
+      const res = await api.runAdvancedContentFilter({
+        logic,
+        conditions: activeConditions,
         query,
         mode,
-        scope === "current" && currentAccount ? currentAccount.accountId : null,
+        extractBefore,
+        extractAfter,
+        recentDays,
+        accountId:
+          scope === "current" && currentAccount
+            ? currentAccount.accountId
+            : null,
         folderScope,
-      );
+        catchAllRecipient: catchAllFilter.trim() || null,
+      });
       setHits(res);
-      onToast(`筛选完成：共匹配 ${res.length} 条结果`);
+      onToast(`筛选完成：共命中 ${res.length} 条结果`);
     } catch (e) {
       onToast(`筛选失败：${String(e)}`);
     } finally {
@@ -2273,16 +2933,119 @@ export const ContentFilterModal: React.FC<{
     }
   };
 
+  const handleBatchExportAttachments = async () => {
+    if (uniqueMatchedMessageIds.length === 0) return;
+    const picked = await openDialog({
+      directory: true,
+      multiple: false,
+      title: "选择命中邮件附件批量导出文件夹",
+    });
+    if (!picked || Array.isArray(picked)) return;
+    setExportingAtt(true);
+    try {
+      const out = await api.batchExportAttachments(
+        uniqueMatchedMessageIds,
+        picked,
+      );
+      if (out.exportedFiles === 0) {
+        onToast("当前命中的邮件中未包含可导出的本地附件");
+      } else {
+        const kb = Math.max(1, Math.round(out.totalBytes / 1024));
+        onToast(
+          `📎 已批量导出 ${out.exportedFiles} 个附件（共 ${kb} KB）至 ${out.targetDir}`,
+        );
+      }
+    } catch (e) {
+      onToast(`批量导出附件失败：${String(e)}`);
+    } finally {
+      setExportingAtt(false);
+    }
+  };
+
+  const handleBatchSilentVisitLinks = async () => {
+    if (uniqueActionLinks.length === 0) return;
+    const confirmed = await dialog.confirm({
+      title: "批量静默请求验证 / 激活链接",
+      message: `即将通过本地安全网络引擎（已开启代理池时自动轮换代理 IP）静默请求提取到的 ${uniqueActionLinks.length} 条 HTTP/HTTPS 链接，自动拦截内网地址。是否继续？`,
+      confirmLabel: "立即静默激活",
+    });
+    if (!confirmed) return;
+    setVisitingLinks(true);
+    try {
+      const out = await api.batchVisitActionLinks(uniqueActionLinks, true);
+      onToast(
+        `⚡ 批量静默激活完成：成功 ${out.succeeded} / ${out.total}${
+          out.failed > 0 ? `，异常 ${out.failed}` : ""
+        }`,
+      );
+    } catch (e) {
+      onToast(`批量静默请求失败：${String(e)}`);
+    } finally {
+      setVisitingLinks(false);
+    }
+  };
+
+  const handleBatchOpenInBrowser = async () => {
+    if (uniqueActionLinks.length === 0) return;
+    const batch = uniqueActionLinks.slice(0, 15);
+    const confirmed = await dialog.confirm({
+      title: "浏览器批量打开链接",
+      message: `即将在系统默认浏览器中批量打开 ${batch.length} 条提取链接${
+        uniqueActionLinks.length > 15
+          ? `（为防卡死单次最多打开前 15 条，超过数量建议使用“静默激活”）`
+          : ""
+      }。是否继续？`,
+      confirmLabel: "批量打开",
+    });
+    if (!confirmed) return;
+    for (const url of batch) {
+      try {
+        await api.openExternalUrl(url);
+      } catch {
+        // ignore single failure
+      }
+    }
+    onToast(`已在浏览器打开 ${batch.length} 条链接`);
+  };
+
   const handleCopyAll = async () => {
     const lines = [
-      "邮箱账号\t文件夹\t邮件主题\t发件人\t匹配内容\t收件时间",
+      "邮箱账号\t泛解析子号\t文件夹\t邮件主题\t发件人\t匹配内容\t收件时间",
       ...hits.map(
         (h) =>
-          `${h.accountEmail}\t${h.folder || "INBOX"}\t${h.subject}\t${h.sender}\t${h.matchedContent}\t${h.receivedAt}`,
+          `${h.accountEmail}\t${h.catchAllRecipient || ""}\t${h.folder || "INBOX"}\t${h.subject}\t${h.sender}\t${h.matchedContent}\t${h.receivedAt}`,
       ),
     ];
     await api.writeClipboardText(lines.join("\n"));
     onToast(`已复制全部 ${hits.length} 条结果`);
+  };
+
+  const handleExecuteMatchedDelete = async (deleteRemote: boolean) => {
+    if (!pendingDeleteIds || pendingDeleteIds.length === 0) return;
+    setDeletingMatched(true);
+    try {
+      const out = await api.deleteMessagesWithOptions(
+        pendingDeleteIds,
+        deleteRemote,
+      );
+      const delSet = new Set(pendingDeleteIds);
+      setHits((prev) => prev.filter((h) => !delSet.has(h.messageId)));
+      setPendingDeleteIds(null);
+      onMessagesChanged?.();
+      if (deleteRemote && out.remoteRequested > 0) {
+        onToast(
+          out.remoteErrors.length === 0
+            ? `已删除 ${out.localDeleted} 封命中邮件（远端同步删除 ${out.remoteDeleted} 封）`
+            : `本地已删除 ${out.localDeleted} 封（远端 ${out.remoteDeleted}/${out.remoteRequested}：${out.remoteErrors[0]}）`,
+        );
+      } else {
+        onToast(`已批量删除 ${out.localDeleted} 封命中邮件`);
+      }
+    } catch (e) {
+      onToast(`删除命中邮件失败：${String(e)}`);
+    } finally {
+      setDeletingMatched(false);
+    }
   };
 
   const handleExport = async (fmt: "csv" | "txt") => {
@@ -2299,16 +3062,26 @@ export const ContentFilterModal: React.FC<{
     }
   };
 
+  const advBadgeCount =
+    activeConditions.length +
+    (extractBefore.trim() || extractAfter.trim() ? 1 : 0) +
+    (catchAllFilter.trim() ? 1 : 0);
+
   return (
     <ModalShell
       onClose={onClose}
-      maxWidthClass="max-w-4xl"
-      heightClass="max-h-[84vh]"
+      maxWidthClass="max-w-5xl"
+      heightClass="max-h-[86vh]"
     >
       <div className="flex items-center justify-between border-b border-slate-200/70 dark:border-white/[0.08] px-5 py-3.5 shrink-0">
-        <h3 className="text-sm font-bold text-slate-900 dark:text-white">
-          内容筛选与结果导出（支持文本片段与激活链接提取）
-        </h3>
+        <div className="flex items-center gap-2">
+          <h3 className="text-sm font-bold text-slate-900 dark:text-white">
+            多条件组合筛选、前后词截取与批量导出
+          </h3>
+          <span className="md-fs-2xs rounded-full bg-blue-500/12 px-2 py-0.5 font-semibold text-blue-600 dark:text-blue-300">
+            支持零正则截取 · 批导附件 · 批量激活链接
+          </span>
+        </div>
         <button
           onClick={onClose}
           className="rounded-lg p-1 text-slate-400 hover:bg-slate-100 dark:hover:bg-white/8 hover:text-slate-600 transition cursor-pointer"
@@ -2317,76 +3090,244 @@ export const ContentFilterModal: React.FC<{
         </button>
       </div>
 
-      <div className="flex flex-wrap items-center gap-2 border-b border-slate-200/70 dark:border-white/[0.08] p-3.5 text-xs shrink-0">
-        <input
-          autoFocus
-          value={query}
-          onChange={(e) => setQuery(e.target.value)}
-          onKeyDown={(e) => e.key === "Enter" && query.trim() && handleRun()}
-          placeholder="输入关键词、域名/URL（自动提取完整链接）或正则表达式…"
-          className="md-input flex-1 min-w-[220px] rounded-xl border border-slate-200 dark:border-white/10 bg-slate-50 dark:bg-white/[0.04] px-3 py-1.5"
-        />
-        <UiSelect
-          className="w-36"
-          value={mode}
-          onChange={(val) =>
-            setMode(val as "literal" | "wildcard" | "regex")
-          }
-          options={[
-            { value: "literal", label: "精确包含" },
-            { value: "wildcard", label: "通配符 (* / ?)" },
-            { value: "regex", label: "正则表达式" },
-          ]}
-        />
-        <UiSelect
-          className="min-w-[8.5rem]"
-          value={scope}
-          onChange={(val) => setScope(val as "all" | "current")}
-          options={[
-            { value: "all", label: "全部邮箱" },
-            ...(currentAccount
-              ? [
-                  {
-                    value: "current",
-                    label: `当前 · ${currentAccount.email}`,
-                  },
-                ]
-              : []),
-          ]}
-        />
-        <UiSelect
-          className="min-w-[11rem]"
-          value={folderScope}
-          onChange={(val) =>
-            setFolderScope(val as "all" | "inbox" | "junk" | "sent")
-          }
-          options={[
-            { value: "all", label: "全部文件夹（含垃圾箱与已发）" },
-            { value: "inbox", label: "仅收件箱", dotColor: "#3b82f6" },
-            { value: "junk", label: "仅垃圾箱 / 废件箱", dotColor: "#f59e0b" },
-            { value: "sent", label: "仅已发送 / 发件记录", dotColor: "#06b6d4" },
-          ]}
-        />
-        <motion.button
-          whileTap={{ scale: 0.96 }}
-          disabled={loading || !query.trim()}
-          onClick={handleRun}
-          className="inline-flex items-center gap-1.5 rounded-xl bg-gradient-to-r from-blue-600 to-indigo-600 px-3.5 py-1.5 font-semibold text-white shadow-sm hover:from-blue-500 hover:to-indigo-500 disabled:opacity-40 transition cursor-pointer"
-        >
-          <Filter className="h-3.5 w-3.5" />
-          {loading ? "筛选中…" : "开始筛选"}
-        </motion.button>
+      <div className="border-b border-slate-200/70 dark:border-white/[0.08] p-3.5 space-y-2.5 text-xs shrink-0">
+        <div className="flex flex-wrap items-center gap-2">
+          <input
+            autoFocus
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+            onKeyDown={(e) => e.key === "Enter" && canRun && handleRun()}
+            placeholder="输入关键词、域名/URL（自动提取完整链接）或正则表达式（也可留空仅按下方组合条件截取）…"
+            className="md-input flex-1 min-w-[210px] rounded-xl border border-slate-200 dark:border-white/10 bg-slate-50 dark:bg-white/[0.04] px-3 py-1.5"
+          />
+          <UiSelect
+            className="w-32"
+            value={mode}
+            onChange={(val) =>
+              setMode(val as "literal" | "wildcard" | "regex")
+            }
+            options={[
+              { value: "literal", label: "精确包含" },
+              { value: "wildcard", label: "通配符 (* / ?)" },
+              { value: "regex", label: "正则表达式" },
+            ]}
+          />
+          <UiSelect
+            className="min-w-[8rem]"
+            value={scope}
+            onChange={(val) => setScope(val as "all" | "current")}
+            options={[
+              { value: "all", label: "全部邮箱" },
+              ...(currentAccount
+                ? [
+                    {
+                      value: "current",
+                      label: `当前 · ${currentAccount.email}`,
+                    },
+                  ]
+                : []),
+            ]}
+          />
+          <UiSelect
+            className="min-w-[9.5rem]"
+            value={folderScope}
+            onChange={(val) =>
+              setFolderScope(val as "all" | "inbox" | "junk" | "sent")
+            }
+            options={[
+              { value: "all", label: "全部文件夹" },
+              { value: "inbox", label: "仅收件箱", dotColor: "#3b82f6" },
+              { value: "junk", label: "仅垃圾箱", dotColor: "#f59e0b" },
+              { value: "sent", label: "仅已发送", dotColor: "#06b6d4" },
+            ]}
+          />
+          <UiSelect
+            className="w-28"
+            value={String(recentDays)}
+            onChange={(val) => setRecentDays(Number(val) || 0)}
+            options={[
+              { value: "0", label: "不限时间" },
+              { value: "1", label: "最近 1 天" },
+              { value: "3", label: "最近 3 天" },
+              { value: "7", label: "最近 7 天" },
+              { value: "30", label: "最近 30 天" },
+            ]}
+          />
+          <button
+            type="button"
+            onClick={() => setShowAdvanced((v) => !v)}
+            className={`inline-flex items-center gap-1 rounded-xl border px-2.5 py-1.5 font-semibold transition cursor-pointer ${
+              showAdvanced || advBadgeCount > 0
+                ? "md-active-pill md-text-accent"
+                : "border-slate-200 dark:border-white/10 text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-white/6"
+            }`}
+          >
+            <Plus className="h-3.5 w-3.5" />
+            组合条件 & 前后截取
+            {advBadgeCount > 0 && (
+              <span className="md-fs-2xs rounded-full bg-[var(--md-accent)] px-1.5 py-0.2 text-white">
+                {advBadgeCount}
+              </span>
+            )}
+          </button>
+          <motion.button
+            whileTap={{ scale: 0.96 }}
+            disabled={loading || !canRun}
+            onClick={handleRun}
+            className="md-accent-gradient inline-flex items-center gap-1.5 rounded-xl px-3.5 py-1.5 font-semibold text-white shadow-sm hover:opacity-92 disabled:opacity-40 transition cursor-pointer"
+          >
+            <Filter className="h-3.5 w-3.5" />
+            {loading ? "筛选中…" : "开始筛选"}
+          </motion.button>
+        </div>
+
+        {showAdvanced && (
+          <div className="rounded-2xl border border-slate-200/80 dark:border-white/[0.08] bg-slate-50/75 dark:bg-white/[0.025] p-3 space-y-2.5">
+            <div className="grid grid-cols-1 md:grid-cols-3 gap-2">
+              <div>
+                <label className="md-fs-2xs font-semibold text-slate-500 block mb-1">
+                  零正则前特征词（截取该词之后的内容）
+                </label>
+                <input
+                  value={extractBefore}
+                  onChange={(e) => setExtractBefore(e.target.value)}
+                  placeholder="例如：验证码为： 或 code is "
+                  className={INPUT_CLS}
+                />
+              </div>
+              <div>
+                <label className="md-fs-2xs font-semibold text-slate-500 block mb-1">
+                  零正则后特征词（截取到该词之前结束）
+                </label>
+                <input
+                  value={extractAfter}
+                  onChange={(e) => setExtractAfter(e.target.value)}
+                  placeholder="例如：，5分钟内有效 或 ."
+                  className={INPUT_CLS}
+                />
+              </div>
+              <div>
+                <label className="md-fs-2xs font-semibold text-slate-500 block mb-1">
+                  泛解析子号定向过滤（Catch-All 子邮箱）
+                </label>
+                <input
+                  value={catchAllFilter}
+                  onChange={(e) => setCatchAllFilter(e.target.value)}
+                  placeholder="例如：shop01@yourdomain.com"
+                  className={INPUT_CLS}
+                />
+              </div>
+            </div>
+
+            <div className="pt-2 border-t border-slate-200/60 dark:border-white/[0.06] space-y-2">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-2">
+                  <span className="font-semibold text-slate-700 dark:text-slate-200">
+                    多字段逻辑条件
+                  </span>
+                  <div className="md-fs-2xs inline-flex rounded-lg border border-slate-200 dark:border-white/10 bg-white dark:bg-white/[0.04] p-0.5">
+                    <button
+                      type="button"
+                      onClick={() => setLogic("and")}
+                      className={`rounded-md px-2 py-0.5 font-semibold cursor-pointer ${
+                        logic === "and"
+                          ? "md-active-pill md-text-accent"
+                          : "text-slate-500"
+                      }`}
+                    >
+                      满足全部 (AND)
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setLogic("or")}
+                      className={`rounded-md px-2 py-0.5 font-semibold cursor-pointer ${
+                        logic === "or"
+                          ? "md-active-pill md-text-accent"
+                          : "text-slate-500"
+                      }`}
+                    >
+                      满足任一 (OR)
+                    </button>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={handleAddCondition}
+                  className="md-hover-accent-border md-fs-xs inline-flex items-center gap-1 rounded-xl border border-slate-200 dark:border-white/10 bg-white dark:bg-white/[0.05] px-2.5 py-1 font-semibold text-slate-700 dark:text-slate-200 cursor-pointer"
+                >
+                  <Plus className="h-3 w-3 md-text-accent" />
+                  添加条件行
+                </button>
+              </div>
+
+              {conditions.map((cond, idx) => (
+                <div key={idx} className="flex flex-wrap items-center gap-2">
+                  <UiSelect
+                    size="sm"
+                    className="w-40"
+                    value={cond.field}
+                    onChange={(val) =>
+                      handleUpdateCondition(idx, {
+                        field: val as FilterConditionItem["field"],
+                      })
+                    }
+                    options={[
+                      { value: "any", label: "全部字段" },
+                      { value: "sender", label: "发件人" },
+                      { value: "recipient", label: "收件人 / 泛解析子号" },
+                      { value: "subject", label: "邮件主题" },
+                      { value: "body", label: "邮件正文" },
+                    ]}
+                  />
+                  <UiSelect
+                    size="sm"
+                    className="w-28"
+                    value={cond.op}
+                    onChange={(val) =>
+                      handleUpdateCondition(idx, {
+                        op: val as FilterConditionItem["op"],
+                      })
+                    }
+                    options={[
+                      { value: "contains", label: "包含" },
+                      { value: "not_contains", label: "不包含" },
+                      { value: "equals", label: "等于" },
+                      { value: "starts_with", label: "前缀匹配" },
+                      { value: "regex", label: "正则匹配" },
+                    ]}
+                  />
+                  <input
+                    value={cond.value}
+                    onChange={(e) =>
+                      handleUpdateCondition(idx, { value: e.target.value })
+                    }
+                    onKeyDown={(e) => e.key === "Enter" && canRun && handleRun()}
+                    placeholder="输入该字段匹配值…"
+                    className="md-input flex-1 min-w-[160px] rounded-xl border border-slate-200 dark:border-white/10 bg-white dark:bg-white/[0.05] px-2.5 py-1"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => handleRemoveCondition(idx)}
+                    className="rounded-lg p-1 text-slate-400 hover:bg-red-500/10 hover:text-red-500 cursor-pointer"
+                  >
+                    <Trash2 className="h-3.5 w-3.5" />
+                  </button>
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
       </div>
 
       <div className="flex-1 overflow-auto min-h-0">
-        <table className="w-full min-w-[42rem] text-left text-xs border-collapse">
+        <table className="w-full min-w-[46rem] text-left text-xs border-collapse">
           <thead className="md-fs-sm sticky top-0 z-10 bg-slate-100/95 dark:bg-[#131b2e]/95 backdrop-blur text-slate-600 dark:text-slate-300 whitespace-nowrap">
             <tr>
-              <th className="p-2.5">邮箱账号</th>
+              <th className="p-2.5">邮箱账号 / 子号</th>
               <th className="p-2.5">文件夹</th>
               <th className="p-2.5">邮件主题</th>
               <th className="p-2.5">发件人</th>
-              <th className="p-2.5">匹配内容</th>
+              <th className="p-2.5">提取 / 匹配内容</th>
               <th className="p-2.5">时间</th>
             </tr>
           </thead>
@@ -2394,65 +3335,173 @@ export const ContentFilterModal: React.FC<{
             {hits.length === 0 ? (
               <tr>
                 <td colSpan={6} className="p-12 text-center text-slate-400">
-                  输入条件并点击“开始筛选”
+                  输入关键词、前后特征词或组合条件后点击“开始筛选”
                 </td>
               </tr>
             ) : (
-              hits.map((h, i) => (
-                <tr
-                  key={`${h.messageId}-${i}`}
-                  className="hover:bg-slate-50/80 dark:hover:bg-white/[0.03] select-text transition-colors"
-                >
-                  <td className="p-2.5 font-medium whitespace-nowrap">{h.accountEmail}</td>
-                  <td className="p-2.5 whitespace-nowrap">
-                    {classifyFolderKind(h.folder) === "junk" ? (
-                      <span className="md-fs-xs rounded bg-amber-500/15 px-1.5 py-0.5 font-bold text-amber-600 dark:text-amber-300">
-                        垃圾箱
-                      </span>
-                    ) : classifyFolderKind(h.folder) === "sent" ? (
-                      <span className="md-fs-xs rounded bg-cyan-500/15 px-1.5 py-0.5 font-bold text-cyan-700 dark:text-cyan-300">
-                        已发送
-                      </span>
-                    ) : (
-                      <span className="md-fs-sm text-slate-500">
-                        {h.folder || "INBOX"}
-                      </span>
-                    )}
-                  </td>
-                  <td className="p-2.5 max-w-[14rem] truncate">{h.subject}</td>
-                  <td className="p-2.5 max-w-[12rem] truncate">{h.sender}</td>
-                  <td className="md-text-accent p-2.5 font-mono break-all">
-                    {h.matchedContent}
-                  </td>
-                  <td
-                    title={formatFullLocalTime(h.receivedAt)}
-                    className="p-2.5 text-slate-400 whitespace-nowrap tabular-nums"
+              hits.map((h, i) => {
+                const subAddr =
+                  h.catchAllRecipient &&
+                  h.catchAllRecipient.toLowerCase() !==
+                    h.accountEmail.toLowerCase()
+                    ? h.catchAllRecipient
+                    : "";
+                return (
+                  <tr
+                    key={`${h.messageId}-${i}`}
+                    className="hover:bg-slate-50/80 dark:hover:bg-white/[0.03] select-text transition-colors"
                   >
-                    {formatSmartLocalTime(h.receivedAt)}
-                  </td>
-                </tr>
-              ))
+                    <td className="p-2.5 whitespace-nowrap">
+                      <div className="font-medium">{h.accountEmail}</div>
+                      {subAddr && (
+                        <span className="md-fs-2xs mt-0.5 inline-flex items-center rounded bg-violet-500/15 px-1.5 py-0.5 font-mono font-semibold text-violet-700 dark:text-violet-300">
+                          子号 {subAddr}
+                        </span>
+                      )}
+                    </td>
+                    <td className="p-2.5 whitespace-nowrap">
+                      {classifyFolderKind(h.folder) === "junk" ? (
+                        <span className="md-fs-xs rounded bg-amber-500/15 px-1.5 py-0.5 font-bold text-amber-600 dark:text-amber-300">
+                          垃圾箱
+                        </span>
+                      ) : classifyFolderKind(h.folder) === "sent" ? (
+                        <span className="md-fs-xs rounded bg-cyan-500/15 px-1.5 py-0.5 font-bold text-cyan-700 dark:text-cyan-300">
+                          已发送
+                        </span>
+                      ) : (
+                        <span className="md-fs-sm text-slate-500">
+                          {h.folder || "INBOX"}
+                        </span>
+                      )}
+                    </td>
+                    <td className="p-2.5 max-w-[14rem]">
+                      <div className="flex items-center gap-1.5">
+                        <span className="truncate">{h.subject}</span>
+                        {(h.attachmentCount ?? 0) > 0 && (
+                          <span className="md-fs-2xs shrink-0 inline-flex items-center gap-0.5 rounded bg-slate-200/80 dark:bg-white/10 px-1.5 py-0.5 font-semibold text-slate-600 dark:text-slate-300">
+                            <Paperclip className="h-2.5 w-2.5" />
+                            {h.attachmentCount}
+                          </span>
+                        )}
+                      </div>
+                    </td>
+                    <td className="p-2.5 max-w-[11rem] truncate">{h.sender}</td>
+                    <td className="p-2.5">
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        {h.matchedContent.length <= 36 &&
+                        !/^https?:\/\//i.test(h.matchedContent) ? (
+                          <CopyChip
+                            compact
+                            value={h.matchedContent}
+                            onCopied={(val) => onToast(`已复制：${val}`)}
+                          />
+                        ) : (
+                          <span className="md-text-accent font-mono break-all">
+                            {h.matchedContent}
+                          </span>
+                        )}
+                        {h.actionLink && (
+                          <ActionLinkChip
+                            compact
+                            url={h.actionLink}
+                            onOpenExternal={(u) => api.openExternalUrl(u)}
+                            onCopied={() => onToast("已复制激活链接")}
+                          />
+                        )}
+                      </div>
+                    </td>
+                    <td
+                      title={formatFullLocalTime(h.receivedAt)}
+                      className="p-2.5 text-slate-400 whitespace-nowrap tabular-nums"
+                    >
+                      {formatSmartLocalTime(h.receivedAt)}
+                    </td>
+                  </tr>
+                );
+              })
             )}
           </tbody>
         </table>
       </div>
 
       <div className="flex flex-wrap items-center justify-between gap-2 border-t border-slate-200/70 dark:border-white/[0.08] px-5 py-3 bg-slate-50/60 dark:bg-white/[0.02] text-xs shrink-0">
-        <span className="text-slate-500">共 {hits.length} 条结果</span>
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2 text-slate-500">
+          <span>
+            共 <b>{hits.length}</b> 条结果（涉及{" "}
+            <b>{uniqueMatchedMessageIds.length}</b> 封邮件）
+          </span>
+          {totalMatchedAttachments > 0 && (
+            <span className="md-fs-2xs rounded-full bg-emerald-500/12 px-2 py-0.5 font-semibold text-emerald-700 dark:text-emerald-300">
+              含 {totalMatchedAttachments} 个附件
+            </span>
+          )}
+          {uniqueActionLinks.length > 0 && (
+            <span className="md-fs-2xs rounded-full bg-indigo-500/12 px-2 py-0.5 font-semibold text-indigo-700 dark:text-indigo-300">
+              含 {uniqueActionLinks.length} 条激活链接
+            </span>
+          )}
+        </div>
+        <div className="flex flex-wrap items-center gap-1.5">
+          {uniqueActionLinks.length > 0 && (
+            <>
+              <motion.button
+                whileTap={{ scale: 0.96 }}
+                disabled={visitingLinks}
+                onClick={handleBatchSilentVisitLinks}
+                className="inline-flex items-center gap-1 rounded-xl border border-indigo-500/30 bg-indigo-500/10 px-2.5 py-1.5 font-semibold text-indigo-700 dark:text-indigo-300 hover:bg-indigo-500/18 disabled:opacity-40 transition cursor-pointer"
+              >
+                <Zap className="h-3.5 w-3.5" />
+                {visitingLinks
+                  ? "静默激活中…"
+                  : `静默激活链接 (${uniqueActionLinks.length})`}
+              </motion.button>
+              <motion.button
+                whileTap={{ scale: 0.96 }}
+                onClick={handleBatchOpenInBrowser}
+                className="inline-flex items-center gap-1 rounded-xl border border-slate-200 dark:border-white/10 px-2.5 py-1.5 hover:bg-slate-100 dark:hover:bg-white/6 transition cursor-pointer"
+              >
+                <ExternalLink className="h-3.5 w-3.5" />
+                浏览器批开
+              </motion.button>
+            </>
+          )}
+          {uniqueMatchedMessageIds.length > 0 && (
+            <>
+              <motion.button
+                whileTap={{ scale: 0.96 }}
+                disabled={exportingAtt}
+                onClick={handleBatchExportAttachments}
+                className="inline-flex items-center gap-1 rounded-xl border border-emerald-500/30 bg-emerald-500/10 px-2.5 py-1.5 font-semibold text-emerald-700 dark:text-emerald-300 hover:bg-emerald-500/18 disabled:opacity-40 transition cursor-pointer"
+              >
+                <FolderOpen className="h-3.5 w-3.5" />
+                {exportingAtt
+                  ? "导出附件中…"
+                  : `批量导出附件${totalMatchedAttachments > 0 ? ` (${totalMatchedAttachments})` : ""}`}
+              </motion.button>
+              <motion.button
+                whileTap={{ scale: 0.96 }}
+                disabled={deletingMatched}
+                onClick={() => setPendingDeleteIds(uniqueMatchedMessageIds)}
+                className="inline-flex items-center gap-1 rounded-xl border border-red-400/35 bg-red-500/10 px-2.5 py-1.5 font-semibold text-red-600 dark:text-red-400 hover:bg-red-500/18 disabled:opacity-40 transition cursor-pointer"
+              >
+                <Trash2 className="h-3.5 w-3.5" />
+                删除命中邮件 ({uniqueMatchedMessageIds.length})
+              </motion.button>
+            </>
+          )}
           <motion.button
             whileTap={{ scale: 0.96 }}
             disabled={hits.length === 0}
             onClick={handleCopyAll}
-            className="rounded-xl border border-slate-200 dark:border-white/10 px-3 py-1.5 hover:bg-slate-100 dark:hover:bg-white/6 disabled:opacity-40 transition cursor-pointer"
+            className="rounded-xl border border-slate-200 dark:border-white/10 px-2.5 py-1.5 hover:bg-slate-100 dark:hover:bg-white/6 disabled:opacity-40 transition cursor-pointer"
           >
-            复制全部结果
+            复制结果
           </motion.button>
           <motion.button
             whileTap={{ scale: 0.96 }}
             disabled={hits.length === 0}
             onClick={() => handleExport("csv")}
-            className="rounded-xl border border-slate-200 dark:border-white/10 px-3 py-1.5 hover:bg-slate-100 dark:hover:bg-white/6 disabled:opacity-40 transition cursor-pointer"
+            className="rounded-xl border border-slate-200 dark:border-white/10 px-2.5 py-1.5 hover:bg-slate-100 dark:hover:bg-white/6 disabled:opacity-40 transition cursor-pointer"
           >
             导出 CSV
           </motion.button>
@@ -2460,7 +3509,7 @@ export const ContentFilterModal: React.FC<{
             whileTap={{ scale: 0.96 }}
             disabled={hits.length === 0}
             onClick={() => handleExport("txt")}
-            className="rounded-xl border border-slate-200 dark:border-white/10 px-3 py-1.5 hover:bg-slate-100 dark:hover:bg-white/6 disabled:opacity-40 transition cursor-pointer"
+            className="rounded-xl border border-slate-200 dark:border-white/10 px-2.5 py-1.5 hover:bg-slate-100 dark:hover:bg-white/6 disabled:opacity-40 transition cursor-pointer"
           >
             导出 TXT
           </motion.button>
@@ -2472,6 +3521,19 @@ export const ContentFilterModal: React.FC<{
           </button>
         </div>
       </div>
+
+      <AnimatePresence>
+        {pendingDeleteIds && (
+          <DeleteMessagesModal
+            key="filter-delete-mails-modal"
+            count={pendingDeleteIds.length}
+            scopeLabel={`筛选命中的 ${pendingDeleteIds.length} 封邮件`}
+            busy={deletingMatched}
+            onConfirm={handleExecuteMatchedDelete}
+            onClose={() => !deletingMatched && setPendingDeleteIds(null)}
+          />
+        )}
+      </AnimatePresence>
     </ModalShell>
   );
 };
@@ -2538,6 +3600,16 @@ export const MailViewerModal: React.FC<{
   } | null>(null);
   const [showingTranslation, setShowingTranslation] = useState(false);
   const [translating, setTranslating] = useState(false);
+  const [viewerBatchMode, setViewerBatchMode] = useState(false);
+  const [viewerCheckedIds, setViewerCheckedIds] = useState<Set<number>>(
+    () => new Set(),
+  );
+  const viewerLastIdxRef = useRef<number | null>(null);
+  const [viewerDeleteTarget, setViewerDeleteTarget] = useState<{
+    ids: number[];
+    label?: string;
+  } | null>(null);
+  const [viewerDeleting, setViewerDeleting] = useState(false);
 
   const openMessageInstant = async (targetId: number, forceImages = false) => {
     const seq = ++reqSeqRef.current;
@@ -2599,6 +3671,102 @@ export const MailViewerModal: React.FC<{
     return list.filter((m) => classifyFolderKind(m.folder) === folderTab);
   }, [list, folderTab]);
 
+  const viewerCheckedVisible = useMemo(
+    () =>
+      viewerCheckedIds.size === 0
+        ? []
+        : filteredByTab
+            .map((m) => m.messageId)
+            .filter((id) => viewerCheckedIds.has(id)),
+    [filteredByTab, viewerCheckedIds],
+  );
+  const allViewerChecked =
+    filteredByTab.length > 0 &&
+    viewerCheckedVisible.length === filteredByTab.length;
+  const someViewerChecked =
+    viewerCheckedVisible.length > 0 &&
+    viewerCheckedVisible.length < filteredByTab.length;
+
+  const toggleAllViewerChecks = () => {
+    const next = new Set(viewerCheckedIds);
+    if (allViewerChecked) {
+      for (const m of filteredByTab) next.delete(m.messageId);
+    } else {
+      for (const m of filteredByTab) next.add(m.messageId);
+    }
+    setViewerCheckedIds(next);
+  };
+
+  const toggleOneViewerCheck = (
+    mid: number,
+    idx?: number,
+    shiftKey: boolean = false,
+  ) => {
+    const next = new Set(viewerCheckedIds);
+    const shouldCheck = !next.has(mid);
+    if (
+      shiftKey &&
+      idx !== undefined &&
+      viewerLastIdxRef.current !== null &&
+      viewerLastIdxRef.current !== idx
+    ) {
+      const s = Math.min(viewerLastIdxRef.current, idx);
+      const e = Math.max(viewerLastIdxRef.current, idx);
+      for (let i = s; i <= e; i++) {
+        const rowId = filteredByTab[i]?.messageId;
+        if (rowId != null) {
+          if (shouldCheck) next.add(rowId);
+          else next.delete(rowId);
+        }
+      }
+    } else {
+      if (shouldCheck) next.add(mid);
+      else next.delete(mid);
+    }
+    if (idx !== undefined) viewerLastIdxRef.current = idx;
+    setViewerCheckedIds(next);
+  };
+
+  const handleExecuteViewerDelete = async (deleteRemote: boolean) => {
+    if (!viewerDeleteTarget || viewerDeleteTarget.ids.length === 0) return;
+    setViewerDeleting(true);
+    try {
+      const targetIds = viewerDeleteTarget.ids;
+      const out = await api.deleteMessagesWithOptions(targetIds, deleteRemote);
+      const delSet = new Set(targetIds);
+      const remaining = list.filter((m) => !delSet.has(m.messageId));
+      setList(remaining);
+      setViewerCheckedIds((prev) => {
+        const next = new Set(prev);
+        for (const id of targetIds) next.delete(id);
+        return next;
+      });
+      if (detail && delSet.has(detail.summary.messageId)) {
+        if (remaining[0]) {
+          await openMessageInstant(remaining[0].messageId, false);
+        } else {
+          setActiveMsgId(null);
+          setDetail(null);
+        }
+      }
+      setViewerDeleteTarget(null);
+      onMessagesChanged?.();
+      if (deleteRemote && out.remoteRequested > 0) {
+        onToast?.(
+          out.remoteErrors.length === 0
+            ? `已删除 ${out.localDeleted} 封邮件（远端同步删除 ${out.remoteDeleted} 封）`
+            : `本地已删除 ${out.localDeleted} 封（远端 ${out.remoteDeleted}/${out.remoteRequested}：${out.remoteErrors[0]}）`,
+        );
+      } else {
+        onToast?.(`已删除 ${out.localDeleted} 封邮件`);
+      }
+    } catch (e) {
+      onToast?.(`删除邮件失败：${String(e)}`);
+    } finally {
+      setViewerDeleting(false);
+    }
+  };
+
   return (
     <ModalShell
       onClose={onClose}
@@ -2642,6 +3810,28 @@ export const MailViewerModal: React.FC<{
           >
             筛选导出
           </motion.button>
+          {filteredByTab.length > 0 && (
+            <motion.button
+              whileTap={{ scale: 0.96 }}
+              onClick={() => {
+                if (viewerBatchMode || viewerCheckedIds.size > 0) {
+                  setViewerBatchMode(false);
+                  setViewerCheckedIds(new Set());
+                } else {
+                  setViewerBatchMode(true);
+                }
+              }}
+              className={`rounded-xl border px-3 py-1.5 font-semibold transition cursor-pointer ${
+                viewerBatchMode || viewerCheckedIds.size > 0
+                  ? "md-active-pill md-text-accent"
+                  : "border-slate-200 dark:border-white/10 hover:bg-slate-50 dark:hover:bg-white/6"
+              }`}
+            >
+              {viewerBatchMode || viewerCheckedIds.size > 0
+                ? "退出批量"
+                : "批量删信"}
+            </motion.button>
+          )}
           <motion.button
             whileTap={{ scale: 0.92, rotate: 90 }}
             onClick={loadList}
@@ -2713,22 +3903,101 @@ export const MailViewerModal: React.FC<{
                 );
               })}
             </div>
+            {(viewerBatchMode || viewerCheckedVisible.length > 0) &&
+              filteredByTab.length > 0 && (
+                <div className="flex items-center justify-between gap-2 rounded-xl border border-slate-200/75 dark:border-white/10 bg-slate-50/80 dark:bg-white/[0.03] px-2.5 py-1.5 text-xs">
+                  <div
+                    onClick={toggleAllViewerChecks}
+                    className="inline-flex items-center gap-1.5 cursor-pointer select-none"
+                  >
+                    <UiRowSelector
+                      checked={allViewerChecked}
+                      indeterminate={someViewerChecked}
+                      onChange={toggleAllViewerChecks}
+                    />
+                    <span className="md-fs-xs font-bold tabular-nums">
+                      {viewerCheckedVisible.length > 0
+                        ? `已选 ${viewerCheckedVisible.length}/${filteredByTab.length}`
+                        : `全选 (${filteredByTab.length})`}
+                    </span>
+                  </div>
+                  {viewerCheckedVisible.length > 0 ? (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setViewerDeleteTarget({
+                          ids: viewerCheckedVisible,
+                          label: `已勾选的 ${viewerCheckedVisible.length} 封邮件`,
+                        })
+                      }
+                      className="md-fs-2xs inline-flex items-center gap-1 rounded-lg border border-red-400/35 bg-red-500/12 px-2 py-0.5 font-bold text-red-600 dark:text-red-400 hover:bg-red-500/20 cursor-pointer"
+                    >
+                      <Trash2 className="h-3 w-3" />
+                      删除 ({viewerCheckedVisible.length})
+                    </button>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setViewerDeleteTarget({
+                          ids: filteredByTab.map((x) => x.messageId),
+                          label: `当前列表全部 ${filteredByTab.length} 封邮件`,
+                        })
+                      }
+                      className="md-fs-2xs inline-flex items-center gap-1 rounded-lg border border-red-400/35 bg-red-500/10 px-2 py-0.5 font-bold text-red-600 dark:text-red-400 hover:bg-red-500/18 cursor-pointer"
+                    >
+                      <Trash2 className="h-3 w-3" />
+                      清空列表 ({filteredByTab.length})
+                    </button>
+                  )}
+                </div>
+              )}
           </div>
 
           <div className="flex-1 overflow-y-auto divide-y divide-slate-100 dark:divide-white/[0.05]">
-            {filteredByTab.map((m) => {
+            {filteredByTab.map((m, idx) => {
               const selected =
                 (activeMsgId ?? detail?.summary.messageId) === m.messageId;
+              const isChecked = viewerCheckedIds.has(m.messageId);
               return (
                 <div
                   key={m.messageId}
-                  onClick={() => openMessageInstant(m.messageId, false)}
-                  className={`flex items-start gap-2.5 p-3 transition cursor-pointer ${
-                    selected
+                  onClick={(e) => {
+                    if (e.shiftKey || e.ctrlKey || e.metaKey) {
+                      e.preventDefault();
+                      setViewerBatchMode(true);
+                      toggleOneViewerCheck(m.messageId, idx, e.shiftKey);
+                      return;
+                    }
+                    if (viewerBatchMode) {
+                      toggleOneViewerCheck(m.messageId, idx, false);
+                      return;
+                    }
+                    openMessageInstant(m.messageId, false);
+                  }}
+                  className={`group flex items-start gap-2.5 p-3 transition cursor-pointer ${
+                    isChecked || selected
                       ? "md-selected-row border-l-2"
                       : "hover:bg-slate-50 dark:hover:bg-white/[0.03]"
                   }`}
                 >
+                  {(viewerBatchMode || viewerCheckedIds.size > 0) && (
+                    <div
+                      className="pt-1 shrink-0"
+                      onClick={(e) => e.stopPropagation()}
+                    >
+                      <UiRowSelector
+                        checked={isChecked}
+                        onChange={(ev) =>
+                          toggleOneViewerCheck(
+                            m.messageId,
+                            idx,
+                            Boolean(ev?.shiftKey),
+                          )
+                        }
+                      />
+                    </div>
+                  )}
                   <AvatarBadge
                     seed={m.sender || m.senderDisplay}
                     label={m.senderName || m.senderDisplay}
@@ -2964,6 +4233,19 @@ export const MailViewerModal: React.FC<{
                             ? "查看译文"
                             : "翻译"}
                     </motion.button>
+                    <motion.button
+                      whileTap={{ scale: 0.96 }}
+                      onClick={() =>
+                        setViewerDeleteTarget({
+                          ids: [detail.summary.messageId],
+                          label: detail.summary.subject || "（无主题）",
+                        })
+                      }
+                      className="inline-flex items-center gap-1 rounded-xl border border-red-300/70 dark:border-red-500/30 bg-red-500/8 px-2.5 py-1 text-red-600 dark:text-red-400 hover:bg-red-500/16 transition cursor-pointer"
+                    >
+                      <Trash2 className="h-3.5 w-3.5" />
+                      删除
+                    </motion.button>
                   </div>
                 </div>
                 <div className="flex items-center gap-2 text-xs text-slate-500 select-text">
@@ -3039,6 +4321,19 @@ export const MailViewerModal: React.FC<{
           )}
         </div>
       </div>
+
+      <AnimatePresence>
+        {viewerDeleteTarget && (
+          <DeleteMessagesModal
+            key="viewer-delete-mails-modal"
+            count={viewerDeleteTarget.ids.length}
+            scopeLabel={viewerDeleteTarget.label}
+            busy={viewerDeleting}
+            onConfirm={handleExecuteViewerDelete}
+            onClose={() => !viewerDeleting && setViewerDeleteTarget(null)}
+          />
+        )}
+      </AnimatePresence>
     </ModalShell>
   );
 };

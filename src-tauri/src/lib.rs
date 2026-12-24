@@ -5,6 +5,7 @@ pub mod domain;
 pub mod enterprise;
 pub mod graph_client;
 pub mod importer;
+pub mod local_api;
 pub mod mail_parser;
 pub mod net_proxy;
 pub mod oauth;
@@ -19,26 +20,32 @@ use crate::crypto::CredentialCipher;
 use crate::db::Database;
 use crate::domain::{
     format_sender_display, AccountAliveCheckItem, AccountFetchSummary, AccountSendOutcome,
-    AccountStatus, AddAccountsResult, AliveCheckProgressEvent, AttachmentPreviewPayload,
-    AutomationRule, BackupRestoreOutcome, BatchTokenRefreshSummary, ContentFilterHit,
-    DashboardOverview, DeviceCodeChallenge, EmailAccount, EnterpriseSettings, FetchRequest,
-    FulltextSearchHit, Group, ImportPreviewRow, MailAttachment, MailMessageDetail,
-    MailMessageSummary, OAuthAuthorizationOutcome, OAuthTokenRefreshItem, OutgoingAttachment,
-    OutgoingDraft, ParsedMailMessage, PostAction, ProtocolType, ProxyConfig, ProxySpeedOutcome,
-    ProxyType, SecurityAuditOutcome, SendStatus, SingleQuickFetchOutcome, StorageOptimizeOutcome,
+    AccountStatus, AddAccountsResult, AdvancedFilterRequest, AliveCheckProgressEvent,
+    AttachmentPreviewPayload, AutomationRule, BackupRestoreOutcome, BatchAttachmentExportOutcome,
+    BatchLinkVisitOutcome, BatchTokenRefreshSummary, ContentFilterHit, DashboardOverview,
+    DeviceCodeChallenge, EmailAccount, EnterpriseSettings, FetchRequest, FulltextSearchHit, Group,
+    ImportPreviewRow, LocalApiStatus, MailAttachment, MailMergeBatchOutcome,
+    MailMergeBatchRequest, MailMergeProgressEvent, MailMessageDetail, MailMessageSummary,
+    OAuthAuthorizationOutcome, OAuthTokenRefreshItem, OutgoingAttachment, OutgoingDraft,
+    ParsedMailMessage, PostAction, ProtocolType, ProxyConfig, ProxySpeedOutcome, ProxyType,
+    SecurityAuditOutcome, SendStatus, SingleQuickFetchOutcome, StorageOptimizeOutcome,
     StorageStats, Tag, TotpLivePreview, UiPreferences, UpdateCheckOutcome, WebhookConfig,
     WindowBoundsState,
 };
 use crate::enterprise::{
-    audit_outlook_security_rules, check_github_update, copy_text_with_optional_burn,
-    copy_totp_with_auto_clear, download_remote_images_for_html, download_verified_update,
-    export_accounts_csv_file, export_accounts_txt_file, export_audit_report_zip,
-    export_encrypted_backup_file, export_messages_csv_file, filter_messages_content,
+    audit_outlook_security_rules, batch_visit_action_links, check_github_update,
+    copy_text_with_optional_burn, copy_totp_with_auto_clear, download_remote_images_for_html,
+    download_verified_update, export_accounts_csv_file, export_accounts_txt_file,
+    export_audit_report_zip, export_encrypted_backup_file, export_matched_attachments_to_dir,
+    export_messages_csv_file, filter_messages_advanced, filter_messages_content,
     format_filter_hits_tsv, import_encrypted_backup_file, normalize_webhook_target_url,
     poll_microsoft_device_code_once, push_formatted_webhook, run_automation_for_messages,
     save_eml_atomic, sniff_image_magic, start_microsoft_device_code, sync_windows_autostart,
     translate_email_text, validate_webhook_url, verify_host_resolves_public, write_filter_hits_csv,
     RemoteImageCache, WebhookPushMessage, BUILTIN_TRUSTED_WEBHOOK_HOSTS,
+};
+use crate::local_api::{
+    generate_local_api_token, render_mail_merge_template, LocalApiController,
 };
 use crate::graph_client::{
     fetch_graph_account, send_via_graph, test_graph_connection,
@@ -49,7 +56,8 @@ use crate::mail_parser::{
     validate_custom_regex, web_remote_image_urls,
 };
 use crate::net_proxy::{
-    parse_proxy_lines, probe_proxy_latency, ComplianceThrottle, RouteResolver,
+    fetch_proxies_from_remote_api, parse_proxy_lines, probe_proxy_latency, ComplianceThrottle,
+    RouteResolver,
 };
 use crate::oauth::{
     authorize_oauth_pkce_browser, poll_standalone_microsoft_device_code,
@@ -112,6 +120,7 @@ pub struct AppState {
     pub tray_copy_item: Arc<Mutex<Option<MenuItem<tauri::Wry>>>>,
     pub tray_proxy_item: Arc<Mutex<Option<MenuItem<tauri::Wry>>>>,
     pub pending_launch_eml: Arc<Mutex<Option<String>>>,
+    pub local_api: Arc<LocalApiController>,
 }
 
 impl AppState {
@@ -403,7 +412,7 @@ fn parse_eml_path_to_detail(
 // ======================== 核心收件执行引擎 ========================
 
 /// 判断 Outlook OAuth2 错误是否属于“Graph 与 IMAP/SMTP 权限范围不匹配”，应触发双栈自动切换而非直接判死
-fn is_outlook_oauth_protocol_mismatch(err: &str) -> bool {
+pub(crate) fn is_outlook_oauth_protocol_mismatch(err: &str) -> bool {
     // 若 Refresh Token 本身已硬性过期或用户改密吊销，则无需跨协议重试
     if err.contains("AADSTS70000")
         || err.contains("AADSTS70008")
@@ -417,17 +426,98 @@ fn is_outlook_oauth_protocol_mismatch(err: &str) -> bool {
         || low.contains("graph http 401")
         || low.contains("graph http 403")
         || low.contains("invalidauthenticationtoken")
+        || low.contains("compacttoken")
+        || low.contains("80049217")
         || low.contains("accessdenied")
         || low.contains("xoauth2")
         || low.contains("invalid_scope")
         || low.contains("unauthorized_client")
         || err.contains("AADSTS65001")
         || err.contains("AADSTS70011")
-        || low.contains("连接检查失败 (http 401)")
-        || low.contains("连接检查失败 (http 403)")
+        || low.contains("连接检查失败 (http 401")
+        || low.contains("连接检查失败 (http 403")
 }
 
-async fn execute_single_account_fetch(
+/// 统一执行账号连通性测活（完整覆盖 Outlook Graph ⇄ IMAP OAuth2 双栈自愈以及 office365 / imap-mail 双主机回退）
+async fn probe_account_connection_with_self_heal(
+    db: &Database,
+    account: &EmailAccount,
+    proxy: Option<&ProxyConfig>,
+) -> Result<String, String> {
+    let aid = account.account_id.unwrap_or(0);
+    match account.protocol {
+        ProtocolType::Graph => match test_graph_connection(account, proxy).await {
+            Ok(msg) => Ok(msg),
+            Err(graph_err)
+                if account.is_microsoft_oauth()
+                    && is_outlook_oauth_protocol_mismatch(&graph_err) =>
+            {
+                let imap_primary = account.with_outlook_imap_defaults(None);
+                match test_imap_connection(&imap_primary, proxy).await {
+                    Ok(ok_msg) => {
+                        if aid > 0 {
+                            let _ = db.heal_account_transport(aid, &imap_primary);
+                        }
+                        Ok(format!("{ok_msg}（已自动自愈 IMAP OAuth2 通道）"))
+                    }
+                    Err(_first_err) => {
+                        let imap_alt =
+                            account.with_outlook_imap_defaults(Some("imap-mail.outlook.com"));
+                        match test_imap_connection(&imap_alt, proxy).await {
+                            Ok(ok_msg) => {
+                                if aid > 0 {
+                                    let _ = db.heal_account_transport(aid, &imap_alt);
+                                }
+                                Ok(format!(
+                                    "{ok_msg}（已自动自愈 IMAP imap-mail.outlook.com 通道）"
+                                ))
+                            }
+                            Err(second_err) => Err(format!(
+                                "Graph 与 IMAP OAuth2 双通道均鉴权失败: {second_err}"
+                            )),
+                        }
+                    }
+                }
+            }
+            Err(e) => Err(e),
+        },
+        ProtocolType::Imap => match test_imap_connection(account, proxy).await {
+            Ok(msg) => Ok(msg),
+            Err(imap_err) if account.is_microsoft_oauth() => {
+                // 1. 若属于 Graph 令牌误配为 IMAP，优先尝试切换 Graph 通道
+                if is_outlook_oauth_protocol_mismatch(&imap_err) {
+                    let graph_acc = account.with_outlook_graph_defaults();
+                    if let Ok(ok_msg) = test_graph_connection(&graph_acc, proxy).await {
+                        if aid > 0 {
+                            let _ = db.heal_account_transport(aid, &graph_acc);
+                        }
+                        return Ok(format!("{ok_msg}（已自动自愈 Microsoft Graph 通道）"));
+                    }
+                }
+                // 2. 若不是硬化吊销错误，且当前非个人版备用端点 imap-mail.outlook.com，自动尝试备用端点
+                if !crate::oauth::is_hard_expired_grant(&imap_err)
+                    && !account.host.eq_ignore_ascii_case("imap-mail.outlook.com")
+                {
+                    let imap_alt =
+                        account.with_outlook_imap_defaults(Some("imap-mail.outlook.com"));
+                    if let Ok(ok_msg) = test_imap_connection(&imap_alt, proxy).await {
+                        if aid > 0 {
+                            let _ = db.heal_account_transport(aid, &imap_alt);
+                        }
+                        return Ok(format!(
+                            "{ok_msg}（已自动切换 imap-mail.outlook.com 通道）"
+                        ));
+                    }
+                }
+                Err(imap_err)
+            }
+            Err(e) => Err(e),
+        },
+        ProtocolType::Pop3 => test_pop3_connection(account, proxy).await,
+    }
+}
+
+pub(crate) async fn execute_single_account_fetch(
     db: &Database,
     paths: &AppPaths,
     logger: &AppLogger,
@@ -631,7 +721,7 @@ async fn execute_single_account_fetch(
     }
 }
 
-fn build_fetch_request_from_settings(settings: &EnterpriseSettings) -> FetchRequest {
+pub(crate) fn build_fetch_request_from_settings(settings: &EnterpriseSettings) -> FetchRequest {
     FetchRequest {
         folders: if settings.folders.is_empty() {
             vec!["INBOX".to_string()]
@@ -639,6 +729,8 @@ fn build_fetch_request_from_settings(settings: &EnterpriseSettings) -> FetchRequ
             settings.folders.clone()
         },
         max_messages: settings.max_messages,
+        recent_days: settings.fetch_recent_days,
+        headers_only: settings.fetch_headers_only,
         keywords: settings.extract_keywords.clone(),
         custom_pattern: settings.extract_pattern.clone(),
         include_raw: settings.save_eml,
@@ -647,6 +739,48 @@ fn build_fetch_request_from_settings(settings: &EnterpriseSettings) -> FetchRequ
         post_action: settings.post_action,
         action_target_folder: settings.action_target.clone(),
         confirmed_actions: settings.confirm_actions,
+    }
+}
+
+async fn maybe_auto_refresh_dynamic_proxy_pool(
+    app: &AppHandle,
+    db: &Database,
+    logger: &AppLogger,
+    route_resolver: &RouteResolver,
+    settings: &EnterpriseSettings,
+) {
+    if !settings.proxy_fetch_enabled || settings.proxy_api_url.trim().is_empty() {
+        return;
+    }
+    let enabled_cnt = db
+        .list_proxies()
+        .map(|v| v.into_iter().filter(|p| p.enabled).count())
+        .unwrap_or(0);
+    if enabled_cnt > 0 && !route_resolver.is_pool_quota_exhausted(db) {
+        return;
+    }
+    match fetch_proxies_from_remote_api(&settings.proxy_api_url, settings.proxy_type).await {
+        Ok(list) if !list.is_empty() => {
+            if settings.proxy_api_replace_pool {
+                let _ = db.clear_unbound_pool_proxies();
+            }
+            let mut added = 0usize;
+            for p in &list {
+                if db.add_proxy(p).is_ok() {
+                    added += 1;
+                }
+            }
+            route_resolver.reset_ip_loads();
+            let line = logger.info(format!(
+                "动态代理 API 已自动提取并刷新 {added} 条短效代理节点"
+            ));
+            let _ = app.emit("log-line", line);
+        }
+        Ok(_) => {}
+        Err(e) => {
+            let line = logger.warn(format!("动态代理 API 自动提取失败：{e}"));
+            let _ = app.emit("log-line", line);
+        }
     }
 }
 
@@ -671,6 +805,7 @@ async fn run_batch_fetch_job(
 
     let _awake_guard = ExecutionAwakeGuard::acquire();
     let settings = db.load_enterprise_settings();
+    maybe_auto_refresh_dynamic_proxy_pool(&app, &db, &logger, &route_resolver, &settings).await;
     let request = Arc::new(build_fetch_request_from_settings(&settings));
     let throttle = Arc::new(ComplianceThrottle::new(
         settings.ip_concurrency,
@@ -1215,45 +1350,7 @@ async fn test_account_connection_cmd(
     }
     account.validate()?;
     let route = state.route_resolver.resolve(&state.db, &account)?;
-    match account.protocol {
-        ProtocolType::Graph => {
-            match test_graph_connection(&account, route.proxy.as_ref()).await {
-                Ok(msg) => Ok(msg),
-                Err(e)
-                    if account.is_microsoft_oauth()
-                        && is_outlook_oauth_protocol_mismatch(&e) =>
-                {
-                    let imap_acc = account.with_outlook_imap_defaults(None);
-                    let ok_msg = test_imap_connection(&imap_acc, route.proxy.as_ref()).await?;
-                    if let Some(aid) = account.account_id {
-                        let _ = state.db.heal_account_transport(aid, &imap_acc);
-                    }
-                    Ok(format!("{ok_msg}（已自动适配 IMAP OAuth2 通道）"))
-                }
-                Err(e) => Err(e),
-            }
-        }
-        ProtocolType::Imap => {
-            match test_imap_connection(&account, route.proxy.as_ref()).await {
-                Ok(msg) => Ok(msg),
-                Err(e)
-                    if account.is_microsoft_oauth()
-                        && is_outlook_oauth_protocol_mismatch(&e) =>
-                {
-                    let graph_acc = account.with_outlook_graph_defaults();
-                    let ok_msg = test_graph_connection(&graph_acc, route.proxy.as_ref()).await?;
-                    if let Some(aid) = account.account_id {
-                        let _ = state.db.heal_account_transport(aid, &graph_acc);
-                    }
-                    Ok(format!("{ok_msg}（已自动适配 Microsoft Graph 通道）"))
-                }
-                Err(e) => Err(e),
-            }
-        }
-        ProtocolType::Pop3 => {
-            test_pop3_connection(&account, route.proxy.as_ref()).await
-        }
-    }
+    probe_account_connection_with_self_heal(&state.db, &account, route.proxy.as_ref()).await
 }
 
 #[tauri::command]
@@ -1516,6 +1613,7 @@ async fn fetch_single_account_quick_cmd(
 async fn probe_single_account_alive(
     db: &Database,
     route_resolver: &RouteResolver,
+    throttle: &ComplianceThrottle,
     account: EmailAccount,
 ) -> AccountAliveCheckItem {
     let aid = account.account_id.unwrap_or(0);
@@ -1523,43 +1621,8 @@ async fn probe_single_account_alive(
     let res: Result<String, String> = async {
         account.validate()?;
         let route = route_resolver.resolve(db, &account)?;
-        match account.protocol {
-            ProtocolType::Graph => {
-                match test_graph_connection(&account, route.proxy.as_ref()).await {
-                    Ok(msg) => Ok(msg),
-                    Err(e)
-                        if account.is_microsoft_oauth()
-                            && is_outlook_oauth_protocol_mismatch(&e) =>
-                    {
-                        let imap_acc = account.with_outlook_imap_defaults(None);
-                        let ok = test_imap_connection(&imap_acc, route.proxy.as_ref()).await?;
-                        if aid > 0 {
-                            let _ = db.heal_account_transport(aid, &imap_acc);
-                        }
-                        Ok(format!("{ok}（已自动自愈 IMAP 通道）"))
-                    }
-                    Err(e) => Err(e),
-                }
-            }
-            ProtocolType::Imap => {
-                match test_imap_connection(&account, route.proxy.as_ref()).await {
-                    Ok(msg) => Ok(msg),
-                    Err(e)
-                        if account.is_microsoft_oauth()
-                            && is_outlook_oauth_protocol_mismatch(&e) =>
-                    {
-                        let graph_acc = account.with_outlook_graph_defaults();
-                        let ok = test_graph_connection(&graph_acc, route.proxy.as_ref()).await?;
-                        if aid > 0 {
-                            let _ = db.heal_account_transport(aid, &graph_acc);
-                        }
-                        Ok(format!("{ok}（已自动自愈 Graph 通道）"))
-                    }
-                    Err(e) => Err(e),
-                }
-            }
-            ProtocolType::Pop3 => test_pop3_connection(&account, route.proxy.as_ref()).await,
-        }
+        let _ip_permit = throttle.acquire(&route.identity).await;
+        probe_account_connection_with_self_heal(db, &account, route.proxy.as_ref()).await
     }
     .await;
 
@@ -1657,6 +1720,13 @@ fn start_batch_alive_check_cmd(
     let logger = state.logger.clone();
 
     tauri::async_runtime::spawn(async move {
+        let settings = db.load_enterprise_settings();
+        maybe_auto_refresh_dynamic_proxy_pool(&app, &db, &logger, &rr, &settings).await;
+        let throttle = Arc::new(ComplianceThrottle::new(
+            settings.ip_concurrency,
+            settings.login_interval_min,
+            settings.login_interval_max,
+        ));
         let sem = Arc::new(Semaphore::new(worker_conc));
         let done_cnt = Arc::new(std::sync::atomic::AtomicUsize::new(0));
         let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel::<(usize, AccountAliveCheckItem)>();
@@ -1721,10 +1791,11 @@ fn start_batch_alive_check_cmd(
             }
             let db_c = db.clone();
             let rr_c = rr.clone();
+            let thr_c = throttle.clone();
             let tx_c = tx.clone();
             let cnt_c = done_cnt.clone();
             handles.push(tokio::spawn(async move {
-                let item = probe_single_account_alive(&db_c, &rr_c, acc).await;
+                let item = probe_single_account_alive(&db_c, &rr_c, &thr_c, acc).await;
                 drop(permit);
                 let done = cnt_c.fetch_add(1, Ordering::SeqCst) + 1;
                 let _ = tx_c.send((done, item));
@@ -1927,6 +1998,29 @@ fn set_message_starred_cmd(
 }
 
 #[tauri::command]
+fn set_messages_read_batch_cmd(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    message_ids: Vec<i64>,
+    is_read: bool,
+) -> Result<usize, String> {
+    let n = state.db.set_messages_read_batch(&message_ids, is_read)?;
+    if n > 0 {
+        refresh_tray_dynamic_labels(&app);
+    }
+    Ok(n)
+}
+
+#[tauri::command]
+fn set_messages_starred_batch_cmd(
+    state: State<'_, AppState>,
+    message_ids: Vec<i64>,
+    is_starred: bool,
+) -> Result<usize, String> {
+    state.db.set_messages_starred_batch(&message_ids, is_starred)
+}
+
+#[tauri::command]
 fn delete_messages_cmd(
     app: AppHandle,
     state: State<'_, AppState>,
@@ -1937,6 +2031,107 @@ fn delete_messages_cmd(
         refresh_tray_dynamic_labels(&app);
     }
     Ok(n)
+}
+
+#[tauri::command]
+async fn delete_messages_with_options_cmd(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    message_ids: Vec<i64>,
+    delete_remote: bool,
+) -> Result<crate::domain::DeleteMessagesOutcome, String> {
+    let remote_targets = if delete_remote {
+        state.db.collect_remote_delete_targets(&message_ids)?
+    } else {
+        Vec::new()
+    };
+    let remote_requested = remote_targets.len();
+
+    let local_deleted = state.db.delete_messages(&message_ids)?;
+    if local_deleted > 0 {
+        refresh_tray_dynamic_labels(&app);
+    }
+
+    let mut remote_deleted = 0usize;
+    let mut remote_errors = Vec::new();
+
+    if delete_remote && !remote_targets.is_empty() {
+        let mut by_account: HashMap<i64, Vec<crate::domain::RemoteDeleteTarget>> = HashMap::new();
+        for t in remote_targets {
+            by_account.entry(t.account_id).or_default().push(t);
+        }
+
+        for (aid, items) in by_account {
+            let Ok(Some(acc)) = state.db.get_account(aid) else {
+                continue;
+            };
+            let proxy = match state.route_resolver.resolve(&state.db, &acc) {
+                Ok(route) => route.proxy,
+                Err(e) => {
+                    remote_errors.push(format!("{}: {e}", acc.email));
+                    continue;
+                }
+            };
+
+            let res = match acc.protocol {
+                ProtocolType::Imap => {
+                    let mut folder_uids: HashMap<String, Vec<u32>> = HashMap::new();
+                    for it in &items {
+                        if let Ok(uid) = it.transport_id.trim().parse::<u32>() {
+                            if uid > 0 {
+                                folder_uids
+                                    .entry(it.folder.clone())
+                                    .or_default()
+                                    .push(uid);
+                            }
+                        }
+                    }
+                    crate::protocols_mail::delete_remote_imap_messages(
+                        &acc,
+                        &folder_uids,
+                        proxy.as_ref(),
+                    )
+                    .await
+                }
+                ProtocolType::Pop3 => {
+                    let uidls: HashSet<String> =
+                        items.iter().map(|it| it.transport_id.clone()).collect();
+                    crate::protocols_mail::delete_remote_pop3_messages(
+                        &acc,
+                        &uidls,
+                        proxy.as_ref(),
+                    )
+                    .await
+                }
+                ProtocolType::Graph => {
+                    let gids: Vec<String> =
+                        items.iter().map(|it| it.transport_id.clone()).collect();
+                    crate::graph_client::delete_remote_graph_messages(
+                        &acc,
+                        &gids,
+                        proxy.as_ref(),
+                    )
+                    .await
+                }
+            };
+
+            match res {
+                Ok(cnt) => {
+                    remote_deleted += cnt;
+                }
+                Err(e) => {
+                    remote_errors.push(format!("{}: {e}", acc.email));
+                }
+            }
+        }
+    }
+
+    Ok(crate::domain::DeleteMessagesOutcome {
+        local_deleted,
+        remote_requested,
+        remote_deleted,
+        remote_errors,
+    })
 }
 
 #[tauri::command]
@@ -2149,6 +2344,132 @@ fn export_message_eml(
     fs::write(&target_path, synthetic.as_bytes()).map_err(|e| format!("写出 EML 文件失败: {e}"))
 }
 
+async fn deliver_single_draft_for_account(
+    app: &AppHandle,
+    state: &AppState,
+    acc: EmailAccount,
+    draft: &OutgoingDraft,
+) -> AccountSendOutcome {
+    let aid = acc.account_id.unwrap_or(0);
+    let route = match state.route_resolver.resolve(&state.db, &acc) {
+        Ok(r) => r,
+        Err(e) => {
+            state
+                .db
+                .record_audit("send", "proxy_unavailable", &e, Some(aid));
+            return AccountSendOutcome {
+                account_id: aid,
+                email: acc.email,
+                status: SendStatus::NetworkError,
+                detail: e,
+            };
+        }
+    };
+    let (st, det) = if acc.protocol == ProtocolType::Graph {
+        let (g_st, g_det) = send_via_graph(&acc, draft, route.proxy.as_ref()).await;
+        if !g_st.is_success()
+            && acc.is_microsoft_oauth()
+            && matches!(g_st, SendStatus::AuthFailed | SendStatus::Blocked)
+            && !g_det.contains("AADSTS70000")
+        {
+            let smtp_acc = acc.with_outlook_imap_defaults(None);
+            let (s_st, s_det) = send_via_smtp(&smtp_acc, draft, route.proxy.as_ref()).await;
+            if s_st.is_success() {
+                let _ = state.db.heal_account_transport(aid, &smtp_acc);
+                (s_st, format!("{s_det}（已自动适配 SMTP OAuth2 通道）"))
+            } else {
+                (g_st, format!("Graph ({g_det}) / SMTP ({s_det})"))
+            }
+        } else {
+            (g_st, g_det)
+        }
+    } else {
+        let (s_st, s_det) = send_via_smtp(&acc, draft, route.proxy.as_ref()).await;
+        if !s_st.is_success()
+            && acc.is_microsoft_oauth()
+            && matches!(s_st, SendStatus::AuthFailed | SendStatus::Blocked)
+            && !s_det.contains("AADSTS70000")
+        {
+            let graph_acc = acc.with_outlook_graph_defaults();
+            let (g_st, g_det) = send_via_graph(&graph_acc, draft, route.proxy.as_ref()).await;
+            if g_st.is_success() {
+                (g_st, format!("{g_det}（已通过 Microsoft Graph 通道发送）"))
+            } else {
+                (s_st, s_det)
+            }
+        } else {
+            (s_st, s_det)
+        }
+    };
+    state.db.record_audit(
+        "send",
+        st.as_str(),
+        &format!("{} status={} detail={det}", acc.email, st.as_str()),
+        Some(aid),
+    );
+    if st.is_success() && aid > 0 {
+        let ent = state.db.load_enterprise_settings();
+        let plain = if !draft.text_body.trim().is_empty() {
+            draft.text_body.clone()
+        } else {
+            html_to_text(&draft.html_body)
+        };
+        let web_html = if !draft.html_body.trim().is_empty() {
+            prepare_email_web_document(&draft.html_body, &HashMap::new(), &HashMap::new())
+        } else {
+            String::new()
+        };
+        let mut all_rcpts = Vec::new();
+        all_rcpts.extend(draft.to.iter().cloned());
+        all_rcpts.extend(draft.cc.iter().cloned());
+        all_rcpts.extend(draft.bcc.iter().cloned());
+        let matched = extract_matches(
+            &format!("{}\n{}", draft.subject, plain),
+            &ent.extract_keywords,
+            &ent.extract_pattern,
+        )
+        .unwrap_or_default();
+        let action_links =
+            crate::mail_parser::extract_action_links(&draft.subject, &plain, &draft.html_body);
+        let local_uid = uuid::Uuid::new_v4().to_string();
+        let sent_msg = ParsedMailMessage {
+            provider_message_id: format!("<local-sent-{local_uid}@maildesk.local>"),
+            transport_id: format!("local-sent-{local_uid}"),
+            folder: "已发送".to_string(),
+            subject: draft.subject.clone(),
+            sender: acc.email.clone(),
+            sender_name: acc.email.clone(),
+            recipients: all_rcpts,
+            catch_all_recipient: String::new(),
+            received_at: Some(chrono::Utc::now().to_rfc3339()),
+            text_body: plain,
+            html_body: draft.html_body.clone(),
+            web_html_body: web_html,
+            matched_values: matched,
+            action_links,
+            attachments: Vec::new(),
+            raw_eml: Vec::new(),
+            eml_path: String::new(),
+        };
+        if let Ok(ins) = state.db.save_messages(aid, &[sent_msg]) {
+            if ins > 0 {
+                if let Ok(latest) = state.db.list_messages(Some(aid), 1) {
+                    if let Some(first) = latest.first() {
+                        let _ = state.db.set_message_read(first.message_id, true);
+                    }
+                }
+            }
+        }
+    }
+    state.emit_log(app, "INFO", &format!("发件 {} -> {}", acc.email, det));
+    AccountSendOutcome {
+        account_id: aid,
+        email: acc.email,
+        status: st,
+        detail: det,
+    }
+}
+
 #[tauri::command]
 async fn send_mail_batch(
     app: AppHandle,
@@ -2168,127 +2489,119 @@ async fn send_mail_batch(
         let Some(acc) = state.db.get_account(aid)? else {
             continue;
         };
-        let route = match state.route_resolver.resolve(&state.db, &acc) {
-            Ok(r) => r,
-            Err(e) => {
-                state
-                    .db
-                    .record_audit("send", "proxy_unavailable", &e, Some(aid));
-                outcomes.push(AccountSendOutcome {
-                    account_id: aid,
-                    email: acc.email,
-                    status: SendStatus::NetworkError,
-                    detail: e,
-                });
-                continue;
-            }
-        };
-        let (st, det) = if acc.protocol == ProtocolType::Graph {
-            let (g_st, g_det) = send_via_graph(&acc, &draft, route.proxy.as_ref()).await;
-            if !g_st.is_success()
-                && acc.is_microsoft_oauth()
-                && matches!(g_st, SendStatus::AuthFailed | SendStatus::Blocked)
-                && !g_det.contains("AADSTS70000")
-            {
-                let smtp_acc = acc.with_outlook_imap_defaults(None);
-                let (s_st, s_det) = send_via_smtp(&smtp_acc, &draft, route.proxy.as_ref()).await;
-                if s_st.is_success() {
-                    let _ = state.db.heal_account_transport(aid, &smtp_acc);
-                    (s_st, format!("{s_det}（已自动适配 SMTP OAuth2 通道）"))
-                } else {
-                    (g_st, format!("Graph ({g_det}) / SMTP ({s_det})"))
-                }
-            } else {
-                (g_st, g_det)
-            }
-        } else {
-            let (s_st, s_det) = send_via_smtp(&acc, &draft, route.proxy.as_ref()).await;
-            if !s_st.is_success()
-                && acc.is_microsoft_oauth()
-                && matches!(s_st, SendStatus::AuthFailed | SendStatus::Blocked)
-                && !s_det.contains("AADSTS70000")
-            {
-                let graph_acc = acc.with_outlook_graph_defaults();
-                let (g_st, g_det) = send_via_graph(&graph_acc, &draft, route.proxy.as_ref()).await;
-                if g_st.is_success() {
-                    (g_st, format!("{g_det}（已通过 Microsoft Graph 通道发送）"))
-                } else {
-                    (s_st, s_det)
-                }
-            } else {
-                (s_st, s_det)
-            }
-        };
-        state.db.record_audit(
-            "send",
-            st.as_str(),
-            &format!("{} status={} detail={det}", acc.email, st.as_str()),
-            Some(aid),
-        );
-        // 发件成功后自动将本机发出的邮件归档入本地“已发送”，支持直接查看、提取与统计
-        if st.is_success() {
-            let ent = state.db.load_enterprise_settings();
-            let plain = if !draft.text_body.trim().is_empty() {
-                draft.text_body.clone()
-            } else {
-                html_to_text(&draft.html_body)
-            };
-            let web_html = if !draft.html_body.trim().is_empty() {
-                prepare_email_web_document(&draft.html_body, &HashMap::new(), &HashMap::new())
-            } else {
-                String::new()
-            };
-            let mut all_rcpts = Vec::new();
-            all_rcpts.extend(draft.to.iter().cloned());
-            all_rcpts.extend(draft.cc.iter().cloned());
-            all_rcpts.extend(draft.bcc.iter().cloned());
-            let matched = extract_matches(
-                &format!("{}\n{}", draft.subject, plain),
-                &ent.extract_keywords,
-                &ent.extract_pattern,
-            )
-            .unwrap_or_default();
-            let action_links =
-                crate::mail_parser::extract_action_links(&draft.subject, &plain, &draft.html_body);
-            let local_uid = uuid::Uuid::new_v4().to_string();
-            let sent_msg = ParsedMailMessage {
-                provider_message_id: format!("<local-sent-{local_uid}@maildesk.local>"),
-                transport_id: format!("local-sent-{local_uid}"),
-                folder: "已发送".to_string(),
-                subject: draft.subject.clone(),
-                sender: acc.email.clone(),
-                sender_name: acc.email.clone(),
-                recipients: all_rcpts,
-                catch_all_recipient: String::new(),
-                received_at: Some(chrono::Utc::now().to_rfc3339()),
-                text_body: plain,
-                html_body: draft.html_body.clone(),
-                web_html_body: web_html,
-                matched_values: matched,
-                action_links,
-                attachments: Vec::new(),
-                raw_eml: Vec::new(),
-                eml_path: String::new(),
-            };
-            if let Ok(ins) = state.db.save_messages(aid, &[sent_msg]) {
-                if ins > 0 {
-                    if let Ok(latest) = state.db.list_messages(Some(aid), 1) {
-                        if let Some(first) = latest.first() {
-                            let _ = state.db.set_message_read(first.message_id, true);
-                        }
-                    }
-                }
-            }
-        }
-        state.emit_log(&app, "INFO", &format!("发件 {} -> {}", acc.email, det));
-        outcomes.push(AccountSendOutcome {
-            account_id: aid,
-            email: acc.email,
-            status: st,
-            detail: det,
-        });
+        outcomes.push(deliver_single_draft_for_account(&app, &state, acc, &draft).await);
     }
     Ok(outcomes)
+}
+
+/// 多发件箱轮换投递 + CSV 变量宏替换 + 随机间隔节流批量发信
+#[tauri::command]
+async fn send_mail_merge_batch_cmd(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    request: MailMergeBatchRequest,
+) -> Result<MailMergeBatchOutcome, String> {
+    if request.sender_account_ids.is_empty() {
+        return Err("请至少选择一个发件邮箱账号".to_string());
+    }
+    if request.recipients.is_empty() {
+        return Err("收件人列表不能为空".to_string());
+    }
+    if request.recipients.len() > 2000 {
+        return Err("单批次最多支持 2000 行收件人变量投递".to_string());
+    }
+
+    let mut senders = Vec::new();
+    for aid in &request.sender_account_ids {
+        if let Some(acc) = state.db.get_account(*aid)? {
+            senders.push(acc);
+        }
+    }
+    if senders.is_empty() {
+        return Err("未找到可用的发件邮箱账号".to_string());
+    }
+
+    let min_d = request.min_delay_sec.min(120) as f64;
+    let max_d = (request.max_delay_sec.min(300) as f64).max(min_d);
+    let total = request.recipients.len();
+    let mut items = Vec::with_capacity(total);
+    let mut succeeded = 0usize;
+    let mut failed = 0usize;
+
+    for (idx, row) in request.recipients.iter().enumerate() {
+        let to_addr = row.to.trim();
+        if to_addr.is_empty() || !to_addr.contains('@') {
+            failed += 1;
+            items.push(AccountSendOutcome {
+                account_id: 0,
+                email: to_addr.to_string(),
+                status: SendStatus::ValidationError,
+                detail: format!("第 {} 行收件人地址无效", idx + 1),
+            });
+            continue;
+        }
+        let sender = senders[idx % senders.len()].clone();
+        let sender_email = sender.email.clone();
+        let rendered_subject = render_mail_merge_template(&request.subject_template, row);
+        let rendered_text = render_mail_merge_template(&request.text_template, row);
+        let rendered_html = if request.html_template.trim().is_empty() {
+            String::new()
+        } else {
+            render_mail_merge_template(&request.html_template, row)
+        };
+
+        let draft = OutgoingDraft {
+            to: vec![to_addr.to_string()],
+            cc: Vec::new(),
+            bcc: Vec::new(),
+            subject: rendered_subject,
+            text_body: rendered_text,
+            html_body: rendered_html,
+            attachments: request.attachments.clone(),
+        };
+
+        let mut outcome = deliver_single_draft_for_account(&app, &state, sender, &draft).await;
+        outcome.detail = format!("→ {to_addr}: {}", outcome.detail);
+        if outcome.status.is_success() {
+            succeeded += 1;
+        } else {
+            failed += 1;
+        }
+        items.push(outcome);
+
+        let completed = idx + 1;
+        let _ = app.emit(
+            "mail-merge-progress",
+            MailMergeProgressEvent {
+                completed,
+                total,
+                succeeded,
+                failed,
+                current_to: to_addr.to_string(),
+                sender_email,
+                finished: completed == total,
+            },
+        );
+
+        if completed < total && max_d > 0.0 {
+            let sleep_secs = if (max_d - min_d).abs() < f64::EPSILON {
+                min_d
+            } else {
+                use rand::Rng;
+                rand::thread_rng().gen_range(min_d..=max_d)
+            };
+            if sleep_secs > 0.0 {
+                tokio::time::sleep(Duration::from_secs_f64(sleep_secs)).await;
+            }
+        }
+    }
+
+    Ok(MailMergeBatchOutcome {
+        total,
+        succeeded,
+        failed,
+        items,
+    })
 }
 
 #[tauri::command]
@@ -2560,6 +2873,51 @@ fn run_content_filter(
 }
 
 #[tauri::command]
+fn run_advanced_content_filter_cmd(
+    state: State<'_, AppState>,
+    request: AdvancedFilterRequest,
+) -> Result<Vec<ContentFilterHit>, String> {
+    filter_messages_advanced(&state.db, &request)
+}
+
+#[tauri::command]
+fn batch_export_attachments_cmd(
+    state: State<'_, AppState>,
+    message_ids: Vec<i64>,
+    target_dir: String,
+) -> Result<BatchAttachmentExportOutcome, String> {
+    export_matched_attachments_to_dir(&state.db, &message_ids, Path::new(&target_dir))
+}
+
+#[tauri::command]
+async fn batch_visit_action_links_cmd(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    urls: Vec<String>,
+    use_proxy: bool,
+) -> Result<BatchLinkVisitOutcome, String> {
+    let proxy = if use_proxy {
+        state
+            .db
+            .list_proxies()
+            .ok()
+            .and_then(|list| list.into_iter().find(|p| p.enabled))
+    } else {
+        None
+    };
+    let out = batch_visit_action_links(&urls, proxy.as_ref()).await;
+    state.emit_log(
+        &app,
+        "INFO",
+        &format!(
+            "批量静默请求验证/激活链接完成：成功 {} / {}",
+            out.succeeded, out.total
+        ),
+    );
+    Ok(out)
+}
+
+#[tauri::command]
 fn export_content_filter_hits(
     path: String,
     format: String,
@@ -2760,7 +3118,35 @@ fn import_proxies_batch(
     for p in &list {
         state.db.add_proxy(p)?;
     }
+    state.route_resolver.reset_ip_loads();
     Ok(list.len())
+}
+
+#[tauri::command]
+async fn fetch_proxies_from_api_cmd(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    api_url: String,
+    proxy_type: ProxyType,
+    replace_pool: bool,
+) -> Result<usize, String> {
+    let list = fetch_proxies_from_remote_api(&api_url, proxy_type).await?;
+    if replace_pool {
+        let _ = state.db.clear_unbound_pool_proxies();
+    }
+    let mut added = 0usize;
+    for p in &list {
+        if state.db.add_proxy(p).is_ok() {
+            added += 1;
+        }
+    }
+    state.route_resolver.reset_ip_loads();
+    state.emit_log(
+        &app,
+        "INFO",
+        &format!("已从动态代理 API 成功提取并载入 {added} 条代理节点"),
+    );
+    Ok(added)
 }
 
 #[tauri::command]
@@ -3368,6 +3754,14 @@ fn save_all_settings(
     let prev_ent = state.db.load_enterprise_settings();
     // 应用锁 PIN 码哈希仅由专用命令 set_app_lock_pin_cmd 修改或清除，避免常规设置保存覆盖
     enterprise.app_lock_pin_hash = prev_ent.app_lock_pin_hash.clone();
+    if enterprise.local_api_token.trim().is_empty() {
+        enterprise.local_api_token = if prev_ent.local_api_token.trim().is_empty() {
+            generate_local_api_token()
+        } else {
+            prev_ent.local_api_token.clone()
+        };
+    }
+    enterprise.local_api_port = enterprise.local_api_port.clamp(1024, 65534);
     let rule_changed = prev_ent.extract_keywords != enterprise.extract_keywords
         || prev_ent.extract_pattern != enterprise.extract_pattern;
     state.db.save_enterprise_settings(&enterprise)?;
@@ -3384,8 +3778,39 @@ fn save_all_settings(
     if let Ok(hk) = state.hotkeys.lock() {
         hk.set_enabled(enterprise.global_hotkeys_enabled);
     }
+    state.local_api.sync_with_app(&app);
     refresh_tray_dynamic_labels(&app);
     Ok(())
+}
+
+#[tauri::command]
+fn get_local_api_status_cmd(state: State<'_, AppState>) -> Result<LocalApiStatus, String> {
+    let mut ent = state.db.load_enterprise_settings();
+    if ent.local_api_token.trim().is_empty() {
+        ent.local_api_token = generate_local_api_token();
+        let _ = state.db.save_enterprise_settings(&ent);
+    }
+    Ok(state.local_api.status(
+        ent.local_api_enabled,
+        ent.local_api_port,
+        &ent.local_api_token,
+    ))
+}
+
+#[tauri::command]
+fn regenerate_local_api_token_cmd(
+    app: AppHandle,
+    state: State<'_, AppState>,
+) -> Result<LocalApiStatus, String> {
+    let mut ent = state.db.load_enterprise_settings();
+    ent.local_api_token = generate_local_api_token();
+    state.db.save_enterprise_settings(&ent)?;
+    state.local_api.sync_with_app(&app);
+    Ok(state.local_api.status(
+        ent.local_api_enabled,
+        ent.local_api_port,
+        &ent.local_api_token,
+    ))
 }
 
 #[tauri::command]
@@ -4318,6 +4743,7 @@ pub fn run() {
         tray_copy_item: Arc::new(Mutex::new(None)),
         tray_proxy_item: Arc::new(Mutex::new(None)),
         pending_launch_eml: Arc::new(Mutex::new(initial_eml_str)),
+        local_api: Arc::new(LocalApiController::new()),
     };
 
     tauri::Builder::default()
@@ -4460,8 +4886,13 @@ pub fn run() {
                 }
             }
 
-            // 4. 启动所有勾选了「秒级接码模式 (IMAP IDLE)」的长连接守护器
+            // 4. 启动所有勾选了「秒级接码模式 (IMAP IDLE)」的长连接守护器与本地 HTTP API 服务
             sync_idle_watchers(&app.handle().clone());
+            if !is_startup_probe {
+                app.state::<AppState>()
+                    .local_api
+                    .sync_with_app(&app.handle().clone());
+            }
 
             // 5. 增强版 Windows 系统托盘菜单（复制最新验证码 / 后台全部取件 / 全局代理开关 / 显示主窗口 / 退出）
             let copy_code_item = MenuItem::with_id(
@@ -4853,9 +5284,12 @@ pub fn run() {
             get_message_detail,
             hydrate_message_remote_images,
             set_message_read_cmd,
+            set_messages_read_batch_cmd,
             mark_all_messages_read_cmd,
             set_message_starred_cmd,
+            set_messages_starred_batch_cmd,
             delete_messages_cmd,
+            delete_messages_with_options_cmd,
             clear_junk_messages_cmd,
             clear_account_messages_cmd,
             export_encrypted_backup_cmd,
@@ -4864,6 +5298,7 @@ pub fn run() {
             preview_attachment_cmd,
             export_message_eml,
             send_mail_batch,
+            send_mail_merge_batch_cmd,
             probe_account_smtp,
             discover_account_server,
             copy_account_totp,
@@ -4882,6 +5317,9 @@ pub fn run() {
             translate_message_body,
             translate_segments_batch,
             run_content_filter,
+            run_advanced_content_filter_cmd,
+            batch_export_attachments_cmd,
+            batch_visit_action_links_cmd,
             export_content_filter_hits,
             export_data_bundle,
             render_accounts_export_cmd,
@@ -4889,6 +5327,7 @@ pub fn run() {
             list_proxies,
             add_single_proxy,
             import_proxies_batch,
+            fetch_proxies_from_api_cmd,
             toggle_proxy_enabled,
             set_default_proxy,
             delete_proxy,
@@ -4903,6 +5342,8 @@ pub fn run() {
             delete_automation_rule,
             get_all_settings,
             save_all_settings,
+            get_local_api_status_cmd,
+            regenerate_local_api_token_cmd,
             save_hidden_columns,
             save_account_column_widths_cmd,
             set_global_proxy_fetch,

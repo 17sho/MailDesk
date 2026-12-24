@@ -340,6 +340,11 @@ export interface AutomationRule {
   ruleId: number | null;
   name: string;
   pattern: string;
+  senderFilter?: string;
+  subjectFilter?: string;
+  extractBefore?: string;
+  extractAfter?: string;
+  autoVisitLinks?: boolean;
   action: PostAction;
   targetFolder: string;
   webhookId: number | null;
@@ -375,11 +380,103 @@ export interface AccountSendOutcome {
 export interface ContentFilterHit {
   messageId: number;
   accountEmail: string;
+  catchAllRecipient?: string;
   folder?: string;
   subject: string;
   sender: string;
   matchedContent: string;
+  actionLink?: string;
+  attachmentCount?: number;
   receivedAt: string;
+}
+
+export interface FilterConditionItem {
+  field: "any" | "sender" | "recipient" | "subject" | "body";
+  op: "contains" | "not_contains" | "equals" | "starts_with" | "regex";
+  value: string;
+}
+
+export interface AdvancedFilterRequest {
+  logic: "and" | "or";
+  conditions: FilterConditionItem[];
+  query: string;
+  mode: "literal" | "wildcard" | "regex";
+  extractBefore: string;
+  extractAfter: string;
+  recentDays: number;
+  accountId: number | null;
+  folderScope?: string;
+  catchAllRecipient?: string | null;
+}
+
+export interface BatchAttachmentExportOutcome {
+  exportedFiles: number;
+  totalBytes: number;
+  targetDir: string;
+}
+
+export interface BatchLinkVisitItem {
+  url: string;
+  ok: boolean;
+  statusCode: number;
+  detail: string;
+}
+
+export interface BatchLinkVisitOutcome {
+  total: number;
+  succeeded: number;
+  failed: number;
+  items: BatchLinkVisitItem[];
+}
+
+export interface MailMergeRecipientRow {
+  to: string;
+  vars: Record<string, string>;
+  cols: string[];
+}
+
+export interface MailMergeBatchRequest {
+  senderAccountIds: number[];
+  recipients: MailMergeRecipientRow[];
+  subjectTemplate: string;
+  textTemplate: string;
+  htmlTemplate: string;
+  attachments: OutgoingAttachment[];
+  minDelaySec: number;
+  maxDelaySec: number;
+}
+
+export interface MailMergeProgressEvent {
+  completed: number;
+  total: number;
+  succeeded: number;
+  failed: number;
+  currentTo: string;
+  senderEmail: string;
+  finished: boolean;
+}
+
+export interface MailMergeBatchOutcome {
+  total: number;
+  succeeded: number;
+  failed: number;
+  items: AccountSendOutcome[];
+}
+
+export interface LocalApiStatus {
+  enabled: boolean;
+  running: boolean;
+  port: number;
+  baseUrl: string;
+  token: string;
+  error: string;
+}
+
+export interface DeleteMessagesOutcome {
+  localDeleted: number;
+  remoteRequested: number;
+  remoteDeleted: number;
+  remoteErrors: string[];
 }
 
 export interface SecurityFinding {
@@ -441,6 +538,14 @@ export interface EnterpriseSettings {
   appLockPinHash?: string;
   appLockAutoMinutes?: number;
   clipboardBurnSeconds?: number;
+  fetchRecentDays?: number;
+  fetchHeadersOnly?: boolean;
+  proxyApiUrl?: string;
+  proxyApiReplacePool?: boolean;
+  proxyMaxAccountsPerIp?: number;
+  localApiEnabled?: boolean;
+  localApiPort?: number;
+  localApiToken?: string;
 }
 
 export interface OAuthTokenRefreshItem {
@@ -665,9 +770,9 @@ export function computeFontMetrics(fontSizePt?: number): FontScaleMetrics {
     basePx,
     scale,
     accountRowHeight: Math.round(39 * scale),
-    mailCardEstimateHeight: Math.round(92 * scale),
+    mailCardEstimateHeight: Math.round(62 * scale),
     minSidebarWidth: Math.round(186 * scale),
-    minMailListWidth: Math.round(274 * scale),
+    minMailListWidth: Math.round(284 * scale),
   };
 }
 

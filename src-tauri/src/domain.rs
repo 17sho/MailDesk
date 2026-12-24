@@ -479,6 +479,10 @@ pub struct ParsedMailMessage {
 pub struct FetchRequest {
     pub folders: Vec<String>,
     pub max_messages: usize,
+    #[serde(default)]
+    pub recent_days: u32,
+    #[serde(default)]
+    pub headers_only: bool,
     pub keywords: Vec<String>,
     pub custom_pattern: String,
     pub include_raw: bool,
@@ -495,6 +499,8 @@ impl Default for FetchRequest {
         Self {
             folders: vec!["INBOX".to_string()],
             max_messages: 20,
+            recent_days: 0,
+            headers_only: false,
             keywords: vec![
                 "verification code".to_string(),
                 "验证码".to_string(),
@@ -703,6 +709,16 @@ pub struct AutomationRule {
     pub rule_id: Option<i64>,
     pub name: String,
     pub pattern: String,
+    #[serde(default)]
+    pub sender_filter: String,
+    #[serde(default)]
+    pub subject_filter: String,
+    #[serde(default)]
+    pub extract_before: String,
+    #[serde(default)]
+    pub extract_after: String,
+    #[serde(default)]
+    pub auto_visit_links: bool,
     pub action: PostAction,
     pub target_folder: String,
     pub webhook_id: Option<i64>,
@@ -808,11 +824,132 @@ pub struct ContentFilterHit {
     pub message_id: i64,
     pub account_email: String,
     #[serde(default)]
+    pub catch_all_recipient: String,
+    #[serde(default)]
     pub folder: String,
     pub subject: String,
     pub sender: String,
     pub matched_content: String,
+    #[serde(default)]
+    pub action_link: String,
+    #[serde(default)]
+    pub attachment_count: usize,
     pub received_at: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FilterConditionItem {
+    pub field: String, // "any" | "sender" | "recipient" | "subject" | "body"
+    pub op: String,    // "contains" | "not_contains" | "equals" | "starts_with" | "regex"
+    pub value: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AdvancedFilterRequest {
+    #[serde(default)]
+    pub logic: String, // "and" | "or"
+    #[serde(default)]
+    pub conditions: Vec<FilterConditionItem>,
+    #[serde(default)]
+    pub query: String,
+    #[serde(default)]
+    pub mode: String, // "literal" | "wildcard" | "regex"
+    #[serde(default)]
+    pub extract_before: String,
+    #[serde(default)]
+    pub extract_after: String,
+    #[serde(default)]
+    pub recent_days: u32,
+    pub account_id: Option<i64>,
+    pub folder_scope: Option<String>,
+    pub catch_all_recipient: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BatchAttachmentExportOutcome {
+    pub exported_files: usize,
+    pub total_bytes: usize,
+    pub target_dir: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BatchLinkVisitItem {
+    pub url: String,
+    pub ok: bool,
+    pub status_code: u16,
+    pub detail: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BatchLinkVisitOutcome {
+    pub total: usize,
+    pub succeeded: usize,
+    pub failed: usize,
+    pub items: Vec<BatchLinkVisitItem>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MailMergeRecipientRow {
+    pub to: String,
+    #[serde(default)]
+    pub vars: HashMap<String, String>,
+    #[serde(default)]
+    pub cols: Vec<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MailMergeBatchRequest {
+    pub sender_account_ids: Vec<i64>,
+    pub recipients: Vec<MailMergeRecipientRow>,
+    pub subject_template: String,
+    pub text_template: String,
+    #[serde(default)]
+    pub html_template: String,
+    #[serde(default)]
+    pub attachments: Vec<OutgoingAttachment>,
+    #[serde(default)]
+    pub min_delay_sec: u32,
+    #[serde(default)]
+    pub max_delay_sec: u32,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MailMergeProgressEvent {
+    pub completed: usize,
+    pub total: usize,
+    pub succeeded: usize,
+    pub failed: usize,
+    pub current_to: String,
+    pub sender_email: String,
+    pub finished: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MailMergeBatchOutcome {
+    pub total: usize,
+    pub succeeded: usize,
+    pub failed: usize,
+    pub items: Vec<AccountSendOutcome>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LocalApiStatus {
+    pub enabled: bool,
+    pub running: bool,
+    pub port: u16,
+    pub base_url: String,
+    pub token: String,
+    pub error: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -896,6 +1033,22 @@ pub struct EnterpriseSettings {
     pub app_lock_auto_minutes: u32,
     #[serde(default)]
     pub clipboard_burn_seconds: u32,
+    #[serde(default)]
+    pub fetch_recent_days: u32,
+    #[serde(default)]
+    pub fetch_headers_only: bool,
+    #[serde(default)]
+    pub proxy_api_url: String,
+    #[serde(default = "default_true")]
+    pub proxy_api_replace_pool: bool,
+    #[serde(default)]
+    pub proxy_max_accounts_per_ip: usize,
+    #[serde(default)]
+    pub local_api_enabled: bool,
+    #[serde(default = "default_local_api_port")]
+    pub local_api_port: u16,
+    #[serde(default)]
+    pub local_api_token: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -908,6 +1061,10 @@ pub struct TotpLivePreview {
 
 fn default_true() -> bool {
     true
+}
+
+fn default_local_api_port() -> u16 {
+    17880
 }
 
 fn default_token_refresh_hours() -> u32 {
@@ -986,6 +1143,14 @@ impl Default for EnterpriseSettings {
             app_lock_pin_hash: String::new(),
             app_lock_auto_minutes: 0,
             clipboard_burn_seconds: 0,
+            fetch_recent_days: 0,
+            fetch_headers_only: false,
+            proxy_api_url: String::new(),
+            proxy_api_replace_pool: true,
+            proxy_max_accounts_per_ip: 0,
+            local_api_enabled: false,
+            local_api_port: 17880,
+            local_api_token: String::new(),
         }
     }
 }
@@ -1191,6 +1356,23 @@ impl Default for UiPreferences {
             font_weight: 500,
         }
     }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DeleteMessagesOutcome {
+    pub local_deleted: usize,
+    pub remote_requested: usize,
+    pub remote_deleted: usize,
+    pub remote_errors: Vec<String>,
+}
+
+#[derive(Debug, Clone)]
+pub struct RemoteDeleteTarget {
+    pub message_id: i64,
+    pub account_id: i64,
+    pub folder: String,
+    pub transport_id: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

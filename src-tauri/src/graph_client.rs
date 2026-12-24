@@ -48,16 +48,27 @@ pub async fn test_graph_connection(
 ) -> Result<String, String> {
     let (token, _) = exchange_refresh_token(account, OAuthUsage::Graph, proxy).await?;
     let client = build_http_client(proxy, 20)?;
-    let resp = client
-        .get(format!("{GRAPH_ROOT}/me?$select=id"))
-        .bearer_auth(&token)
-        .send()
-        .await
-        .map_err(|e| format!("请求 Microsoft Graph 失败: {e}"))?;
-    if !resp.status().is_success() {
-        return Err(format!("Graph 连接检查失败 (HTTP {})", resp.status()));
+    // 注意：绝不探测 `/me`（需要额外的 `User.Read` 权限，而绝大多数 Outlook 邮件 OAuth 令牌仅授予 `Mail.Read`），
+    // 直接对收件箱或邮件文件夹列表做极轻量单字段探测，与真实收件权限 100% 一致
+    match graph_get_json(
+        &client,
+        &token,
+        &format!("{GRAPH_ROOT}/me/mailFolders/inbox?$select=id"),
+    )
+    .await
+    {
+        Ok(_) => Ok("Microsoft Graph 连接成功".to_string()),
+        Err(e) if e.contains("HTTP 404") => {
+            graph_get_json(
+                &client,
+                &token,
+                &format!("{GRAPH_ROOT}/me/mailFolders?$top=1&$select=id"),
+            )
+            .await?;
+            Ok("Microsoft Graph 连接成功".to_string())
+        }
+        Err(e) => Err(e),
     }
-    Ok("Microsoft Graph 连接成功".to_string())
 }
 
 async fn graph_get_json(
@@ -172,6 +183,21 @@ pub async fn fetch_graph_account(
     }
 
     let unlimited = request.max_messages == 0;
+    let cutoff_iso = if request.recent_days > 0 {
+        Some(
+            (chrono::Utc::now()
+                - chrono::Duration::days(i64::from(request.recent_days.clamp(1, 3650))))
+            .format("%Y-%m-%dT%H:%M:%SZ")
+            .to_string(),
+        )
+    } else {
+        None
+    };
+    let select_fields = if request.headers_only {
+        "id,subject,from,toRecipients,receivedDateTime,bodyPreview,internetMessageHeaders,hasAttachments"
+    } else {
+        "id,subject,from,toRecipients,receivedDateTime,body,bodyPreview,internetMessageHeaders,hasAttachments"
+    };
     let mut collected = Vec::new();
 
     for (folder_ref, folder_label) in folders {
@@ -191,8 +217,12 @@ pub async fn fetch_graph_account(
         } else {
             folder_remaining.min(50)
         };
+        let filter_clause = match cutoff_iso.as_ref() {
+            Some(iso) => format!("&$filter=receivedDateTime%20ge%20{iso}"),
+            None => String::new(),
+        };
         let mut next_url = format!(
-            "{GRAPH_ROOT}/me/mailFolders/{folder_id}/messages?$top={top}&$select=id,subject,from,toRecipients,receivedDateTime,body,internetMessageHeaders,hasAttachments&$orderby=receivedDateTime%20desc"
+            "{GRAPH_ROOT}/me/mailFolders/{folder_id}/messages?$top={top}&$select={select_fields}{filter_clause}&$orderby=receivedDateTime%20desc"
         );
         let mut seen_urls = HashSet::new();
         let folder_lower = folder_label.to_lowercase();
@@ -342,24 +372,35 @@ async fn parse_graph_message_item(
         .map(|s| s.to_string());
 
     let body_obj = item.get("body");
+    let preview_str = item
+        .get("bodyPreview")
+        .and_then(|v| v.as_str())
+        .map(repair_mojibake)
+        .unwrap_or_default();
     let content_type = body_obj
         .and_then(|b| b.get("contentType"))
         .and_then(|v| v.as_str())
         .unwrap_or("text");
-    let raw_content: String = body_obj
-        .and_then(|b| b.get("content"))
-        .and_then(|v| v.as_str())
-        .unwrap_or("")
-        .chars()
-        .take(2_000_000)
-        .collect();
+    let raw_content: String = if request.headers_only {
+        preview_str.clone()
+    } else {
+        body_obj
+            .and_then(|b| b.get("content"))
+            .and_then(|v| v.as_str())
+            .unwrap_or(&preview_str)
+            .chars()
+            .take(2_000_000)
+            .collect()
+    };
 
     let has_attachments = item
         .get("hasAttachments")
         .and_then(|v| v.as_bool())
         .unwrap_or(false);
 
-    let attachments = if has_attachments || raw_content.to_ascii_lowercase().contains("cid:") {
+    let attachments = if !request.headers_only
+        && (has_attachments || raw_content.to_ascii_lowercase().contains("cid:"))
+    {
         fetch_graph_attachments(client, token, &msg_id)
             .await
             .unwrap_or_default()
@@ -367,7 +408,7 @@ async fn parse_graph_message_item(
         Vec::new()
     };
 
-    let (text_body, html_body) = if content_type.eq_ignore_ascii_case("html") {
+    let (text_body, html_body) = if !request.headers_only && content_type.eq_ignore_ascii_case("html") {
         let repaired = repair_mojibake(&raw_content);
         (html_to_text(&repaired), repaired)
     } else {
@@ -539,6 +580,52 @@ pub async fn apply_graph_post_action(
             Ok(())
         }
     }
+}
+
+/// 在远端 Microsoft Graph 服务器上批量删除指定邮件
+pub async fn delete_remote_graph_messages(
+    account: &EmailAccount,
+    graph_ids: &[String],
+    proxy: Option<&ProxyConfig>,
+) -> Result<usize, String> {
+    if graph_ids.is_empty() {
+        return Ok(0);
+    }
+    let (token, _) = exchange_refresh_token(account, OAuthUsage::Graph, proxy).await?;
+    let client = build_http_client(proxy, 20)?;
+    let mut deleted = 0usize;
+    let mut forbidden = false;
+
+    for chunk in graph_ids.chunks(6) {
+        let mut handles = Vec::with_capacity(chunk.len());
+        for gid in chunk {
+            let c = client.clone();
+            let tok = token.clone();
+            let encoded_id: String =
+                url::form_urlencoded::byte_serialize(gid.as_bytes()).collect();
+            handles.push(tokio::spawn(async move {
+                c.delete(format!("{GRAPH_ROOT}/me/messages/{encoded_id}"))
+                    .bearer_auth(&tok)
+                    .send()
+                    .await
+            }));
+        }
+        for h in handles {
+            if let Ok(Ok(resp)) = h.await {
+                let code = resp.status().as_u16();
+                if (200..300).contains(&code) || code == 404 {
+                    deleted += 1;
+                } else if code == 403 {
+                    forbidden = true;
+                }
+            }
+        }
+    }
+
+    if deleted == 0 && forbidden {
+        return Err("当前 Microsoft OAuth 令牌仅具只读 (Mail.Read) 权限，无法删除服务器原件".to_string());
+    }
+    Ok(deleted)
 }
 
 pub async fn send_via_graph(

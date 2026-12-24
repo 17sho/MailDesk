@@ -129,12 +129,21 @@ export const api = {
     }),
   setMessageRead: (messageId: number, isRead: boolean) =>
     invoke<void>("set_message_read_cmd", { messageId, isRead }),
+  setMessagesReadBatch: (messageIds: number[], isRead: boolean) =>
+    invoke<number>("set_messages_read_batch_cmd", { messageIds, isRead }),
   markAllMessagesRead: (accountId: number | null) =>
     invoke<number>("mark_all_messages_read_cmd", { accountId }),
   setMessageStarred: (messageId: number, isStarred: boolean) =>
     invoke<void>("set_message_starred_cmd", { messageId, isStarred }),
+  setMessagesStarredBatch: (messageIds: number[], isStarred: boolean) =>
+    invoke<number>("set_messages_starred_batch_cmd", { messageIds, isStarred }),
   deleteMessages: (messageIds: number[]) =>
     invoke<number>("delete_messages_cmd", { messageIds }),
+  deleteMessagesWithOptions: (messageIds: number[], deleteRemote: boolean) =>
+    invoke<import("./types").DeleteMessagesOutcome>(
+      "delete_messages_with_options_cmd",
+      { messageIds, deleteRemote },
+    ),
   clearJunkMessages: (accountId: number | null) =>
     invoke<number>("clear_junk_messages_cmd", { accountId }),
   clearAccountMessages: (accountId: number) =>
@@ -161,6 +170,13 @@ export const api = {
       draft,
       confirmed,
     }),
+  sendMailMergeBatch: (
+    request: import("./types").MailMergeBatchRequest,
+  ) =>
+    invoke<import("./types").MailMergeBatchOutcome>(
+      "send_mail_merge_batch_cmd",
+      { request },
+    ),
   probeAccountSmtp: (accountId: number, confirmedOwnedTarget: boolean) =>
     invoke<AccountSendOutcome>("probe_account_smtp", {
       accountId,
@@ -257,6 +273,20 @@ export const api = {
       accountId,
       folderScope,
     }),
+  runAdvancedContentFilter: (
+    request: import("./types").AdvancedFilterRequest,
+  ) =>
+    invoke<ContentFilterHit[]>("run_advanced_content_filter_cmd", { request }),
+  batchExportAttachments: (messageIds: number[], targetDir: string) =>
+    invoke<import("./types").BatchAttachmentExportOutcome>(
+      "batch_export_attachments_cmd",
+      { messageIds, targetDir },
+    ),
+  batchVisitActionLinks: (urls: string[], useProxy: boolean) =>
+    invoke<import("./types").BatchLinkVisitOutcome>(
+      "batch_visit_action_links_cmd",
+      { urls, useProxy },
+    ),
   exportContentFilterHits: (
     path: string,
     format: "csv" | "txt",
@@ -287,6 +317,16 @@ export const api = {
     invoke<number>("add_single_proxy", { proxy }),
   importProxiesBatch: (text: string, proxyType: ProxyType) =>
     invoke<number>("import_proxies_batch", { text, proxyType }),
+  fetchProxiesFromApi: (
+    apiUrl: string,
+    proxyType: ProxyType,
+    replacePool: boolean,
+  ) =>
+    invoke<number>("fetch_proxies_from_api_cmd", {
+      apiUrl,
+      proxyType,
+      replacePool,
+    }),
   toggleProxyEnabled: (proxyId: number, enabled: boolean) =>
     invoke<void>("toggle_proxy_enabled", { proxyId, enabled }),
   setDefaultProxy: (proxyId: number) =>
@@ -317,6 +357,10 @@ export const api = {
     ui: UiPreferences,
     scheduleGroupId: number | null,
   ) => invoke<void>("save_all_settings", { enterprise, ui, scheduleGroupId }),
+  getLocalApiStatus: () =>
+    invoke<import("./types").LocalApiStatus>("get_local_api_status_cmd"),
+  regenerateLocalApiToken: () =>
+    invoke<import("./types").LocalApiStatus>("regenerate_local_api_token_cmd"),
   saveHiddenColumns: (columns: string[]) =>
     invoke<void>("save_hidden_columns", { columns }),
   saveAccountColumnWidths: (widths: Record<string, number>) =>

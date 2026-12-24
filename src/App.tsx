@@ -216,6 +216,14 @@ const DEFAULT_ENTERPRISE: EnterpriseSettings = {
   autoRefreshOutlookToken: true,
   outlookTokenRefreshHours: 24,
   privacyScreenShield: false,
+  fetchRecentDays: 0,
+  fetchHeadersOnly: false,
+  proxyApiUrl: "",
+  proxyApiReplacePool: true,
+  proxyMaxAccountsPerIp: 0,
+  localApiEnabled: false,
+  localApiPort: 17880,
+  localApiToken: "",
 };
 
 const BOOT_THEME_ID = readBootThemeIdFromLocalStorage();
@@ -584,7 +592,7 @@ export const App: React.FC = () => {
 
   const reloadMessages = useCallback(
     async (accId: number | null, q: string) => {
-      const list = await api.listMessages(accId, q, 500);
+      const list = await api.listMessages(accId, q, 3000);
       setMessages(list);
     },
     [],
@@ -840,7 +848,7 @@ export const App: React.FC = () => {
               if (ta !== tb) return tb.localeCompare(ta);
               return b.messageId - a.messageId;
             });
-            return merged.slice(0, 500);
+            return merged.slice(0, 3000);
           });
         }
 
@@ -946,6 +954,14 @@ export const App: React.FC = () => {
 
     listen("accounts-tokens-refreshed", () => {
       reloadCoreData().catch(() => {});
+    }).then((u) => unlisteners.push(u));
+
+    listen("local-api-mutated", () => {
+      reloadCoreData().catch(() => {});
+      reloadMessages(
+        selectedAccountIdRef.current,
+        messageQueryRef.current,
+      ).catch(() => {});
     }).then((u) => unlisteners.push(u));
 
     listen<{
@@ -1489,12 +1505,70 @@ export const App: React.FC = () => {
     [showToast],
   );
 
-  const handleDeleteMessages = useCallback(
-    async (messageIds: number[]) => {
+  const handleBatchSetMessagesRead = useCallback(
+    async (messageIds: number[], isRead: boolean) => {
       if (messageIds.length === 0) return;
       try {
-        const deleted = await api.deleteMessages(messageIds);
-        if (deleted === 0) return;
+        const updated = await api.setMessagesReadBatch(messageIds, isRead);
+        const idSet = new Set(messageIds);
+        setMessages((prev) =>
+          prev.map((m) => (idSet.has(m.messageId) ? { ...m, isRead } : m)),
+        );
+        setSelectedMessageDetail((prev) =>
+          prev && idSet.has(prev.summary.messageId)
+            ? { ...prev, summary: { ...prev.summary, isRead } }
+            : prev,
+        );
+        api.getDashboardOverview().then(setOverview).catch(() => {});
+        showToast(
+          `已将 ${updated} 封邮件标为${isRead ? "已读" : "未读"}`,
+        );
+      } catch (e) {
+        showToast(String(e));
+      }
+    },
+    [showToast],
+  );
+
+  const handleBatchSetMessagesStar = useCallback(
+    async (messageIds: number[], isStarred: boolean) => {
+      if (messageIds.length === 0) return;
+      try {
+        const updated = await api.setMessagesStarredBatch(
+          messageIds,
+          isStarred,
+        );
+        const idSet = new Set(messageIds);
+        setMessages((prev) =>
+          prev.map((m) => (idSet.has(m.messageId) ? { ...m, isStarred } : m)),
+        );
+        setSelectedMessageDetail((prev) =>
+          prev && idSet.has(prev.summary.messageId)
+            ? { ...prev, summary: { ...prev.summary, isStarred } }
+            : prev,
+        );
+        api.getDashboardOverview().then(setOverview).catch(() => {});
+        showToast(
+          isStarred
+            ? `已为 ${updated} 封邮件标上星标`
+            : `已取消 ${updated} 封邮件的星标`,
+        );
+      } catch (e) {
+        showToast(String(e));
+      }
+    },
+    [showToast],
+  );
+
+  const handleDeleteMessages = useCallback(
+    async (messageIds: number[], deleteRemote: boolean = false) => {
+      if (messageIds.length === 0) return;
+      try {
+        const out = await api.deleteMessagesWithOptions(
+          messageIds,
+          deleteRemote,
+        );
+        if (out.localDeleted === 0) return;
         const delSet = new Set(messageIds);
         let nextSelectId: number | null = null;
         if (
@@ -1526,7 +1600,20 @@ export const App: React.FC = () => {
           }
         }
         api.getDashboardOverview().then(setOverview).catch(() => {});
-        showToast(`已删除 ${deleted} 封本地缓存邮件`);
+        if (deleteRemote && out.remoteRequested > 0) {
+          if (out.remoteErrors.length === 0) {
+            showToast(
+              `已删除 ${out.localDeleted} 封邮件（远端服务器同步删除 ${out.remoteDeleted} 封）`,
+            );
+          } else {
+            showToast(
+              `本地已删除 ${out.localDeleted} 封（远端成功 ${out.remoteDeleted}/${out.remoteRequested}：${out.remoteErrors[0]}）`,
+              { durationMs: 5600 },
+            );
+          }
+        } else {
+          showToast(`已删除 ${out.localDeleted} 封邮件`);
+        }
       } catch (e) {
         showToast(`删除邮件失败：${String(e)}`);
       }
@@ -2451,8 +2538,10 @@ export const App: React.FC = () => {
                     onReplyMessage={handleReplyMessage}
                     onForwardMessage={handleForwardMessage}
                     onToggleMessageRead={handleToggleMessageRead}
+                    onBatchSetMessagesRead={handleBatchSetMessagesRead}
                     onMarkAllRead={handleMarkAllRead}
                     onToggleMessageStar={handleToggleMessageStar}
+                    onBatchSetMessagesStar={handleBatchSetMessagesStar}
                     onDeleteMessages={handleDeleteMessages}
                     onClearJunkMessages={handleClearJunkMessages}
                     onClearAccountMessages={handleClearAccountMessages}
@@ -2736,6 +2825,7 @@ export const App: React.FC = () => {
             <ComposeModal
               key="modal-compose"
               senderAccounts={composeState.senders}
+              allAccounts={accounts}
               initialSeed={composeState.seed}
               onSent={() => {
                 reloadCoreData();
@@ -2754,6 +2844,10 @@ export const App: React.FC = () => {
               currentAccount={
                 accounts.find((a) => a.accountId === filterAccountId) ?? null
               }
+              onMessagesChanged={() => {
+                reloadCoreData();
+                reloadMessages(selectedAccountId, messageQuery);
+              }}
               onClose={() => setFilterAccountId(undefined)}
               onToast={showToast}
             />
