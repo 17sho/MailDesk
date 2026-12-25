@@ -84,6 +84,7 @@ interface CommandPaletteModalProps {
   onRefreshAllOutlookTokens?: () => void;
   onOpenOutlookAssistant?: () => void;
   onOpenICloudHme?: () => void;
+  onOpenCfTempMail?: () => void;
   onOpenAliveCheck?: () => void;
   onOpenFulltextHit?: (hit: FulltextSearchHit, searchQuery: string) => void;
   onSelectTheme: (themeId: ThemeId, origin: { x: number; y: number }) => void;
@@ -119,6 +120,7 @@ export const CommandPaletteModal: React.FC<CommandPaletteModalProps> = ({
   onRefreshAllOutlookTokens,
   onOpenOutlookAssistant,
   onOpenICloudHme,
+  onOpenCfTempMail,
   onOpenAliveCheck,
   onOpenFulltextHit,
   onSelectTheme,
@@ -324,6 +326,23 @@ export const CommandPaletteModal: React.FC<CommandPaletteModalProps> = ({
             },
           ]
         : []),
+      ...(onOpenCfTempMail
+        ? [
+            {
+              id: "cmd-open-cf-temp-mail",
+              category: "快捷命令",
+              title: "打开 CF 临时邮（Cloudflare 域名临时邮箱工作台）",
+              subtitle: "连接自建 Worker 批量生成随机域名子号、导入 JWT 与一键同步来信接码",
+              keywords:
+                "cloudflare cf temp mail worker jwt 临时邮 临时邮箱 域名邮箱 批量产号 子号",
+              icon: <Cloud className="h-4 w-4 text-orange-500" />,
+              onExecute: () => {
+                onClose();
+                onOpenCfTempMail();
+              },
+            },
+          ]
+        : []),
       {
         id: "cmd-logs",
         category: "快捷命令",
@@ -453,6 +472,7 @@ export const CommandPaletteModal: React.FC<CommandPaletteModalProps> = ({
     onRefreshAllOutlookTokens,
     onOpenOutlookAssistant,
     onOpenICloudHme,
+    onOpenCfTempMail,
     onOpenAliveCheck,
     onSelectTheme,
     onSelectThemeMode,

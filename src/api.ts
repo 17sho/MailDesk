@@ -5,6 +5,8 @@ import type {
   AttachmentPreviewPayload,
   AutomationRule,
   BackupRestoreOutcome,
+  CfTempMailBatchCreateOutcome,
+  CfTempMailWorkspaceSnapshot,
   ContentFilterHit,
   DashboardOverview,
   DeviceCodeChallenge,
@@ -689,4 +691,42 @@ export const api = {
     invoke<import("./types").ICloudHmeBatchCreateOutcome>(
       "run_icloud_hme_scheduler_round_now_cmd",
     ),
+
+  // Cloudflare 域名临时邮箱工作台插件
+  getCfTempMailSnapshot: () =>
+    invoke<CfTempMailWorkspaceSnapshot>("get_cf_temp_mail_snapshot_cmd"),
+  saveCfTempMailConfig: (params: {
+    workerUrl: string;
+    defaultDomain: string;
+    sitePassword: string;
+    adminPassword: string;
+    enablePrefix: boolean;
+    defaultPrefix: string;
+    proxyId: number | null;
+    probeRemote: boolean;
+  }) =>
+    invoke<CfTempMailWorkspaceSnapshot>("save_cf_temp_mail_config_cmd", params),
+  batchCreateCfTempMail: (params: {
+    count: number;
+    domain: string;
+    namePrefix: string;
+    note: string;
+  }) =>
+    invoke<CfTempMailBatchCreateOutcome>(
+      "batch_create_cf_temp_mail_cmd",
+      params,
+    ),
+  importCfTempMailJwt: (rawText: string, note: string) =>
+    invoke<CfTempMailBatchCreateOutcome>("import_cf_temp_mail_jwt_cmd", {
+      rawText,
+      note,
+    }),
+  syncCfTempMailInbox: (addressId?: string | null) =>
+    invoke<number>("sync_cf_temp_mail_inbox_cmd", {
+      addressId: addressId ?? null,
+    }),
+  deleteCfTempMailAddress: (addressId: string) =>
+    invoke<CfTempMailWorkspaceSnapshot>("delete_cf_temp_mail_address_cmd", {
+      addressId,
+    }),
 };

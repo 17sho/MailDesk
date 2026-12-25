@@ -380,7 +380,6 @@ pub async fn authorize_oauth_isolated_webview(
         .min_inner_size(460.0, 560.0)
         .center()
         .incognito(true)
-        .data_directory(profile_dir.clone())
         .initialization_script(&init_js)
         .on_navigation(move |nav_url| {
             if nav_url.host_str() == Some(BRIDGE_HOST) {
@@ -397,6 +396,11 @@ pub async fn authorize_oauth_isolated_webview(
             }
             true
         });
+
+    #[cfg(windows)]
+    {
+        builder = builder.data_directory(profile_dir.clone());
+    }
 
     if let Some(px_url) = local_socks_url {
         builder = builder.proxy_url(px_url);
@@ -769,7 +773,6 @@ pub async fn open_outlook_maintenance_webview(
         .min_inner_size(760.0, 560.0)
         .center()
         .incognito(true)
-        .data_directory(profile_dir.clone())
         .initialization_script(&init_js)
         .on_navigation(move |nav_url| {
             if nav_url.host_str() == Some(BRIDGE_HOST) {
@@ -785,6 +788,11 @@ pub async fn open_outlook_maintenance_webview(
             }
             true
         });
+
+    #[cfg(windows)]
+    {
+        builder = builder.data_directory(profile_dir.clone());
+    }
 
     if let Some(px_url) = local_socks_url {
         builder = builder.proxy_url(px_url);

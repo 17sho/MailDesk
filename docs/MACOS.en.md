@@ -4,7 +4,7 @@
 
 The macOS edition of **MailDesk** shares the exact same **Rust async protocol core + React 19 desktop UI** as the Windows edition:
 - **Tiny Footprint**: Instead of bundling a ~300 MB Python/Chromium runtime, Tauri v2 uses macOS's built-in `WKWebView` and `Security.framework`, resulting in a **~5–9 MB** `.dmg` installer.
-- **Full Feature Parity**: 8 paired day/night themes with ripple transitions, layout-preserving HTML email translation, Gmail / Microsoft dual-stack OAuth2 with silent token rotation, Junk & Sent folder sync, eye-masked credential viewer & multi-template exporter, live `2FA TOTP` codes, local `HTTP REST API`, and `.mdbak` cross-platform encrypted migration archives.
+- **Full Feature Parity**: 8-language hot-switching UI, 8 paired day/night themes with ripple transitions, layout-preserving HTML email translation, Gmail / Microsoft dual-stack OAuth2 with silent token rotation, Outlook Maintenance & Cloud Rules Suite, Plugin Marketplace (including iCloud Hide My Email & Cloudflare Domain Temp-Mail suites), live `2FA TOTP` codes, local `HTTP REST API`, and `.mdbak` cross-platform encrypted migration archives (including plugins and cloud alias sessions).
 - **Native macOS Integration**:
   - Native macOS traffic-light window controls with full-screen/split-view hover support, native `⌘ K` / `⌘ L` shortcuts, and crisp `SF Pro` + `PingFang SC` typography.
   - Local `AES-256-GCM` master key is stored securely inside **macOS Keychain** (`com.maildesk.credentials.master-key`).

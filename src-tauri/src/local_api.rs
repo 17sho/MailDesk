@@ -670,6 +670,11 @@ async fn handle_http_connection(mut stream: TcpStream, app: AppHandle) -> Result
     }
 
     let hme_active = crate::plugins::is_icloud_hme_plugin_active(&st.db, &st.paths);
+    let cf_active = crate::plugins::is_cf_temp_mail_plugin_active(&st.db, &st.paths);
+    let is_visible_acc = |a: &EmailAccount| -> bool {
+        (hme_active || !crate::icloud_hme::is_icloud_hme_alias_account(a))
+            && (cf_active || !crate::cf_temp_mail::is_cf_temp_mail_account(a))
+    };
 
     match (req.method.as_str(), req.path.as_str()) {
         ("GET", "/api/v1/health") => {
@@ -683,7 +688,10 @@ async fn handle_http_connection(mut stream: TcpStream, app: AppHandle) -> Result
         }
 
         ("GET", "/api/v1/ping") => {
-            let ov = st.db.dashboard_overview_with_hme(hme_active).ok();
+            let ov = st
+                .db
+                .dashboard_overview_with_plugins(hme_active, cf_active)
+                .ok();
             write_json_response(
                 &mut stream,
                 200,
@@ -703,7 +711,7 @@ async fn handle_http_connection(mut stream: TcpStream, app: AppHandle) -> Result
             let list = st.db.list_accounts().unwrap_or_default();
             let items: Vec<Value> = list
                 .into_iter()
-                .filter(|a| hme_active || !crate::icloud_hme::is_icloud_hme_alias_account(a))
+                .filter(|a| is_visible_acc(a))
                 .map(|a| {
                     json!({
                         "accountId": a.account_id,
@@ -749,7 +757,7 @@ async fn handle_http_connection(mut stream: TcpStream, app: AppHandle) -> Result
                 .find_accounts_by_email(&email)
                 .unwrap_or_default()
                 .into_iter()
-                .find(|a| hme_active || !crate::icloud_hme::is_icloud_hme_alias_account(a));
+                .find(|a| is_visible_acc(a));
             let Some(acc) = acc_opt else {
                 return write_json_response(
                     &mut stream,
@@ -824,23 +832,21 @@ async fn handle_http_connection(mut stream: TcpStream, app: AppHandle) -> Result
                     .find_accounts_by_email(&email_q)
                     .unwrap_or_default()
                     .into_iter()
-                    .find(|a| hme_active || !crate::icloud_hme::is_icloud_hme_alias_account(a))
+                    .find(|a| is_visible_acc(a))
             } else if !to_sub.is_empty() {
                 // 优先单行直查精确匹配主邮箱本身，未命中时再按同域名匹配泛解析代收主邮箱
                 st.db
                     .find_accounts_by_email(&to_sub)
                     .unwrap_or_default()
                     .into_iter()
-                    .find(|a| hme_active || !crate::icloud_hme::is_icloud_hme_alias_account(a))
+                    .find(|a| is_visible_acc(a))
                     .or_else(|| {
                         let sub_domain = to_sub.rsplit_once('@').map(|(_, d)| d).unwrap_or("");
                         st.db
                             .list_accounts()
                             .unwrap_or_default()
                             .into_iter()
-                            .filter(|a| {
-                                hme_active || !crate::icloud_hme::is_icloud_hme_alias_account(a)
-                            })
+                            .filter(|a| is_visible_acc(a))
                             .find(|a| {
                                 a.email
                                     .rsplit_once('@')
@@ -877,7 +883,7 @@ async fn handle_http_connection(mut stream: TcpStream, app: AppHandle) -> Result
 
             let rows = st
                 .db
-                .iter_messages_for_filter_with_hme(target_aid, 300, hme_active)
+                .iter_messages_for_filter_with_plugins(target_aid, 300, hme_active, cf_active)
                 .unwrap_or_default();
             let mut found_payload: Option<(String, Value)> = None;
 
@@ -994,7 +1000,7 @@ async fn handle_http_connection(mut stream: TcpStream, app: AppHandle) -> Result
                     .find_accounts_by_email(&email_q)
                     .unwrap_or_default()
                     .into_iter()
-                    .find(|a| hme_active || !crate::icloud_hme::is_icloud_hme_alias_account(a))
+                    .find(|a| is_visible_acc(a))
                     .and_then(|a| a.account_id);
                 if found_aid.is_none() {
                     return write_json_response(
@@ -1011,7 +1017,7 @@ async fn handle_http_connection(mut stream: TcpStream, app: AppHandle) -> Result
             };
             let mut list = st
                 .db
-                .list_messages_with_hme(aid, limit * 2, hme_active)
+                .list_messages_with_plugins(aid, limit * 2, hme_active, cf_active)
                 .unwrap_or_default();
             if !to_sub.is_empty() {
                 list.retain(|m| {
@@ -1180,19 +1186,17 @@ async fn handle_http_connection(mut stream: TcpStream, app: AppHandle) -> Result
                     .find_accounts_by_email(&email_q)
                     .unwrap_or_default()
                     .into_iter()
-                    .find(|a| hme_active || !crate::icloud_hme::is_icloud_hme_alias_account(a))
+                    .find(|a| is_visible_acc(a))
                     .or_else(|| {
                         id_q.and_then(|aid| st.db.get_account(aid).ok().flatten())
-                            .filter(|a| {
-                                hme_active || !crate::icloud_hme::is_icloud_hme_alias_account(a)
-                            })
+                            .filter(|a| is_visible_acc(a))
                     })
             } else if let Some(aid) = id_q {
                 st.db
                     .get_account(aid)
                     .ok()
                     .flatten()
-                    .filter(|a| hme_active || !crate::icloud_hme::is_icloud_hme_alias_account(a))
+                    .filter(|a| is_visible_acc(a))
             } else {
                 None
             };

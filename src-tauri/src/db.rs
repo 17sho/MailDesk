@@ -453,9 +453,9 @@ impl Database {
                 "ALTER TABLE automation_rules ADD COLUMN set_message_note TEXT NOT NULL DEFAULT ''",
                 [],
             );
-            // 清理历史脏状态：iCloud HME 虚拟别名账号严禁开启 IMAP IDLE 实时监听
+            // 清理历史脏状态：iCloud HME / Cloudflare 临时邮虚拟账号严禁开启 IMAP IDLE 实时监听
             let _ = conn.execute(
-                "UPDATE accounts SET realtime_idle = 0 WHERE LOWER(COALESCE(oauth_provider, '')) = 'icloud_hme'",
+                "UPDATE accounts SET realtime_idle = 0 WHERE LOWER(COALESCE(oauth_provider, '')) IN ('icloud_hme', 'cf_temp_mail')",
                 [],
             );
             let v: i32 = conn
@@ -1342,6 +1342,9 @@ impl Database {
             if oauth_prov == "icloud_hme" {
                 return Err("iCloud 隐藏邮件地址虚拟账号不支持开启 IMAP IDLE 实时推送".to_string());
             }
+            if oauth_prov == "cf_temp_mail" {
+                return Err("Cloudflare 域名临时邮箱虚拟账号不支持开启 IMAP IDLE 实时推送".to_string());
+            }
         }
         conn.execute(
             "UPDATE accounts SET realtime_idle = ?1, updated_at = ?2 WHERE id = ?3",
@@ -1371,7 +1374,7 @@ impl Database {
                          SET realtime_idle = 1, updated_at = ?1
                          WHERE id = ?2
                            AND protocol = 'imap'
-                           AND LOWER(COALESCE(oauth_provider, '')) != 'icloud_hme'",
+                           AND LOWER(COALESCE(oauth_provider, '')) NOT IN ('icloud_hme', 'cf_temp_mail')",
                         params![now, aid],
                     )
                     .map_err(|e| e.to_string())?;
@@ -1439,7 +1442,7 @@ impl Database {
                  FROM accounts
                  WHERE COALESCE(realtime_idle, 0) = 1
                    AND protocol = 'imap'
-                   AND LOWER(COALESCE(oauth_provider, '')) != 'icloud_hme'
+                   AND LOWER(COALESCE(oauth_provider, '')) NOT IN ('icloud_hme', 'cf_temp_mail')
                  ORDER BY id ASC",
             )
             .map_err(|e| e.to_string())?;
@@ -1604,7 +1607,7 @@ impl Database {
             moved += tx
                 .execute(
                     "UPDATE accounts SET group_id = ?1, updated_at = ?2
-                     WHERE id = ?3 AND LOWER(COALESCE(oauth_provider, '')) != 'icloud_hme'",
+                     WHERE id = ?3 AND LOWER(COALESCE(oauth_provider, '')) NOT IN ('icloud_hme', 'cf_temp_mail')",
                     params![gid, &now, aid],
                 )
                 .map_err(|e| e.to_string())?;
@@ -1740,11 +1743,11 @@ impl Database {
                 .optional()
                 .map_err(|e| e.to_string())?
                 .unwrap_or_default();
-            let is_icloud_hme = oauth_prov == "icloud_hme";
+            let is_virtual_readonly = oauth_prov == "icloud_hme" || oauth_prov == "cf_temp_mail";
 
             let mut changed = false;
-            // 严禁篡改或清空 iCloud HME 虚拟账号的 protocol / host / port / secret / oauth_provider / client_id
-            if !is_icloud_hme && req.update_imap {
+            // 严禁篡改或清空 iCloud HME / Cloudflare 临时邮虚拟账号的 protocol / host / port / secret / oauth_provider / client_id
+            if !is_virtual_readonly && req.update_imap {
                 if let Some(proto) = req.protocol {
                     let _ = tx.execute(
                         "UPDATE OR IGNORE accounts SET protocol = ?1, updated_at = ?2 WHERE id = ?3",
@@ -1777,7 +1780,7 @@ impl Database {
                     changed = true;
                 }
             }
-            if !is_icloud_hme && req.update_smtp {
+            if !is_virtual_readonly && req.update_smtp {
                 if !req.smtp_host.trim().is_empty() {
                     tx.execute(
                         "UPDATE accounts SET smtp_host = ?1, updated_at = ?2 WHERE id = ?3",
@@ -1803,7 +1806,7 @@ impl Database {
                     changed = true;
                 }
             }
-            if !is_icloud_hme {
+            if !is_virtual_readonly {
                 if let Some(ref sec_ct) = secret_ct_opt {
                     tx.execute(
                         "UPDATE accounts SET secret_ciphertext = ?1, updated_at = ?2 WHERE id = ?3",
@@ -1821,7 +1824,7 @@ impl Database {
                 .map_err(|e| e.to_string())?;
                 changed = true;
             }
-            if !is_icloud_hme && req.clear_oauth_tokens {
+            if !is_virtual_readonly && req.clear_oauth_tokens {
                 tx.execute(
                     "UPDATE accounts
                      SET refresh_token_ciphertext = '',
@@ -1842,7 +1845,7 @@ impl Database {
                 .map_err(|e| e.to_string())?;
                 changed = true;
             }
-            if !is_icloud_hme && req.clear_totp {
+            if !is_virtual_readonly && req.clear_totp {
                 tx.execute(
                     "UPDATE accounts SET totp_ciphertext = '', updated_at = ?1 WHERE id = ?2",
                     params![&now, aid],
@@ -2306,12 +2309,20 @@ impl Database {
 
     /// 根据当前数据库与同级 `plugins/` 目录推断 `official.icloud-hme-suite` 插件是否处于激活态
     pub fn is_icloud_hme_plugin_active_for_db(&self) -> bool {
-        const HME_ID: &str = "official.icloud-hme-suite";
+        self.is_official_plugin_active_for_db("official.icloud-hme-suite")
+    }
+
+    /// 根据当前数据库与同级 `plugins/` 目录推断 `official.cloudflare-temp-mail` 插件是否处于激活态
+    pub fn is_cf_temp_mail_plugin_active_for_db(&self) -> bool {
+        self.is_official_plugin_active_for_db("official.cloudflare-temp-mail")
+    }
+
+    fn is_official_plugin_active_for_db(&self, plugin_id: &str) -> bool {
         let Ok(Some(st_val)) = self.get_setting::<serde_json::Value>("plugin_manager_state_v1")
         else {
             return false;
         };
-        let Some(rec) = st_val.get("installed").and_then(|i| i.get(HME_ID)) else {
+        let Some(rec) = st_val.get("installed").and_then(|i| i.get(plugin_id)) else {
             return false;
         };
         let enabled = rec.get("enabled").and_then(|v| v.as_bool()).unwrap_or(false);
@@ -2321,7 +2332,7 @@ impl Database {
         }
         if let Some(root) = self.path.parent() {
             root.join("plugins")
-                .join(HME_ID)
+                .join(plugin_id)
                 .join("manifest.json")
                 .is_file()
         } else {
@@ -2329,8 +2340,37 @@ impl Database {
         }
     }
 
+    fn is_cf_temp_mail_account_id(conn: &Connection, aid: i64) -> bool {
+        let prov: Option<String> = conn
+            .query_row(
+                "SELECT LOWER(TRIM(COALESCE(oauth_provider, ''))) FROM accounts WHERE id = ?1",
+                params![aid],
+                |r| r.get(0),
+            )
+            .optional()
+            .ok()
+            .flatten();
+        matches!(prov.as_deref(), Some("cf_temp_mail"))
+    }
+
+    fn excluded_virtual_providers_sql_list(
+        include_hme: bool,
+        include_cf: bool,
+    ) -> Option<&'static str> {
+        match (include_hme, include_cf) {
+            (true, true) => None,
+            (false, true) => Some("('icloud_hme')"),
+            (true, false) => Some("('cf_temp_mail')"),
+            (false, false) => Some("('icloud_hme', 'cf_temp_mail')"),
+        }
+    }
+
     pub fn mark_all_messages_read(&self, account_id: Option<i64>) -> Result<usize, String> {
-        self.mark_all_messages_read_with_hme(account_id, self.is_icloud_hme_plugin_active_for_db())
+        self.mark_all_messages_read_with_plugins(
+            account_id,
+            self.is_icloud_hme_plugin_active_for_db(),
+            self.is_cf_temp_mail_plugin_active_for_db(),
+        )
     }
 
     pub fn mark_all_messages_read_with_hme(
@@ -2338,8 +2378,24 @@ impl Database {
         account_id: Option<i64>,
         include_hme: bool,
     ) -> Result<usize, String> {
+        self.mark_all_messages_read_with_plugins(
+            account_id,
+            include_hme,
+            self.is_cf_temp_mail_plugin_active_for_db(),
+        )
+    }
+
+    pub fn mark_all_messages_read_with_plugins(
+        &self,
+        account_id: Option<i64>,
+        include_hme: bool,
+        include_cf: bool,
+    ) -> Result<usize, String> {
         let mut conn = self.write_conn()?;
         if let Some(aid) = account_id {
+            if !include_cf && Self::is_cf_temp_mail_account_id(&conn, aid) {
+                return Ok(0);
+            }
             if let Some(alias_email) = Self::resolve_icloud_hme_alias_email(&conn, aid) {
                 if !include_hme {
                     return Ok(0);
@@ -2408,19 +2464,19 @@ impl Database {
                 params![aid],
             )
             .map_err(|e| e.to_string())
-        } else if include_hme {
-            conn.execute("UPDATE messages SET is_read = 1 WHERE is_read = 0", [])
-                .map_err(|e| e.to_string())
-        } else {
-            conn.execute(
+        } else if let Some(excl) = Self::excluded_virtual_providers_sql_list(include_hme, include_cf)
+        {
+            let sql = format!(
                 "UPDATE messages SET is_read = 1
                  WHERE is_read = 0
                    AND account_id NOT IN (
-                       SELECT id FROM accounts WHERE LOWER(TRIM(COALESCE(oauth_provider, ''))) = 'icloud_hme'
-                   )",
-                [],
-            )
-            .map_err(|e| e.to_string())
+                       SELECT id FROM accounts WHERE LOWER(TRIM(COALESCE(oauth_provider, ''))) IN {excl}
+                   )"
+            );
+            conn.execute(&sql, []).map_err(|e| e.to_string())
+        } else {
+            conn.execute("UPDATE messages SET is_read = 1 WHERE is_read = 0", [])
+                .map_err(|e| e.to_string())
         }
     }
 
@@ -2661,9 +2717,13 @@ impl Database {
         Ok(deleted)
     }
 
-    /// 一键清空本地垃圾箱邮件（可限定单个邮箱或全局垃圾箱，兼容跨账号归集的 iCloud HME 虚拟别名）
+    /// 一键清空本地垃圾箱邮件（可限定单个邮箱或全局垃圾箱，兼容跨账号归集的 iCloud HME 与 Cloudflare 临时邮虚拟账号）
     pub fn clear_junk_messages(&self, account_id: Option<i64>) -> Result<usize, String> {
-        self.clear_junk_messages_with_hme(account_id, self.is_icloud_hme_plugin_active_for_db())
+        self.clear_junk_messages_with_plugins(
+            account_id,
+            self.is_icloud_hme_plugin_active_for_db(),
+            self.is_cf_temp_mail_plugin_active_for_db(),
+        )
     }
 
     pub fn clear_junk_messages_with_hme(
@@ -2671,10 +2731,26 @@ impl Database {
         account_id: Option<i64>,
         include_hme: bool,
     ) -> Result<usize, String> {
+        self.clear_junk_messages_with_plugins(
+            account_id,
+            include_hme,
+            self.is_cf_temp_mail_plugin_active_for_db(),
+        )
+    }
+
+    pub fn clear_junk_messages_with_plugins(
+        &self,
+        account_id: Option<i64>,
+        include_hme: bool,
+        include_cf: bool,
+    ) -> Result<usize, String> {
         let ids: Vec<i64> = {
             let conn = self.read_conn()?;
             let mut out = Vec::new();
             if let Some(aid) = account_id {
+                if !include_cf && Self::is_cf_temp_mail_account_id(&conn, aid) {
+                    return Ok(0);
+                }
                 if let Some(alias_email) = Self::resolve_icloud_hme_alias_email(&conn, aid) {
                     if !include_hme {
                         return Ok(0);
@@ -2737,15 +2813,16 @@ impl Database {
                     }
                 }
             } else {
-                let sql = if include_hme {
-                    "SELECT id, folder FROM messages"
-                } else {
-                    "SELECT m.id, m.folder
-                     FROM messages m
-                     JOIN accounts a ON a.id = m.account_id
-                     WHERE LOWER(TRIM(COALESCE(a.oauth_provider, ''))) != 'icloud_hme'"
+                let sql = match Self::excluded_virtual_providers_sql_list(include_hme, include_cf) {
+                    None => "SELECT id, folder FROM messages".to_string(),
+                    Some(excl) => format!(
+                        "SELECT m.id, m.folder
+                         FROM messages m
+                         JOIN accounts a ON a.id = m.account_id
+                         WHERE LOWER(TRIM(COALESCE(a.oauth_provider, ''))) NOT IN {excl}"
+                    ),
                 };
-                let mut stmt = conn.prepare(sql).map_err(|e| e.to_string())?;
+                let mut stmt = conn.prepare(&sql).map_err(|e| e.to_string())?;
                 let rows = stmt
                     .query_map([], |r| {
                         Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?))
@@ -3015,7 +3092,7 @@ impl Database {
         account_id: Option<i64>,
         limit: usize,
     ) -> Result<Vec<MailMessageSummary>, String> {
-        self.list_messages_with_hme(account_id, limit, true)
+        self.list_messages_with_plugins(account_id, limit, true, true)
     }
 
     pub fn list_messages_with_hme(
@@ -3023,6 +3100,21 @@ impl Database {
         account_id: Option<i64>,
         limit: usize,
         include_hme: bool,
+    ) -> Result<Vec<MailMessageSummary>, String> {
+        self.list_messages_with_plugins(
+            account_id,
+            limit,
+            include_hme,
+            self.is_cf_temp_mail_plugin_active_for_db(),
+        )
+    }
+
+    pub fn list_messages_with_plugins(
+        &self,
+        account_id: Option<i64>,
+        limit: usize,
+        include_hme: bool,
+        include_cf: bool,
     ) -> Result<Vec<MailMessageSummary>, String> {
         let bounded = limit.clamp(1, 5000) as i64;
         let conn = self.read_conn()?;
@@ -3035,6 +3127,9 @@ impl Database {
                         FROM messages m
                         JOIN accounts a ON a.id = m.account_id";
         if let Some(aid) = account_id {
+            if !include_cf && Self::is_cf_temp_mail_account_id(&conn, aid) {
+                return Ok(Vec::new());
+            }
             if let Some(alias_email) = Self::resolve_icloud_hme_alias_email(&conn, aid) {
                 if !include_hme {
                     return Ok(Vec::new());
@@ -3083,13 +3178,15 @@ impl Database {
                 .map_err(|e| e.to_string())?;
             rows.collect::<Result<Vec<_>, _>>().map_err(|e| e.to_string())
         } else {
-            let hme_clause = if include_hme {
-                ""
-            } else {
-                " WHERE LOWER(COALESCE(a.oauth_provider, '')) != 'icloud_hme'"
-            };
+            let where_clause =
+                match Self::excluded_virtual_providers_sql_list(include_hme, include_cf) {
+                    None => String::new(),
+                    Some(excl) => {
+                        format!(" WHERE LOWER(TRIM(COALESCE(a.oauth_provider, ''))) NOT IN {excl}")
+                    }
+                };
             let sql = format!(
-                "{sql_base}{hme_clause}
+                "{sql_base}{where_clause}
                  ORDER BY COALESCE(m.received_at, m.created_at) DESC, m.id DESC LIMIT ?1"
             );
             let mut stmt = conn.prepare(&sql).map_err(|e| e.to_string())?;
@@ -3106,7 +3203,7 @@ impl Database {
         account_id: Option<i64>,
         limit: usize,
     ) -> Result<Vec<MailMessageSummary>, String> {
-        self.search_messages_with_hme(query, account_id, limit, true)
+        self.search_messages_with_plugins(query, account_id, limit, true, true)
     }
 
     pub fn search_messages_with_hme(
@@ -3116,12 +3213,34 @@ impl Database {
         limit: usize,
         include_hme: bool,
     ) -> Result<Vec<MailMessageSummary>, String> {
+        self.search_messages_with_plugins(
+            query,
+            account_id,
+            limit,
+            include_hme,
+            self.is_cf_temp_mail_plugin_active_for_db(),
+        )
+    }
+
+    pub fn search_messages_with_plugins(
+        &self,
+        query: &str,
+        account_id: Option<i64>,
+        limit: usize,
+        include_hme: bool,
+        include_cf: bool,
+    ) -> Result<Vec<MailMessageSummary>, String> {
         let q = query.trim();
         if q.is_empty() {
-            return self.list_messages_with_hme(account_id, limit, include_hme);
+            return self.list_messages_with_plugins(account_id, limit, include_hme, include_cf);
         }
         let bounded = limit.clamp(1, 5000) as i64;
         let conn = self.read_conn()?;
+        if let Some(aid) = account_id {
+            if !include_cf && Self::is_cf_temp_mail_account_id(&conn, aid) {
+                return Ok(Vec::new());
+            }
+        }
         let has_non_ascii = !q.is_ascii();
         let virtual_alias = account_id.and_then(|aid| {
             Self::resolve_icloud_hme_alias_email(&conn, aid).map(|em| (aid, em))
@@ -3154,8 +3273,12 @@ impl Database {
                         let rows = stmt.query_map(params![fts_expr, aid, bounded], Self::row_to_message_summary)?;
                         rows.collect()
                     } else {
-                        if !include_hme {
-                            sql.push_str(" AND LOWER(COALESCE(a.oauth_provider, '')) != 'icloud_hme'");
+                        if let Some(excl) =
+                            Self::excluded_virtual_providers_sql_list(include_hme, include_cf)
+                        {
+                            sql.push_str(&format!(
+                                " AND LOWER(TRIM(COALESCE(a.oauth_provider, ''))) NOT IN {excl}"
+                            ));
                         }
                         sql.push_str(
                             " ORDER BY COALESCE(m.received_at, m.created_at) DESC, m.id DESC LIMIT ?2",
@@ -3185,6 +3308,7 @@ impl Database {
                                 account_id,
                                 rem as i64 + 20,
                                 include_hme,
+                                include_cf,
                             ) {
                                 for item in extra {
                                     if !seen.contains(&item.message_id) {
@@ -3203,7 +3327,7 @@ impl Database {
         }
 
         // 2. 中文长句中间子串、特殊符号或虚拟别名跨账号归集回退参数化 LIKE
-        Self::search_messages_like_conn(&conn, q, account_id, bounded, include_hme)
+        Self::search_messages_like_conn(&conn, q, account_id, bounded, include_hme, include_cf)
     }
 
     fn search_messages_like_conn(
@@ -3212,6 +3336,7 @@ impl Database {
         account_id: Option<i64>,
         bounded: i64,
         include_hme: bool,
+        include_cf: bool,
     ) -> Result<Vec<MailMessageSummary>, String> {
         let escaped_like = format!(
             "%{}%",
@@ -3288,8 +3413,10 @@ impl Database {
                 .map_err(|e| e.to_string())?;
             rows.collect::<Result<Vec<_>, _>>().map_err(|e| e.to_string())
         } else {
-            if !include_hme {
-                sql.push_str(" AND LOWER(COALESCE(a.oauth_provider, '')) != 'icloud_hme'");
+            if let Some(excl) = Self::excluded_virtual_providers_sql_list(include_hme, include_cf) {
+                sql.push_str(&format!(
+                    " AND LOWER(TRIM(COALESCE(a.oauth_provider, ''))) NOT IN {excl}"
+                ));
             }
             sql.push_str(" ORDER BY COALESCE(m.received_at, m.created_at) DESC, m.id DESC LIMIT ?2");
             let mut stmt = conn.prepare(&sql).map_err(|e| e.to_string())?;
@@ -3307,7 +3434,7 @@ impl Database {
         account_id: Option<i64>,
         limit: usize,
     ) -> Result<Vec<FulltextSearchHit>, String> {
-        self.search_messages_fulltext_with_hme(query, account_id, limit, true)
+        self.search_messages_fulltext_with_plugins(query, account_id, limit, true, true)
     }
 
     pub fn search_messages_fulltext_with_hme(
@@ -3317,12 +3444,34 @@ impl Database {
         limit: usize,
         include_hme: bool,
     ) -> Result<Vec<FulltextSearchHit>, String> {
+        self.search_messages_fulltext_with_plugins(
+            query,
+            account_id,
+            limit,
+            include_hme,
+            self.is_cf_temp_mail_plugin_active_for_db(),
+        )
+    }
+
+    pub fn search_messages_fulltext_with_plugins(
+        &self,
+        query: &str,
+        account_id: Option<i64>,
+        limit: usize,
+        include_hme: bool,
+        include_cf: bool,
+    ) -> Result<Vec<FulltextSearchHit>, String> {
         let q = query.trim();
         if q.is_empty() {
             return Ok(Vec::new());
         }
-        let summaries =
-            self.search_messages_with_hme(q, account_id, limit.clamp(1, 100), include_hme)?;
+        let summaries = self.search_messages_with_plugins(
+            q,
+            account_id,
+            limit.clamp(1, 100),
+            include_hme,
+            include_cf,
+        )?;
         if summaries.is_empty() {
             return Ok(Vec::new());
         }
@@ -3552,10 +3701,11 @@ impl Database {
         account_id: Option<i64>,
         limit: usize,
     ) -> Result<Vec<(MailMessageSummary, String, String)>, String> {
-        self.iter_messages_for_filter_with_hme(
+        self.iter_messages_for_filter_with_plugins(
             account_id,
             limit,
             self.is_icloud_hme_plugin_active_for_db(),
+            self.is_cf_temp_mail_plugin_active_for_db(),
         )
     }
 
@@ -3564,6 +3714,21 @@ impl Database {
         account_id: Option<i64>,
         limit: usize,
         include_hme: bool,
+    ) -> Result<Vec<(MailMessageSummary, String, String)>, String> {
+        self.iter_messages_for_filter_with_plugins(
+            account_id,
+            limit,
+            include_hme,
+            self.is_cf_temp_mail_plugin_active_for_db(),
+        )
+    }
+
+    pub fn iter_messages_for_filter_with_plugins(
+        &self,
+        account_id: Option<i64>,
+        limit: usize,
+        include_hme: bool,
+        include_cf: bool,
     ) -> Result<Vec<(MailMessageSummary, String, String)>, String> {
         let bounded = limit.clamp(1, 10_000) as i64;
         let conn = self.read_conn()?;
@@ -3579,6 +3744,9 @@ impl Database {
                     LEFT JOIN message_bodies mb ON mb.message_id = m.id";
         let mut out = Vec::new();
         if let Some(aid) = account_id {
+            if !include_cf && Self::is_cf_temp_mail_account_id(&conn, aid) {
+                return Ok(Vec::new());
+            }
             if let Some(alias_email) = Self::resolve_icloud_hme_alias_email(&conn, aid) {
                 if !include_hme {
                     return Ok(Vec::new());
@@ -3630,13 +3798,15 @@ impl Database {
                 out.push(r.map_err(|e| e.to_string())?);
             }
         } else {
-            let hme_where = if include_hme {
-                ""
-            } else {
-                " WHERE LOWER(TRIM(COALESCE(a.oauth_provider, ''))) != 'icloud_hme'"
-            };
+            let where_clause =
+                match Self::excluded_virtual_providers_sql_list(include_hme, include_cf) {
+                    None => String::new(),
+                    Some(excl) => {
+                        format!(" WHERE LOWER(TRIM(COALESCE(a.oauth_provider, ''))) NOT IN {excl}")
+                    }
+                };
             let sql = format!(
-                "{base}{hme_where} ORDER BY COALESCE(m.received_at, m.created_at) DESC, m.id DESC LIMIT ?1"
+                "{base}{where_clause} ORDER BY COALESCE(m.received_at, m.created_at) DESC, m.id DESC LIMIT ?1"
             );
             let mut stmt = conn.prepare(&sql).map_err(|e| e.to_string())?;
             let rows = stmt
@@ -4245,23 +4415,36 @@ impl Database {
     }
 
     pub fn dashboard_overview(&self) -> Result<DashboardOverview, String> {
-        self.dashboard_overview_with_hme(true)
+        self.dashboard_overview_with_plugins(true, true)
     }
 
     pub fn dashboard_overview_with_hme(&self, include_hme: bool) -> Result<DashboardOverview, String> {
+        self.dashboard_overview_with_plugins(
+            include_hme,
+            self.is_cf_temp_mail_plugin_active_for_db(),
+        )
+    }
+
+    pub fn dashboard_overview_with_plugins(
+        &self,
+        include_hme: bool,
+        include_cf: bool,
+    ) -> Result<DashboardOverview, String> {
         let conn = self.read_conn()?;
         let mut status_counts: HashMap<String, usize> = HashMap::new();
         let mut total_accounts = 0usize;
         let mut healthy_accounts = 0usize;
         let mut abnormal_accounts = 0usize;
+        let excl_providers = Self::excluded_virtual_providers_sql_list(include_hme, include_cf);
 
         {
-            let acc_sql = if include_hme {
-                "SELECT status, COUNT(*) FROM accounts GROUP BY status"
-            } else {
-                "SELECT status, COUNT(*) FROM accounts WHERE LOWER(COALESCE(oauth_provider, '')) != 'icloud_hme' GROUP BY status"
+            let acc_sql = match excl_providers {
+                None => "SELECT status, COUNT(*) FROM accounts GROUP BY status".to_string(),
+                Some(excl) => format!(
+                    "SELECT status, COUNT(*) FROM accounts WHERE LOWER(TRIM(COALESCE(oauth_provider, ''))) NOT IN {excl} GROUP BY status"
+                ),
             };
-            let mut stmt = conn.prepare(acc_sql).map_err(|e| e.to_string())?;
+            let mut stmt = conn.prepare(&acc_sql).map_err(|e| e.to_string())?;
             let rows = stmt
                 .query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?)))
                 .map_err(|e| e.to_string())?;
@@ -4279,7 +4462,11 @@ impl Database {
             }
         }
 
-        let hme_msg_filter = "account_id NOT IN (SELECT id FROM accounts WHERE LOWER(COALESCE(oauth_provider, '')) = 'icloud_hme')";
+        let virtual_msg_filter = excl_providers.map(|excl| {
+            format!(
+                "account_id NOT IN (SELECT id FROM accounts WHERE LOWER(TRIM(COALESCE(oauth_provider, ''))) IN {excl})"
+            )
+        });
 
         let mut total_messages = 0usize;
         let mut unread_messages = 0usize;
@@ -4287,24 +4474,23 @@ impl Database {
         let mut special_folder_messages = 0usize;
         let mut sent_messages = 0usize;
         {
-            let msg_agg_sql = if include_hme {
-                "SELECT folder,
+            let msg_agg_sql = match virtual_msg_filter {
+                None => "SELECT folder,
                         COUNT(*),
                         COALESCE(SUM(CASE WHEN COALESCE(is_read, 0) = 0 THEN 1 ELSE 0 END), 0),
                         COALESCE(SUM(CASE WHEN COALESCE(is_starred, 0) = 1 THEN 1 ELSE 0 END), 0)
                  FROM messages
                  GROUP BY folder"
-                    .to_string()
-            } else {
-                format!(
+                    .to_string(),
+                Some(ref flt) => format!(
                     "SELECT folder,
                             COUNT(*),
                             COALESCE(SUM(CASE WHEN COALESCE(is_read, 0) = 0 THEN 1 ELSE 0 END), 0),
                             COALESCE(SUM(CASE WHEN COALESCE(is_starred, 0) = 1 THEN 1 ELSE 0 END), 0)
                      FROM messages
-                     WHERE {hme_msg_filter}
+                     WHERE {flt}
                      GROUP BY folder"
-                )
+                ),
             };
             let mut f_stmt = conn.prepare(&msg_agg_sql).map_err(|e| e.to_string())?;
             let f_rows = f_stmt
@@ -4358,10 +4544,9 @@ impl Database {
 
         let mut messages_per_hour = Vec::new();
         {
-            let trend_where = if include_hme {
-                String::new()
-            } else {
-                format!("WHERE {hme_msg_filter}")
+            let trend_where = match virtual_msg_filter {
+                None => String::new(),
+                Some(ref flt) => format!("WHERE {flt}"),
             };
             let trend_sql = format!(
                 "SELECT CASE WHEN received_at LIKE '20__-%' THEN substr(received_at, 1, 13) ELSE substr(created_at, 1, 13) END AS hr, COUNT(*)
@@ -4385,7 +4570,7 @@ impl Database {
             messages_per_hour.reverse();
         }
 
-        let recent_messages = self.list_messages_with_hme(None, 6, include_hme)?;
+        let recent_messages = self.list_messages_with_plugins(None, 6, include_hme, include_cf)?;
 
         Ok(DashboardOverview {
             total_accounts,
@@ -4407,21 +4592,34 @@ impl Database {
 
     /// 查询最近到达的一条包含提取验证码/匹配值的记录：(验证码, 归属邮箱, 邮件标题)
     pub fn latest_verification_code(&self) -> Option<(String, String, String)> {
-        self.latest_verification_code_with_hme(true)
+        self.latest_verification_code_with_plugins(true, true)
     }
 
     pub fn latest_verification_code_with_hme(&self, include_hme: bool) -> Option<(String, String, String)> {
+        self.latest_verification_code_with_plugins(
+            include_hme,
+            self.is_cf_temp_mail_plugin_active_for_db(),
+        )
+    }
+
+    pub fn latest_verification_code_with_plugins(
+        &self,
+        include_hme: bool,
+        include_cf: bool,
+    ) -> Option<(String, String, String)> {
         let conn = self.read_conn().ok()?;
-        let hme_clause = if include_hme {
-            ""
-        } else {
-            " AND LOWER(COALESCE(a.oauth_provider, '')) != 'icloud_hme'"
+        let virtual_clause = match Self::excluded_virtual_providers_sql_list(include_hme, include_cf)
+        {
+            None => String::new(),
+            Some(excl) => format!(
+                " AND LOWER(TRIM(COALESCE(a.oauth_provider, ''))) NOT IN {excl}"
+            ),
         };
         let sql = format!(
             "SELECT m.matched_values_json, a.email, m.subject
              FROM messages m
              JOIN accounts a ON a.id = m.account_id
-             WHERE m.matched_values_json <> '[]' AND m.matched_values_json <> ''{hme_clause}
+             WHERE m.matched_values_json <> '[]' AND m.matched_values_json <> ''{virtual_clause}
              ORDER BY COALESCE(m.received_at, m.created_at) DESC, m.id DESC
              LIMIT 30"
         );

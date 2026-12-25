@@ -1,3 +1,4 @@
+pub mod cf_temp_mail;
 pub mod config;
 pub mod crypto;
 pub mod db;
@@ -86,10 +87,9 @@ use crate::win_native::{
     begin_smooth_window_drag, begin_smooth_window_resize, bring_window_to_front,
     current_cursor_physical_pos, find_cli_eml_argument, invoke_win11_snap_layouts,
     is_window_bounds_visible_on_monitors, monitor_work_area_for_point,
-    prepare_invisible_prewarm_window, set_window_screen_capture_protection,
-    show_and_focus_tray_popup, spawn_wakeup_listener, tray_overflow_flyout_rect_for_point,
-    trim_app_and_webview_working_set, ExecutionAwakeGuard, GlobalHotkeyAction,
-    GlobalHotkeyController, SingleInstanceAcquire,
+    release_single_instance_lock, set_window_screen_capture_protection, show_and_focus_tray_popup,
+    spawn_wakeup_listener, tray_overflow_flyout_rect_for_point, trim_app_and_webview_working_set,
+    ExecutionAwakeGuard, GlobalHotkeyAction, GlobalHotkeyController, SingleInstanceAcquire,
 };
 use serde::Serialize;
 use std::collections::{HashMap, HashSet};
@@ -218,11 +218,22 @@ impl AppState {
     }
 }
 
+/// 判断账号在当前已激活插件集合下是否应向主工作区、托盘与导出层可见（停用插件时无损隐藏虚拟账号）
+pub(crate) fn is_account_visible_with_plugins(
+    acc: &EmailAccount,
+    hme_active: bool,
+    cf_active: bool,
+) -> bool {
+    (hme_active || !icloud_hme::is_icloud_hme_alias_account(acc))
+        && (cf_active || !cf_temp_mail::is_cf_temp_mail_account(acc))
+}
+
 /// 统一退出与热更新重启前的全量清理：停止后台任务/API/IDLE/HME 调度器，并销毁全部非 `main` 子窗口以防残余 WebView 阻塞进程退出
 fn prepare_full_app_shutdown(app: &AppHandle, state: &AppState) {
     state.force_exit.store(true, Ordering::SeqCst);
     state.fetch_cancel.store(true, Ordering::SeqCst);
     state.alive_check_cancel.store(true, Ordering::SeqCst);
+    release_single_instance_lock(&state.paths.root);
     state.local_api.stop();
     if let Ok(mut watchers) = state.idle_watchers.lock() {
         for (_, (_, stop_tx)) in watchers.drain() {
@@ -416,10 +427,12 @@ fn refresh_tray_dynamic_labels(app: &AppHandle) {
         .unwrap_or_else(|| resolve_rust_locale(&st.db.load_ui_preferences().language).to_string());
 
     let hme_active = plugins::is_icloud_hme_plugin_active(&st.db, &st.paths);
+    let cf_active = plugins::is_cf_temp_mail_plugin_active(&st.db, &st.paths);
     let latest_code_opt = if is_locked {
         None
     } else {
-        st.db.latest_verification_code_with_hme(hme_active)
+        st.db
+            .latest_verification_code_with_plugins(hme_active, cf_active)
     };
     let copy_label = if is_locked {
         match locale.as_str() {
@@ -536,7 +549,7 @@ fn refresh_tray_dynamic_labels(app: &AppHandle) {
         }
     }
 
-    if let Ok(ov) = st.db.dashboard_overview_with_hme(hme_active) {
+    if let Ok(ov) = st.db.dashboard_overview_with_plugins(hme_active, cf_active) {
         let tip = format_tray_tooltip_summary_localized(
             &locale,
             ov.total_accounts,
@@ -595,11 +608,15 @@ fn build_tray_menu_state_payload(app: &AppHandle) -> TrayMenuStatePayload {
         (0, 0, 0, 0, 0, 0, String::new(), String::new(), String::new())
     } else {
         let hme_active = plugins::is_icloud_hme_plugin_active(&st.db, &st.paths);
-        let ov = st.db.dashboard_overview_with_hme(hme_active).ok();
+        let cf_active = plugins::is_cf_temp_mail_plugin_active(&st.db, &st.paths);
+        let ov = st
+            .db
+            .dashboard_overview_with_plugins(hme_active, cf_active)
+            .ok();
         let idle_cnt = st.idle_watchers.lock().map(|g| g.len()).unwrap_or(0);
         let (code, email, subj) = st
             .db
-            .latest_verification_code_with_hme(hme_active)
+            .latest_verification_code_with_plugins(hme_active, cf_active)
             .unwrap_or_default();
         (
             ov.as_ref().map(|o| o.total_accounts).unwrap_or(0),
@@ -1069,12 +1086,13 @@ fn tray_menu_action_cmd(
             {
                 state.fetch_cancel.store(false, Ordering::SeqCst);
                 let hme_active = plugins::is_icloud_hme_plugin_active(&state.db, &state.paths);
+                let cf_active = plugins::is_cf_temp_mail_plugin_active(&state.db, &state.paths);
                 let targets: Vec<EmailAccount> = state
                     .db
                     .list_accounts()
                     .unwrap_or_default()
                     .into_iter()
-                    .filter(|a| hme_active || !icloud_hme::is_icloud_hme_alias_account(a))
+                    .filter(|a| is_account_visible_with_plugins(a, hme_active, cf_active))
                     .collect();
                 if targets.is_empty() {
                     state.fetch_running.store(false, Ordering::SeqCst);
@@ -1221,7 +1239,11 @@ fn copy_latest_code_and_notify(app: &AppHandle, system_notify: bool) {
         return;
     }
     let hme_active = plugins::is_icloud_hme_plugin_active(&st.db, &st.paths);
-    match st.db.latest_verification_code_with_hme(hme_active) {
+    let cf_active = plugins::is_cf_temp_mail_plugin_active(&st.db, &st.paths);
+    match st
+        .db
+        .latest_verification_code_with_plugins(hme_active, cf_active)
+    {
         Some((code, email, subject)) => {
             let burn_secs = st.db.load_enterprise_settings().clipboard_burn_seconds;
             if copy_text_with_optional_burn(&code, burn_secs).is_ok() {
@@ -1393,6 +1415,9 @@ pub(crate) async fn probe_account_connection_with_self_heal(
 ) -> Result<String, String> {
     if icloud_hme::is_icloud_hme_alias_account(account) {
         return icloud_hme::probe_hme_alias_alive(db, account, proxy).await;
+    }
+    if cf_temp_mail::is_cf_temp_mail_account(account) {
+        return cf_temp_mail::probe_cf_temp_mail_alive(db, account, proxy).await;
     }
     let aid = account.account_id.unwrap_or(0);
     let allow_persist_heal = aid > 0 && !oauth::is_explicit_oauth_cred_mode();
@@ -1598,6 +1623,62 @@ async fn execute_single_account_fetch_unlocked(
             };
         }
     };
+
+    if cf_temp_mail::is_cf_temp_mail_account(&account) {
+        if !plugins::is_cf_temp_mail_plugin_active(db, paths) {
+            return AccountFetchSummary {
+                account_id,
+                email: account.email,
+                status: AccountStatus::Cancelled,
+                status_label: AccountStatus::Cancelled.label().to_string(),
+                detail: "Cloudflare 域名临时邮箱套件插件已停用，已跳过收信".to_string(),
+                fetched_count: 0,
+                inserted_count: 0,
+            };
+        }
+        let cf_res = {
+            let _permit = throttle.acquire(&route.identity).await;
+            cf_temp_mail::sync_cf_temp_mail_for_account(
+                db,
+                paths,
+                logger,
+                &account,
+                route.proxy.as_ref(),
+            )
+            .await
+        };
+        return match cf_res {
+            Ok((fetched_count, inserted_count, detail)) => {
+                let _ = db.update_account_status(account_id, AccountStatus::Success, &detail);
+                AccountFetchSummary {
+                    account_id,
+                    email: account.email,
+                    status: AccountStatus::Success,
+                    status_label: AccountStatus::Success.label().to_string(),
+                    detail,
+                    fetched_count,
+                    inserted_count,
+                }
+            }
+            Err(err) => {
+                let st = if err.contains("HTTP 401") || err.contains("HTTP 403") {
+                    AccountStatus::AuthFailed
+                } else {
+                    AccountStatus::NetworkError
+                };
+                let _ = db.update_account_status(account_id, st, &err);
+                AccountFetchSummary {
+                    account_id,
+                    email: account.email,
+                    status: st,
+                    status_label: st.label().to_string(),
+                    detail: err,
+                    fetched_count: 0,
+                    inserted_count: 0,
+                }
+            }
+        };
+    }
 
     if icloud_hme::is_icloud_hme_alias_account(&account) {
         if !plugins::is_icloud_hme_plugin_active(db, paths) {
@@ -2228,6 +2309,7 @@ pub(crate) fn sync_idle_watchers(app: &AppHandle) {
             if acc.realtime_idle
                 && acc.protocol == ProtocolType::Imap
                 && !icloud_hme::is_icloud_hme_alias_account(&acc)
+                && !cf_temp_mail::is_cf_temp_mail_account(&acc)
             {
                 let fp = compute_idle_watcher_fingerprint(&acc, &ent);
                 desired_map.insert(aid, (acc, fp));
@@ -2287,6 +2369,7 @@ pub(crate) fn sync_idle_watchers(app: &AppHandle) {
                 if !fresh_acc.realtime_idle
                     || fresh_acc.protocol != ProtocolType::Imap
                     || icloud_hme::is_icloud_hme_alias_account(&fresh_acc)
+                    || cf_temp_mail::is_cf_temp_mail_account(&fresh_acc)
                 {
                     break;
                 }
@@ -2484,17 +2567,23 @@ async fn bootstrap_workspace(state: State<'_, AppState>) -> Result<BootstrapSnap
         }
 
         let hme_active = plugins::is_icloud_hme_plugin_active(&db, &paths);
+        let cf_active = plugins::is_cf_temp_mail_plugin_active(&db, &paths);
         let recent_logs = logger.recent_lines();
-        let overview = db.dashboard_overview_with_hme(hme_active)?;
+        let overview = db.dashboard_overview_with_plugins(hme_active, cf_active)?;
         let mut accounts = db.list_accounts()?;
         let mut groups = db.list_groups()?;
+        if !hme_active || !cf_active {
+            accounts.retain(|a| is_account_visible_with_plugins(a, hme_active, cf_active));
+        }
         if !hme_active {
-            accounts.retain(|a| !icloud_hme::is_icloud_hme_alias_account(a));
             groups.retain(|g| g.name != icloud_hme::ICLOUD_HME_GROUP_NAME);
+        }
+        if !cf_active {
+            groups.retain(|g| g.name != cf_temp_mail::CF_TEMP_MAIL_GROUP_NAME);
         }
         let tags = db.list_tags()?;
         let proxies = db.list_proxies()?;
-        let messages = db.list_messages_with_hme(None, 500, hme_active)?;
+        let messages = db.list_messages_with_plugins(None, 500, hme_active, cf_active)?;
         let launch_eml = raw_eml_opt
             .filter(|s| !s.trim().is_empty())
             .and_then(|p| parse_eml_path_to_detail(Path::new(&p), &raw_enterprise).ok());
@@ -2562,16 +2651,23 @@ fn get_preset_providers() -> Vec<ProviderPreset> {
 fn get_dashboard_overview(state: State<'_, AppState>) -> Result<DashboardOverview, String> {
     state.ensure_unlocked()?;
     let hme_active = plugins::is_icloud_hme_plugin_active(&state.db, &state.paths);
-    state.db.dashboard_overview_with_hme(hme_active)
+    let cf_active = plugins::is_cf_temp_mail_plugin_active(&state.db, &state.paths);
+    state
+        .db
+        .dashboard_overview_with_plugins(hme_active, cf_active)
 }
 
 #[tauri::command]
 fn list_groups(state: State<'_, AppState>) -> Result<Vec<Group>, String> {
     state.ensure_unlocked()?;
     let hme_active = plugins::is_icloud_hme_plugin_active(&state.db, &state.paths);
+    let cf_active = plugins::is_cf_temp_mail_plugin_active(&state.db, &state.paths);
     let mut groups = state.db.list_groups()?;
     if !hme_active {
         groups.retain(|g| g.name != icloud_hme::ICLOUD_HME_GROUP_NAME);
+    }
+    if !cf_active {
+        groups.retain(|g| g.name != cf_temp_mail::CF_TEMP_MAIL_GROUP_NAME);
     }
     Ok(groups)
 }
@@ -2631,11 +2727,12 @@ fn assign_tag_to_accounts(
 fn list_accounts(state: State<'_, AppState>) -> Result<Vec<EmailAccount>, String> {
     state.ensure_unlocked()?;
     let hme_active = plugins::is_icloud_hme_plugin_active(&state.db, &state.paths);
+    let cf_active = plugins::is_cf_temp_mail_plugin_active(&state.db, &state.paths);
     Ok(state
         .db
         .list_accounts()?
         .into_iter()
-        .filter(|a| hme_active || !icloud_hme::is_icloud_hme_alias_account(a))
+        .filter(|a| is_account_visible_with_plugins(a, hme_active, cf_active))
         .map(EmailAccount::with_hydrated_flags)
         .collect())
 }
@@ -2668,6 +2765,7 @@ fn add_or_update_account(
         &state.icloud_hme,
         std::slice::from_ref(&account.email),
     );
+    cf_temp_mail::unsuppress_cf_desk_emails(&state.db, std::slice::from_ref(&account.email));
     sync_idle_watchers(&app);
     state.emit_log(
         &app,
@@ -2694,6 +2792,9 @@ fn toggle_account_realtime_idle(
         .ok_or_else(|| "找不到该邮箱账号".to_string())?;
     if icloud_hme::is_icloud_hme_alias_account(&acc) {
         return Err("iCloud 隐藏邮件别名虚拟账号不支持开启 IMAP IDLE 实时推送（可在 HME 工作台绑定主收件箱开启实时接码）".to_string());
+    }
+    if cf_temp_mail::is_cf_temp_mail_account(&acc) {
+        return Err("Cloudflare 域名临时邮箱虚拟账号不支持开启 IMAP IDLE 实时推送".to_string());
     }
     if enabled && acc.protocol != ProtocolType::Imap {
         return Err("实时接码监听 (IMAP IDLE) 仅支持 IMAP 协议账号".to_string());
@@ -2868,6 +2969,7 @@ async fn confirm_import_accounts(
     let res = state.db.add_accounts(&prepared)?;
     clear_all_cached_oauth_tokens();
     icloud_hme::unsuppress_hme_desk_emails(&state.db, &state.icloud_hme, &imported_emails);
+    cf_temp_mail::unsuppress_cf_desk_emails(&state.db, &imported_emails);
     sync_idle_watchers(&app);
     let proxy_suffix = if bound_proxy_count > 0 {
         format!("，自动绑定专属代理 {bound_proxy_count} 个")
@@ -2937,14 +3039,20 @@ fn delete_accounts(
         }
     }
     let id_set: HashSet<i64> = account_ids.iter().copied().collect();
-    let deleted_hme_emails: Vec<String> = state
-        .db
-        .list_accounts()
-        .unwrap_or_default()
-        .into_iter()
+    let existing_list = state.db.list_accounts().unwrap_or_default();
+    let deleted_hme_emails: Vec<String> = existing_list
+        .iter()
         .filter(|a| {
             a.account_id.map(|id| id_set.contains(&id)).unwrap_or(false)
                 && icloud_hme::is_icloud_hme_alias_account(a)
+        })
+        .map(|a| a.email.clone())
+        .collect();
+    let deleted_cf_emails: Vec<String> = existing_list
+        .into_iter()
+        .filter(|a| {
+            a.account_id.map(|id| id_set.contains(&id)).unwrap_or(false)
+                && cf_temp_mail::is_cf_temp_mail_account(a)
         })
         .map(|a| a.email)
         .collect();
@@ -2957,6 +3065,9 @@ fn delete_accounts(
             &state.icloud_hme,
             &deleted_hme_emails,
         );
+    }
+    if !deleted_cf_emails.is_empty() {
+        cf_temp_mail::suppress_deleted_cf_desk_emails(&state.db, &deleted_cf_emails);
     }
     sync_idle_watchers(&app);
     state.emit_log(&app, "INFO", &format!("已删除 {count} 个邮箱账号及关联缓存"));
@@ -2990,9 +3101,10 @@ fn start_batch_fetch(
 
     let targets: Vec<EmailAccount> = if account_ids.is_empty() {
         let hme_active = plugins::is_icloud_hme_plugin_active(&state.db, &state.paths);
+        let cf_active = plugins::is_cf_temp_mail_plugin_active(&state.db, &state.paths);
         all_accounts
             .into_iter()
-            .filter(|a| hme_active || !icloud_hme::is_icloud_hme_alias_account(a))
+            .filter(|a| is_account_visible_with_plugins(a, hme_active, cf_active))
             .collect()
     } else {
         let id_set: HashSet<i64> = account_ids.into_iter().collect();
@@ -3212,7 +3324,10 @@ async fn fetch_single_account_quick_cmd(
         let _ = app.emit("accounts-updated", ());
         res
     } else {
-        execute_single_account_fetch_unlocked(
+        if cf_temp_mail::is_cf_temp_mail_account(&acc) {
+            ensure_cf_temp_mail_plugin_enabled(&state)?;
+        }
+        let s = execute_single_account_fetch_unlocked(
             &state.db,
             &state.paths,
             &state.logger,
@@ -3221,7 +3336,9 @@ async fn fetch_single_account_quick_cmd(
             acc,
             &request,
         )
-        .await
+        .await;
+        let _ = app.emit("accounts-updated", ());
+        s
     };
 
     let new_messages = if summary.inserted_count > 0 {
@@ -3324,9 +3441,10 @@ fn start_batch_alive_check_cmd(
     };
     let targets: Vec<EmailAccount> = if account_ids.is_empty() {
         let hme_active = plugins::is_icloud_hme_plugin_active(&state.db, &state.paths);
+        let cf_active = plugins::is_cf_temp_mail_plugin_active(&state.db, &state.paths);
         all_accounts
             .into_iter()
-            .filter(|a| hme_active || !icloud_hme::is_icloud_hme_alias_account(a))
+            .filter(|a| is_account_visible_with_plugins(a, hme_active, cf_active))
             .collect()
     } else {
         let id_set: HashSet<i64> = account_ids.into_iter().collect();
@@ -3492,11 +3610,13 @@ fn search_messages_fulltext_cmd(
 ) -> Result<Vec<FulltextSearchHit>, String> {
     state.ensure_unlocked()?;
     let hme_active = plugins::is_icloud_hme_plugin_active(&state.db, &state.paths);
-    state.db.search_messages_fulltext_with_hme(
+    let cf_active = plugins::is_cf_temp_mail_plugin_active(&state.db, &state.paths);
+    state.db.search_messages_fulltext_with_plugins(
         &query,
         account_id,
         limit.unwrap_or(24),
         hme_active,
+        cf_active,
     )
 }
 
@@ -3509,11 +3629,16 @@ fn list_messages(
 ) -> Result<Vec<MailMessageSummary>, String> {
     state.ensure_unlocked()?;
     let hme_active = plugins::is_icloud_hme_plugin_active(&state.db, &state.paths);
+    let cf_active = plugins::is_cf_temp_mail_plugin_active(&state.db, &state.paths);
     let lim = limit.unwrap_or(500);
     if let Some(q) = query.filter(|s| !s.trim().is_empty()) {
-        state.db.search_messages_with_hme(&q, account_id, lim, hme_active)
+        state
+            .db
+            .search_messages_with_plugins(&q, account_id, lim, hme_active, cf_active)
     } else {
-        state.db.list_messages_with_hme(account_id, lim, hme_active)
+        state
+            .db
+            .list_messages_with_plugins(account_id, lim, hme_active, cf_active)
     }
 }
 
@@ -3646,9 +3771,10 @@ fn mark_all_messages_read_cmd(
 ) -> Result<usize, String> {
     state.ensure_unlocked()?;
     let hme_active = plugins::is_icloud_hme_plugin_active(&state.db, &state.paths);
+    let cf_active = plugins::is_cf_temp_mail_plugin_active(&state.db, &state.paths);
     let n = state
         .db
-        .mark_all_messages_read_with_hme(account_id, hme_active)?;
+        .mark_all_messages_read_with_plugins(account_id, hme_active, cf_active)?;
     refresh_tray_dynamic_labels(&app);
     Ok(n)
 }
@@ -3774,6 +3900,13 @@ async fn delete_messages_with_options_cmd(
                 ));
                 continue;
             }
+            if cf_temp_mail::is_cf_temp_mail_account(&acc) {
+                remote_errors.push(format!(
+                    "{}: Cloudflare 域名临时邮箱不支持通过 IMAP 直接删除云端原件，已仅清理本地记录",
+                    acc.email
+                ));
+                continue;
+            }
             let proxy = match state.route_resolver.resolve(&state.db, &acc) {
                 Ok(route) => route.proxy,
                 Err(e) => {
@@ -3865,9 +3998,10 @@ fn clear_junk_messages_cmd(
 ) -> Result<usize, String> {
     state.ensure_unlocked()?;
     let hme_active = plugins::is_icloud_hme_plugin_active(&state.db, &state.paths);
+    let cf_active = plugins::is_cf_temp_mail_plugin_active(&state.db, &state.paths);
     let n = state
         .db
-        .clear_junk_messages_with_hme(account_id, hme_active)?;
+        .clear_junk_messages_with_plugins(account_id, hme_active, cf_active)?;
     if n > 0 {
         refresh_tray_dynamic_labels(&app);
         state.emit_log(&app, "INFO", &format!("已清空 {n} 封本地垃圾箱邮件"));
@@ -3974,6 +4108,7 @@ fn import_encrypted_backup_cmd(
         hk.set_enabled(restored_ent.global_hotkeys_enabled);
     }
     let _ = icloud_hme::reconcile_icloud_hme_to_maildesk_accounts(&state.db, &state.paths);
+    let _ = cf_temp_mail::reconcile_cf_temp_mail_to_maildesk_accounts(&state.db, &state.paths);
     icloud_hme::sync_scheduler_with_persisted_state(
         &app,
         &state.db,
@@ -3987,6 +4122,7 @@ fn import_encrypted_backup_cmd(
     let _ = app.emit("plugins-updated", ());
     let _ = app.emit("accounts-updated", ());
     let _ = app.emit("icloud-hme-updated", ());
+    let _ = app.emit("cf-temp-mail-updated", ());
     let _ = app.emit("tray-state-updated", build_tray_menu_state_payload(&app));
 
     state.emit_log(
@@ -4154,12 +4290,12 @@ async fn deliver_single_draft_for_account(
     draft: &OutgoingDraft,
 ) -> AccountSendOutcome {
     let aid = acc.account_id.unwrap_or(0);
-    if icloud_hme::is_icloud_hme_alias_account(&acc) {
+    if icloud_hme::is_icloud_hme_alias_account(&acc) || cf_temp_mail::is_cf_temp_mail_account(&acc) {
         return AccountSendOutcome {
             account_id: aid,
             email: acc.email,
             status: SendStatus::ValidationError,
-            detail: "iCloud 隐藏邮件别名虚拟账号不支持直接作为发件箱发送邮件".to_string(),
+            detail: "只收虚拟邮箱账号（iCloud 隐藏别名 / Cloudflare 临时邮）不支持直接作为发件箱发送邮件".to_string(),
         };
     }
     let route = match state.route_resolver.resolve(&state.db, &acc) {
@@ -4293,9 +4429,9 @@ async fn send_mail_batch(
         let Some(acc) = state.db.get_account(aid)? else {
             continue;
         };
-        if icloud_hme::is_icloud_hme_alias_account(&acc) {
+        if icloud_hme::is_icloud_hme_alias_account(&acc) || cf_temp_mail::is_cf_temp_mail_account(&acc) {
             return Err(format!(
-                "账号 {} 为 iCloud 隐藏邮件别名虚拟账号，仅用于收信接码，不支持直接发信",
+                "账号 {} 为只收虚拟邮箱账号，仅用于收信接码，不支持直接发信",
                 acc.email
             ));
         }
@@ -4329,9 +4465,9 @@ async fn send_mail_merge_batch_cmd(
     let mut senders = Vec::new();
     for aid in &request.sender_account_ids {
         if let Some(acc) = state.db.get_account(*aid)? {
-            if icloud_hme::is_icloud_hme_alias_account(&acc) {
+            if icloud_hme::is_icloud_hme_alias_account(&acc) || cf_temp_mail::is_cf_temp_mail_account(&acc) {
                 return Err(format!(
-                    "账号 {} 为 iCloud 隐藏邮件别名虚拟账号，仅用于收信接码，不支持轮换群发投递",
+                    "账号 {} 为只收虚拟邮箱账号，仅用于收信接码，不支持轮换群发投递",
                     acc.email
                 ));
             }
@@ -4439,8 +4575,8 @@ async fn probe_account_smtp(
         .db
         .get_account(account_id)?
         .ok_or_else(|| "找不到该邮箱账号".to_string())?;
-    if icloud_hme::is_icloud_hme_alias_account(&acc) {
-        return Err("iCloud 隐藏邮件别名虚拟账号不支持 SMTP 发件探测".to_string());
+    if icloud_hme::is_icloud_hme_alias_account(&acc) || cf_temp_mail::is_cf_temp_mail_account(&acc) {
+        return Err("只收虚拟邮箱账号不支持 SMTP 发件探测".to_string());
     }
     let route = state.route_resolver.resolve(&state.db, &acc)?;
     let (st, det) = send_smtp_probe(
@@ -4473,8 +4609,8 @@ async fn discover_account_server(
         .db
         .get_account(account_id)?
         .ok_or_else(|| "找不到该邮箱账号".to_string())?;
-    if icloud_hme::is_icloud_hme_alias_account(&acc) {
-        return Err("iCloud 隐藏邮件别名虚拟账号通过 iCloud Web API 同步，无需探测 IMAP 服务器".to_string());
+    if icloud_hme::is_icloud_hme_alias_account(&acc) || cf_temp_mail::is_cf_temp_mail_account(&acc) {
+        return Err("该虚拟邮箱账号通过云端 Web API 免 IMAP 直连同步，无需探测 IMAP 服务器".to_string());
     }
     let route = state.route_resolver.resolve(&state.db, &acc)?;
     let (host, port, sec) = discover_custom_imap(&acc, route.proxy.as_ref()).await?;
@@ -4718,8 +4854,8 @@ async fn rescue_junk_to_inbox_now_cmd(
         .db
         .get_account(account_id)?
         .ok_or_else(|| "找不到该邮箱账号".to_string())?;
-    if icloud_hme::is_icloud_hme_alias_account(&acc) {
-        return Err("iCloud 隐藏邮件别名虚拟账号不支持远端垃圾箱搬移操作".to_string());
+    if icloud_hme::is_icloud_hme_alias_account(&acc) || cf_temp_mail::is_cf_temp_mail_account(&acc) {
+        return Err("该虚拟邮箱账号不支持远端垃圾箱搬移操作".to_string());
     }
     let route = state.route_resolver.resolve(&state.db, &acc)?;
     let moved = match acc.protocol {
@@ -5109,10 +5245,11 @@ fn export_data_bundle(
     state.ensure_unlocked()?;
     let p = Path::new(&path);
     let hme_active = plugins::is_icloud_hme_plugin_active(&state.db, &state.paths);
+    let cf_active = plugins::is_cf_temp_mail_plugin_active(&state.db, &state.paths);
     let filter_selected = |list: Vec<EmailAccount>| -> Vec<EmailAccount> {
         let visible: Vec<EmailAccount> = list
             .into_iter()
-            .filter(|a| hme_active || !icloud_hme::is_icloud_hme_alias_account(a))
+            .filter(|a| is_account_visible_with_plugins(a, hme_active, cf_active))
             .collect();
         if let Some(ref ids) = account_ids {
             if !ids.is_empty() {
@@ -5137,7 +5274,7 @@ fn export_data_bundle(
         "messages_csv" => {
             let msgs = state
                 .db
-                .list_messages_with_hme(account_id, 5000, hme_active)?;
+                .list_messages_with_plugins(account_id, 5000, hme_active, cf_active)?;
             export_messages_csv_file(p, &msgs)
         }
         "audit_zip" => export_audit_report_zip(p, &state.db, &state.logger),
@@ -5160,7 +5297,8 @@ pub(crate) fn format_accounts_export_lines(
     }
 
     for a in list {
-        let is_hme = icloud_hme::is_icloud_hme_alias_account(a);
+        let is_hme = icloud_hme::is_icloud_hme_alias_account(a)
+            || cf_temp_mail::is_cf_temp_mail_account(a);
         let email = a.email.trim();
         let sec = if is_hme { "" } else { a.secret.trim() };
         let cid = if is_hme { "" } else { a.client_id.trim() };
@@ -5268,11 +5406,12 @@ fn render_accounts_export_cmd(
 ) -> Result<String, String> {
     state.ensure_unlocked()?;
     let hme_active = plugins::is_icloud_hme_plugin_active(&state.db, &state.paths);
+    let cf_active = plugins::is_cf_temp_mail_plugin_active(&state.db, &state.paths);
     let all: Vec<EmailAccount> = state
         .db
         .list_accounts()?
         .into_iter()
-        .filter(|a| hme_active || !icloud_hme::is_icloud_hme_alias_account(a))
+        .filter(|a| is_account_visible_with_plugins(a, hme_active, cf_active))
         .collect();
     let list: Vec<EmailAccount> = match account_ids {
         Some(ref ids) if !ids.is_empty() => {
@@ -6356,6 +6495,7 @@ async fn download_app_update(
     Ok(path_str)
 }
 
+#[cfg_attr(not(windows), allow(dead_code))]
 pub(crate) fn extract_version_from_filename(path: &Path) -> String {
     let raw_fname = path
         .file_name()
@@ -6388,6 +6528,7 @@ pub(crate) fn extract_version_from_filename(path: &Path) -> String {
     String::new()
 }
 
+#[cfg_attr(not(windows), allow(dead_code))]
 pub(crate) fn encode_powershell_utf8_bom(script: &str) -> Vec<u8> {
     let mut out = Vec::with_capacity(3 + script.len());
     out.extend_from_slice(&[0xEF, 0xBB, 0xBF]);
@@ -6395,6 +6536,7 @@ pub(crate) fn encode_powershell_utf8_bom(script: &str) -> Vec<u8> {
     out
 }
 
+#[cfg_attr(not(any(windows, target_os = "macos")), allow(dead_code))]
 pub(crate) fn is_directory_writable_probe(dir: &Path) -> bool {
     if !dir.is_dir() {
         return false;
@@ -6418,6 +6560,7 @@ pub(crate) fn is_directory_writable_probe(dir: &Path) -> bool {
     }
 }
 
+#[cfg_attr(not(windows), allow(dead_code))]
 pub(crate) const WINDOWS_PORTABLE_UPDATE_PS_SCRIPT: &str = r#"param(
   [int]$TargetPid,
   [string]$CurrentExe,
@@ -6483,6 +6626,7 @@ if ($replaced) {
 }
 "#;
 
+#[cfg_attr(not(windows), allow(dead_code))]
 pub(crate) const WINDOWS_UAC_ELEVATED_LAUNCHER_PS_SCRIPT: &str = r#"param(
   [int]$TargetPid,
   [string]$WorkerScript,
@@ -6529,6 +6673,7 @@ if (($Relaunch -eq "1") -and (Test-Path -LiteralPath $CurrentExe)) {
 }
 "#;
 
+#[cfg_attr(not(windows), allow(dead_code))]
 pub(crate) const WINDOWS_NSIS_SILENT_UPDATE_PS_SCRIPT: &str = r#"param(
   [int]$TargetPid,
   [string]$StagedSetup,
@@ -6787,14 +6932,10 @@ fn stage_and_spawn_windows_nsis_updater(
     Ok(())
 }
 
-#[cfg(target_os = "macos")]
-fn stage_and_spawn_macos_app_updater(
-    staged_zip: &Path,
-    updates_dir: &Path,
-    relaunch: bool,
-) -> Result<bool, String> {
-    let current_exe = std::env::current_exe().map_err(|e| format!("无法获取当前程序路径: {e}"))?;
-    let current_app = current_exe
+/// 从可执行文件路径向上回溯定位所属 macOS `.app` 应用包根目录
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+pub(crate) fn find_ancestor_macos_app_bundle(exe_path: &Path) -> Option<PathBuf> {
+    exe_path
         .ancestors()
         .find(|p| {
             p.file_name()
@@ -6802,9 +6943,46 @@ fn stage_and_spawn_macos_app_updater(
                 .map(|s| s.len() > 4 && s.to_ascii_lowercase().ends_with(".app"))
                 .unwrap_or(false)
         })
-        .map(Path::to_path_buf);
+        .map(Path::to_path_buf)
+}
 
-    let Some(app_bundle) = current_app else {
+/// 在解压后的 macOS 更新暂存目录中查找合法的 `MailDesk.app`（兼容顶层直出与外层包裹一层版本文件夹两种形态）
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+pub(crate) fn locate_macos_app_bundle_in_extracted_dir(extract_dir: &Path) -> Option<PathBuf> {
+    let direct = extract_dir.join("MailDesk.app");
+    if direct.join("Contents").join("Info.plist").is_file() {
+        return Some(direct);
+    }
+    if let Ok(entries) = std::fs::read_dir(extract_dir) {
+        for entry in entries.flatten() {
+            let p = entry.path();
+            if p.is_dir() {
+                if p.file_name()
+                    .and_then(|n| n.to_str())
+                    .map(|s| s.len() > 4 && s.to_ascii_lowercase().ends_with(".app"))
+                    .unwrap_or(false)
+                    && p.join("Contents").join("Info.plist").is_file()
+                {
+                    return Some(p);
+                }
+                let nested = p.join("MailDesk.app");
+                if nested.join("Contents").join("Info.plist").is_file() {
+                    return Some(nested);
+                }
+            }
+        }
+    }
+    None
+}
+
+#[cfg(target_os = "macos")]
+fn stage_and_spawn_macos_app_updater(
+    staged_zip: &Path,
+    updates_dir: &Path,
+    relaunch: bool,
+) -> Result<bool, String> {
+    let current_exe = std::env::current_exe().map_err(|e| format!("无法获取当前程序路径: {e}"))?;
+    let Some(app_bundle) = find_ancestor_macos_app_bundle(&current_exe) else {
         return Ok(false);
     };
     let Some(parent_dir) = app_bundle.parent() else {
@@ -6814,13 +6992,12 @@ fn stage_and_spawn_macos_app_updater(
     if parent_str.starts_with("/Volumes/") || parent_str.contains("/AppTranslocation/") {
         return Ok(false);
     }
-    let write_probe = parent_dir.join(format!(".maildesk-upd-probe-{}", std::process::id()));
-    match std::fs::OpenOptions::new().write(true).create_new(true).open(&write_probe) {
-        Ok(_) => {
-            let _ = std::fs::remove_file(&write_probe);
-        }
-        Err(_) => return Ok(false),
+    if !is_directory_writable_probe(parent_dir) {
+        return Ok(false);
     }
+
+    std::fs::create_dir_all(updates_dir).map_err(|e| format!("创建 macOS 更新暂存目录失败: {e}"))?;
+    enterprise::cleanup_stale_updates_dir(updates_dir, Some(staged_zip));
 
     let extract_dir = updates_dir.join("staged-macos-app");
     if extract_dir.exists() {
@@ -6841,34 +7018,8 @@ fn stage_and_spawn_macos_app_updater(
         return Err("ditto 解压 macOS 更新包返回非零状态".to_string());
     }
 
-    // 兼容顶层直接为 MailDesk.app 或外层包裹一层版本文件夹两种目录形态
-    let mut staged_app: Option<PathBuf> = None;
-    let direct = extract_dir.join("MailDesk.app");
-    if direct.join("Contents/Info.plist").is_file() {
-        staged_app = Some(direct);
-    } else if let Ok(entries) = std::fs::read_dir(&extract_dir) {
-        for entry in entries.flatten() {
-            let p = entry.path();
-            if p.is_dir() {
-                if p.file_name()
-                    .and_then(|n| n.to_str())
-                    .map(|s| s.ends_with(".app"))
-                    .unwrap_or(false)
-                    && p.join("Contents/Info.plist").is_file()
-                {
-                    staged_app = Some(p);
-                    break;
-                }
-                let nested = p.join("MailDesk.app");
-                if nested.join("Contents/Info.plist").is_file() {
-                    staged_app = Some(nested);
-                    break;
-                }
-            }
-        }
-    }
-
-    let new_app = staged_app.ok_or_else(|| "更新压缩包内未找到有效的 MailDesk.app".to_string())?;
+    let new_app = locate_macos_app_bundle_in_extracted_dir(&extract_dir)
+        .ok_or_else(|| "更新压缩包内未找到有效的 MailDesk.app".to_string())?;
     let backup_app = updates_dir.join("MailDesk.prev.app");
     let script_path = updates_dir.join("apply-macos-update.sh");
 
@@ -7251,6 +7402,7 @@ fn get_plugin_workspace_cmd(
 
 fn sync_after_plugin_lifecycle_change(app: &AppHandle, state: &AppState) {
     let _ = icloud_hme::reconcile_icloud_hme_to_maildesk_accounts(&state.db, &state.paths);
+    let _ = cf_temp_mail::reconcile_cf_temp_mail_to_maildesk_accounts(&state.db, &state.paths);
     icloud_hme::sync_scheduler_with_persisted_state(
         app,
         &state.db,
@@ -7261,6 +7413,7 @@ fn sync_after_plugin_lifecycle_change(app: &AppHandle, state: &AppState) {
     refresh_tray_dynamic_labels(app);
     let _ = app.emit("plugins-updated", ());
     let _ = app.emit("accounts-updated", ());
+    let _ = app.emit("cf-temp-mail-updated", ());
 }
 
 #[tauri::command]
@@ -7776,6 +7929,148 @@ async fn run_icloud_hme_scheduler_round_now_cmd(
     Ok(out)
 }
 
+// ======================== Cloudflare 域名临时邮箱套件旗舰插件专属 IPC 接口 ========================
+
+fn ensure_cf_temp_mail_plugin_enabled(state: &AppState) -> Result<(), String> {
+    if !plugins::is_cf_temp_mail_plugin_active(&state.db, &state.paths) {
+        return Err(
+            "「Cloudflare 域名临时邮箱套件」插件当前未安装或已停用，请先在插件中心启用后再执行此操作"
+                .to_string(),
+        );
+    }
+    Ok(())
+}
+
+#[tauri::command]
+fn get_cf_temp_mail_snapshot_cmd(
+    state: State<'_, AppState>,
+) -> Result<cf_temp_mail::CfTempMailWorkspaceSnapshot, String> {
+    state.ensure_unlocked()?;
+    ensure_cf_temp_mail_plugin_enabled(&state)?;
+    let _ = cf_temp_mail::reconcile_cf_temp_mail_to_maildesk_accounts(&state.db, &state.paths);
+    Ok(cf_temp_mail::get_cf_temp_mail_snapshot(&state.db))
+}
+
+#[tauri::command]
+#[allow(clippy::too_many_arguments)]
+async fn save_cf_temp_mail_config_cmd(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    worker_url: String,
+    default_domain: String,
+    site_password: String,
+    admin_password: String,
+    enable_prefix: bool,
+    default_prefix: String,
+    proxy_id: Option<i64>,
+    probe_remote: bool,
+) -> Result<cf_temp_mail::CfTempMailWorkspaceSnapshot, String> {
+    state.ensure_unlocked()?;
+    ensure_cf_temp_mail_plugin_enabled(&state)?;
+    let snap = cf_temp_mail::save_cf_temp_mail_config(
+        &state.db,
+        &state.paths,
+        &state.logger,
+        worker_url,
+        default_domain,
+        site_password,
+        admin_password,
+        enable_prefix,
+        default_prefix,
+        proxy_id,
+        probe_remote,
+    )
+    .await?;
+    let _ = app.emit("accounts-updated", ());
+    let _ = app.emit("cf-temp-mail-updated", ());
+    Ok(snap)
+}
+
+#[tauri::command]
+async fn batch_create_cf_temp_mail_cmd(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    count: usize,
+    domain: String,
+    name_prefix: String,
+    note: String,
+) -> Result<cf_temp_mail::CfTempMailBatchCreateOutcome, String> {
+    state.ensure_unlocked()?;
+    ensure_cf_temp_mail_plugin_enabled(&state)?;
+    let out = cf_temp_mail::batch_create_cf_temp_mail(
+        &state.db,
+        &state.paths,
+        &state.logger,
+        count,
+        domain,
+        name_prefix,
+        note,
+    )
+    .await?;
+    if out.created_count > 0 {
+        refresh_tray_dynamic_labels(&app);
+        let _ = app.emit("accounts-updated", ());
+        let _ = app.emit("cf-temp-mail-updated", ());
+    }
+    Ok(out)
+}
+
+#[tauri::command]
+fn import_cf_temp_mail_jwt_cmd(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    raw_text: String,
+    note: String,
+) -> Result<cf_temp_mail::CfTempMailBatchCreateOutcome, String> {
+    state.ensure_unlocked()?;
+    ensure_cf_temp_mail_plugin_enabled(&state)?;
+    let out = cf_temp_mail::import_cf_temp_mail_jwt(
+        &state.db,
+        &state.paths,
+        &state.logger,
+        raw_text,
+        note,
+    )?;
+    if out.created_count > 0 {
+        refresh_tray_dynamic_labels(&app);
+        let _ = app.emit("accounts-updated", ());
+        let _ = app.emit("cf-temp-mail-updated", ());
+    }
+    Ok(out)
+}
+
+#[tauri::command]
+async fn sync_cf_temp_mail_inbox_cmd(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    address_id: Option<String>,
+) -> Result<usize, String> {
+    state.ensure_unlocked()?;
+    ensure_cf_temp_mail_plugin_enabled(&state)?;
+    let inserted =
+        cf_temp_mail::sync_cf_temp_mail_inbox(&state.db, &state.paths, &state.logger, address_id)
+            .await?;
+    refresh_tray_dynamic_labels(&app);
+    let _ = app.emit("accounts-updated", ());
+    let _ = app.emit("cf-temp-mail-updated", ());
+    Ok(inserted)
+}
+
+#[tauri::command]
+fn delete_cf_temp_mail_address_cmd(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    address_id: String,
+) -> Result<cf_temp_mail::CfTempMailWorkspaceSnapshot, String> {
+    state.ensure_unlocked()?;
+    ensure_cf_temp_mail_plugin_enabled(&state)?;
+    let snap = cf_temp_mail::delete_cf_temp_mail_address(&state.db, &state.paths, &address_id)?;
+    refresh_tray_dynamic_labels(&app);
+    let _ = app.emit("accounts-updated", ());
+    let _ = app.emit("cf-temp-mail-updated", ());
+    Ok(snap)
+}
+
 fn theme_native_bg_color(theme_id: &str) -> tauri::window::Color {
     match theme_id.trim().to_ascii_lowercase().as_str() {
         "sand" => tauri::window::Color(250, 245, 236, 255),
@@ -7889,6 +8184,7 @@ pub fn run() {
         return;
     }
     let _ = icloud_hme::reconcile_icloud_hme_to_maildesk_accounts(&db, &paths);
+    let _ = cf_temp_mail::reconcile_cf_temp_mail_to_maildesk_accounts(&db, &paths);
 
     let logger = Arc::new(AppLogger::new(paths.log_file.clone()));
     let boot_ent = db.load_enterprise_settings();
@@ -8029,7 +8325,7 @@ pub fn run() {
                         // 先把顶层窗口设为 Alpha=0 全透明隐形，再立即进入最终尺寸（含全屏最大化尺寸），
                         // 让 WebView2 在真实可见状态与全屏分辨率下完成 DirectComposition GPU 首帧渲染，
                         // 待前端首帧纹理就绪后再由 reveal_main_window 将 Alpha 切至 255 瞬间完整呈现。
-                        prepare_invisible_prewarm_window(&main_win);
+                        win_native::prepare_invisible_prewarm_window(&main_win);
                         if want_maximized {
                             let _ = main_win.maximize();
                         } else {
@@ -8115,8 +8411,8 @@ pub fn run() {
             }
 
             // 4. 启动所有勾选了「秒级接码模式 (IMAP IDLE)」的长连接守护器与本地 HTTP API 服务
-            sync_idle_watchers(&app.handle().clone());
             if !is_startup_probe {
+                sync_idle_watchers(&app.handle().clone());
                 let st = app.state::<AppState>();
                 st.local_api.sync_with_app(&app.handle().clone());
                 // 若 iCloud HME 插件已启用且定时产号调度器上次处于开启状态，自动恢复后台守护
@@ -8210,13 +8506,15 @@ pub fn run() {
                                 st.fetch_cancel.store(false, Ordering::SeqCst);
                                 let hme_active =
                                     plugins::is_icloud_hme_plugin_active(&st.db, &st.paths);
+                                let cf_active =
+                                    plugins::is_cf_temp_mail_plugin_active(&st.db, &st.paths);
                                 let targets: Vec<EmailAccount> = st
                                     .db
                                     .list_accounts()
                                     .unwrap_or_default()
                                     .into_iter()
                                     .filter(|a| {
-                                        hme_active || !icloud_hme::is_icloud_hme_alias_account(a)
+                                        is_account_visible_with_plugins(a, hme_active, cf_active)
                                     })
                                     .collect();
                                 if targets.is_empty() {
@@ -8352,83 +8650,95 @@ pub fn run() {
                     tokio::time::sleep(Duration::from_millis(600)).await;
                     let st = probe_handle.state::<AppState>();
                     st.logger.info("MailDesk Tauri startup probe passed");
-                    st.force_exit.store(true, Ordering::SeqCst);
+                    prepare_full_app_shutdown(&probe_handle, &st);
                     probe_handle.exit(0);
+                    // 无头 CI (如 GitHub Actions macOS Runner) 下若 Cocoa 事件循环未立即终止，由独立线程保底干净退出 0
+                    std::thread::spawn(|| {
+                        std::thread::sleep(Duration::from_millis(400));
+                        std::process::exit(0);
+                    });
                 });
             }
 
             // 6. 后台 30 秒周期定时收件调度器
-            let handle_sched = app.handle().clone();
-            tauri::async_runtime::spawn(async move {
-                loop {
-                    tokio::time::sleep(Duration::from_secs(30)).await;
-                    let st = handle_sched.state::<AppState>();
-                    if st.fetch_running.load(Ordering::SeqCst) {
-                        continue;
+            if !is_startup_probe {
+                let handle_sched = app.handle().clone();
+                tauri::async_runtime::spawn(async move {
+                    loop {
+                        tokio::time::sleep(Duration::from_secs(30)).await;
+                        let st = handle_sched.state::<AppState>();
+                        if st.fetch_running.load(Ordering::SeqCst) {
+                            continue;
+                        }
+                        let Ok(due_list) = st.db.due_schedules() else {
+                            continue;
+                        };
+                        let Some(first_due) = due_list.into_iter().next() else {
+                            continue;
+                        };
+                        if let Some(sid) = first_due.schedule_id {
+                            let _ = st.db.mark_schedule_ran(sid, first_due.interval_minutes);
+                        }
+                        let Ok(all_accounts) = st.db.list_accounts() else {
+                            continue;
+                        };
+                        let hme_active = plugins::is_icloud_hme_plugin_active(&st.db, &st.paths);
+                        let cf_active = plugins::is_cf_temp_mail_plugin_active(&st.db, &st.paths);
+                        let targets: Vec<EmailAccount> = if let Some(gid) = first_due.group_id {
+                            let ids: HashSet<i64> = st
+                                .db
+                                .group_and_descendant_ids(gid)
+                                .unwrap_or_else(|_| vec![gid])
+                                .into_iter()
+                                .collect();
+                            all_accounts
+                                .into_iter()
+                                .filter(|a| {
+                                    a.group_id.map(|g| ids.contains(&g)).unwrap_or(false)
+                                        && is_account_visible_with_plugins(
+                                            a, hme_active, cf_active,
+                                        )
+                                })
+                                .collect()
+                        } else {
+                            all_accounts
+                                .into_iter()
+                                .filter(|a| {
+                                    is_account_visible_with_plugins(a, hme_active, cf_active)
+                                })
+                                .collect()
+                        };
+                        if targets.is_empty() {
+                            continue;
+                        }
+                        if st
+                            .fetch_running
+                            .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
+                            .is_ok()
+                        {
+                            st.fetch_cancel.store(false, Ordering::SeqCst);
+                            let line = st
+                                .logger
+                                .info(format!("定时任务触发：准备收取 {} 个账号", targets.len()));
+                            let _ = handle_sched.emit("log-line", line);
+                            run_batch_fetch_job(
+                                handle_sched.clone(),
+                                st.db.clone(),
+                                st.paths.clone(),
+                                st.logger.clone(),
+                                st.route_resolver.clone(),
+                                st.fetch_running.clone(),
+                                st.fetch_cancel.clone(),
+                                st.active_fetching_ids.clone(),
+                                st.app_locked.clone(),
+                                targets,
+                                5,
+                            )
+                            .await;
+                        }
                     }
-                    let Ok(due_list) = st.db.due_schedules() else {
-                        continue;
-                    };
-                    let Some(first_due) = due_list.into_iter().next() else {
-                        continue;
-                    };
-                    if let Some(sid) = first_due.schedule_id {
-                        let _ = st.db.mark_schedule_ran(sid, first_due.interval_minutes);
-                    }
-                    let Ok(all_accounts) = st.db.list_accounts() else {
-                        continue;
-                    };
-                    let hme_active = plugins::is_icloud_hme_plugin_active(&st.db, &st.paths);
-                    let targets: Vec<EmailAccount> = if let Some(gid) = first_due.group_id {
-                        let ids: HashSet<i64> = st
-                            .db
-                            .group_and_descendant_ids(gid)
-                            .unwrap_or_else(|_| vec![gid])
-                            .into_iter()
-                            .collect();
-                        all_accounts
-                            .into_iter()
-                            .filter(|a| {
-                                a.group_id.map(|g| ids.contains(&g)).unwrap_or(false)
-                                    && (hme_active || !icloud_hme::is_icloud_hme_alias_account(a))
-                            })
-                            .collect()
-                    } else {
-                        all_accounts
-                            .into_iter()
-                            .filter(|a| hme_active || !icloud_hme::is_icloud_hme_alias_account(a))
-                            .collect()
-                    };
-                    if targets.is_empty() {
-                        continue;
-                    }
-                    if st
-                        .fetch_running
-                        .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
-                        .is_ok()
-                    {
-                        st.fetch_cancel.store(false, Ordering::SeqCst);
-                        let line = st
-                            .logger
-                            .info(format!("定时任务触发：准备收取 {} 个账号", targets.len()));
-                        let _ = handle_sched.emit("log-line", line);
-                        run_batch_fetch_job(
-                            handle_sched.clone(),
-                            st.db.clone(),
-                            st.paths.clone(),
-                            st.logger.clone(),
-                            st.route_resolver.clone(),
-                            st.fetch_running.clone(),
-                            st.fetch_cancel.clone(),
-                            st.active_fetching_ids.clone(),
-                            st.app_locked.clone(),
-                            targets,
-                            5,
-                        )
-                        .await;
-                    }
-                }
-            });
+                });
+            }
 
             // 7. 注册全链路 OAuth2 滚动换票自动捕获钩子 + 后台定时自动刷新 Outlook 最新 Token 保活调度器
             {
@@ -8746,6 +9056,12 @@ pub fn run() {
             export_icloud_hme_aliases_file_cmd,
             configure_icloud_hme_scheduler_cmd,
             run_icloud_hme_scheduler_round_now_cmd,
+            get_cf_temp_mail_snapshot_cmd,
+            save_cf_temp_mail_config_cmd,
+            batch_create_cf_temp_mail_cmd,
+            import_cf_temp_mail_jwt_cmd,
+            sync_cf_temp_mail_inbox_cmd,
+            delete_cf_temp_mail_address_cmd,
         ])
         .run(tauri::generate_context!())
         .expect("运行 MailDesk Tauri 应用失败");

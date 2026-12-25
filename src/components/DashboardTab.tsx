@@ -20,7 +20,8 @@ import {
 } from "lucide-react";
 import {
   classifyFolderKind,
-  isICloudHmeAccount,
+  isCfTempMailAccount,
+  isReadOnlyVirtualAccount,
   QUICK_ACTION_OPTIONS,
   STATUS_COLORS,
   STATUS_LABELS,
@@ -336,13 +337,15 @@ export const DashboardTab: React.FC<DashboardTabProps> = ({
     },
   ];
 
-  // 统计账号鉴权构成与主流服务商分布（排除免密 Cookie 虚拟别名，避免误计入密码直连账号）
+  // 统计账号鉴权构成与主流服务商分布（排除免密虚拟别名/临时邮，避免误计入密码直连账号）
   const oauthAccountCount = accounts.filter(
     (a) =>
-      !isICloudHmeAccount(a) &&
+      !isReadOnlyVirtualAccount(a) &&
       (Boolean(a.hasOauth) || Boolean(a.refreshToken?.trim())),
   ).length;
-  const hmeAliasCount = accounts.filter((a) => isICloudHmeAccount(a)).length;
+  const hmeAliasCount = accounts.filter((a) =>
+    isReadOnlyVirtualAccount(a),
+  ).length;
   const passwordAccountCount = Math.max(
     0,
     accounts.length - oauthAccountCount - hmeAliasCount,
@@ -351,6 +354,10 @@ export const DashboardTab: React.FC<DashboardTabProps> = ({
   const providerTopSummary = (() => {
     const counts = new Map<string, number>();
     for (const acc of accounts) {
+      if (isCfTempMailAccount(acc)) {
+        counts.set("CF 临时邮", (counts.get("CF 临时邮") ?? 0) + 1);
+        continue;
+      }
       const raw = (acc.provider || "Custom").trim();
       const label =
         raw.toLowerCase() === "outlook" || raw.toLowerCase() === "microsoft"

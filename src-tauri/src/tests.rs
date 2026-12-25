@@ -2806,13 +2806,17 @@ fn test_plugin_marketplace_local_import_extractors_and_ledger() {
     db.initialize().expect("init db");
     let logger = AppLogger::new(paths.log_file.clone());
 
-    // 1. 验证官方精选插件市场内置 13 款插件（含 iCloud HME 旗舰工作台）
+    // 1. 验证官方精选插件市场内置 14 款插件（含 iCloud HME 与 Cloudflare 域名临时邮箱两大旗舰套件）
     let snap0 = plugins::get_plugin_workspace_snapshot(&db, &paths).expect("initial snap");
-    assert_eq!(snap0.marketplace.len(), 13);
+    assert_eq!(snap0.marketplace.len(), 14);
     assert!(snap0
         .marketplace
         .iter()
         .any(|m| m.manifest.id == "official.icloud-hme-suite"));
+    assert!(snap0
+        .marketplace
+        .iter()
+        .any(|m| m.manifest.id == "official.cloudflare-temp-mail"));
     assert!(snap0.installed.is_empty());
 
     // 2. 安装 Steam 5位混合码提取器 + 本地流水账归档器
@@ -6096,4 +6100,477 @@ fn round4_icloud_hme_forward_to_candidates_and_plugin_hot_sync_8_locales() {
         Some("1.2.0"),
         "磁盘 manifest.json 版本号必须已自动同步至最新内置版本"
     );
+}
+
+#[tokio::test]
+async fn cf_temp_mail_jwt_mime_ingestion_hide_on_disable_and_mdbak_migration() {
+    use crate::config::AppPaths;
+    use crate::domain::{BatchAccountPatchRequest, ProxyConfig, ProxyType};
+    use crate::enterprise::{
+        export_encrypted_backup_file_with_paths, format_account_credential_line,
+        import_encrypted_backup_file_with_paths,
+    };
+    use crate::{cf_temp_mail, format_accounts_export_lines, is_account_visible_with_plugins, plugins};
+    use base64::engine::general_purpose::URL_SAFE_NO_PAD;
+    use base64::Engine;
+    use serde_json::json;
+
+    let make_fake_cf_jwt = |address: &str, addr_id: i64| -> String {
+        let header = URL_SAFE_NO_PAD.encode(r#"{"alg":"HS256","typ":"JWT"}"#);
+        let payload = URL_SAFE_NO_PAD.encode(
+            json!({
+                "address": address,
+                "address_id": addr_id,
+                "exp": 1999999999i64
+            })
+            .to_string(),
+        );
+        format!("{header}.{payload}.cf_signature_stub_12345")
+    };
+
+    let tmp_a = tempfile::tempdir().unwrap();
+    let paths_a = AppPaths::from_root(
+        tmp_a.path().to_path_buf(),
+        tmp_a.path().join("updates"),
+        false,
+    );
+    paths_a.ensure().unwrap();
+    let db_a = Database::new(
+        paths_a.database.clone(),
+        CredentialCipher::from_raw_key([0x5Au8; 32]),
+    );
+    db_a.initialize().unwrap();
+    let logger_a = AppLogger::new(paths_a.log_file.clone());
+
+    // 1. 插件安装前处于未激活态；安装后激活且市场元数据契约对齐
+    assert!(!plugins::is_cf_temp_mail_plugin_active(&db_a, &paths_a));
+    assert!(!db_a.is_cf_temp_mail_plugin_active_for_db());
+
+    let ws_snap =
+        plugins::install_marketplace_plugin(&db_a, &paths_a, "official.cloudflare-temp-mail")
+            .expect("install cf temp mail plugin");
+    let cf_mf = &ws_snap
+        .installed
+        .iter()
+        .find(|p| p.manifest.id == "official.cloudflare-temp-mail")
+        .expect("installed cf plugin")
+        .manifest;
+    assert_eq!(cf_mf.name, "Cloudflare 域名临时邮箱套件");
+    assert_eq!(cf_mf.version, "1.0.0");
+    assert_eq!(cf_mf.author, "MailDesk Official");
+    assert!(cf_mf.featured);
+    assert!(plugins::is_cf_temp_mail_plugin_active(&db_a, &paths_a));
+    assert!(db_a.is_cf_temp_mail_plugin_active_for_db());
+
+    // 2. SSRF 公网安全拦截验证：阻断回环与云厂商元数据私网地址
+    assert!(
+        cf_temp_mail::build_verified_cf_http_client("http://127.0.0.1:8787", None, 5).is_err(),
+        "SSRF 防护必须拦截 127.0.0.1 本地回环 Worker 地址"
+    );
+    assert!(
+        cf_temp_mail::build_verified_cf_http_client("http://169.254.169.254", None, 5).is_err(),
+        "SSRF 防护必须拦截链路本地元数据地址"
+    );
+
+    // 绑定一个启用代理节点（走代理隧道时由代理端解析公网 Worker 域名，同时验证 .mdbak 跨机 proxy_id 重映射）
+    let proxy_id_a = db_a
+        .add_proxy(&ProxyConfig {
+            proxy_id: None,
+            name: "CF 专线代理".to_string(),
+            proxy_type: ProxyType::Socks5,
+            host: "203.0.113.18".to_string(),
+            port: 1080,
+            has_auth: false,
+            username: String::new(),
+            password: String::new(),
+            enabled: true,
+            is_default: true,
+            latency_ms: Some(42),
+            last_checked_at: None,
+        })
+        .unwrap();
+
+    let cfg_snap = cf_temp_mail::save_cf_temp_mail_config(
+        &db_a,
+        &paths_a,
+        &logger_a,
+        "https://mail-worker.example.com/".to_string(),
+        "mytemp.dev".to_string(),
+        "site_sec_8899".to_string(),
+        "admin_sec_7766".to_string(),
+        true,
+        "vip".to_string(),
+        Some(proxy_id_a),
+        false,
+    )
+    .await
+    .expect("save cf config");
+    assert_eq!(cfg_snap.config.worker_url, "https://mail-worker.example.com");
+    assert_eq!(cfg_snap.config.default_domain, "mytemp.dev");
+    assert!(cfg_snap.config.has_site_password);
+    assert!(cfg_snap.config.has_admin_password);
+    assert_eq!(cfg_snap.config.proxy_id, Some(proxy_id_a));
+
+    // 验证密码留空保持不变、`__CLEAR__` 可精准清除，且 SQLite 原文绝不出现明文密码
+    let cfg_keep = cf_temp_mail::save_cf_temp_mail_config(
+        &db_a,
+        &paths_a,
+        &logger_a,
+        "https://mail-worker.example.com".to_string(),
+        "mytemp.dev".to_string(),
+        String::new(),
+        String::new(),
+        true,
+        "vip".to_string(),
+        Some(proxy_id_a),
+        false,
+    )
+    .await
+    .unwrap();
+    assert!(cfg_keep.config.has_site_password && cfg_keep.config.has_admin_password);
+
+    let raw_kv: serde_json::Value = db_a
+        .get_setting(cf_temp_mail::CF_TEMP_MAIL_SETTING_KEY)
+        .unwrap()
+        .expect("persisted cf kv");
+    let raw_kv_str = raw_kv.to_string();
+    assert!(!raw_kv_str.contains("site_sec_8899"));
+    assert!(!raw_kv_str.contains("admin_sec_7766"));
+
+    // 3. JWT Base64 Payload 自动解析邮箱地址 + 批量混合导入（纯 JWT + 邮箱----JWT + 错配拦截）
+    let jwt_alpha = make_fake_cf_jwt("alpha.bot@mytemp.dev", 101);
+    let jwt_beta = make_fake_cf_jwt("beta.cursor@mytemp.dev", 102);
+    let jwt_mismatch = make_fake_cf_jwt("real.owner@mytemp.dev", 103);
+
+    assert_eq!(
+        cf_temp_mail::extract_address_from_cf_jwt(&jwt_alpha).unwrap(),
+        "alpha.bot@mytemp.dev"
+    );
+
+    let batch_import_text = format!(
+        "{jwt_alpha}\nbeta.cursor@mytemp.dev----{jwt_beta}----Cursor专用号\nwrong@mytemp.dev----{jwt_mismatch}"
+    );
+    let imp_out = cf_temp_mail::import_cf_temp_mail_jwt(
+        &db_a,
+        &paths_a,
+        &logger_a,
+        batch_import_text,
+        "默认批次备注".to_string(),
+    )
+    .expect("import cf jwts");
+    assert_eq!(imp_out.created_count, 2);
+    assert_eq!(imp_out.failed_count, 1);
+    assert_eq!(imp_out.snapshot.addresses.len(), 2);
+
+    // 校验前端 camelCase JSON 序列化契约字段名
+    let out_json = serde_json::to_value(&imp_out).unwrap();
+    assert!(out_json.get("createdCount").is_some());
+    assert!(out_json.get("createdEmails").is_some());
+    assert!(out_json["snapshot"]["config"].get("workerUrl").is_some());
+    assert!(out_json["snapshot"]["config"].get("hasSitePassword").is_some());
+    assert!(out_json["snapshot"]["addresses"][0]
+        .get("maildeskAccountId")
+        .is_some());
+
+    // 确认已自动同步到主 `accounts` 表（oauth_provider = "cf_temp_mail"，分组 "Cloudflare 临时邮"）
+    let all_accs = db_a.list_accounts().unwrap();
+    assert_eq!(all_accs.len(), 2);
+    let alpha_acc = all_accs
+        .iter()
+        .find(|a| a.email == "alpha.bot@mytemp.dev")
+        .expect("alpha virtual account")
+        .clone();
+    assert_eq!(alpha_acc.oauth_provider, "cf_temp_mail");
+    assert!(cf_temp_mail::is_cf_temp_mail_account(&alpha_acc));
+    let groups_a = db_a.list_groups().unwrap();
+    assert!(groups_a
+        .iter()
+        .any(|g| g.name == cf_temp_mail::CF_TEMP_MAIL_GROUP_NAME));
+
+    // 虚拟只收账号保护：禁止开启 IMAP IDLE、禁止 batch_patch 篡改协议/主机/oauth_provider、导出脱敏内部 client_id
+    let alpha_aid = alpha_acc.account_id.unwrap();
+    assert!(db_a.set_account_realtime_idle(alpha_aid, true).is_err());
+    db_a.batch_patch_accounts(&BatchAccountPatchRequest {
+        account_ids: vec![alpha_aid],
+        update_imap: true,
+        protocol: Some(ProtocolType::Pop3),
+        host: "evil.host.invalid".to_string(),
+        port: 995,
+        security: Some(SecurityMode::Ssl),
+        update_smtp: false,
+        smtp_host: String::new(),
+        smtp_port: 0,
+        smtp_security: None,
+        update_secret: true,
+        secret: "should_not_apply".to_string(),
+        update_note: true,
+        note: "已更新备注".to_string(),
+        clear_oauth_tokens: true,
+        clear_totp: true,
+    })
+    .unwrap();
+    let alpha_patched = db_a.get_account(alpha_aid).unwrap().unwrap();
+    assert_eq!(alpha_patched.oauth_provider, "cf_temp_mail");
+    assert_eq!(alpha_patched.note, "已更新备注");
+    assert_eq!(format_account_credential_line(&alpha_patched), "alpha.bot@mytemp.dev");
+    assert_eq!(
+        format_accounts_export_lines(std::slice::from_ref(&alpha_patched), "default", None),
+        "alpha.bot@mytemp.dev"
+    );
+
+    // 4. `/api/mails` 原始 RFC822 MIME 邮件解析提码 + 无 raw 摘要兜底入库与幂等防重
+    let raw_mime_mail = concat!(
+        "From: OpenAI Security <noreply@tm.openai.com>\r\n",
+        "To: alpha.bot@mytemp.dev\r\n",
+        "Subject: Your ChatGPT verification code is 839204\r\n",
+        "Message-ID: <cf-mime-839204@tm.openai.com>\r\n",
+        "Date: Fri, 25 Dec 2026 10:20:30 +0000\r\n",
+        "MIME-Version: 1.0\r\n",
+        "Content-Type: text/html; charset=UTF-8\r\n",
+        "\r\n",
+        "<html><body><p>Your login verification code: <b>839204</b></p>",
+        "<p><a href=\"https://auth.openai.com/activate?token=cf_act_998877\">Verify Account</a></p>",
+        "</body></html>\r\n"
+    );
+    let mails_api_payload = json!({
+        "results": [
+            {
+                "id": 9001,
+                "source": "noreply@tm.openai.com",
+                "address": "alpha.bot@mytemp.dev",
+                "raw": raw_mime_mail,
+                "created_at": "2026-12-25 10:20:31"
+            },
+            {
+                "id": 9002,
+                "source": "notify@service.dev",
+                "address": "alpha.bot@mytemp.dev",
+                "subject": "Fallback digest code 516273",
+                "text": "Hello, your verification code is 516273.",
+                "created_at": "2026-12-25 10:19:00"
+            }
+        ]
+    });
+
+    let (cloud_cnt, inserted_cnt, _) = cf_temp_mail::ingest_cf_mails_payload_for_account(
+        &db_a,
+        &paths_a,
+        &logger_a,
+        &alpha_patched,
+        &mails_api_payload,
+        None,
+    )
+    .await
+    .expect("ingest cf mails");
+    assert_eq!(cloud_cnt, 2);
+    assert_eq!(inserted_cnt, 2);
+
+    // 重复拉取同一批 `/api/mails` 必须零重复入库
+    let (_, dup_inserted, _) = cf_temp_mail::ingest_cf_mails_payload_for_account(
+        &db_a,
+        &paths_a,
+        &logger_a,
+        &alpha_patched,
+        &mails_api_payload,
+        None,
+    )
+    .await
+    .unwrap();
+    assert_eq!(dup_inserted, 0);
+
+    let snap_after_mail = cf_temp_mail::get_cf_temp_mail_snapshot(&db_a);
+    let alpha_view = snap_after_mail
+        .addresses
+        .iter()
+        .find(|a| a.email == "alpha.bot@mytemp.dev")
+        .unwrap();
+    assert_eq!(alpha_view.mail_count, 2);
+    assert_eq!(alpha_view.unread_count, 2);
+    assert_eq!(alpha_view.latest_code, "839204");
+    assert!(alpha_view.latest_subject.contains("839204"));
+
+    let saved_msgs = db_a
+        .list_messages_with_plugins(Some(alpha_aid), 10, false, true)
+        .unwrap();
+    assert_eq!(saved_msgs.len(), 2);
+    assert!(saved_msgs[0]
+        .action_links
+        .iter()
+        .any(|u| u.contains("https://auth.openai.com/activate?token=cf_act_998877")));
+
+    // 5. 停用插件时无痕隐藏（账号、分组、概览、收件箱、全文搜索、最新验证码全部隐藏，但绝不删除本地历史邮件；重新启用即刻无损恢复）
+    plugins::toggle_installed_plugin(&db_a, &paths_a, "official.cloudflare-temp-mail", false)
+        .unwrap();
+    assert!(!plugins::is_cf_temp_mail_plugin_active(&db_a, &paths_a));
+    assert!(!cf_temp_mail::reconcile_cf_temp_mail_to_maildesk_accounts(&db_a, &paths_a).unwrap());
+    assert!(!is_account_visible_with_plugins(&alpha_patched, false, false));
+
+    let ov_hidden = db_a.dashboard_overview_with_plugins(false, false).unwrap();
+    assert_eq!(ov_hidden.total_accounts, 0);
+    assert_eq!(ov_hidden.total_messages, 0);
+    assert!(db_a
+        .list_messages_with_plugins(None, 50, false, false)
+        .unwrap()
+        .is_empty());
+    assert!(db_a
+        .list_messages_with_plugins(Some(alpha_aid), 50, false, false)
+        .unwrap()
+        .is_empty());
+    assert!(db_a
+        .search_messages_with_plugins("839204", None, 50, false, false)
+        .unwrap()
+        .is_empty());
+    assert!(db_a
+        .search_messages_fulltext_with_plugins("839204", None, 50, false, false)
+        .unwrap()
+        .is_empty());
+    assert!(db_a
+        .iter_messages_for_filter_with_plugins(None, 50, false, false)
+        .unwrap()
+        .is_empty());
+    assert!(db_a
+        .latest_verification_code_with_plugins(false, false)
+        .is_none());
+
+    // 重新启用插件：2 个虚拟账号与 2 封历史验证码邮件即刻完整恢复
+    plugins::toggle_installed_plugin(&db_a, &paths_a, "official.cloudflare-temp-mail", true)
+        .unwrap();
+    assert!(plugins::is_cf_temp_mail_plugin_active(&db_a, &paths_a));
+    let ov_restored = db_a.dashboard_overview_with_plugins(false, true).unwrap();
+    assert_eq!(ov_restored.total_accounts, 2);
+    assert_eq!(ov_restored.total_messages, 2);
+    assert_eq!(
+        db_a.latest_verification_code_with_plugins(false, true)
+            .unwrap()
+            .0,
+        "839204"
+    );
+
+    // 6. `.mdbak` 跨设备全量加密迁移（目标机使用完全不同的 32 字节主密钥，验证站点密码、Admin 密码、Address JWT 重加密与虚拟账号热同步）
+    let mdbak_path = tmp_a.path().join("cf_suite_migration.mdbak");
+    export_encrypted_backup_file_with_paths(&mdbak_path, "StrongPass!2026", &db_a, Some(&paths_a))
+        .expect("export mdbak");
+
+    let tmp_b = tempfile::tempdir().unwrap();
+    let paths_b = AppPaths::from_root(
+        tmp_b.path().to_path_buf(),
+        tmp_b.path().join("updates"),
+        false,
+    );
+    paths_b.ensure().unwrap();
+    let db_b = Database::new(
+        paths_b.database.clone(),
+        CredentialCipher::from_raw_key([0xA7u8; 32]),
+    );
+    db_b.initialize().unwrap();
+
+    let restore_res = import_encrypted_backup_file_with_paths(
+        &mdbak_path,
+        "StrongPass!2026",
+        &db_b,
+        Some(&paths_b),
+    )
+    .expect("import mdbak on machine B");
+    assert_eq!(restore_res.accounts_restored, 2);
+    assert!(plugins::is_cf_temp_mail_plugin_active(&db_b, &paths_b));
+
+    let snap_b = cf_temp_mail::get_cf_temp_mail_snapshot(&db_b);
+    assert_eq!(snap_b.config.worker_url, "https://mail-worker.example.com");
+    assert_eq!(snap_b.config.default_domain, "mytemp.dev");
+    assert!(snap_b.config.has_site_password);
+    assert!(snap_b.config.has_admin_password);
+    assert_eq!(snap_b.addresses.len(), 2);
+    assert!(snap_b
+        .addresses
+        .iter()
+        .all(|a| a.maildesk_account_id.is_some()));
+
+    // 验证目标机 B 导出便携状态时能用机器 B 的新密钥无损解密出全部原始 JWT
+    let portable_b_json = cf_temp_mail::export_portable_state_json(&db_b)
+        .unwrap()
+        .expect("portable json on B");
+    assert!(portable_b_json.contains(&jwt_alpha));
+    assert!(portable_b_json.contains(&jwt_beta));
+    assert!(portable_b_json.contains("site_sec_8899"));
+    assert!(portable_b_json.contains("admin_sec_7766"));
+}
+
+#[test]
+fn macos_cross_platform_bundle_paths_launch_agent_and_wkwebview_profile_stubs() {
+    use crate::config::resolve_application_container_for_os;
+    use crate::enterprise::build_macos_launch_agent_plist;
+    use crate::win_native::{ExecutionAwakeGuard, GlobalHotkeyController};
+    use crate::{
+        find_ancestor_macos_app_bundle, icloud_hme, locate_macos_app_bundle_in_extracted_dir,
+    };
+    use std::path::Path;
+
+    // 1. macOS `.app` 容器路径回溯与更新解压目录双形态探测
+    let mac_exe = Path::new("/Applications/MailDesk.app/Contents/MacOS/maildesk");
+    assert_eq!(
+        resolve_application_container_for_os(mac_exe, true),
+        Path::new("/Applications")
+    );
+    assert_eq!(
+        find_ancestor_macos_app_bundle(mac_exe).as_deref(),
+        Some(Path::new("/Applications/MailDesk.app"))
+    );
+    assert!(find_ancestor_macos_app_bundle(Path::new("/usr/local/bin/maildesk")).is_none());
+
+    let tmp = tempfile::tempdir().unwrap();
+    // 形态 A：外层包裹版本目录 `MailDesk-v1.7.0-macos-arm64/MailDesk.app/Contents/Info.plist`
+    let nested_dir = tmp.path().join("extract_nested");
+    let nested_app = nested_dir
+        .join("MailDesk-v1.7.0-macos-arm64")
+        .join("MailDesk.app");
+    std::fs::create_dir_all(nested_app.join("Contents")).unwrap();
+    assert!(
+        locate_macos_app_bundle_in_extracted_dir(&nested_dir).is_none(),
+        "缺少 Contents/Info.plist 的残缺 .app 目录不得通过校验"
+    );
+    std::fs::write(nested_app.join("Contents").join("Info.plist"), b"<plist/>").unwrap();
+    assert_eq!(
+        locate_macos_app_bundle_in_extracted_dir(&nested_dir).as_deref(),
+        Some(nested_app.as_path())
+    );
+
+    // 形态 B：顶层直接为 `MailDesk.app/Contents/Info.plist`
+    let direct_dir = tmp.path().join("extract_direct");
+    let direct_app = direct_dir.join("MailDesk.app");
+    std::fs::create_dir_all(direct_app.join("Contents")).unwrap();
+    std::fs::write(direct_app.join("Contents").join("Info.plist"), b"<plist/>").unwrap();
+    assert_eq!(
+        locate_macos_app_bundle_in_extracted_dir(&direct_dir).as_deref(),
+        Some(direct_app.as_path())
+    );
+
+    // 2. macOS LaunchAgent 自启 plist XML 转义与静默最小化参数校验
+    let plist_min = build_macos_launch_agent_plist(
+        "/Applications/MailDesk & Tools.app/Contents/MacOS/maildesk",
+        true,
+    );
+    assert!(plist_min.contains("com.maildesk.app"));
+    assert!(plist_min.contains("MailDesk &amp; Tools.app"));
+    assert!(plist_min.contains("<string>--minimized</string>"));
+
+    let plist_norm =
+        build_macos_launch_agent_plist("/Applications/MailDesk.app/Contents/MacOS/maildesk", false);
+    assert!(!plist_norm.contains("--minimized"));
+
+    // 3. macOS WKWebView 独立数据存储区 16 字节 RFC4122 UUID 派生稳定性与隔离性校验
+    let id_a1 = icloud_hme::derive_webview_profile_identifier("prof_apple_01");
+    let id_a2 = icloud_hme::derive_webview_profile_identifier("prof_apple_01");
+    let id_b = icloud_hme::derive_webview_profile_identifier("prof_apple_02");
+    assert_eq!(id_a1, id_a2);
+    assert_ne!(id_a1, id_b);
+    assert_eq!(id_a1[6] >> 4, 0x4, "UUID version 位应符合 RFC4122 v4");
+    assert_eq!(id_a1[8] >> 6, 0b10, "UUID variant 位应符合 RFC4122");
+
+    // 4. 跨平台防休眠 RAII 守卫与全局热键控制器空安全校验
+    {
+        let _g = ExecutionAwakeGuard::acquire();
+        assert!(ExecutionAwakeGuard::active_count() >= 1);
+    }
+    let hk = GlobalHotkeyController::default();
+    hk.set_enabled(false);
 }

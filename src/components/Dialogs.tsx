@@ -56,6 +56,7 @@ import {
   classifyFolderKind,
   formatAccountCredentialLine,
   isICloudHmeAccount,
+  isReadOnlyVirtualAccount,
   type ComposeInitialSeed,
   type ComposeTemplate,
   ContentFilterHit,
@@ -1716,7 +1717,14 @@ export const ImportModal: React.FC<{
                         {accountDisplayText}
                       </div>
                       <div className="min-w-0">
-                        {acc ? <ProviderBadge provider={acc.provider} /> : "—"}
+                        {acc ? (
+                          <ProviderBadge
+                            provider={acc.provider}
+                            oauthProvider={acc.oauthProvider}
+                          />
+                        ) : (
+                          "—"
+                        )}
                       </div>
                       <div
                         title={r.authLabel || undefined}
@@ -2605,20 +2613,22 @@ export const ComposeModal: React.FC<{
       allAccounts.filter(
         (a) =>
           a.accountId &&
-          !isICloudHmeAccount(a) &&
+          !isReadOnlyVirtualAccount(a) &&
           (a.status === "success" || a.status === "disconnected"),
       ),
     [allAccounts],
   );
   const allValidAccounts = useMemo(
     () =>
-      allAccounts.filter((a) => Boolean(a.accountId) && !isICloudHmeAccount(a)),
+      allAccounts.filter(
+        (a) => Boolean(a.accountId) && !isReadOnlyVirtualAccount(a),
+      ),
     [allAccounts],
   );
 
   const effectiveStandardSenders = useMemo(() => {
     const cleanSenders = senderAccounts.filter(
-      (a) => Boolean(a.accountId) && !isICloudHmeAccount(a),
+      (a) => Boolean(a.accountId) && !isReadOnlyVirtualAccount(a),
     );
     if (cleanSenders.length > 1) {
       return cleanSenders;
@@ -2640,7 +2650,7 @@ export const ComposeModal: React.FC<{
       return allValidAccounts;
     }
     const cleanSenders = senderAccounts.filter(
-      (a) => Boolean(a.accountId) && !isICloudHmeAccount(a),
+      (a) => Boolean(a.accountId) && !isReadOnlyVirtualAccount(a),
     );
     return cleanSenders.length > 0 ? cleanSenders : allValidAccounts.slice(0, 1);
   }, [mergeSenderPool, healthyPoolAccounts, allValidAccounts, senderAccounts]);
@@ -5536,7 +5546,10 @@ export const MailViewerModal: React.FC<{
               <span className="text-sm font-bold text-slate-900 dark:text-white whitespace-nowrap">
                 沉浸式邮件阅读器
               </span>
-              <ProviderBadge provider={account.provider} />
+              <ProviderBadge
+                provider={account.provider}
+                oauthProvider={account.oauthProvider}
+              />
             </div>
             <div data-no-i18n="true" className="text-xs text-slate-500 truncate">
               {account.email}
@@ -5551,7 +5564,7 @@ export const MailViewerModal: React.FC<{
           >
             <Play className="h-3.5 w-3.5 fill-current" /> 立即取件
           </motion.button>
-          {!isICloudHmeAccount(account) && (
+          {!isReadOnlyVirtualAccount(account) && (
             <motion.button
               whileTap={{ scale: 0.96 }}
               onClick={() =>

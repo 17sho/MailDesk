@@ -444,6 +444,23 @@ pub fn is_icloud_hme_plugin_active(db: &Database, paths: &AppPaths) -> bool {
         .is_file()
 }
 
+/// 检查官方 `official.cloudflare-temp-mail` 插件是否已在磁盘安装且处于启用状态
+pub fn is_cf_temp_mail_plugin_active(db: &Database, paths: &AppPaths) -> bool {
+    const CF_PLUGIN_ID: &str = "official.cloudflare-temp-mail";
+    let st = load_state(db);
+    let Some(rec) = st.installed.get(CF_PLUGIN_ID) else {
+        return false;
+    };
+    if !rec.enabled || rec.source != "official" {
+        return false;
+    }
+    paths
+        .plugins_dir
+        .join(CF_PLUGIN_ID)
+        .join("manifest.json")
+        .is_file()
+}
+
 fn read_manifest_from_dir(dir: &Path) -> Result<PluginManifest, String> {
     let dir_meta = fs::symlink_metadata(dir)
         .map_err(|e| format!("读取插件目录元数据 {} 失败: {e}", dir.display()))?;
@@ -598,6 +615,37 @@ pub fn builtin_official_marketplace() -> Vec<PluginManifest> {
             entry: String::new(),
             script_code: String::new(),
             homepage: "https://github.com/17sho/icloud-hme-full".to_string(),
+        },
+        // 0b. 旗舰工作台：Cloudflare 自建域名临时邮箱套件
+        PluginManifest {
+            id: "official.cloudflare-temp-mail".to_string(),
+            name: "Cloudflare 域名临时邮箱套件".to_string(),
+            version: "1.0.0".to_string(),
+            author: "MailDesk Official".to_string(),
+            description: "无缝对接开源 cloudflare_temp_email 自建域名临时邮箱 Worker：支持配置私有站点密码一键批量创建无限自定义域名子邮箱、导入已有 Address JWT、免 IMAP 原生直连拉取原始 MIME 邮件并自动提炼验证码与激活链接。".to_string(),
+            category: "extractor".to_string(),
+            icon: "cloud-lightning".to_string(),
+            accent_color: "#f59e0b".to_string(),
+            tags: vec![
+                "Cloudflare".to_string(),
+                "域名临时邮".to_string(),
+                "无限子号".to_string(),
+                "免IMAP直连".to_string(),
+            ],
+            permissions: vec![
+                "accounts:read".to_string(),
+                "mail:read".to_string(),
+                "mail:extract".to_string(),
+                "network:https".to_string(),
+            ],
+            featured: true,
+            downloads_hint: 24800,
+            settings_schema: Vec::new(),
+            extractor_rules: Vec::new(),
+            automation_spec: None,
+            entry: String::new(),
+            script_code: String::new(),
+            homepage: "https://github.com/dreamhunter2333/cloudflare_temp_email".to_string(),
         },
         // 1. Steam 令牌与交易确认增强提取
         PluginManifest {

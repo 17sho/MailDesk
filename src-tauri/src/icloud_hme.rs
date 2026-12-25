@@ -34,6 +34,9 @@ const ICLOUD_HME_STATE_KEY: &str = "icloud_hme_state_v1";
 const CLIENT_BUILD_NUMBER: &str = "2206Hotfix11";
 const MAILWS_BUILD_NUMBER: &str = "2536Project32";
 const MAILWS_MASTERING_NUMBER: &str = "2536B20";
+#[cfg(target_os = "macos")]
+const DESKTOP_CHROME_UA: &str = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.1 Safari/605.1.15";
+#[cfg(not(target_os = "macos"))]
 const DESKTOP_CHROME_UA: &str = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
 const LOGIN_WINDOW_LABEL: &str = "icloud-hme-login";
 pub const ICLOUD_HME_GROUP_NAME: &str = "iCloud 隐藏别名";
@@ -2183,6 +2186,21 @@ pub async fn upsert_icloud_hme_cookie(
 
 // ======================== 应用内原生 WebView 弹窗登录自动抓包 / 续期 ========================
 
+/// 为 macOS WKWebView (`WKWebsiteDataStore.dataStoreForIdentifier`) 从 `profile_id` 派生稳定唯一的 16 字节 RFC4122 UUID 标识
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+pub(crate) fn derive_webview_profile_identifier(profile_id: &str) -> [u8; 16] {
+    use sha2::{Digest, Sha256};
+    let mut hasher = Sha256::new();
+    hasher.update(b"maildesk-icloud-hme-profile:");
+    hasher.update(profile_id.trim().as_bytes());
+    let digest = hasher.finalize();
+    let mut bytes = [0u8; 16];
+    bytes.copy_from_slice(&digest[..16]);
+    bytes[6] = (bytes[6] & 0x0f) | 0x40;
+    bytes[8] = (bytes[8] & 0x3f) | 0x80;
+    bytes
+}
+
 pub async fn login_icloud_hme_webview(
     app: AppHandle,
     paths: AppPaths,
@@ -2251,10 +2269,11 @@ pub async fn login_icloud_hme_webview(
 
     let app_for_build = app.clone();
     let profile_dir_clone = profile_dir.clone();
+    let profile_id_for_build = profile_id.clone();
     let is_renewal = target_account_id.is_some();
 
     let build_res = tokio::task::spawn_blocking(move || -> Result<(), String> {
-        let win = WebviewWindowBuilder::new(
+        let mut builder = WebviewWindowBuilder::new(
             &app_for_build,
             LOGIN_WINDOW_LABEL,
             WebviewUrl::External(start_url),
@@ -2265,10 +2284,28 @@ pub async fn login_icloud_hme_webview(
         .center()
         .resizable(true)
         .focused(true)
-        .user_agent(DESKTOP_CHROME_UA)
-        .data_directory(profile_dir_clone)
-        .build()
-        .map_err(|e| format!("创建 iCloud 登录窗口失败: {e}"))?;
+        .user_agent(DESKTOP_CHROME_UA);
+
+        #[cfg(windows)]
+        {
+            let _ = &profile_id_for_build;
+            builder = builder.data_directory(profile_dir_clone);
+        }
+        #[cfg(target_os = "macos")]
+        {
+            let _ = &profile_dir_clone;
+            builder = builder
+                .profile_identifier(derive_webview_profile_identifier(&profile_id_for_build));
+        }
+        #[cfg(not(any(windows, target_os = "macos")))]
+        {
+            let _ = &profile_id_for_build;
+            builder = builder.data_directory(profile_dir_clone);
+        }
+
+        let win = builder
+            .build()
+            .map_err(|e| format!("创建 iCloud 登录窗口失败: {e}"))?;
 
         // 续期模式下仅清理已过期的会话令牌 Cookie，保留 HSA-TRUST 信任设备 Cookie（免重复短信 2FA！）
         if is_renewal {

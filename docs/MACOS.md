@@ -4,7 +4,7 @@
 
 MailDesk macOS 版与 Windows 版共用同一套 **Rust 核心引擎 + React 19 桌面界面**：
 - **超小体积**：相比旧版 PySide6 + QtWebEngine（约 280~320 MB），Tauri v2 直接调用 macOS 系统内置 `WKWebView` 与 `Security.framework`，整个 `.dmg` 安装镜像仅约 **6~9 MB**。
-- **100% 功能一致**：8 款主题光圈扩散波纹动画、无损样式 HTML 邮件原位翻译、Gmail / Outlook 双栈 OAuth2、垃圾箱与已发送同步统计、小眼睛默认掩码查看导出凭据、自适应字号排版、自定义毛玻璃弹窗以及 `.mdbak` 跨平台加密迁移包均与 Windows 版完全一致。
+- **100% 功能一致**：全球 8 国界面语言免重启秒切、8 款日夜配对主题光圈波纹过渡、无损样式 HTML 邮件原位翻译、Gmail / Outlook 双栈 OAuth2 与自动续期、Outlook 专属养护与云端规则套件、极简插件市场（含 iCloud 隐藏邮件别名与 Cloudflare 域名临时邮箱套件）、本地 `HTTP REST API`、实时 `2FA TOTP` 动态码以及 `.mdbak` 跨平台全量加密迁移包（含插件与云端会话状态）均与 Windows 版完全对齐。
 - **原生 macOS 体验**：
   - 左上角采用 macOS 原生红黄绿窗口控制钮（支持悬停全屏/分屏菜单与原生圆角阴影），快捷键自动切换为 `⌘ K` / `⌘ I` / `⌘ L`，默认中文字体优先使用苹果 **苹方 (`PingFang SC`) + `SF Pro`**。
   - 本地凭据主密钥受 **macOS 钥匙串 (`Keychain`)** 硬件级保护，`master.key.keychain` 仅保存非敏感标记。

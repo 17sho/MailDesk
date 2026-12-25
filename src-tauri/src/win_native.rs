@@ -111,7 +111,7 @@ pub fn acquire_single_instance_or_wake(
 #[cfg(not(windows))]
 pub fn acquire_single_instance_or_wake(
     root: &Path,
-    _cli_eml: Option<&Path>,
+    cli_eml: Option<&Path>,
 ) -> SingleInstanceAcquire {
     let lock_path = root.join(".maildesk.instance.lock");
     let my_pid = std::process::id();
@@ -124,6 +124,10 @@ pub fn acquire_single_instance_or_wake(
                     .map(|s| s.success())
                     .unwrap_or(false);
                 if alive {
+                    if let Some(eml_path) = cli_eml {
+                        let ipc_file = root.join(".pending-open-eml.txt");
+                        let _ = std::fs::write(&ipc_file, eml_path.to_string_lossy().as_bytes());
+                    }
                     return SingleInstanceAcquire::ForwardedToExisting;
                 }
             }
@@ -131,6 +135,19 @@ pub fn acquire_single_instance_or_wake(
     }
     let _ = std::fs::write(&lock_path, format!("{my_pid}\n"));
     SingleInstanceAcquire::Primary(None)
+}
+
+#[cfg(windows)]
+pub fn release_single_instance_lock(_root: &Path) {}
+
+#[cfg(not(windows))]
+pub fn release_single_instance_lock(root: &Path) {
+    let lock_path = root.join(".maildesk.instance.lock");
+    if let Ok(existing) = std::fs::read_to_string(&lock_path) {
+        if existing.trim().parse::<u32>().ok() == Some(std::process::id()) {
+            let _ = std::fs::remove_file(&lock_path);
+        }
+    }
 }
 
 #[cfg(windows)]
@@ -561,7 +578,9 @@ pub fn set_window_screen_capture_protection(win: &tauri::WebviewWindow, enabled:
 }
 
 #[cfg(not(windows))]
-pub fn set_window_screen_capture_protection(_win: &tauri::WebviewWindow, _enabled: bool) {}
+pub fn set_window_screen_capture_protection(win: &tauri::WebviewWindow, enabled: bool) {
+    let _ = win.set_content_protected(enabled);
+}
 
 // ======================== 批量任务期间阻止 Windows 系统自动休眠断网 ========================
 

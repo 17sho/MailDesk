@@ -195,8 +195,8 @@ const GUIDE_SECTIONS: GuideSectionSpec[] = [
   {
     id: "plugins_hme",
     label: "插件与别名",
-    title: "扩展插件市场与 iCloud 隐藏别名",
-    subtitle: "按需选装轻量沙箱插件，不用不占界面",
+    title: "扩展插件市场、iCloud 隐藏别名与 CF 临时邮",
+    subtitle: "按需选装轻量沙箱插件与自建域名临时邮箱套件，不用不占界面",
     icon: Puzzle,
     accentClass: "bg-violet-500/12 text-violet-600 dark:text-violet-400",
     cards: [
@@ -211,6 +211,13 @@ const GUIDE_SECTIONS: GuideSectionSpec[] = [
         badge: "官方套件",
         title: "iCloud 隐藏邮件别名 (Hide My Email) 工作台",
         desc: "在插件市场安装「iCloud 隐藏邮件别名套件」后自动在邮箱页解锁入口：内置弹窗登录一次 iCloud+ 即可免密直连同步云端全部隐私别名与历史来信，支持一键续期、跨号批量产号及后台定时自动补充别名。",
+      },
+      {
+        badge: "官方套件",
+        title: "Cloudflare 自建域名临时邮箱套件",
+        desc: "在插件市场选装「Cloudflare 域名临时邮箱」后解锁「CF 临时邮」工作台：填写自建 cloudflare_temp_email Worker 地址（支持私有访问密码 x-custom-auth、管理员建号密码 x-admin-auth 与指定代理节点）即可自动探测域名，一键批量生成 1~50 个随机域名子号或导入已有 JWT，自动同步完整 HTML 邮件并提取验证码。",
+        actionLabel: "前往插件中心",
+        actionKey: "open_plugins",
       },
     ],
   },
@@ -308,6 +315,8 @@ export const UserGuideModal: React.FC<UserGuideModalProps> = ({
       { keys: modCombo("N"), label: "打开添加邮箱弹窗" },
       { keys: modCombo("R"), label: "立即开始全量并发取件" },
       { keys: "F5", label: "原地极速刷新当前选中邮箱新邮件" },
+      { keys: "↑ / ↓ · Space · Enter", label: "账号列表丝滑切号 · 空格勾选 · 回车刷信接力" },
+      { keys: modCombo("C"), label: "账号列表无拖选文本时一键复制当前邮箱" },
       { keys: "J / K", label: "在邮件列表中极速上下切换阅读信件" },
       { keys: "C", label: "一键复制当前阅读邮件的验证码或激活链接" },
       { keys: "S / U", label: "切换当前邮件「星标收藏」/「已读未读」" },

@@ -66,8 +66,10 @@ import {
   APP_VERSION,
   applyFontPreferencesToDom,
   computeFontMetrics,
+  isCfTempMailAccount,
   isICloudHmeAccount,
   isOutlookFamilyAccount,
+  isReadOnlyVirtualAccount,
   type AppLanguage,
   type AttachmentPreviewPayload,
   type ComposeInitialSeed,
@@ -158,6 +160,8 @@ const loadDialogsModule = () => import("./components/Dialogs");
 const loadUtilityModalsModule = () => import("./components/UtilityModals");
 const loadPluginsModule = () => import("./components/PluginsTab");
 const loadICloudHmeModule = () => import("./components/ICloudHmeModal");
+const loadCfTempMailModule = () =>
+  import("./components/CloudflareTempMailModal");
 const [PluginsTab, preloadPluginsTab] = lazyNamed(
   loadPluginsModule,
   "PluginsTab",
@@ -169,6 +173,10 @@ const [PluginExecutionResultModal] = lazyNamed(
 const [ICloudHmeModal, preloadICloudHmeModal] = lazyNamed(
   loadICloudHmeModule,
   "ICloudHmeModal",
+);
+const [CloudflareTempMailModal, preloadCfTempMailModal] = lazyNamed(
+  loadCfTempMailModule,
+  "CloudflareTempMailModal",
 );
 const [CommandPaletteModal, preloadCommandPalette] = lazyNamed(
   () => import("./components/CommandPaletteModal"),
@@ -229,6 +237,7 @@ function preloadAllSecondaryModals(): Promise<void> {
     preloadDialogs(),
     preloadPluginsTab(),
     preloadICloudHmeModal(),
+    preloadCfTempMailModal(),
     preloadUserGuideModal(),
   ]).then(() => undefined);
 }
@@ -579,6 +588,9 @@ export const App: React.FC = () => {
     useState<PluginWorkspaceSnapshot | null>(null);
   const [icloudHmeModalState, setIcloudHmeModalState] = useState<{
     defaultHost: string;
+    defaultBatchCount: number;
+  } | null>(null);
+  const [cfTempMailModalState, setCfTempMailModalState] = useState<{
     defaultBatchCount: number;
   } | null>(null);
   const [runningReaderPluginId, setRunningReaderPluginId] = useState<
@@ -1210,7 +1222,7 @@ export const App: React.FC = () => {
               ? accountsRef.current.find((a) => a.accountId === curAid) ?? null
               : null;
           const curHmeEmail =
-            curAcc && isICloudHmeAccount(curAcc)
+            curAcc && isReadOnlyVirtualAccount(curAcc)
               ? curAcc.email.trim().toLowerCase()
               : "";
           const curQ = messageQueryRef.current.trim().toLowerCase();
@@ -1505,6 +1517,17 @@ export const App: React.FC = () => {
 
     track(
       listen("accounts-updated", () => {
+        if (appLockedRef.current) return;
+        reloadCoreData().catch(() => {});
+        reloadMessages(
+          selectedAccountIdRef.current,
+          messageQueryRef.current,
+        ).catch(() => {});
+      }),
+    );
+
+    track(
+      listen("cf-temp-mail-updated", () => {
         if (appLockedRef.current) return;
         reloadCoreData().catch(() => {});
         reloadMessages(
@@ -2005,39 +2028,75 @@ export const App: React.FC = () => {
     [pluginSnapshot],
   );
 
-  const effectiveAccounts = useMemo(
+  const installedCfTempMailPlugin = useMemo(
     () =>
-      pluginSnapshot && !installedICloudHmePlugin
-        ? accounts.filter((a) => !isICloudHmeAccount(a))
-        : accounts,
-    [accounts, installedICloudHmePlugin, pluginSnapshot],
+      (pluginSnapshot?.installed ?? []).find(
+        (p) => p.enabled && p.manifest.id === "official.cloudflare-temp-mail",
+      ) ?? null,
+    [pluginSnapshot],
   );
 
+  const effectiveAccounts = useMemo(() => {
+    if (!pluginSnapshot) return accounts;
+    return accounts.filter((a) => {
+      if (!installedICloudHmePlugin && isICloudHmeAccount(a)) return false;
+      if (!installedCfTempMailPlugin && isCfTempMailAccount(a)) return false;
+      return true;
+    });
+  }, [
+    accounts,
+    installedCfTempMailPlugin,
+    installedICloudHmePlugin,
+    pluginSnapshot,
+  ]);
+
   const realSendableAccounts = useMemo(
-    () => effectiveAccounts.filter((a) => !isICloudHmeAccount(a)),
+    () => effectiveAccounts.filter((a) => !isReadOnlyVirtualAccount(a)),
     [effectiveAccounts],
   );
 
-  const effectiveGroups = useMemo(
-    () =>
-      pluginSnapshot && !installedICloudHmePlugin
-        ? groups.filter((g) => g.name !== "iCloud 隐藏别名")
-        : groups,
-    [groups, installedICloudHmePlugin, pluginSnapshot],
-  );
+  const effectiveGroups = useMemo(() => {
+    if (!pluginSnapshot) return groups;
+    return groups.filter((g) => {
+      if (!installedICloudHmePlugin && g.name === "iCloud 隐藏别名") {
+        return false;
+      }
+      if (
+        !installedCfTempMailPlugin &&
+        (g.name === "CF 临时邮箱" || g.name === "Cloudflare 临时邮箱")
+      ) {
+        return false;
+      }
+      return true;
+    });
+  }, [
+    groups,
+    installedCfTempMailPlugin,
+    installedICloudHmePlugin,
+    pluginSnapshot,
+  ]);
 
   const hiddenICloudHmeIds = useMemo(() => {
-    if (!pluginSnapshot || installedICloudHmePlugin) {
+    if (!pluginSnapshot) {
       return new Set<number>();
     }
     const ids = new Set<number>();
     for (const a of accounts) {
-      if (isICloudHmeAccount(a) && a.accountId != null) {
+      if (a.accountId == null) continue;
+      if (!installedICloudHmePlugin && isICloudHmeAccount(a)) {
+        ids.add(a.accountId);
+      }
+      if (!installedCfTempMailPlugin && isCfTempMailAccount(a)) {
         ids.add(a.accountId);
       }
     }
     return ids;
-  }, [accounts, installedICloudHmePlugin, pluginSnapshot]);
+  }, [
+    accounts,
+    installedCfTempMailPlugin,
+    installedICloudHmePlugin,
+    pluginSnapshot,
+  ]);
 
   const effectiveMessages = useMemo(() => {
     if (hiddenICloudHmeIds.size === 0) return messages;
@@ -2119,6 +2178,7 @@ export const App: React.FC = () => {
       changelogModalOpen ||
       standaloneEmlDetail ||
       icloudHmeModalState ||
+      cfTempMailModalState ||
       readerPluginResult ||
       closeModalOpen,
   );
@@ -2813,8 +2873,9 @@ export const App: React.FC = () => {
 
   const idleActiveCount = useMemo(
     () =>
-      effectiveAccounts.filter((a) => a.realtimeIdle && !isICloudHmeAccount(a))
-        .length,
+      effectiveAccounts.filter(
+        (a) => a.realtimeIdle && !isReadOnlyVirtualAccount(a),
+      ).length,
     [effectiveAccounts],
   );
 
@@ -2928,7 +2989,7 @@ export const App: React.FC = () => {
     [pluginSnapshot],
   );
 
-  // 当「iCloud 隐藏邮件别名套件」插件处于启用态时，后台空闲预热快照内存缓存；停用时立即自动收起弹窗
+  // 当「iCloud 隐藏邮件别名套件」或「Cloudflare 域名临时邮箱」插件处于启用态时，后台空闲预热快照内存缓存；停用时立即自动收起弹窗
   useEffect(() => {
     if (pluginSnapshot && !installedICloudHmePlugin && icloudHmeModalState) {
       setIcloudHmeModalState(null);
@@ -2943,6 +3004,22 @@ export const App: React.FC = () => {
     pluginSnapshot,
     installedICloudHmePlugin,
     icloudHmeModalState,
+  ]);
+
+  useEffect(() => {
+    if (pluginSnapshot && !installedCfTempMailPlugin && cfTempMailModalState) {
+      setCfTempMailModalState(null);
+    }
+    if (installedCfTempMailPlugin && !appLocked) {
+      loadCfTempMailModule()
+        .then((mod) => mod.prewarmCfTempMailSnapshot())
+        .catch(() => {});
+    }
+  }, [
+    appLocked,
+    pluginSnapshot,
+    installedCfTempMailPlugin,
+    cfTempMailModalState,
   ]);
 
   // 开场动画结束且全部分包就绪后，按浏览器空闲时间片分 10 步离屏静默预渲染全部二级弹窗（预热 V8 JIT 字节码、React Fiber 与多语言翻译缓存），完成后自动卸载零内存驻留
@@ -3038,6 +3115,20 @@ export const App: React.FC = () => {
       });
     },
     [installedICloudHmePlugin],
+  );
+
+  const openCfTempMailWorkspace = useCallback(
+    (plugin?: InstalledPluginView | null) => {
+      const target = plugin ?? installedCfTempMailPlugin;
+      const batchCnt =
+        typeof target?.settings?.defaultBatchCount === "number"
+          ? target.settings.defaultBatchCount
+          : Number(target?.settings?.defaultBatchCount) || 5;
+      setCfTempMailModalState({
+        defaultBatchCount: batchCnt,
+      });
+    },
+    [installedCfTempMailPlugin],
   );
 
   const enabledReaderPlugins = useMemo(
@@ -3149,7 +3240,7 @@ export const App: React.FC = () => {
             onCompose={() => {
               if (realSendableAccounts.length > 0) {
                 const defaultSender =
-                  activeAccount && !isICloudHmeAccount(activeAccount)
+                  activeAccount && !isReadOnlyVirtualAccount(activeAccount)
                     ? activeAccount
                     : realSendableAccounts[0];
                 setComposeState({
@@ -3158,7 +3249,7 @@ export const App: React.FC = () => {
                 });
               } else if (effectiveAccounts.length > 0) {
                 showToast(
-                  "当前仅包含只收隐私别名，请先添加支持发信的常规邮箱账号",
+                  "当前仅包含只收虚拟邮箱或隐私别名，请先添加支持发信的常规邮箱账号",
                 );
               } else {
                 showToast("请先添加至少一个邮箱账号后再写信");
@@ -3552,7 +3643,7 @@ export const App: React.FC = () => {
                         setComposeState({ senders: chosen, seed: null });
                       } else {
                         showToast(
-                          "iCloud 隐藏别名为只收隐私地址，请选择常规邮箱账号发信",
+                          "只收虚拟邮箱 / 隐私别名不支持直接发信，请选择常规邮箱账号",
                         );
                       }
                     }}
@@ -3651,6 +3742,12 @@ export const App: React.FC = () => {
                     onOpenICloudHme={
                       installedICloudHmePlugin
                         ? () => openICloudHmeWorkspace(installedICloudHmePlugin)
+                        : undefined
+                    }
+                    onOpenCfTempMail={
+                      installedCfTempMailPlugin
+                        ? () =>
+                            openCfTempMailWorkspace(installedCfTempMailPlugin)
                         : undefined
                     }
                     onOpenWebmail={async (aid) => {
@@ -3809,6 +3906,7 @@ export const App: React.FC = () => {
                     }
                   }}
                   onOpenICloudHmeWorkspace={openICloudHmeWorkspace}
+                  onOpenCfTempMailWorkspace={openCfTempMailWorkspace}
                   onToast={showToast}
                 />
               </motion.div>
@@ -3907,7 +4005,7 @@ export const App: React.FC = () => {
               </span>
               <span className="hidden xl:inline-block h-2.5 w-px bg-slate-300/75 dark:bg-white/10 shrink-0" />
               <span className="hidden xl:inline truncate text-slate-400">
-                快捷键：{modCombo("K")} 命令 · J/K 翻信 · C 复制码 · S 星标 · R 回复
+                快捷键：{modCombo("K")} 命令 · ↑/↓ 切号 · {modCombo("C")} 复制当前邮箱 · J/K 翻信 · C 复制码
               </span>
             </div>
 
@@ -4052,13 +4150,21 @@ export const App: React.FC = () => {
               />
             )}
             {modalWarmupStep === 4 && (
-              <ICloudHmeModal
-                themeId={ui.themeId}
-                fontSize={ui.fontSize}
-                emailDarkAdapt={emailDarkAdapt}
-                onClose={() => {}}
-                onToast={() => {}}
-              />
+              <>
+                <ICloudHmeModal
+                  themeId={ui.themeId}
+                  fontSize={ui.fontSize}
+                  emailDarkAdapt={emailDarkAdapt}
+                  onClose={() => {}}
+                  onToast={() => {}}
+                />
+                <CloudflareTempMailModal
+                  proxies={proxies}
+                  accounts={effectiveAccounts}
+                  onClose={() => {}}
+                  onToast={() => {}}
+                />
+              </>
             )}
             {modalWarmupStep === 5 && (
               <OutlookAssistantModal
@@ -4220,6 +4326,11 @@ export const App: React.FC = () => {
                   ? () => openICloudHmeWorkspace(installedICloudHmePlugin)
                   : undefined
               }
+              onOpenCfTempMail={
+                installedCfTempMailPlugin
+                  ? () => openCfTempMailWorkspace(installedCfTempMailPlugin)
+                  : undefined
+              }
               onOpenFulltextHit={(
                 hit: FulltextSearchHit,
                 searchQuery: string,
@@ -4375,7 +4486,7 @@ export const App: React.FC = () => {
                   setComposeState({ senders: [acc], seed: null });
                 } else {
                   showToast(
-                    "iCloud 隐藏别名为只收隐私地址，请选择常规邮箱账号发信",
+                    "只收虚拟邮箱 / 隐私别名不支持直接发信，请选择常规邮箱账号",
                   );
                 }
               }}
@@ -4675,6 +4786,70 @@ export const App: React.FC = () => {
                     handleSelectMessage(targetMessageId);
                   }
                 });
+              }}
+            />
+          )}
+        </AnimatePresence>
+
+        <AnimatePresence>
+          {cfTempMailModalState && (
+            <CloudflareTempMailModal
+              key="modal-cf-temp-mail"
+              proxies={proxies}
+              accounts={effectiveAccounts}
+              defaultBatchCount={cfTempMailModalState.defaultBatchCount}
+              onClose={() => setCfTempMailModalState(null)}
+              onToast={showToast}
+              onWorkspaceMutated={() => {
+                reloadCoreData().catch(() => {});
+                reloadMessages(
+                  selectedAccountIdRef.current,
+                  messageQueryRef.current,
+                ).catch(() => {});
+              }}
+              onJumpToAccountInWorkspace={async (
+                maildeskAccountId,
+                targetEmail,
+              ) => {
+                setCfTempMailModalState(null);
+                setActiveTab("workspace");
+                msgReqSeqRef.current += 1;
+
+                let resolvedAid =
+                  maildeskAccountId ??
+                  accountsRef.current.find(
+                    (a) => a.email.toLowerCase() === targetEmail.toLowerCase(),
+                  )?.accountId ??
+                  null;
+
+                if (resolvedAid == null) {
+                  const freshAccs = await api.listAccounts().catch(() => null);
+                  if (freshAccs) {
+                    setAccounts(freshAccs);
+                    resolvedAid =
+                      freshAccs.find(
+                        (a) =>
+                          a.email.toLowerCase() === targetEmail.toLowerCase(),
+                      )?.accountId ?? null;
+                  }
+                }
+
+                const nextQuery = resolvedAid != null ? "" : targetEmail;
+                setSelectedAccountId(resolvedAid);
+                setMessageQuery(nextQuery);
+                setExternalMailFilter("all");
+                setReaderHighlightQuery("");
+                setSelectedMessageId(null);
+                setSelectedMessageDetail(null);
+                setHydratingRemoteImages(false);
+
+                const list = await api
+                  .listMessages(resolvedAid, nextQuery, 3000)
+                  .catch(() => [] as MailMessageSummary[]);
+                setMessages(list);
+                if (list.length > 0) {
+                  handleSelectMessage(list[0].messageId);
+                }
               }}
             />
           )}

@@ -1108,15 +1108,31 @@ const PROVIDER_DISPLAY_LABELS: Record<string, string> = {
   "139": "139 邮箱",
   "189": "189 邮箱",
   "21cn": "21CN",
+  icloud_hme: "iCloud 别名",
+  cf_temp_mail: "CF 临时邮",
+  "cf-temp-mail": "CF 临时邮",
+  cloudflare_temp_mail: "CF 临时邮",
+  cloudflare: "CF 临时邮",
   custom: "自定义",
 };
 
-export const ProviderBadge: React.FC<{ provider: string }> = ({ provider }) => {
-  const low = provider.trim().toLowerCase();
+export const ProviderBadge: React.FC<{
+  provider: string;
+  oauthProvider?: string;
+}> = ({ provider, oauthProvider }) => {
+  const oauthLow = (oauthProvider || "").trim().toLowerCase();
+  const effectiveKey =
+    oauthLow === "cf_temp_mail"
+      ? "cf_temp_mail"
+      : provider.trim().toLowerCase();
+  const low = effectiveKey;
   const displayLabel = PROVIDER_DISPLAY_LABELS[low] ?? provider;
   let tone =
     "bg-slate-500/10 text-slate-600 dark:text-slate-300 border-slate-500/15";
-  if (low.includes("outlook") || low.includes("microsoft")) {
+  if (low.includes("cf_temp") || low.includes("cloudflare")) {
+    tone =
+      "bg-orange-500/12 text-orange-700 dark:text-orange-300 border-orange-500/25";
+  } else if (low.includes("outlook") || low.includes("microsoft")) {
     tone = "bg-sky-500/12 text-sky-700 dark:text-sky-300 border-sky-500/20";
   } else if (low.includes("gmail") || low.includes("google")) {
     tone = "bg-rose-500/12 text-rose-700 dark:text-rose-300 border-rose-500/20";

@@ -25,8 +25,8 @@ import {
 import { api } from "../api";
 import { useLocale } from "../i18n/core";
 import {
-  isICloudHmeAccount,
   isOutlookFamilyAccount,
+  isReadOnlyVirtualAccount,
   type EmailAccount,
   type EnterpriseSettings,
   type OutlookAssistantTab,
@@ -90,7 +90,7 @@ export const OutlookAssistantModal: React.FC<{
     const nonHme = targetAccounts
       .filter((a) => a.accountId != null)
       .map((a) => liveMap.get(a.accountId!) ?? a)
-      .filter((a) => !isICloudHmeAccount(a));
+      .filter((a) => !isReadOnlyVirtualAccount(a));
     const filtered = nonHme.filter(isOutlookFamilyAccount);
     if (filtered.length > 0) return filtered;
     return targetAccounts.length === 1 ? nonHme : [];
@@ -421,7 +421,8 @@ export const OutlookAssistantModal: React.FC<{
       )
       .sort(
         (a, b) =>
-          Number(isICloudHmeAccount(a)) - Number(isICloudHmeAccount(b)),
+          Number(isReadOnlyVirtualAccount(a)) -
+          Number(isReadOnlyVirtualAccount(b)),
       );
   }, [allAccounts, activeAccount?.accountId, activeAccount?.email]);
 

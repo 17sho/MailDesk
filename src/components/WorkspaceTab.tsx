@@ -74,8 +74,10 @@ import {
   classifyFolderKind,
   computeFontMetrics,
   formatAccountCredentialLine,
+  isCfTempMailAccount,
   isICloudHmeAccount,
   isOutlookFamilyAccount,
+  isReadOnlyVirtualAccount,
   type OutlookAssistantTab,
   STATUS_COLORS,
   STATUS_LABELS,
@@ -177,6 +179,7 @@ interface WorkspaceTabProps {
     initialTab?: OutlookAssistantTab,
   ) => void;
   onOpenICloudHme?: () => void;
+  onOpenCfTempMail?: () => void;
   onOpenWebmail: (accountId: number) => void;
   onOpenStandaloneViewer: (account: EmailAccount, messageId?: number) => void;
   onOpenContentFilter: (accountId: number | null) => void;
@@ -470,6 +473,14 @@ export const WorkspaceTab: React.FC<WorkspaceTabProps> = (props) => {
     "sidebar" | "vertical" | "maillist" | null
   >(null);
   const rightColumnRef = useRef<HTMLDivElement | null>(null);
+  const accountPaneRef = useRef<HTMLDivElement | null>(null);
+  const mailPaneRef = useRef<HTMLDivElement | null>(null);
+  const readerPaneRef = useRef<HTMLDivElement | null>(null);
+  const keyboardZoneRef = useRef<"accounts" | "mails">("accounts");
+  const lastAccountNavAtRef = useRef<number>(0);
+  const accountKeyHandlerRef = useRef<
+    (e: KeyboardEvent | React.KeyboardEvent, fromContainer: boolean) => boolean
+  >(() => false);
 
   const [selectedGroupFilter, setSelectedGroupFilter] = useState<
     "all" | "ungrouped" | number
@@ -1141,9 +1152,10 @@ export const WorkspaceTab: React.FC<WorkspaceTabProps> = (props) => {
     }
   }, [props.selectedMessageId, visibleMessages, mailVirtualizer]);
 
-  // Superhuman 风格全键盘极速刷信流 (F5 单号极速刷新、J/K/↑/↓ 翻信、C 复制验证码、S 星标、U 未读、R 回复、F 转发)
+  // Superhuman 风格全键盘极速流 (账号列表 ↑/↓/Space/Enter/Ctrl+C + 邮件列表 F5 单刷、J/K/↑/↓ 翻信、C 复制验证码、S 星标、U 未读、R 回复、F 转发)
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
+      if (e.defaultPrevented) return;
       if (document.documentElement.getAttribute("data-app-locked") === "1") {
         return;
       }
@@ -1159,6 +1171,10 @@ export const WorkspaceTab: React.FC<WorkspaceTabProps> = (props) => {
             selectedAccountId != null ? [selectedAccountId] : [],
           );
         }
+        return;
+      }
+      // 当焦点位于账号表面板（或无弹窗、不在输入控件且不在邮件列表/阅读器面板内）时优先响应账号表键盘流
+      if (accountKeyHandlerRef.current(e, false)) {
         return;
       }
       if (e.ctrlKey || e.metaKey || e.altKey) return;
@@ -1678,6 +1694,7 @@ export const WorkspaceTab: React.FC<WorkspaceTabProps> = (props) => {
     estimateSize: () => fontMetrics.accountRowHeight,
     overscan: 14,
   });
+  const accountVirtualizer = rowVirtualizer;
 
   useEffect(() => {
     rowVirtualizer.measure();
@@ -1708,6 +1725,200 @@ export const WorkspaceTab: React.FC<WorkspaceTabProps> = (props) => {
       onToast("复制失败");
     }
   };
+
+  const triggerCopyAccountEmail = (acc: EmailAccount) => {
+    copyText(acc.email, "邮箱地址");
+    if (acc.accountId != null) {
+      const aid = acc.accountId;
+      setCopiedEmailId(aid);
+      if (copiedEmailTimerRef.current !== null) {
+        window.clearTimeout(copiedEmailTimerRef.current);
+      }
+      copiedEmailTimerRef.current = window.setTimeout(() => {
+        copiedEmailTimerRef.current = null;
+        setCopiedEmailId((cur) => (cur === aid ? null : cur));
+      }, 1400);
+    }
+  };
+
+  const handleAccountKeyboardEvent = (
+    e: KeyboardEvent | React.KeyboardEvent,
+    fromContainer: boolean,
+  ): boolean => {
+    const nativeEv = "nativeEvent" in e ? e.nativeEvent : e;
+    if (nativeEv.isComposing || e.keyCode === 229) return false;
+    if (document.documentElement.getAttribute("data-app-locked") === "1") {
+      return false;
+    }
+    if (props.isActive === false) return false;
+    if (
+      ctxMenu ||
+      mailCtxMenu ||
+      groupCtxMenu ||
+      showColumnMenu ||
+      readerPluginMenuOpen ||
+      document.querySelector(".md-modal-backdrop")
+    ) {
+      return false;
+    }
+
+    const activeEl = document.activeElement as HTMLElement | null;
+    const targetEl = (e.target as HTMLElement | null) ?? activeEl;
+    const isEditableNode = (el: HTMLElement | null) =>
+      Boolean(
+        el &&
+          (el.tagName === "INPUT" ||
+            el.tagName === "TEXTAREA" ||
+            el.tagName === "SELECT" ||
+            el.isContentEditable ||
+            el.closest("[contenteditable='true']")),
+      );
+    if (isEditableNode(targetEl) || isEditableNode(activeEl)) {
+      return false;
+    }
+
+    if (!fromContainer) {
+      const inMailOrReader = Boolean(
+        (activeEl &&
+          (mailPaneRef.current?.contains(activeEl) ||
+            readerPaneRef.current?.contains(activeEl))) ||
+          (targetEl &&
+            (mailPaneRef.current?.contains(targetEl) ||
+              readerPaneRef.current?.contains(targetEl))),
+      );
+      if (inMailOrReader) return false;
+      const inAccountPane = Boolean(
+        activeEl && accountPaneRef.current?.contains(activeEl),
+      );
+      if (!inAccountPane && keyboardZoneRef.current === "mails") {
+        return false;
+      }
+    }
+
+    // Ctrl+C / Cmd+C：无拖选文本时一键复制当前选中账号邮箱并触发原地弹簧反馈
+    if (
+      (e.ctrlKey || e.metaKey) &&
+      !e.altKey &&
+      !e.shiftKey &&
+      e.key.toLowerCase() === "c"
+    ) {
+      const selectedText = window.getSelection()?.toString() ?? "";
+      if (!selectedText && activeAccount) {
+        e.preventDefault();
+        triggerCopyAccountEmail(activeAccount);
+        return true;
+      }
+      return false;
+    }
+
+    if (e.ctrlKey || e.metaKey || e.altKey) return false;
+
+    // ArrowDown / ArrowUp：在 filteredAccounts 中丝滑上下切号并联动刷新邮件列表
+    if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+      if (filteredAccounts.length === 0) return false;
+      e.preventDefault();
+      const now = performance.now();
+      if (e.repeat && now - lastAccountNavAtRef.current < 40) {
+        return true;
+      }
+      lastAccountNavAtRef.current = now;
+
+      const curIdx =
+        selectedAccountId != null
+          ? filteredAccounts.findIndex((a) => a.accountId === selectedAccountId)
+          : -1;
+      const nextIdx =
+        curIdx < 0
+          ? 0
+          : e.key === "ArrowDown"
+            ? Math.min(filteredAccounts.length - 1, curIdx + 1)
+            : Math.max(0, curIdx - 1);
+      const nextAcc = filteredAccounts[nextIdx];
+      if (nextAcc && nextAcc.accountId != null) {
+        keyboardZoneRef.current = "accounts";
+        tableParentRef.current?.focus({ preventScroll: true });
+        accountVirtualizer.scrollToIndex(nextIdx, { align: "auto" });
+        if (nextAcc.accountId !== selectedAccountId) {
+          onSelectAccount(nextAcc.accountId);
+        }
+      }
+      return true;
+    }
+
+    // 若焦点正停留在账号面板内的某个子按钮/开关上，保留原生空格/回车触发按钮的行为
+    if (
+      activeEl &&
+      activeEl !== tableParentRef.current &&
+      activeEl.closest(
+        "button, a, [role='button'], [role='switch'], [role='checkbox']",
+      )
+    ) {
+      return false;
+    }
+
+    // Space：切换当前高亮账号的批量勾选框状态
+    if (e.key === " " || e.code === "Space") {
+      if (selectedAccountId != null) {
+        const curIdx = filteredAccounts.findIndex(
+          (a) => a.accountId === selectedAccountId,
+        );
+        if (curIdx >= 0) {
+          e.preventDefault();
+          toggleOneCheck(selectedAccountId, curIdx, e.shiftKey);
+          return true;
+        }
+      }
+      return false;
+    }
+
+    // Enter：若当前选中账号未加载邮件则聚焦并刷新，或聚焦到下方邮件列表首封信以便直接接力 J / K 刷信
+    if (e.key === "Enter") {
+      if (selectedAccountId == null) {
+        const firstAcc = filteredAccounts[0];
+        if (firstAcc?.accountId != null) {
+          e.preventDefault();
+          keyboardZoneRef.current = "accounts";
+          tableParentRef.current?.focus({ preventScroll: true });
+          accountVirtualizer.scrollToIndex(0, { align: "auto" });
+          onSelectAccount(firstAcc.accountId);
+          return true;
+        }
+        return false;
+      }
+
+      e.preventDefault();
+      if (visibleMessages.length > 0) {
+        keyboardZoneRef.current = "mails";
+        mailListParentRef.current?.focus({ preventScroll: true });
+        const curMsgId =
+          props.selectedMessageId ?? selectedMessageDetail?.summary.messageId;
+        const existingIdx =
+          curMsgId != null
+            ? visibleMessages.findIndex((m) => m.messageId === curMsgId)
+            : -1;
+        const targetIdx = existingIdx >= 0 ? existingIdx : 0;
+        const targetMsg = visibleMessages[targetIdx];
+        if (targetMsg) {
+          lastScrolledMsgIdRef.current = targetMsg.messageId;
+          if (targetMsg.messageId !== curMsgId) {
+            onSelectMessage(targetMsg.messageId);
+          }
+          mailVirtualizer.scrollToIndex(targetIdx, { align: "auto" });
+        }
+      } else {
+        tableParentRef.current?.focus({ preventScroll: true });
+        if (props.onQuickFetchAccount) {
+          props.onQuickFetchAccount(selectedAccountId);
+        } else {
+          props.onFetchAccounts([selectedAccountId]);
+        }
+      }
+      return true;
+    }
+
+    return false;
+  };
+  accountKeyHandlerRef.current = handleAccountKeyboardEvent;
 
   const statusBuckets = useMemo(() => {
     const okIds: number[] = [];
@@ -2522,6 +2733,10 @@ export const WorkspaceTab: React.FC<WorkspaceTabProps> = (props) => {
       >
         {/* 右上：高性能虚拟滚动邮箱表 */}
         <div
+          ref={accountPaneRef}
+          onMouseDownCapture={() => {
+            keyboardZoneRef.current = "accounts";
+          }}
           style={{ height: `${topPaneRatio}%` }}
           className="md-pane-1 min-h-[170px] flex flex-col"
         >
@@ -2645,6 +2860,18 @@ export const WorkspaceTab: React.FC<WorkspaceTabProps> = (props) => {
                 >
                   <Cloud className="h-3.5 w-3.5 shrink-0" />
                   iCloud 隐藏别名
+                </motion.button>
+              )}
+
+              {props.onOpenCfTempMail && checkedList.length === 0 && (
+                <motion.button
+                  whileTap={{ scale: 0.95 }}
+                  onClick={() => props.onOpenCfTempMail?.()}
+                  title="打开 Cloudflare 域名临时邮箱工作台：连接自建 Worker 批量生成随机域名子号、导入 JWT 与一键同步来信"
+                  className="inline-flex items-center gap-1 rounded-xl border border-orange-500/30 bg-orange-500/10 px-2.5 py-1 text-xs font-semibold text-orange-700 dark:text-orange-300 hover:bg-orange-500/18 transition cursor-pointer whitespace-nowrap"
+                >
+                  <Cloud className="h-3.5 w-3.5 shrink-0" />
+                  CF 临时邮
                 </motion.button>
               )}
 
@@ -3009,7 +3236,7 @@ export const WorkspaceTab: React.FC<WorkspaceTabProps> = (props) => {
                           a.accountId != null &&
                           checkedVisibleSet.has(a.accountId) &&
                           a.protocol === "imap" &&
-                          !isICloudHmeAccount(a),
+                          !isReadOnlyVirtualAccount(a),
                       ) && (
                         <UiSelect
                           size="sm"
@@ -3025,7 +3252,7 @@ export const WorkspaceTab: React.FC<WorkspaceTabProps> = (props) => {
                               return (
                                 acc &&
                                 acc.protocol === "imap" &&
-                                !isICloudHmeAccount(acc)
+                                !isReadOnlyVirtualAccount(acc)
                               );
                             });
                             if (imapIds.length > 0) {
@@ -3055,7 +3282,7 @@ export const WorkspaceTab: React.FC<WorkspaceTabProps> = (props) => {
                       (a) =>
                         a.accountId != null &&
                         checkedVisibleSet.has(a.accountId) &&
-                        !isICloudHmeAccount(a),
+                        !isReadOnlyVirtualAccount(a),
                     ) && (
                       <motion.button
                         whileTap={{ scale: 0.95 }}
@@ -3072,7 +3299,7 @@ export const WorkspaceTab: React.FC<WorkspaceTabProps> = (props) => {
                         (a) =>
                           a.accountId != null &&
                           checkedVisibleSet.has(a.accountId) &&
-                          !isICloudHmeAccount(a),
+                          !isReadOnlyVirtualAccount(a),
                       ) && (
                         <motion.button
                           whileTap={{ scale: 0.95 }}
@@ -3081,7 +3308,7 @@ export const WorkspaceTab: React.FC<WorkspaceTabProps> = (props) => {
                               const acc = accounts.find(
                                 (x) => x.accountId === id,
                               );
-                              return acc && !isICloudHmeAccount(acc);
+                              return acc && !isReadOnlyVirtualAccount(acc);
                             });
                             if (editableIds.length > 0) {
                               props.onBatchEditAccounts?.(editableIds);
@@ -3149,11 +3376,15 @@ export const WorkspaceTab: React.FC<WorkspaceTabProps> = (props) => {
           {/* 共享 CSS Grid 黏性表头 + 虚拟滚动表体（任意字号与任意列宽下 100% 像素级对齐，超宽时平滑横向联动滚动） */}
           <div
             ref={tableParentRef}
+            tabIndex={0}
+            onKeyDown={(e) => {
+              handleAccountKeyboardEvent(e, true);
+            }}
             onScroll={() => {
               if (ctxMenu) setCtxMenu(null);
               if (showColumnMenu) setShowColumnMenu(false);
             }}
-            className="flex-1 overflow-auto relative"
+            className="flex-1 overflow-auto relative outline-none"
           >
             <div
               style={{ minWidth: `${accountGridSpec.minWidthRem}rem` }}
@@ -3344,9 +3575,11 @@ export const WorkspaceTab: React.FC<WorkspaceTabProps> = (props) => {
                       STATUS_COLORS[acc.status] ?? STATUS_COLORS.disconnected;
                     const serverLabel = isICloudHmeAccount(acc)
                       ? `iCloud Web (${acc.host || "icloud.com"})`
-                      : acc.protocol === "graph"
-                        ? "Microsoft Graph"
-                        : `${acc.host}:${acc.port}`;
+                      : isCfTempMailAccount(acc)
+                        ? `CF Worker (${acc.host || "Cloudflare"})`
+                        : acc.protocol === "graph"
+                          ? "Microsoft Graph"
+                          : `${acc.host}:${acc.port}`;
 
                     return (
                       <div
@@ -3364,6 +3597,8 @@ export const WorkspaceTab: React.FC<WorkspaceTabProps> = (props) => {
                         }}
                         onPointerDown={(e) => beginAccountRowDrag(e, acc)}
                         onClick={(e) => {
+                          keyboardZoneRef.current = "accounts";
+                          tableParentRef.current?.focus({ preventScroll: true });
                           if (e.shiftKey) {
                             e.preventDefault();
                             toggleOneCheck(aid, virtualRow.index, true);
@@ -3374,6 +3609,8 @@ export const WorkspaceTab: React.FC<WorkspaceTabProps> = (props) => {
                         onDoubleClick={() => props.onOpenStandaloneViewer(acc)}
                         onContextMenu={(e) => {
                           e.preventDefault();
+                          keyboardZoneRef.current = "accounts";
+                          tableParentRef.current?.focus({ preventScroll: true });
                           onSelectAccount(aid);
                           setMailCtxMenu(null);
                           setGroupCtxMenu(null);
@@ -3427,20 +3664,7 @@ export const WorkspaceTab: React.FC<WorkspaceTabProps> = (props) => {
                             type="button"
                             onClick={(e) => {
                               e.stopPropagation();
-                              copyText(acc.email, "邮箱地址");
-                              setCopiedEmailId(aid);
-                              if (copiedEmailTimerRef.current !== null) {
-                                window.clearTimeout(copiedEmailTimerRef.current);
-                              }
-                              copiedEmailTimerRef.current = window.setTimeout(
-                                () => {
-                                  copiedEmailTimerRef.current = null;
-                                  setCopiedEmailId((cur) =>
-                                    cur === aid ? null : cur,
-                                  );
-                                },
-                                1400,
-                              );
+                              triggerCopyAccountEmail(acc);
                             }}
                             title={
                               copiedEmailId === aid
@@ -3781,6 +4005,26 @@ export const WorkspaceTab: React.FC<WorkspaceTabProps> = (props) => {
                                   <span className="truncate">Cookie 免密直连</span>
                                 </span>
                               )
+                            ) : isCfTempMailAccount(acc) ? (
+                              props.onOpenCfTempMail ? (
+                                <button
+                                  type="button"
+                                  onClick={() => props.onOpenCfTempMail?.()}
+                                  title="通过自建 Cloudflare Worker JWT 免密拉取邮件（点击打开 CF 临时邮工作台）"
+                                  className="md-fs-xs inline-flex items-center gap-1 rounded-md border border-orange-500/30 bg-orange-500/10 px-2 py-0.5 font-semibold text-orange-700 dark:text-orange-300 hover:bg-orange-500/18 transition cursor-pointer"
+                                >
+                                  <Cloud className="h-2.5 w-2.5 shrink-0" />
+                                  <span className="truncate">Worker 免密直连</span>
+                                </button>
+                              ) : (
+                                <span
+                                  title="通过自建 Cloudflare Worker JWT 免密拉取邮件"
+                                  className="md-fs-xs inline-flex items-center gap-1 rounded-md border border-orange-500/25 bg-orange-500/8 px-2 py-0.5 font-semibold text-orange-700 dark:text-orange-300"
+                                >
+                                  <Cloud className="h-2.5 w-2.5 shrink-0" />
+                                  <span className="truncate">Worker 免密直连</span>
+                                </span>
+                              )
                             ) : (
                               <span className="md-fs-sm text-slate-400">—</span>
                             )}
@@ -3823,12 +4067,19 @@ export const WorkspaceTab: React.FC<WorkspaceTabProps> = (props) => {
 
                         {isColVisible("provider") && (
                           <div className="min-w-0 overflow-hidden">
-                            <ProviderBadge provider={acc.provider} />
+                            <ProviderBadge
+                              provider={acc.provider}
+                              oauthProvider={acc.oauthProvider}
+                            />
                           </div>
                         )}
                         {isColVisible("protocol") && (
                           <div className="md-fs-xs min-w-0 truncate uppercase font-bold text-slate-400">
-                            {isICloudHmeAccount(acc) ? "WEB" : acc.protocol}
+                            {isICloudHmeAccount(acc)
+                              ? "WEB"
+                              : isCfTempMailAccount(acc)
+                                ? "API"
+                                : acc.protocol}
                           </div>
                         )}
                         {isColVisible("server") && (
@@ -3929,6 +4180,10 @@ export const WorkspaceTab: React.FC<WorkspaceTabProps> = (props) => {
         <div className="flex-1 flex min-h-[180px] overflow-hidden">
           {/* 邮件列表栏（随字号自动保底最小宽度） */}
           <div
+            ref={mailPaneRef}
+            onMouseDownCapture={() => {
+              keyboardZoneRef.current = "mails";
+            }}
             style={{ width: `${effectiveMailListWidth}px` }}
             className="md-pane-1 shrink-0 flex flex-col"
           >
@@ -4355,10 +4610,11 @@ export const WorkspaceTab: React.FC<WorkspaceTabProps> = (props) => {
 
             <div
               ref={mailListParentRef}
+              tabIndex={0}
               onScroll={() => {
                 if (mailCtxMenu) setMailCtxMenu(null);
               }}
-              className="flex-1 overflow-y-auto p-1.5 relative"
+              className="flex-1 overflow-y-auto p-1.5 relative outline-none"
             >
               {visibleMessages.length === 0 ? (
                 <div className="flex h-full flex-col items-center justify-center p-4 text-center text-xs text-slate-400 gap-1.5">
@@ -4766,6 +5022,10 @@ export const WorkspaceTab: React.FC<WorkspaceTabProps> = (props) => {
 
           {/* Spark Mail 风格信件详情与隔离阅读器（主次分层工具栏 + 115ms GPU 微淡入切换） */}
           <div
+            ref={readerPaneRef}
+            onMouseDownCapture={() => {
+              keyboardZoneRef.current = "mails";
+            }}
             className={`md-pane-2 flex-1 flex flex-col min-w-0 ${
               activeDrag ? "pointer-events-none" : ""
             }`}
@@ -5499,17 +5759,17 @@ export const WorkspaceTab: React.FC<WorkspaceTabProps> = (props) => {
               <button
                 type="button"
                 title={
-                  isICloudHmeAccount(ctxMenu.account)
-                    ? "复制隐私别名邮箱地址"
+                  isReadOnlyVirtualAccount(ctxMenu.account)
+                    ? "复制邮箱地址"
                     : "复制完整账号凭据串 (----)"
                 }
                 onClick={() => {
                   copyText(
                     formatAccountCredentialLine(ctxMenu.account),
-                    isICloudHmeAccount(ctxMenu.account)
+                    isReadOnlyVirtualAccount(ctxMenu.account)
                       ? "邮箱地址"
                       : "完整凭据串",
-                    !isICloudHmeAccount(ctxMenu.account),
+                    !isReadOnlyVirtualAccount(ctxMenu.account),
                   );
                   setCtxMenu(null);
                 }}
@@ -5539,14 +5799,14 @@ export const WorkspaceTab: React.FC<WorkspaceTabProps> = (props) => {
 
               <button
                 type="button"
-                disabled={isICloudHmeAccount(ctxMenu.account)}
+                disabled={isReadOnlyVirtualAccount(ctxMenu.account)}
                 title={
-                  isICloudHmeAccount(ctxMenu.account)
-                    ? "iCloud 隐藏别名为只收隐私地址，不支持直接发信"
+                  isReadOnlyVirtualAccount(ctxMenu.account)
+                    ? "只收虚拟邮箱 / 隐私别名不支持直接作为常规 SMTP 发件人"
                     : "使用此邮箱写信"
                 }
                 onClick={() => {
-                  if (isICloudHmeAccount(ctxMenu.account)) return;
+                  if (isReadOnlyVirtualAccount(ctxMenu.account)) return;
                   props.onComposeForAccounts([ctxMenu.account.accountId!]);
                   setCtxMenu(null);
                 }}
@@ -5617,7 +5877,7 @@ export const WorkspaceTab: React.FC<WorkspaceTabProps> = (props) => {
             )}
 
             {ctxMenu.account.protocol === "imap" &&
-              !isICloudHmeAccount(ctxMenu.account) && (
+              !isReadOnlyVirtualAccount(ctxMenu.account) && (
                 <button
                   onClick={() => {
                     props.onToggleRealtimeIdle(
@@ -5710,6 +5970,19 @@ export const WorkspaceTab: React.FC<WorkspaceTabProps> = (props) => {
                 >
                   <Cloud className="h-3.5 w-3.5 text-cyan-500" />
                   管理 iCloud 隐藏别名
+                </button>
+              ) : null
+            ) : isCfTempMailAccount(ctxMenu.account) ? (
+              props.onOpenCfTempMail ? (
+                <button
+                  onClick={() => {
+                    setCtxMenu(null);
+                    props.onOpenCfTempMail?.();
+                  }}
+                  className="flex w-full items-center gap-2 rounded-xl px-2.5 py-1.5 font-semibold text-orange-700 dark:text-orange-300 hover:bg-orange-500/12 transition cursor-pointer"
+                >
+                  <Cloud className="h-3.5 w-3.5 text-orange-500" />
+                  管理 CF 临时邮箱
                 </button>
               ) : null
             ) : (
@@ -5815,7 +6088,7 @@ export const WorkspaceTab: React.FC<WorkspaceTabProps> = (props) => {
                 >
                   <div className="mt-0.5 space-y-0.5 rounded-xl bg-slate-50/80 dark:bg-white/[0.03] p-1">
                     {ctxMenu.account.clientId &&
-                      !isICloudHmeAccount(ctxMenu.account) && (
+                      !isReadOnlyVirtualAccount(ctxMenu.account) && (
                         <button
                           onClick={() => {
                             copyText(ctxMenu.account.clientId, "Client ID");
@@ -5827,7 +6100,7 @@ export const WorkspaceTab: React.FC<WorkspaceTabProps> = (props) => {
                         </button>
                       )}
                     {ctxMenu.account.provider === "custom" &&
-                      !isICloudHmeAccount(ctxMenu.account) && (
+                      !isReadOnlyVirtualAccount(ctxMenu.account) && (
                         <button
                           onClick={() => {
                             props.onDiscoverServer(ctxMenu.account.accountId!);
@@ -5838,7 +6111,7 @@ export const WorkspaceTab: React.FC<WorkspaceTabProps> = (props) => {
                           <Radar className="h-3.5 w-3.5 text-cyan-500" /> 自动探测 IMAP 主机
                         </button>
                       )}
-                    {!isICloudHmeAccount(ctxMenu.account) && (
+                    {!isReadOnlyVirtualAccount(ctxMenu.account) && (
                       <button
                         onClick={() => {
                           props.onSmtpProbe(ctxMenu.account.accountId!);
@@ -5977,7 +6250,7 @@ export const WorkspaceTab: React.FC<WorkspaceTabProps> = (props) => {
             {props.onBatchEditAccounts &&
               groupCtxMenu.accountIds.some((id) => {
                 const acc = accounts.find((x) => x.accountId === id);
-                return acc && !isICloudHmeAccount(acc);
+                return acc && !isReadOnlyVirtualAccount(acc);
               }) && (
                 <button
                   type="button"
@@ -5985,7 +6258,7 @@ export const WorkspaceTab: React.FC<WorkspaceTabProps> = (props) => {
                   onClick={() => {
                     const ids = groupCtxMenu.accountIds.filter((id) => {
                       const acc = accounts.find((x) => x.accountId === id);
-                      return acc && !isICloudHmeAccount(acc);
+                      return acc && !isReadOnlyVirtualAccount(acc);
                     });
                     setGroupCtxMenu(null);
                     if (ids.length > 0) {

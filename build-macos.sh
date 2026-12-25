@@ -55,7 +55,7 @@ fi
 
 if [[ "$MODE" == "test" ]]; then
   echo "==> 运行 MailDesk Rust 核心单元测试..."
-  (cd src-tauri && cargo test)
+  (cd src-tauri && cargo test --lib)
   exit 0
 fi
 

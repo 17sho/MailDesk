@@ -5,7 +5,7 @@ declare global {
 export const APP_VERSION: string =
   typeof __APP_VERSION__ !== "undefined" && __APP_VERSION__
     ? __APP_VERSION__
-    : "1.6.9";
+    : "1.7.0";
 
 export type ProtocolType = "imap" | "pop3" | "graph";
 export type SecurityMode = "ssl" | "starttls" | "plain";
@@ -823,9 +823,21 @@ export function isICloudHmeAccount(
   return (acc?.oauthProvider ?? "").trim().toLowerCase() === "icloud_hme";
 }
 
+export function isCfTempMailAccount(
+  acc?: Pick<EmailAccount, "oauthProvider"> | null,
+): boolean {
+  return acc?.oauthProvider?.trim().toLowerCase() === "cf_temp_mail";
+}
+
+export function isReadOnlyVirtualAccount(
+  acc?: Pick<EmailAccount, "oauthProvider"> | null,
+): boolean {
+  return isICloudHmeAccount(acc) || isCfTempMailAccount(acc);
+}
+
 export function formatAccountCredentialLine(a: EmailAccount): string {
   const email = a.email.trim();
-  if (isICloudHmeAccount(a)) {
+  if (isReadOnlyVirtualAccount(a)) {
     return email;
   }
   const cols = [email];
@@ -1178,4 +1190,44 @@ export interface ICloudHmeBatchCreateOutcome {
   hitLimit: boolean;
   items: ICloudHmeBatchCreateItem[];
   snapshot: ICloudHmeWorkspaceSnapshot;
+}
+
+// ======================== Cloudflare 域名临时邮箱工作台类型 ========================
+
+export interface CfTempMailConfigView {
+  workerUrl: string;
+  defaultDomain: string;
+  availableDomains: string[];
+  hasSitePassword: boolean;
+  hasAdminPassword: boolean;
+  enablePrefix: boolean;
+  defaultPrefix: string;
+  proxyId: number | null;
+}
+
+export interface CfTempMailAddressView {
+  id: string;
+  email: string;
+  domain: string;
+  note: string;
+  createdAt: string;
+  maildeskAccountId: number | null;
+  mailCount: number;
+  unreadCount: number;
+  latestCode: string;
+  latestSubject: string;
+  latestReceivedAt: string;
+}
+
+export interface CfTempMailWorkspaceSnapshot {
+  config: CfTempMailConfigView;
+  addresses: CfTempMailAddressView[];
+}
+
+export interface CfTempMailBatchCreateOutcome {
+  createdCount: number;
+  failedCount: number;
+  createdEmails: string[];
+  errors: string[];
+  snapshot: CfTempMailWorkspaceSnapshot;
 }

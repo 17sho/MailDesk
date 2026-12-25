@@ -3065,7 +3065,9 @@ fn strip_totp_tag_prefix(raw: &str) -> &str {
 
 /// 组装单个账号的标准 `----` 明文凭据串（可直接再次导入本软件或通用批量工具）
 pub fn format_account_credential_line(a: &EmailAccount) -> String {
-    if crate::icloud_hme::is_icloud_hme_alias_account(a) {
+    if crate::icloud_hme::is_icloud_hme_alias_account(a)
+        || crate::cf_temp_mail::is_cf_temp_mail_account(a)
+    {
         return a.email.trim().to_string();
     }
     let mut cols = vec![a.email.trim().to_string()];
@@ -3123,8 +3125,9 @@ pub fn export_accounts_csv_file(path: &Path, accounts: &[EmailAccount]) -> Resul
         ])
         .map_err(|e| e.to_string())?;
         for a in accounts {
-            let is_hme = crate::icloud_hme::is_icloud_hme_alias_account(a);
-            let safe_client_id = if is_hme { "" } else { a.client_id.as_str() };
+            let is_virtual = crate::icloud_hme::is_icloud_hme_alias_account(a)
+                || crate::cf_temp_mail::is_cf_temp_mail_account(a);
+            let safe_client_id = if is_virtual { "" } else { a.client_id.as_str() };
             wtr.write_record([
                 sanitize_csv_cell(&a.email),
                 sanitize_csv_cell(&a.secret),
@@ -3513,6 +3516,7 @@ pub async fn check_github_update(is_packaged: bool) -> Result<UpdateCheckOutcome
 }
 
 /// 清理 `updates_dir` 下的历史残留更新包与临时脚本（可通过 `keep_file` 保留当前待安装的安装包/压缩包）
+#[cfg_attr(not(any(windows, target_os = "macos")), allow(dead_code))]
 pub(crate) fn cleanup_stale_updates_dir(updates_dir: &Path, keep_file: Option<&Path>) {
     let Ok(entries) = fs::read_dir(updates_dir) else {
         return;
@@ -3842,6 +3846,8 @@ struct PortableBackupArchive {
     #[serde(default)]
     icloud_hme_portable_json: Option<String>,
     #[serde(default)]
+    pub cf_temp_mail_portable_json: Option<String>,
+    #[serde(default)]
     plugin_manager_portable_json: Option<String>,
     #[serde(default)]
     plugin_bundles: Vec<crate::plugins::PortablePluginBundle>,
@@ -3882,6 +3888,7 @@ pub fn export_encrypted_backup_file_with_paths(
         })
         .collect();
     let icloud_hme_portable_json = crate::icloud_hme::export_portable_state_json(db)?;
+    let cf_temp_mail_portable_json = crate::cf_temp_mail::export_portable_state_json(db)?;
     let (plugin_manager_portable_json, plugin_bundles) =
         crate::plugins::export_portable_plugin_state(db, paths)?;
     let archive = PortableBackupArchive {
@@ -3900,6 +3907,7 @@ pub fn export_encrypted_backup_file_with_paths(
         automation_rules: db.list_automation_rules()?,
         group_schedules,
         icloud_hme_portable_json,
+        cf_temp_mail_portable_json,
         plugin_manager_portable_json,
         plugin_bundles,
     };
@@ -4111,6 +4119,20 @@ pub fn import_encrypted_backup_file_with_paths(
         }
     }
 
+    match archive
+        .cf_temp_mail_portable_json
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        Some(cf_json) => {
+            crate::cf_temp_mail::import_portable_state_json(db, cf_json, &proxy_id_map)?;
+        }
+        None => {
+            crate::cf_temp_mail::clear_all_cf_temp_mail_state(db, paths, &archive_emails)?;
+        }
+    }
+
     let has_plugin_state = archive
         .plugin_manager_portable_json
         .as_deref()
@@ -4129,6 +4151,7 @@ pub fn import_encrypted_backup_file_with_paths(
     }
     if let Some(p) = paths {
         let _ = crate::icloud_hme::reconcile_icloud_hme_to_maildesk_accounts(db, p);
+        let _ = crate::cf_temp_mail::reconcile_cf_temp_mail_to_maildesk_accounts(db, p);
     }
 
     Ok(BackupRestoreOutcome {

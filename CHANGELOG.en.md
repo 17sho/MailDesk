@@ -6,6 +6,22 @@ This document tracks all new features, UI/UX refinements, and security fixes acr
 
 ---
 
+## [v1.7.0] - 2026-12-26
+
+### 🍎 Full Windows & macOS Cross-Platform Parity (`arm64` / `x64` / `universal`)
+- **macOS Synchronized to `v1.7.0`**: Brings every major capability introduced across `v1.6.0–v1.7.0` (**Local `HTTP REST API`, Dynamic Proxy Auto-Refill, Round-Robin Mail Merge, Outlook Maintenance & Cloud Rules Suite, 8-Language Lazy-Loaded UI, Minimalist App-Tile Plugin Marketplace, iCloud Hide My Email Suite, Cloudflare Domain Temp-Mail Suite, Interactive User Guide, and 5,000-Row Virtualized Batch Modals**) natively to macOS (**Apple Silicon `M1–M4`**, **Intel `x64`**, and **Universal** DMG/ZIP builds).
+- **Native `WKWebView` Profile Isolation & Privacy Shield Parity**: Added deterministic RFC 4122 `WKWebsiteDataStore` profile identifiers for isolated multi-account cloud sessions on macOS, native `NSWindowSharingNone` screen-capture protection, and seamless **Windows ⇄ macOS** `.mdbak` encrypted vault migration (including plugins and cloud alias sessions).
+
+### ☁️ New Official Optional Plugin: Cloudflare Domain Temp-Mail Suite (`official.cloudflare-temp-mail`)
+- **Direct Self-Hosted `cloudflare_temp_email` Worker Integration**: Install on demand from the Plugin Center to unlock the **CF Temp-Mail** studio (zero UI footprint when uninstalled or disabled, with lossless local mail retention). Supports public endpoints, `x-custom-auth` private site passwords, automatic `x-admin-auth` admin fallback when public registration is disabled, 1-click domain discovery, and bound proxy routing.
+- **Batch Sub-Address Creation, Smart `JWT` Import & Native MIME Sync**: Batch-create `1–50` custom-prefix or random domain addresses in one click, or paste existing `Address JWT` tokens (automatically decoding the target address from the JWT payload). All addresses sync directly into the main **Mail** table with full support for concurrent batch fetch, `F5` quick-refresh, Webhook rules, and `/api/v1/code` REST API polling.
+
+### ⌨️ Full Account-Table Keyboard Flow & Bilingual Developer Docs
+- **Account-Table Keyboard Navigation**: Navigate accounts rapidly with `↑ / ↓` (live-updating the message list below), press `Ctrl+C` / `⌘ C` (with no text selection) for zero-shift instant email copying, `Space` to toggle batch selection, and `Enter` to jump straight into the mail list for `J / K` reading.
+- **Dedicated Bilingual API & Plugin Guides**: Added standalone **[Local HTTP REST API Guide](docs/LOCAL_API.en.md)** (`curl`, `Python`, and `Playwright` examples) and **[Plugin System & Developer Guide](docs/PLUGINS.en.md)** alongside refreshed live `v1.7.0` screenshots.
+
+---
+
 ## [v1.6.9] - 2026-12-26
 
 ### 🚀 Big-Data Performance Leap & Per-Locale Lazy Code Splitting

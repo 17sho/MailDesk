@@ -190,6 +190,9 @@ function permissionDisplayLabel(perm: string): string {
       return "HTTPS 外部推送";
     case "network:icloud":
       return "连接 Apple iCloud 官方接口";
+    case "network:cloudflare":
+    case "network:worker":
+      return "连接自建 Cloudflare Worker 站点";
     case "file:append":
       return "写入插件导出目录";
     case "clipboard:write":
@@ -461,6 +464,8 @@ const PluginDetailModal: React.FC<{
   );
   const targetUpdateVer = installedPlugin?.latestVersion || m.version;
   const canRun =
+    m.id === "official.cloudflare-temp-mail" ||
+    m.id === "official.icloud-hme-suite" ||
     m.category === "batch_tool" ||
     m.category === "reader_action" ||
     m.category === "extractor";
@@ -682,13 +687,15 @@ const PluginDetailModal: React.FC<{
                   <Play className="h-3.5 w-3.5 fill-current" />
                 )}
                 <span>
-                  {m.id === "official.icloud-hme-suite"
-                    ? "打开管理面板"
-                    : m.category === "batch_tool"
-                      ? "立即运行工具"
-                      : m.category === "reader_action"
-                        ? "试用沙箱测试"
-                        : "立即重扫邮件"}
+                  {m.id === "official.cloudflare-temp-mail"
+                    ? "打开工作台"
+                    : m.id === "official.icloud-hme-suite"
+                      ? "打开管理面板"
+                      : m.category === "batch_tool"
+                        ? "立即运行工具"
+                        : m.category === "reader_action"
+                          ? "试用沙箱测试"
+                          : "立即重扫邮件"}
                 </span>
               </motion.button>
             ) : (
@@ -1196,6 +1203,7 @@ export interface PluginsTabProps {
   messages: MailMessageSummary[];
   onReloadWorkspaceAfterRescan: () => Promise<void>;
   onOpenICloudHmeWorkspace?: (plugin: InstalledPluginView) => void;
+  onOpenCfTempMailWorkspace?: (plugin: InstalledPluginView) => void;
   onToast: (msg: string) => void;
 }
 
@@ -1206,6 +1214,7 @@ export const PluginsTab: React.FC<PluginsTabProps> = ({
   messages,
   onReloadWorkspaceAfterRescan,
   onOpenICloudHmeWorkspace,
+  onOpenCfTempMailWorkspace,
   onToast,
 }) => {
   const locale = useLocale();
@@ -1492,6 +1501,17 @@ export const PluginsTab: React.FC<PluginsTabProps> = ({
             onOpenICloudHmeWorkspace(installedItem);
           }
         }
+        if (
+          pluginId === "official.cloudflare-temp-mail" &&
+          onOpenCfTempMailWorkspace
+        ) {
+          const installedItem = next.installed.find(
+            (p) => p.manifest.id === "official.cloudflare-temp-mail",
+          );
+          if (installedItem && installedItem.enabled) {
+            onOpenCfTempMailWorkspace(installedItem);
+          }
+        }
         return true;
       } catch (e) {
         onToast(`安装插件失败：${extractErrorText(e)}`);
@@ -1502,6 +1522,7 @@ export const PluginsTab: React.FC<PluginsTabProps> = ({
     },
     [
       installingId,
+      onOpenCfTempMailWorkspace,
       onOpenICloudHmeWorkspace,
       onSnapshotChange,
       onToast,
@@ -1634,6 +1655,13 @@ export const PluginsTab: React.FC<PluginsTabProps> = ({
         }
         return false;
       }
+      if (plugin.manifest.id === "official.cloudflare-temp-mail") {
+        if (onOpenCfTempMailWorkspace) {
+          onOpenCfTempMailWorkspace(plugin);
+          return true;
+        }
+        return false;
+      }
       if (plugin.manifest.category === "extractor") {
         await handleRescanHistoricalMail();
         return true;
@@ -1719,6 +1747,7 @@ export const PluginsTab: React.FC<PluginsTabProps> = ({
       handleRescanHistoricalMail,
       installingId,
       messages,
+      onOpenCfTempMailWorkspace,
       onOpenICloudHmeWorkspace,
       onSnapshotChange,
       onToast,
@@ -2173,7 +2202,9 @@ export const PluginsTab: React.FC<PluginsTabProps> = ({
                                 <span>一键启用</span>
                               </button>
                             ) : matchingInstalled &&
-                              (m.category === "batch_tool" ||
+                              (m.id === "official.cloudflare-temp-mail" ||
+                                m.id === "official.icloud-hme-suite" ||
+                                m.category === "batch_tool" ||
                                 m.category === "reader_action") ? (
                               <button
                                 type="button"
@@ -2195,9 +2226,11 @@ export const PluginsTab: React.FC<PluginsTabProps> = ({
                                   <Play className="h-3 w-3 fill-current" />
                                 )}
                                 <span>
-                                  {m.id === "official.icloud-hme-suite"
-                                    ? "打开"
-                                    : "运行"}
+                                  {m.id === "official.cloudflare-temp-mail"
+                                    ? "打开工作台"
+                                    : m.id === "official.icloud-hme-suite"
+                                      ? "打开"
+                                      : "运行"}
                                 </span>
                               </button>
                             ) : matchingInstalled &&
@@ -2368,7 +2401,9 @@ export const PluginsTab: React.FC<PluginsTabProps> = ({
                           className="flex flex-wrap items-center justify-between gap-2 border-t border-slate-100 dark:border-white/[0.06] pt-2.5 text-xs"
                         >
                           <div className="flex flex-wrap items-center gap-1.5">
-                            {(m.category === "batch_tool" ||
+                            {(m.id === "official.cloudflare-temp-mail" ||
+                              m.id === "official.icloud-hme-suite" ||
+                              m.category === "batch_tool" ||
                               m.category === "reader_action" ||
                               m.category === "extractor") && (
                               <button
@@ -2387,11 +2422,13 @@ export const PluginsTab: React.FC<PluginsTabProps> = ({
                                   <Play className="h-3 w-3 fill-current" />
                                 )}
                                 <span>
-                                  {m.id === "official.icloud-hme-suite"
-                                    ? "打开面板"
-                                    : m.category === "extractor"
-                                      ? "重扫"
-                                      : "运行"}
+                                  {m.id === "official.cloudflare-temp-mail"
+                                    ? "打开工作台"
+                                    : m.id === "official.icloud-hme-suite"
+                                      ? "打开面板"
+                                      : m.category === "extractor"
+                                        ? "重扫"
+                                        : "运行"}
                                 </span>
                               </button>
                             )}

@@ -23,7 +23,7 @@ import {
 import { api } from "../api";
 import { tr, useLocale } from "../i18n/core";
 import {
-  isICloudHmeAccount,
+  isReadOnlyVirtualAccount,
   STATUS_COLORS,
   type AccountAliveCheckItem,
   type AliveCheckProgressEvent,
@@ -56,9 +56,9 @@ export const AliveCheckModal: React.FC<AliveCheckModalProps> = ({
   const dialog = useDialog();
   const isWarmup = useIsModalWarmup();
 
-  // 自动跳过只收 Cookie 虚拟别名（iCloud HME 别名由其专属工作台校验会话）
+  // 自动跳过只收虚拟账号（iCloud HME 别名与 CF 临时邮由各自工作台校验）
   const checkableAccounts = useMemo(
-    () => accounts.filter((a) => !isICloudHmeAccount(a)),
+    () => accounts.filter((a) => !isReadOnlyVirtualAccount(a)),
     [accounts],
   );
   const excludedHmeCount = accounts.length - checkableAccounts.length;
@@ -78,7 +78,7 @@ export const AliveCheckModal: React.FC<AliveCheckModalProps> = ({
 
   const [scope, setScope] = useState<"all" | "selected">(() =>
     Array.from(selectedIds).some((id) =>
-      accounts.some((a) => a.accountId === id && !isICloudHmeAccount(a)),
+      accounts.some((a) => a.accountId === id && !isReadOnlyVirtualAccount(a)),
     )
       ? "selected"
       : "all",
