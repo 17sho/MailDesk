@@ -3,6 +3,7 @@ import { motion } from "framer-motion";
 import {
   Activity,
   ArrowRight,
+  Cloud,
   Command,
   FileText,
   FileUp,
@@ -15,6 +16,7 @@ import {
   Monitor,
   Palette,
   Play,
+  Puzzle,
   RefreshCw,
   Search,
   Settings,
@@ -54,7 +56,7 @@ interface CommandPaletteModalProps {
   proxyEnabled: boolean;
   hasLockPin?: boolean;
   onClose: () => void;
-  onNavigateTab: (tab: "dashboard" | "workspace") => void;
+  onNavigateTab: (tab: "dashboard" | "workspace" | "plugins") => void;
   onSelectAccount: (accountId: number) => void;
   onOpenMessage: (msg: MailMessageSummary) => void;
   onStartFetchAll: () => void;
@@ -69,6 +71,7 @@ interface CommandPaletteModalProps {
   onOpenLocalEml?: () => void;
   onRefreshAllOutlookTokens?: () => void;
   onOpenOutlookAssistant?: () => void;
+  onOpenICloudHme?: () => void;
   onOpenAliveCheck?: () => void;
   onOpenFulltextHit?: (hit: FulltextSearchHit, searchQuery: string) => void;
   onSelectTheme: (themeId: ThemeId, origin: { x: number; y: number }) => void;
@@ -102,6 +105,7 @@ export const CommandPaletteModal: React.FC<CommandPaletteModalProps> = ({
   onOpenLocalEml,
   onRefreshAllOutlookTokens,
   onOpenOutlookAssistant,
+  onOpenICloudHme,
   onOpenAliveCheck,
   onOpenFulltextHit,
   onSelectTheme,
@@ -272,6 +276,35 @@ export const CommandPaletteModal: React.FC<CommandPaletteModalProps> = ({
         },
       },
       {
+        id: "cmd-goto-plugins",
+        category: "快捷命令",
+        title: "前往插件中心与扩展市场",
+        subtitle: "选装平台专属接码器、推送流转、阅读器增强工具或导入本地插件",
+        keywords: "plugin market extension 插件 市场 扩展 导入 脚本",
+        icon: <Puzzle className="h-4 w-4 text-indigo-500" />,
+        onExecute: () => {
+          onClose();
+          onNavigateTab("plugins");
+        },
+      },
+      ...(onOpenICloudHme
+        ? [
+            {
+              id: "cmd-open-icloud-hme",
+              category: "快捷命令",
+              title: "打开 iCloud 隐藏邮件别名 (Hide My Email) 工作台",
+              subtitle: "应用内弹窗登录自动抓包续期、批量产号与别名专属接码查询",
+              keywords:
+                "icloud hme hide my email 苹果 隐藏邮件 别名 隐私邮箱 续期 产号",
+              icon: <Cloud className="h-4 w-4 text-sky-500" />,
+              onExecute: () => {
+                onClose();
+                onOpenICloudHme();
+              },
+            },
+          ]
+        : []),
+      {
         id: "cmd-logs",
         category: "快捷命令",
         title: "展开 / 收起脱敏运行日志抽屉",
@@ -415,6 +448,7 @@ export const CommandPaletteModal: React.FC<CommandPaletteModalProps> = ({
     onOpenLocalEml,
     onRefreshAllOutlookTokens,
     onOpenOutlookAssistant,
+    onOpenICloudHme,
     onOpenAliveCheck,
     onSelectTheme,
     onSelectThemeMode,

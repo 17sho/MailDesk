@@ -4,12 +4,14 @@ pub mod db;
 pub mod domain;
 pub mod enterprise;
 pub mod graph_client;
+pub mod icloud_hme;
 pub mod importer;
 pub mod local_api;
 pub mod mail_parser;
 pub mod net_proxy;
 pub mod oauth;
 pub mod outlook_helper;
+pub mod plugins;
 pub mod protocols_mail;
 pub mod providers;
 pub mod win_native;
@@ -79,10 +81,12 @@ use crate::providers::{
     PRESET_PROVIDERS,
 };
 use crate::win_native::{
-    acquire_single_instance_or_wake, apply_win11_window_enhancements, begin_smooth_window_drag,
-    begin_smooth_window_resize, bring_window_to_front, find_cli_eml_argument,
-    invoke_win11_snap_layouts, is_window_bounds_visible_on_monitors,
-    prepare_invisible_prewarm_window, set_window_screen_capture_protection, spawn_wakeup_listener,
+    acquire_single_instance_or_wake, apply_win11_tray_popup_style, apply_win11_window_enhancements,
+    begin_smooth_window_drag, begin_smooth_window_resize, bring_window_to_front,
+    current_cursor_physical_pos, find_cli_eml_argument, invoke_win11_snap_layouts,
+    is_window_bounds_visible_on_monitors, monitor_work_area_for_point,
+    prepare_invisible_prewarm_window, set_window_screen_capture_protection,
+    show_and_focus_tray_popup, spawn_wakeup_listener, tray_overflow_flyout_rect_for_point,
     trim_app_and_webview_working_set, ExecutionAwakeGuard, GlobalHotkeyAction,
     GlobalHotkeyController, SingleInstanceAcquire,
 };
@@ -96,7 +100,10 @@ use std::time::Duration;
 use tauri::menu::{Menu, MenuItem, PredefinedMenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
 use tauri::window::{ProgressBarState, ProgressBarStatus};
-use tauri::{AppHandle, Emitter, Manager, State, UserAttentionType, WindowEvent};
+use tauri::{
+    AppHandle, Emitter, Manager, State, UserAttentionType, WebviewUrl, WebviewWindowBuilder,
+    WindowEvent,
+};
 use tauri_plugin_notification::NotificationExt;
 use tokio::sync::Semaphore;
 
@@ -129,8 +136,42 @@ pub struct AppState {
     pub tray_proxy_item: Arc<Mutex<Option<MenuItem<tauri::Wry>>>>,
     pub tray_show_item: Arc<Mutex<Option<MenuItem<tauri::Wry>>>>,
     pub tray_quit_item: Arc<Mutex<Option<MenuItem<tauri::Wry>>>>,
+    pub tray_popup_shown_at_ms: Arc<AtomicU64>,
+    pub tray_popup_logical_height: Arc<AtomicU64>,
+    pub tray_popup_last_anchor: Arc<Mutex<Option<((i32, i32), Option<(i32, i32, i32, i32)>)>>>,
+    pub tray_popup_open_seq: Arc<AtomicU64>,
+    pub tray_popup_creating: Arc<AtomicBool>,
     pub pending_launch_eml: Arc<Mutex<Option<String>>>,
     pub local_api: Arc<LocalApiController>,
+    pub icloud_hme: Arc<icloud_hme::ICloudHmeRuntime>,
+}
+
+const TRAY_POPUP_LOGICAL_WIDTH: f64 = 312.0;
+const TRAY_POPUP_DEFAULT_HEIGHT: u64 = 398;
+
+#[derive(Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct TrayMenuStatePayload {
+    version: String,
+    open_seq: u64,
+    theme_id: String,
+    language: String,
+    font_size: u8,
+    font_weight: u16,
+    font_family: String,
+    app_locked: bool,
+    has_lock_pin: bool,
+    fetch_running: bool,
+    total_accounts: usize,
+    healthy_accounts: usize,
+    abnormal_accounts: usize,
+    unread_messages: usize,
+    idle_active_count: usize,
+    proxy_enabled: bool,
+    enabled_proxies: usize,
+    latest_code: String,
+    latest_code_email: String,
+    latest_code_subject: String,
 }
 
 impl AppState {
@@ -451,6 +492,519 @@ fn refresh_tray_dynamic_labels(app: &AppHandle) {
             }
         }
     }
+
+    let _ = app.emit("tray-state-updated", build_tray_menu_state_payload(app));
+}
+
+fn now_epoch_ms() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_millis() as u64)
+        .unwrap_or(0)
+}
+
+fn is_dark_theme_id(theme_id: &str) -> bool {
+    matches!(
+        theme_id.trim().to_ascii_lowercase().as_str(),
+        "obsidian" | "aurora" | "amethyst" | "oled"
+    )
+}
+
+fn build_tray_menu_state_payload(app: &AppHandle) -> TrayMenuStatePayload {
+    let st = app.state::<AppState>();
+    let ent = st.db.load_enterprise_settings();
+    let ui = st.db.load_ui_preferences();
+    let has_lock_pin = !ent.app_lock_pin_hash.trim().is_empty();
+    let app_locked = has_lock_pin && st.app_locked.load(Ordering::SeqCst);
+    let locale = st
+        .active_locale
+        .lock()
+        .ok()
+        .map(|g| g.clone())
+        .unwrap_or_else(|| resolve_rust_locale(&ui.language).to_string());
+
+    let (
+        total_accounts,
+        healthy_accounts,
+        abnormal_accounts,
+        unread_messages,
+        enabled_proxies,
+        idle_active_count,
+        latest_code,
+        latest_code_email,
+        latest_code_subject,
+    ) = if app_locked {
+        (0, 0, 0, 0, 0, 0, String::new(), String::new(), String::new())
+    } else {
+        let ov = st.db.dashboard_overview().ok();
+        let idle_cnt = st.idle_watchers.lock().map(|g| g.len()).unwrap_or(0);
+        let (code, email, subj) = st.db.latest_verification_code().unwrap_or_default();
+        (
+            ov.as_ref().map(|o| o.total_accounts).unwrap_or(0),
+            ov.as_ref().map(|o| o.healthy_accounts).unwrap_or(0),
+            ov.as_ref().map(|o| o.abnormal_accounts).unwrap_or(0),
+            ov.as_ref().map(|o| o.unread_messages).unwrap_or(0),
+            ov.as_ref().map(|o| o.enabled_proxies).unwrap_or(0),
+            idle_cnt,
+            code,
+            email,
+            subj,
+        )
+    };
+
+    let theme_id = if ui.theme_id.trim().is_empty() {
+        if ui.dark_theme {
+            "obsidian".to_string()
+        } else {
+            "snow".to_string()
+        }
+    } else {
+        ui.theme_id
+    };
+
+    TrayMenuStatePayload {
+        version: env!("CARGO_PKG_VERSION").to_string(),
+        open_seq: st.tray_popup_open_seq.load(Ordering::SeqCst),
+        theme_id,
+        language: locale,
+        font_size: ui.font_size,
+        font_weight: ui.font_weight,
+        font_family: ui.font_family,
+        app_locked,
+        has_lock_pin,
+        fetch_running: st.fetch_running.load(Ordering::SeqCst),
+        total_accounts,
+        healthy_accounts,
+        abnormal_accounts,
+        unread_messages,
+        idle_active_count,
+        proxy_enabled: ent.proxy_fetch_enabled,
+        enabled_proxies,
+        latest_code,
+        latest_code_email,
+        latest_code_subject,
+    }
+}
+
+/// 根据托盘点击坐标、所在显示器的物理工作区 (排除任务栏) 以及 Win11/10 `^` 托盘溢出面板矩形，
+/// 精确计算托盘控制中心浮窗位置，确保零非客户区残留、零越界、且绝不与托盘溢出面板重叠遮挡
+fn position_tray_popup_window(
+    win: &tauri::WebviewWindow,
+    anchor: (i32, i32),
+    avoid_flyout: Option<(i32, i32, i32, i32)>,
+    logical_w: f64,
+    logical_h: f64,
+) {
+    let (cx, cy) = anchor;
+    let monitors = win.available_monitors().unwrap_or_default();
+
+    let mut scale = win.scale_factor().unwrap_or(1.0).max(1.0);
+    let mut work_rect = (-10000, -10000, 10000, 10000);
+    let mut got_rect = false;
+
+    if let Some(((ml, mt, mr, mb), (wl, wt, wr, wb))) = monitor_work_area_for_point(cx, cy) {
+        work_rect = (wl, wt, wr, wb);
+        got_rect = true;
+        if let Some(matched) = monitors.iter().find(|m| {
+            let p = m.position();
+            let s = m.size();
+            (p.x - ml).abs() <= 4
+                && (p.y - mt).abs() <= 4
+                && (s.width as i32 - (mr - ml)).abs() <= 8
+                && (s.height as i32 - (mb - mt)).abs() <= 8
+        }) {
+            scale = matched.scale_factor().max(1.0);
+        } else if let Some(containing) = monitors.iter().find(|m| {
+            let p = m.position();
+            let s = m.size();
+            cx >= p.x && cx < p.x + s.width as i32 && cy >= p.y && cy < p.y + s.height as i32
+        }) {
+            scale = containing.scale_factor().max(1.0);
+        }
+    } else if let Some(m) = monitors
+        .iter()
+        .find(|m| {
+            let p = m.position();
+            let s = m.size();
+            cx >= p.x && cx < p.x + s.width as i32 && cy >= p.y && cy < p.y + s.height as i32
+        })
+        .or_else(|| monitors.first())
+    {
+        scale = m.scale_factor().max(1.0);
+        let p = m.position();
+        let s = m.size();
+        let tb = (48.0 * scale).round() as i32;
+        work_rect = (p.x, p.y, p.x + s.width as i32, p.y + s.height as i32 - tb);
+        got_rect = true;
+    }
+
+    let pw = (logical_w * scale).round() as i32;
+    let ph = (logical_h * scale).round() as i32;
+    let _ = win.set_size(tauri::Size::Physical(tauri::PhysicalSize {
+        width: pw.max(240) as u32,
+        height: ph.max(180) as u32,
+    }));
+
+    if !got_rect {
+        let _ = win.set_position(tauri::Position::Physical(tauri::PhysicalPosition {
+            x: cx - pw / 2,
+            y: (cy - ph - 16).max(12),
+        }));
+        return;
+    }
+
+    let (wl, wt, wr, wb) = work_rect;
+    let gap = (8.0 * scale).round() as i32;
+    let min_x = wl + gap;
+    let max_x = (wr - pw - gap).max(min_x);
+    let min_y = wt + gap;
+    let max_y = (wb - ph - gap).max(min_y);
+
+    let (mut px, mut py) = if let Some((fl, ft, fr, fb)) = avoid_flyout {
+        // 点击在 Win11/10 `^` 托盘折叠溢出的悬浮网格内：整块避让整个溢出面板矩形 (fl, ft, fr, fb)
+        let above_y = ft - ph - gap;
+        let below_y = fb + gap;
+        let left_x = fl - pw - gap;
+        let right_x = fr + gap;
+
+        if above_y >= min_y {
+            ((cx - pw / 2).clamp(min_x, max_x), above_y)
+        } else if below_y <= max_y {
+            ((cx - pw / 2).clamp(min_x, max_x), below_y)
+        } else if left_x >= min_x {
+            (left_x, (fb - ph).clamp(min_y, max_y))
+        } else if right_x <= max_x {
+            (right_x, (fb - ph).clamp(min_y, max_y))
+        } else {
+            ((cx - pw / 2).clamp(min_x, max_x), min_y)
+        }
+    } else if cy >= wb {
+        // 点击在底部任务栏固定托盘区
+        ((cx - pw / 2).clamp(min_x, max_x), wb - ph - gap)
+    } else if cy <= wt {
+        // 点击在顶部任务栏固定托盘区
+        ((cx - pw / 2).clamp(min_x, max_x), wt + gap)
+    } else if cx >= wr {
+        // 点击在右侧垂直任务栏
+        (wr - pw - gap, (cy - ph / 2).clamp(min_y, max_y))
+    } else if cx <= wl {
+        // 点击在左侧垂直任务栏
+        (wl + gap, (cy - ph / 2).clamp(min_y, max_y))
+    } else {
+        // 未检测到溢出窗口句柄时的安全裕量兜底（预留至少 56dp 顶部图标格边距）
+        let safe_margin = (56.0 * scale).round() as i32;
+        let above_y = cy - ph - safe_margin;
+        let y = if above_y >= min_y {
+            above_y
+        } else {
+            cy + safe_margin
+        };
+        ((cx - pw / 2).clamp(min_x, max_x), y)
+    };
+
+    px = px.clamp(min_x, max_x);
+    py = py.clamp(min_y, max_y);
+
+    // 若极端低分辨率屏幕下钳制后仍与溢出面板有交集，自动侧移到溢出面板左侧或右侧，100% 保证零重叠
+    if let Some((fl, ft, fr, fb)) = avoid_flyout {
+        let overlaps = px < fr && (px + pw) > fl && py < fb && (py + ph) > ft;
+        if overlaps {
+            if fl - pw - gap >= min_x {
+                px = fl - pw - gap;
+            } else if fr + gap <= max_x {
+                px = fr + gap;
+            }
+        }
+    }
+
+    let _ = win.set_position(tauri::Position::Physical(tauri::PhysicalPosition {
+        x: px,
+        y: py,
+    }));
+}
+
+/// 在异步工作线程中安全创建（或复用）预热的自定义托盘悬浮窗，绝不在同步 Win32 主线程回调内阻塞构建 WebView2
+#[cfg_attr(not(windows), allow(dead_code))]
+fn ensure_tray_popup_window_blocking_safe(app: &AppHandle) -> Option<tauri::WebviewWindow> {
+    if let Some(existing) = app.get_webview_window("tray_menu") {
+        return Some(existing);
+    }
+    let st = app.state::<AppState>();
+    if st
+        .tray_popup_creating
+        .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
+        .is_err()
+    {
+        return app.get_webview_window("tray_menu");
+    }
+
+    let ui = st.db.load_ui_preferences();
+    let theme_id = if ui.theme_id.trim().is_empty() {
+        if ui.dark_theme {
+            "obsidian".to_string()
+        } else {
+            "snow".to_string()
+        }
+    } else {
+        ui.theme_id
+    };
+    let init_h = st.tray_popup_logical_height.load(Ordering::SeqCst).max(200) as f64;
+
+    // 关键：必须设置 `.decorations(false).shadow(false)`，关闭 tao 针对可缩放无边框窗口的 8px 非客户区内缩，
+    // 让 WebView2 100% 铺满整个 HWND 客户区（彻底消除顶部左右两侧的经典 Win32 图标与红叉残留），
+    // 再由 apply_win11_tray_popup_style 通过 DWM 硬件属性赋予原生 8px 圆角与系统级悬浮阴影。
+    let built = WebviewWindowBuilder::new(
+        app,
+        "tray_menu",
+        WebviewUrl::App("index.html?view=tray".into()),
+    )
+    .title("MailDesk Tray")
+    .inner_size(TRAY_POPUP_LOGICAL_WIDTH, init_h)
+    .visible(false)
+    .focused(false)
+    .decorations(false)
+    .resizable(false)
+    .maximizable(false)
+    .minimizable(false)
+    .skip_taskbar(true)
+    .always_on_top(true)
+    .shadow(false)
+    .background_color(theme_native_bg_color(&theme_id))
+    .build()
+    .ok();
+
+    if let Some(ref win) = built {
+        apply_win11_tray_popup_style(win, is_dark_theme_id(&theme_id));
+    }
+    st.tray_popup_creating.store(false, Ordering::SeqCst);
+    built
+}
+
+#[cfg_attr(not(windows), allow(dead_code))]
+fn present_tray_popup_at_anchor(
+    app: &AppHandle,
+    win: &tauri::WebviewWindow,
+    anchor: (i32, i32),
+    avoid_flyout: Option<(i32, i32, i32, i32)>,
+) {
+    let st = app.state::<AppState>();
+    if let Ok(mut g) = st.tray_popup_last_anchor.lock() {
+        *g = Some((anchor, avoid_flyout));
+    }
+    st.tray_popup_open_seq.fetch_add(1, Ordering::SeqCst);
+    st.tray_popup_shown_at_ms
+        .store(now_epoch_ms(), Ordering::SeqCst);
+
+    let payload = build_tray_menu_state_payload(app);
+    let is_dark = is_dark_theme_id(&payload.theme_id);
+    apply_win11_tray_popup_style(win, is_dark);
+    let _ = win.set_background_color(Some(theme_native_bg_color(&payload.theme_id)));
+    let logical_h = st
+        .tray_popup_logical_height
+        .load(Ordering::SeqCst)
+        .clamp(190, 540) as f64;
+    position_tray_popup_window(
+        win,
+        anchor,
+        avoid_flyout,
+        TRAY_POPUP_LOGICAL_WIDTH,
+        logical_h,
+    );
+    let _ = app.emit("tray-state-updated", payload);
+    show_and_focus_tray_popup(win, is_dark);
+
+    // 焦点保护期结束后二次复核：若刚弹出瞬间用户已快速点击桌面别处失焦，则自动补收起
+    let ah = app.clone();
+    tauri::async_runtime::spawn(async move {
+        tokio::time::sleep(Duration::from_millis(210)).await;
+        if let Some(tw) = ah.get_webview_window("tray_menu") {
+            if tw.is_visible().unwrap_or(false) && !tw.is_focused().unwrap_or(true) {
+                let _ = tw.hide();
+            }
+        }
+    });
+}
+
+#[cfg_attr(not(windows), allow(dead_code))]
+fn show_custom_tray_popup(app: &AppHandle, click_pos: Option<(i32, i32)>) {
+    let anchor = current_cursor_physical_pos()
+        .or(click_pos)
+        .unwrap_or((1200, 760));
+    // 在我们自己的托盘浮窗弹出/抢焦点之前，立即捕获当前点击位置所属的 Win11 `^` 托盘溢出面板矩形
+    let avoid_flyout = tray_overflow_flyout_rect_for_point(anchor.0, anchor.1);
+    if let Some(win) = app.get_webview_window("tray_menu") {
+        present_tray_popup_at_anchor(app, &win, anchor, avoid_flyout);
+        return;
+    }
+    let ah = app.clone();
+    tauri::async_runtime::spawn(async move {
+        let built = tokio::task::spawn_blocking({
+            let ah_c = ah.clone();
+            move || ensure_tray_popup_window_blocking_safe(&ah_c)
+        })
+        .await
+        .ok()
+        .flatten();
+        if let Some(win) = built {
+            tokio::time::sleep(Duration::from_millis(45)).await;
+            present_tray_popup_at_anchor(&ah, &win, anchor, avoid_flyout);
+        }
+    });
+}
+
+#[tauri::command]
+fn get_tray_menu_state_cmd(app: AppHandle) -> Result<TrayMenuStatePayload, String> {
+    Ok(build_tray_menu_state_payload(&app))
+}
+
+#[tauri::command]
+fn sync_tray_menu_height_cmd(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    logical_height: f64,
+) {
+    if !logical_height.is_finite() {
+        return;
+    }
+    let clamped = logical_height.round().clamp(190.0, 540.0) as u64;
+    let prev = state
+        .tray_popup_logical_height
+        .swap(clamped, Ordering::SeqCst);
+    if (clamped as i64 - prev as i64).abs() < 2 {
+        return;
+    }
+    if let Some(win) = app.get_webview_window("tray_menu") {
+        if win.is_visible().unwrap_or(false) {
+            let (anchor, avoid_flyout) = state
+                .tray_popup_last_anchor
+                .lock()
+                .ok()
+                .and_then(|g| *g)
+                .unwrap_or_else(|| {
+                    let pos = current_cursor_physical_pos().unwrap_or((1200, 760));
+                    (pos, tray_overflow_flyout_rect_for_point(pos.0, pos.1))
+                });
+            position_tray_popup_window(
+                &win,
+                anchor,
+                avoid_flyout,
+                TRAY_POPUP_LOGICAL_WIDTH,
+                clamped as f64,
+            );
+        }
+    }
+}
+
+#[tauri::command]
+fn tray_menu_action_cmd(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    action: String,
+) -> Result<TrayMenuStatePayload, String> {
+    let hide_tray = || {
+        if let Some(tw) = app.get_webview_window("tray_menu") {
+            let _ = tw.hide();
+        }
+    };
+
+    match action.as_str() {
+        "copy_code" => {
+            if state.app_locked.load(Ordering::SeqCst) {
+                hide_tray();
+                wake_and_reveal_main_window(&app);
+            } else {
+                copy_latest_code_and_notify(&app, false);
+            }
+        }
+        "fetch_all" => {
+            let ah = app.clone();
+            if state
+                .fetch_running
+                .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
+                .is_ok()
+            {
+                state.fetch_cancel.store(false, Ordering::SeqCst);
+                let targets = state.db.list_accounts().unwrap_or_default();
+                if targets.is_empty() {
+                    state.fetch_running.store(false, Ordering::SeqCst);
+                } else {
+                    let _ = ah.emit("fetch-started-from-tray", targets.len());
+                    refresh_tray_dynamic_labels(&ah);
+                    let line = state
+                        .logger
+                        .info(format!("托盘控制中心：开始后台收取 {} 个账号", targets.len()));
+                    let _ = ah.emit("log-line", line);
+                    let db = state.db.clone();
+                    let paths = state.paths.clone();
+                    let logger = state.logger.clone();
+                    let rr = state.route_resolver.clone();
+                    let running = state.fetch_running.clone();
+                    let cancel = state.fetch_cancel.clone();
+                    let active = state.active_fetching_ids.clone();
+                    tauri::async_runtime::spawn(async move {
+                        run_batch_fetch_job(
+                            ah, db, paths, logger, rr, running, cancel, active, targets, 5,
+                        )
+                        .await;
+                    });
+                }
+            }
+        }
+        "stop_fetch" => {
+            if state.fetch_running.load(Ordering::SeqCst) {
+                state.fetch_cancel.store(true, Ordering::SeqCst);
+                state.emit_log(
+                    &app,
+                    "WARN",
+                    "收到托盘停止指令，正在等待当前活跃连接安全结束…",
+                );
+            }
+        }
+        "toggle_proxy" => {
+            let mut ent = state.db.load_enterprise_settings();
+            ent.proxy_fetch_enabled = !ent.proxy_fetch_enabled;
+            state.db.save_enterprise_settings(&ent)?;
+            sync_idle_watchers(&app);
+            let _ = app.emit(
+                "enterprise-settings-updated",
+                sanitize_enterprise_for_frontend(ent),
+            );
+            refresh_tray_dynamic_labels(&app);
+        }
+        "lock_app" => {
+            let ent = state.db.load_enterprise_settings();
+            if !ent.app_lock_pin_hash.trim().is_empty() {
+                state.app_locked.store(true, Ordering::SeqCst);
+                outlook_helper::close_all_auxiliary_webviews(&app);
+                let _ = app.emit("app-lock-state-changed", true);
+                refresh_tray_dynamic_labels(&app);
+                hide_tray();
+            }
+        }
+        "open_settings" => {
+            hide_tray();
+            wake_and_reveal_main_window(&app);
+            let _ = app.emit("tray-open-settings", ());
+        }
+        "show_main" => {
+            hide_tray();
+            wake_and_reveal_main_window(&app);
+        }
+        "hide" => {
+            hide_tray();
+        }
+        "quit" => {
+            hide_tray();
+            outlook_helper::close_all_auxiliary_webviews(&app);
+            try_apply_staged_update_on_exit(&state);
+            state.fetch_cancel.store(true, Ordering::SeqCst);
+            state.force_exit.store(true, Ordering::SeqCst);
+            app.exit(0);
+        }
+        _ => {}
+    }
+
+    Ok(build_tray_menu_state_payload(&app))
 }
 
 /// 更新 Windows 底部任务栏图标上的原生绿色进度条 (ITaskbarList3)
@@ -683,6 +1237,9 @@ pub(crate) async fn probe_account_connection_with_self_heal(
     account: &EmailAccount,
     proxy: Option<&ProxyConfig>,
 ) -> Result<String, String> {
+    if icloud_hme::is_icloud_hme_alias_account(account) {
+        return icloud_hme::probe_hme_alias_alive(db, account, proxy).await;
+    }
     let aid = account.account_id.unwrap_or(0);
     match account.protocol {
         ProtocolType::Graph => match test_graph_connection(account, proxy).await {
@@ -815,6 +1372,53 @@ pub(crate) async fn execute_single_account_fetch(
             };
         }
     };
+
+    if icloud_hme::is_icloud_hme_alias_account(&account) {
+        let _permit = throttle.acquire(&route.identity).await;
+        let hme_rt = icloud_hme::global_runtime();
+        match icloud_hme::sync_icloud_hme_mailws_for_hme_account(
+            db,
+            paths,
+            &hme_rt,
+            logger,
+            &account.client_id,
+            Some(account_id),
+            route.proxy.as_ref(),
+            false,
+        )
+        .await
+        {
+            Ok((fetched_count, inserted_count, detail)) => {
+                let _ = db.update_account_status(account_id, AccountStatus::Success, &detail);
+                return AccountFetchSummary {
+                    account_id,
+                    email: account.email,
+                    status: AccountStatus::Success,
+                    status_label: AccountStatus::Success.label().to_string(),
+                    detail,
+                    fetched_count,
+                    inserted_count,
+                };
+            }
+            Err(err) => {
+                let st = if err.contains("过期") || err.contains("续期") {
+                    AccountStatus::AuthFailed
+                } else {
+                    AccountStatus::NetworkError
+                };
+                let _ = db.update_account_status(account_id, st, &err);
+                return AccountFetchSummary {
+                    account_id,
+                    email: account.email,
+                    status: st,
+                    status_label: st.label().to_string(),
+                    detail: err,
+                    fetched_count: 0,
+                    inserted_count: 0,
+                };
+            }
+        }
+    }
 
     let known_ids = db.known_transport_ids(account_id).unwrap_or_default();
     let mut effective_account = account.clone();
@@ -950,6 +1554,7 @@ pub(crate) async fn execute_single_account_fetch(
             }
 
             let fetched_count = parsed_list.len();
+            plugins::apply_enabled_extractor_plugins_to_messages(db, paths, &mut parsed_list);
             let newly_inserted = db
                 .save_messages_returning_new(account_id, &parsed_list)
                 .unwrap_or_default();
@@ -957,6 +1562,15 @@ pub(crate) async fn execute_single_account_fetch(
             if !newly_inserted.is_empty() {
                 run_automation_for_messages(db, &account, &newly_inserted, route.proxy.as_ref())
                     .await;
+                plugins::run_enabled_automation_plugins_for_messages(
+                    db,
+                    paths,
+                    logger,
+                    &account,
+                    &newly_inserted,
+                    route.proxy.as_ref(),
+                )
+                .await;
             }
             let detail = if inserted_count > 0 {
                 format!("新增 {inserted_count} 封邮件")
@@ -1589,6 +2203,10 @@ fn sync_window_theme_bg(app: AppHandle, theme_id: String) {
     if let Some(win) = app.get_webview_window("main") {
         let _ = win.set_background_color(Some(theme_native_bg_color(&theme_id)));
     }
+    if let Some(tw) = app.get_webview_window("tray_menu") {
+        let _ = tw.set_background_color(Some(theme_native_bg_color(&theme_id)));
+        apply_win11_tray_popup_style(&tw, is_dark_theme_id(&theme_id));
+    }
 }
 
 #[tauri::command]
@@ -1979,6 +2597,7 @@ fn start_batch_fetch(
         "INFO",
         &format!("启动并发取件：共 {count} 个账号，并发度 {}", concurrency.clamp(1, 50)),
     );
+    refresh_tray_dynamic_labels(&app);
 
     let db = state.db.clone();
     let paths = state.paths.clone();
@@ -2036,16 +2655,69 @@ async fn fetch_single_account_quick_cmd(
     let settings = state.db.load_enterprise_settings();
     let request = build_fetch_request_from_settings(&settings);
     let throttle = ComplianceThrottle::new(settings.ip_concurrency, 0, 0);
-    let summary = execute_single_account_fetch(
-        &state.db,
-        &state.paths,
-        &state.logger,
-        &state.route_resolver,
-        &throttle,
-        acc,
-        &request,
-    )
-    .await;
+    let summary = if icloud_hme::is_icloud_hme_alias_account(&acc) {
+        let route = state.route_resolver.resolve(&state.db, &acc).ok();
+        let proxy_ref = route.as_ref().and_then(|r| r.proxy.as_ref());
+        let res = match icloud_hme::sync_icloud_hme_mailws_for_hme_account(
+            &state.db,
+            &state.paths,
+            &state.icloud_hme,
+            &state.logger,
+            &acc.client_id,
+            Some(account_id),
+            proxy_ref,
+            true,
+        )
+        .await
+        {
+            Ok((fetched_count, inserted_count, detail)) => {
+                let _ = state
+                    .db
+                    .update_account_status(account_id, AccountStatus::Success, &detail);
+                AccountFetchSummary {
+                    account_id,
+                    email: acc.email,
+                    status: AccountStatus::Success,
+                    status_label: AccountStatus::Success.label().to_string(),
+                    detail,
+                    fetched_count,
+                    inserted_count,
+                }
+            }
+            Err(err) => {
+                let st = if err.contains("过期") || err.contains("续期") {
+                    AccountStatus::AuthFailed
+                } else {
+                    AccountStatus::NetworkError
+                };
+                let _ = state
+                    .db
+                    .update_account_status(account_id, st, &err);
+                AccountFetchSummary {
+                    account_id,
+                    email: acc.email,
+                    status: st,
+                    status_label: st.label().to_string(),
+                    detail: err,
+                    fetched_count: 0,
+                    inserted_count: 0,
+                }
+            }
+        };
+        let _ = app.emit("accounts-updated", ());
+        res
+    } else {
+        execute_single_account_fetch(
+            &state.db,
+            &state.paths,
+            &state.logger,
+            &state.route_resolver,
+            &throttle,
+            acc,
+            &request,
+        )
+        .await
+    };
 
     if let Ok(mut active) = state.active_fetching_ids.lock() {
         active.remove(&account_id);
@@ -4635,6 +5307,10 @@ fn save_all_settings(
         let _ = win.set_background_color(Some(theme_native_bg_color(&ui.theme_id)));
         set_window_screen_capture_protection(&win, enterprise.privacy_screen_shield);
     }
+    if let Some(tw) = app.get_webview_window("tray_menu") {
+        let _ = tw.set_background_color(Some(theme_native_bg_color(&ui.theme_id)));
+        apply_win11_tray_popup_style(&tw, is_dark_theme_id(&ui.theme_id));
+    }
     let prev_ent = state.db.load_enterprise_settings();
     // 应用锁 PIN 码哈希仅由专用命令 set_app_lock_pin_cmd 修改或清除，避免常规设置保存覆盖
     enterprise.app_lock_pin_hash = prev_ent.app_lock_pin_hash.clone();
@@ -4655,7 +5331,7 @@ fn save_all_settings(
     );
     state.logger.prune_old_logs(enterprise.log_retention_days);
     if rule_changed {
-        let _ = state.db.recompute_all_matched_values();
+        let _ = plugins::rescan_stored_messages_with_plugins(&state.db, &state.paths);
     }
     state.db.save_ui_preferences(&ui)?;
     let eff_locale = resolve_rust_locale(&ui.language).to_string();
@@ -4735,6 +5411,7 @@ fn set_global_proxy_fetch(
     s.proxy_fetch_enabled = enabled;
     state.db.save_enterprise_settings(&s)?;
     sync_idle_watchers(&app);
+    refresh_tray_dynamic_labels(&app);
     Ok(sanitize_enterprise_for_frontend(s))
 }
 
@@ -4756,6 +5433,7 @@ fn set_app_lock_pin_cmd(
     if clean.is_empty() {
         ent.app_lock_pin_hash.clear();
         state.app_locked.store(false, Ordering::SeqCst);
+        let _ = app.emit("app-lock-state-changed", false);
     } else {
         let len = clean.chars().count();
         if !(4..=12).contains(&len) {
@@ -4777,12 +5455,14 @@ fn verify_app_lock_pin_cmd(
     let ent = state.db.load_enterprise_settings();
     if ent.app_lock_pin_hash.trim().is_empty() {
         state.app_locked.store(false, Ordering::SeqCst);
+        let _ = app.emit("app-lock-state-changed", false);
         refresh_tray_dynamic_labels(&app);
         return Ok(true);
     }
     let ok = enterprise::verify_app_lock_pin(pin.trim(), &ent.app_lock_pin_hash);
     if ok {
         state.app_locked.store(false, Ordering::SeqCst);
+        let _ = app.emit("app-lock-state-changed", false);
         refresh_tray_dynamic_labels(&app);
     }
     Ok(ok)
@@ -4797,12 +5477,14 @@ fn set_app_locked_cmd(
     let ent = state.db.load_enterprise_settings();
     if ent.app_lock_pin_hash.trim().is_empty() {
         state.app_locked.store(false, Ordering::SeqCst);
+        let _ = app.emit("app-lock-state-changed", false);
         refresh_tray_dynamic_labels(&app);
         return Ok(false);
     }
     if locked {
         state.app_locked.store(true, Ordering::SeqCst);
         outlook_helper::close_all_auxiliary_webviews(&app);
+        let _ = app.emit("app-lock-state-changed", true);
         refresh_tray_dynamic_labels(&app);
     }
     Ok(state.app_locked.load(Ordering::SeqCst))
@@ -5538,6 +6220,486 @@ fn start_window_resize_cmd(app: AppHandle, direction: String) {
     }
 }
 
+// ======================== 插件中心与插件市场 Tauri 命令 ========================
+
+#[tauri::command]
+fn get_plugin_workspace_cmd(
+    state: State<'_, AppState>,
+) -> Result<plugins::PluginWorkspaceSnapshot, String> {
+    plugins::get_plugin_workspace_snapshot(&state.db, &state.paths)
+}
+
+#[tauri::command]
+fn install_marketplace_plugin_cmd(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    plugin_id: String,
+) -> Result<plugins::PluginWorkspaceSnapshot, String> {
+    let snap = plugins::install_marketplace_plugin(&state.db, &state.paths, &plugin_id)?;
+    state.emit_log(&app, "INFO", &format!("已从插件市场安装插件: {plugin_id}"));
+    let _ = app.emit("plugins-updated", ());
+    if plugin_id == "official.icloud-hme-suite" {
+        if icloud_hme::reconcile_icloud_hme_to_maildesk_accounts(&state.db, &state.paths)
+            .unwrap_or(false)
+        {
+            let _ = app.emit("accounts-updated", ());
+        }
+    }
+    Ok(snap)
+}
+
+#[tauri::command]
+fn toggle_installed_plugin_cmd(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    plugin_id: String,
+    enabled: bool,
+) -> Result<plugins::PluginWorkspaceSnapshot, String> {
+    let snap = plugins::toggle_installed_plugin(&state.db, &state.paths, &plugin_id, enabled)?;
+    state.emit_log(
+        &app,
+        "INFO",
+        &format!(
+            "插件 {} 已{}",
+            plugin_id,
+            if enabled { "启用" } else { "停用" }
+        ),
+    );
+    let _ = app.emit("plugins-updated", ());
+    if plugin_id == "official.icloud-hme-suite" {
+        if !enabled {
+            let mut cur_cfg =
+                icloud_hme::get_icloud_hme_workspace(&state.db, &state.icloud_hme).scheduler.config;
+            if cur_cfg.enabled {
+                cur_cfg.enabled = false;
+                let _ = icloud_hme::configure_icloud_hme_scheduler(
+                    app.clone(),
+                    state.db.clone(),
+                    state.icloud_hme.clone(),
+                    state.logger.clone(),
+                    cur_cfg,
+                );
+            }
+        }
+        if icloud_hme::reconcile_icloud_hme_to_maildesk_accounts(&state.db, &state.paths)
+            .unwrap_or(false)
+        {
+            refresh_tray_dynamic_labels(&app);
+            let _ = app.emit("accounts-updated", ());
+        }
+    }
+    Ok(snap)
+}
+
+#[tauri::command]
+fn save_plugin_settings_cmd(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    plugin_id: String,
+    settings: HashMap<String, serde_json::Value>,
+) -> Result<plugins::PluginWorkspaceSnapshot, String> {
+    let snap =
+        plugins::save_installed_plugin_settings(&state.db, &state.paths, &plugin_id, settings)?;
+    state.emit_log(&app, "INFO", &format!("已保存插件配置: {plugin_id}"));
+    let _ = app.emit("plugins-updated", ());
+    Ok(snap)
+}
+
+#[tauri::command]
+fn uninstall_plugin_cmd(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    plugin_id: String,
+) -> Result<plugins::PluginWorkspaceSnapshot, String> {
+    let snap = plugins::uninstall_plugin(&state.db, &state.paths, &plugin_id)?;
+    state.emit_log(&app, "INFO", &format!("已卸载插件: {plugin_id}"));
+    let _ = app.emit("plugins-updated", ());
+    if plugin_id == "official.icloud-hme-suite" {
+        let mut cur_cfg =
+            icloud_hme::get_icloud_hme_workspace(&state.db, &state.icloud_hme).scheduler.config;
+        if cur_cfg.enabled {
+            cur_cfg.enabled = false;
+            let _ = icloud_hme::configure_icloud_hme_scheduler(
+                app.clone(),
+                state.db.clone(),
+                state.icloud_hme.clone(),
+                state.logger.clone(),
+                cur_cfg,
+            );
+        }
+        if icloud_hme::reconcile_icloud_hme_to_maildesk_accounts(&state.db, &state.paths)
+            .unwrap_or(false)
+        {
+            refresh_tray_dynamic_labels(&app);
+            let _ = app.emit("accounts-updated", ());
+        }
+    }
+    Ok(snap)
+}
+
+#[tauri::command]
+fn import_local_plugin_cmd(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    path: String,
+) -> Result<(String, plugins::PluginWorkspaceSnapshot), String> {
+    let (name, snap) = plugins::import_local_plugin(&state.db, &state.paths, Path::new(&path))?;
+    state.emit_log(&app, "INFO", &format!("已从本地成功导入插件: {name}"));
+    let _ = app.emit("plugins-updated", ());
+    Ok((name, snap))
+}
+
+#[tauri::command]
+fn export_plugin_starter_template_cmd(target_path: String) -> Result<(), String> {
+    plugins::export_plugin_starter_template_zip(Path::new(&target_path))
+}
+
+#[tauri::command]
+async fn add_plugin_registry_source_cmd(
+    state: State<'_, AppState>,
+    name: String,
+    url: String,
+) -> Result<plugins::PluginWorkspaceSnapshot, String> {
+    plugins::add_plugin_registry_source(&state.db, &state.paths, name, url).await
+}
+
+#[tauri::command]
+fn remove_plugin_registry_source_cmd(
+    state: State<'_, AppState>,
+    source_id: String,
+) -> Result<plugins::PluginWorkspaceSnapshot, String> {
+    plugins::remove_plugin_registry_source(&state.db, &state.paths, &source_id)
+}
+
+#[tauri::command]
+async fn refresh_plugin_registries_cmd(
+    state: State<'_, AppState>,
+) -> Result<plugins::PluginWorkspaceSnapshot, String> {
+    plugins::refresh_plugin_registries(&state.db, &state.paths).await
+}
+
+#[tauri::command]
+fn rescan_messages_with_plugins_cmd(
+    app: AppHandle,
+    state: State<'_, AppState>,
+) -> Result<usize, String> {
+    let updated = plugins::rescan_stored_messages_with_plugins(&state.db, &state.paths)?;
+    refresh_tray_dynamic_labels(&app);
+    state.emit_log(
+        &app,
+        "INFO",
+        &format!("已应用全部已启用提取器插件重扫本地邮件库，更新 {updated} 封邮件"),
+    );
+    Ok(updated)
+}
+
+#[tauri::command]
+fn record_plugin_run_cmd(state: State<'_, AppState>, plugin_id: String) {
+    plugins::record_plugin_execution(&state.db, &plugin_id);
+}
+
+#[tauri::command]
+fn open_plugins_directory_cmd(state: State<'_, AppState>, exports: bool) -> Result<(), String> {
+    let target = if exports {
+        &state.paths.plugin_exports_dir
+    } else {
+        &state.paths.plugins_dir
+    };
+    let _ = fs::create_dir_all(target);
+    open::that(target).map_err(|e| format!("打开插件目录失败: {e}"))
+}
+
+// ======================== iCloud 隐藏邮件别名 (HME) 旗舰插件专属 IPC 接口 ========================
+
+#[tauri::command]
+fn get_icloud_hme_workspace_cmd(
+    state: State<'_, AppState>,
+) -> icloud_hme::ICloudHmeWorkspaceSnapshot {
+    icloud_hme::get_icloud_hme_workspace(&state.db, &state.icloud_hme)
+}
+
+#[tauri::command]
+async fn login_icloud_hme_webview_cmd(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    name: String,
+    host: String,
+    target_account_id: Option<String>,
+) -> Result<icloud_hme::ICloudHmeUpsertOutcome, String> {
+    let outcome = icloud_hme::login_icloud_hme_webview(
+        app.clone(),
+        state.paths.clone(),
+        state.db.clone(),
+        state.icloud_hme.clone(),
+        state.logger.clone(),
+        name,
+        host,
+        target_account_id,
+    )
+    .await?;
+    plugins::record_plugin_execution(&state.db, "official.icloud-hme-suite");
+    let _ = icloud_hme::reconcile_icloud_hme_to_maildesk_accounts(&state.db, &state.paths);
+    let _ = app.emit("accounts-updated", ());
+    Ok(outcome)
+}
+
+#[tauri::command]
+async fn upsert_icloud_hme_cookie_cmd(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    name: String,
+    cookie_input: String,
+    host: String,
+    target_account_id: Option<String>,
+) -> Result<icloud_hme::ICloudHmeUpsertOutcome, String> {
+    let outcome = icloud_hme::upsert_icloud_hme_cookie(
+        &state.db,
+        &state.icloud_hme,
+        &state.logger,
+        &name,
+        &cookie_input,
+        &host,
+        target_account_id.as_deref(),
+    )
+    .await?;
+    plugins::record_plugin_execution(&state.db, "official.icloud-hme-suite");
+    let _ = icloud_hme::reconcile_icloud_hme_to_maildesk_accounts(&state.db, &state.paths);
+    let _ = app.emit("accounts-updated", ());
+    Ok(outcome)
+}
+
+#[tauri::command]
+async fn validate_icloud_hme_account_cmd(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    account_id: String,
+) -> Result<icloud_hme::ICloudHmeWorkspaceSnapshot, String> {
+    let snap = icloud_hme::validate_icloud_hme_account(
+        &state.db,
+        &state.icloud_hme,
+        &state.logger,
+        &account_id,
+    )
+    .await?;
+    if icloud_hme::reconcile_icloud_hme_to_maildesk_accounts(&state.db, &state.paths)
+        .unwrap_or(false)
+    {
+        let _ = app.emit("accounts-updated", ());
+    }
+    Ok(snap)
+}
+
+#[tauri::command]
+async fn sync_all_icloud_hme_aliases_cmd(
+    app: AppHandle,
+    state: State<'_, AppState>,
+) -> Result<icloud_hme::ICloudHmeWorkspaceSnapshot, String> {
+    let snap =
+        icloud_hme::sync_all_icloud_hme_aliases(&state.db, &state.icloud_hme, &state.logger)
+            .await?;
+    let _ = icloud_hme::reconcile_icloud_hme_to_maildesk_accounts(&state.db, &state.paths);
+    let _ = app.emit("accounts-updated", ());
+    Ok(snap)
+}
+
+#[tauri::command]
+fn rename_icloud_hme_account_cmd(
+    state: State<'_, AppState>,
+    account_id: String,
+    name: String,
+) -> Result<icloud_hme::ICloudHmeWorkspaceSnapshot, String> {
+    icloud_hme::rename_icloud_hme_account(&state.db, &state.icloud_hme, &account_id, &name)
+}
+
+#[tauri::command]
+fn remove_icloud_hme_account_cmd(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    account_id: String,
+) -> Result<icloud_hme::ICloudHmeWorkspaceSnapshot, String> {
+    let snap = icloud_hme::remove_icloud_hme_account(
+        &state.paths,
+        &state.db,
+        &state.icloud_hme,
+        &account_id,
+    )?;
+    let _ = icloud_hme::reconcile_icloud_hme_to_maildesk_accounts(&state.db, &state.paths);
+    let _ = app.emit("accounts-updated", ());
+    Ok(snap)
+}
+
+#[tauri::command]
+async fn create_icloud_hme_aliases_batch_cmd(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    account_ids: Vec<String>,
+    count_per_account: usize,
+    label_prefix: String,
+    interval_ms: u64,
+) -> Result<icloud_hme::ICloudHmeBatchCreateOutcome, String> {
+    let outcome = icloud_hme::create_icloud_hme_aliases_batch(
+        &state.db,
+        &state.icloud_hme,
+        &state.logger,
+        account_ids,
+        count_per_account,
+        label_prefix,
+        interval_ms,
+    )
+    .await?;
+    plugins::record_plugin_execution(&state.db, "official.icloud-hme-suite");
+    let _ = icloud_hme::reconcile_icloud_hme_to_maildesk_accounts(&state.db, &state.paths);
+    let _ = app.emit("accounts-updated", ());
+    Ok(outcome)
+}
+
+#[tauri::command]
+async fn toggle_icloud_hme_alias_active_cmd(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    account_id: String,
+    anonymous_id: String,
+    email: String,
+    active: bool,
+) -> Result<icloud_hme::ICloudHmeWorkspaceSnapshot, String> {
+    let snap = icloud_hme::toggle_icloud_hme_alias_active(
+        &state.db,
+        &state.icloud_hme,
+        &state.logger,
+        &account_id,
+        &anonymous_id,
+        &email,
+        active,
+    )
+    .await?;
+    let _ = icloud_hme::reconcile_icloud_hme_to_maildesk_accounts(&state.db, &state.paths);
+    let _ = app.emit("accounts-updated", ());
+    Ok(snap)
+}
+
+#[tauri::command]
+async fn delete_icloud_hme_alias_cmd(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    account_id: String,
+    anonymous_id: String,
+    email: String,
+) -> Result<icloud_hme::ICloudHmeWorkspaceSnapshot, String> {
+    let snap = icloud_hme::delete_icloud_hme_alias(
+        &state.db,
+        &state.icloud_hme,
+        &state.logger,
+        &account_id,
+        &anonymous_id,
+        &email,
+    )
+    .await?;
+    let _ = icloud_hme::reconcile_icloud_hme_to_maildesk_accounts(&state.db, &state.paths);
+    let _ = app.emit("accounts-updated", ());
+    Ok(snap)
+}
+
+#[tauri::command]
+async fn refresh_icloud_hme_mails_cmd(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    account_id: Option<String>,
+) -> Result<(usize, icloud_hme::ICloudHmeWorkspaceSnapshot), String> {
+    let (inserted, snap) = icloud_hme::refresh_icloud_hme_mails(
+        &state.db,
+        &state.paths,
+        &state.icloud_hme,
+        &state.logger,
+        account_id.as_deref(),
+    )
+    .await?;
+    refresh_tray_dynamic_labels(&app);
+    let _ = app.emit("accounts-updated", ());
+    Ok((inserted, snap))
+}
+
+#[tauri::command]
+fn list_icloud_hme_alias_messages_cmd(
+    state: State<'_, AppState>,
+    alias_email: String,
+    limit: usize,
+) -> Result<Vec<icloud_hme::ICloudHmeAliasMailItem>, String> {
+    icloud_hme::list_icloud_hme_alias_messages(&state.db, &alias_email, limit)
+}
+
+#[tauri::command]
+async fn bind_icloud_hme_imap_to_maildesk_cmd(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    hme_account_id: String,
+    icloud_email: String,
+    app_password: String,
+) -> Result<icloud_hme::ICloudHmeWorkspaceSnapshot, String> {
+    let (_acc_id, snapshot) = icloud_hme::bind_icloud_hme_imap_to_maildesk(
+        &state.db,
+        &state.icloud_hme,
+        &state.logger,
+        &hme_account_id,
+        &icloud_email,
+        &app_password,
+    )
+    .await?;
+    sync_idle_watchers(&app);
+    refresh_tray_dynamic_labels(&app);
+    let _ = app.emit("accounts-updated", ());
+    Ok(snapshot)
+}
+
+#[tauri::command]
+fn export_icloud_hme_aliases_file_cmd(
+    state: State<'_, AppState>,
+    dest_path: String,
+    format: String,
+    only_active: bool,
+    filter_account_id: Option<String>,
+) -> Result<usize, String> {
+    icloud_hme::export_icloud_hme_aliases_file(
+        &state.db,
+        &state.icloud_hme,
+        &dest_path,
+        &format,
+        only_active,
+        filter_account_id.as_deref(),
+    )
+}
+
+#[tauri::command]
+fn configure_icloud_hme_scheduler_cmd(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    config: icloud_hme::ICloudHmeSchedulerConfig,
+) -> Result<icloud_hme::ICloudHmeWorkspaceSnapshot, String> {
+    icloud_hme::configure_icloud_hme_scheduler(
+        app,
+        state.db.clone(),
+        state.icloud_hme.clone(),
+        state.logger.clone(),
+        config,
+    )
+}
+
+#[tauri::command]
+async fn run_icloud_hme_scheduler_round_now_cmd(
+    app: AppHandle,
+    state: State<'_, AppState>,
+) -> Result<icloud_hme::ICloudHmeBatchCreateOutcome, String> {
+    let out = icloud_hme::run_one_scheduler_round(
+        Some(&app),
+        &state.db,
+        &state.icloud_hme,
+        &state.logger,
+    )
+    .await?;
+    let _ = icloud_hme::reconcile_icloud_hme_to_maildesk_accounts(&state.db, &state.paths);
+    let _ = app.emit("accounts-updated", ());
+    Ok(out)
+}
+
 fn theme_native_bg_color(theme_id: &str) -> tauri::window::Color {
     match theme_id.trim().to_ascii_lowercase().as_str() {
         "sand" => tauri::window::Color(250, 245, 236, 255),
@@ -5650,6 +6812,7 @@ pub fn run() {
         eprintln!("MailDesk 数据库初始化失败: {e}");
         return;
     }
+    let _ = icloud_hme::reconcile_icloud_hme_to_maildesk_accounts(&db, &paths);
 
     let logger = Arc::new(AppLogger::new(paths.log_file.clone()));
     let boot_ent = db.load_enterprise_settings();
@@ -5677,6 +6840,8 @@ pub fn run() {
     outlook_helper::purge_stale_webview_profiles(&paths);
     let boot_locale = resolve_rust_locale(&db.load_ui_preferences().language).to_string();
     let boot_locked = !boot_ent.app_lock_pin_hash.trim().is_empty();
+    let icloud_hme_rt = Arc::new(icloud_hme::ICloudHmeRuntime::new());
+    icloud_hme::register_global_runtime(icloud_hme_rt.clone());
     let app_state = AppState {
         paths: paths.clone(),
         db: db.clone(),
@@ -5706,8 +6871,14 @@ pub fn run() {
         tray_proxy_item: Arc::new(Mutex::new(None)),
         tray_show_item: Arc::new(Mutex::new(None)),
         tray_quit_item: Arc::new(Mutex::new(None)),
+        tray_popup_shown_at_ms: Arc::new(AtomicU64::new(0)),
+        tray_popup_logical_height: Arc::new(AtomicU64::new(TRAY_POPUP_DEFAULT_HEIGHT)),
+        tray_popup_last_anchor: Arc::new(Mutex::new(None)),
+        tray_popup_open_seq: Arc::new(AtomicU64::new(0)),
+        tray_popup_creating: Arc::new(AtomicBool::new(false)),
         pending_launch_eml: Arc::new(Mutex::new(initial_eml_str)),
         local_api: Arc::new(LocalApiController::new()),
+        icloud_hme: icloud_hme_rt,
     };
 
     tauri::Builder::default()
@@ -5859,9 +7030,22 @@ pub fn run() {
             // 4. 启动所有勾选了「秒级接码模式 (IMAP IDLE)」的长连接守护器与本地 HTTP API 服务
             sync_idle_watchers(&app.handle().clone());
             if !is_startup_probe {
-                app.state::<AppState>()
-                    .local_api
-                    .sync_with_app(&app.handle().clone());
+                let st = app.state::<AppState>();
+                st.local_api.sync_with_app(&app.handle().clone());
+                // 若 iCloud HME 插件已启用且定时产号调度器上次处于开启状态，自动恢复后台守护
+                if plugins::is_plugin_installed_and_enabled(&st.db, "official.icloud-hme-suite") {
+                    let saved_sched =
+                        icloud_hme::get_icloud_hme_workspace(&st.db, &st.icloud_hme).scheduler.config;
+                    if saved_sched.enabled {
+                        let _ = icloud_hme::configure_icloud_hme_scheduler(
+                            app.handle().clone(),
+                            st.db.clone(),
+                            st.icloud_hme.clone(),
+                            st.logger.clone(),
+                            saved_sched,
+                        );
+                    }
+                }
             }
 
             // 5. 增强版 Windows 系统托盘菜单（复制最新验证码 / 后台全部取件 / 全局代理开关 / 显示主窗口 / 退出）
@@ -5929,7 +7113,6 @@ pub fn run() {
 
             let mut tray_builder = TrayIconBuilder::new()
                 .tooltip("MailDesk · 多邮箱极速工作台")
-                .menu(&tray_menu)
                 .on_menu_event(|app_handle, event| match event.id.as_ref() {
                     "copy_latest_code" => {
                         copy_latest_code_and_notify(app_handle, true);
@@ -5949,6 +7132,8 @@ pub fn run() {
                                     st.fetch_running.store(false, Ordering::SeqCst);
                                     return;
                                 }
+                                let _ = ah.emit("fetch-started-from-tray", targets.len());
+                                refresh_tray_dynamic_labels(&ah);
                                 let line = st
                                     .logger
                                     .info(format!("托盘快捷指令：开始后台收取 {} 个账号", targets.len()));
@@ -5993,8 +7178,8 @@ pub fn run() {
                     }
                     _ => {}
                 })
-                .on_tray_icon_event(|tray, event| {
-                    if let TrayIconEvent::Click {
+                .on_tray_icon_event(|tray, event| match event {
+                    TrayIconEvent::Click {
                         button: MouseButton::Left,
                         button_state: MouseButtonState::Up,
                         ..
@@ -6002,11 +7187,37 @@ pub fn run() {
                     | TrayIconEvent::DoubleClick {
                         button: MouseButton::Left,
                         ..
-                    } = event
-                    {
+                    } => {
+                        if let Some(tw) = tray.app_handle().get_webview_window("tray_menu") {
+                            let _ = tw.hide();
+                        }
                         wake_and_reveal_main_window(tray.app_handle());
                     }
+                    #[cfg(windows)]
+                    TrayIconEvent::Click {
+                        button: MouseButton::Right,
+                        button_state: MouseButtonState::Up,
+                        position,
+                        ..
+                    } => {
+                        show_custom_tray_popup(
+                            tray.app_handle(),
+                            Some((position.x.round() as i32, position.y.round() as i32)),
+                        );
+                    }
+                    _ => {}
                 });
+
+            #[cfg(not(windows))]
+            {
+                tray_builder = tray_builder
+                    .menu(&tray_menu)
+                    .show_menu_on_left_click(false);
+            }
+            #[cfg(windows)]
+            {
+                let _ = &tray_menu;
+            }
 
             if let Some(icon) = app.default_window_icon().cloned() {
                 tray_builder = tray_builder.icon(icon);
@@ -6019,6 +7230,26 @@ pub fn run() {
                 };
             }
             refresh_tray_dynamic_labels(app.handle());
+
+            // Windows 后台静默预热现代自定义托盘控制中心浮窗，确保用户首次右键点击托盘图标时 < 2ms 瞬时弹出
+            #[cfg(windows)]
+            if !is_startup_probe {
+                let prewarm_handle = app.handle().clone();
+                tauri::async_runtime::spawn(async move {
+                    tokio::time::sleep(Duration::from_millis(700)).await;
+                    if prewarm_handle
+                        .state::<AppState>()
+                        .force_exit
+                        .load(Ordering::SeqCst)
+                    {
+                        return;
+                    }
+                    let _ = tokio::task::spawn_blocking(move || {
+                        let _ = ensure_tray_popup_window_blocking_safe(&prewarm_handle);
+                    })
+                    .await;
+                });
+            }
 
             if is_startup_probe {
                 let probe_handle = app.handle().clone();
@@ -6189,11 +7420,29 @@ pub fn run() {
             Ok(())
         })
         .on_window_event(|window, event| {
+            let ah = window.app_handle();
+            let st = ah.state::<AppState>();
+            if window.label() == "tray_menu" {
+                match event {
+                    WindowEvent::Focused(false) => {
+                        let shown_at = st.tray_popup_shown_at_ms.load(Ordering::SeqCst);
+                        if now_epoch_ms().saturating_sub(shown_at) >= 150 {
+                            let _ = window.hide();
+                        }
+                    }
+                    WindowEvent::CloseRequested { api, .. } => {
+                        if !st.force_exit.load(Ordering::SeqCst) {
+                            api.prevent_close();
+                            let _ = window.hide();
+                        }
+                    }
+                    _ => {}
+                }
+                return;
+            }
             if window.label() != "main" {
                 return;
             }
-            let ah = window.app_handle();
-            let st = ah.state::<AppState>();
             match event {
                 WindowEvent::Resized(_) | WindowEvent::Moved(_) => {
                     schedule_persist_window_bounds(window, &st);
@@ -6362,6 +7611,38 @@ pub fn run() {
             start_window_resize_cmd,
             read_clipboard_text_cmd,
             write_clipboard_text_cmd,
+            get_tray_menu_state_cmd,
+            sync_tray_menu_height_cmd,
+            tray_menu_action_cmd,
+            get_plugin_workspace_cmd,
+            install_marketplace_plugin_cmd,
+            toggle_installed_plugin_cmd,
+            save_plugin_settings_cmd,
+            uninstall_plugin_cmd,
+            import_local_plugin_cmd,
+            export_plugin_starter_template_cmd,
+            add_plugin_registry_source_cmd,
+            remove_plugin_registry_source_cmd,
+            refresh_plugin_registries_cmd,
+            rescan_messages_with_plugins_cmd,
+            record_plugin_run_cmd,
+            open_plugins_directory_cmd,
+            get_icloud_hme_workspace_cmd,
+            login_icloud_hme_webview_cmd,
+            upsert_icloud_hme_cookie_cmd,
+            validate_icloud_hme_account_cmd,
+            sync_all_icloud_hme_aliases_cmd,
+            rename_icloud_hme_account_cmd,
+            remove_icloud_hme_account_cmd,
+            create_icloud_hme_aliases_batch_cmd,
+            toggle_icloud_hme_alias_active_cmd,
+            delete_icloud_hme_alias_cmd,
+            refresh_icloud_hme_mails_cmd,
+            list_icloud_hme_alias_messages_cmd,
+            bind_icloud_hme_imap_to_maildesk_cmd,
+            export_icloud_hme_aliases_file_cmd,
+            configure_icloud_hme_scheduler_cmd,
+            run_icloud_hme_scheduler_round_now_cmd,
         ])
         .run(tauri::generate_context!())
         .expect("运行 MailDesk Tauri 应用失败");

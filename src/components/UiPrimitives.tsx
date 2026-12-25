@@ -837,7 +837,7 @@ export const ProviderBadge: React.FC<{ provider: string }> = ({ provider }) => {
     tone = "bg-sky-500/12 text-sky-700 dark:text-sky-300 border-sky-500/20";
   } else if (low.includes("gmail") || low.includes("google")) {
     tone = "bg-rose-500/12 text-rose-700 dark:text-rose-300 border-rose-500/20";
-  } else if (low === "icloud") {
+  } else if (low.includes("icloud")) {
     tone =
       "bg-cyan-500/12 text-cyan-700 dark:text-cyan-300 border-cyan-500/20";
   } else if (low.startsWith("yahoo") || low === "aol") {

@@ -20,6 +20,8 @@ pub struct AppPaths {
     pub log_file: PathBuf,
     pub eml_dir: PathBuf,
     pub updates_dir: PathBuf,
+    pub plugins_dir: PathBuf,
+    pub plugin_exports_dir: PathBuf,
     pub is_packaged: bool,
 }
 
@@ -71,6 +73,8 @@ impl AppPaths {
         };
         let key_file = root.join(key_name);
         let eml_dir = root.join("eml");
+        let plugins_dir = root.join("plugins");
+        let plugin_exports_dir = root.join("plugin_exports");
         Self {
             root,
             database,
@@ -79,12 +83,21 @@ impl AppPaths {
             log_file,
             eml_dir,
             updates_dir,
+            plugins_dir,
+            plugin_exports_dir,
             is_packaged,
         }
     }
 
     pub fn ensure(&self) -> Result<(), String> {
-        for dir in [&self.root, &self.logs_dir, &self.eml_dir, &self.updates_dir] {
+        for dir in [
+            &self.root,
+            &self.logs_dir,
+            &self.eml_dir,
+            &self.updates_dir,
+            &self.plugins_dir,
+            &self.plugin_exports_dir,
+        ] {
             fs::create_dir_all(dir)
                 .map_err(|e| format!("无法创建应用数据目录 {}: {e}", dir.display()))?;
         }

@@ -2777,3 +2777,303 @@ fn test_batch4_html_style_sanitization_utf7_proxy_upsert_and_2fa_roundtrip() {
     let note_hits = db.search_messages("VIPTAG99", None, 20).unwrap();
     assert_eq!(note_hits.len(), 2, "打上纯英文备注的邮件不应被其他正文中命中 FTS5 的邮件遮蔽");
 }
+
+#[test]
+fn test_plugin_marketplace_local_import_extractors_and_ledger() {
+    use crate::config::{AppLogger, AppPaths};
+    use crate::crypto::CredentialCipher;
+    use crate::db::Database;
+    use crate::domain::{
+        AccountStatus, EmailAccount, ParsedMailMessage, ProtocolType, SecurityMode,
+    };
+    use crate::plugins;
+
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let paths = AppPaths::from_root(
+        tmp.path().to_path_buf(),
+        tmp.path().join("updates"),
+        false,
+    );
+    paths.ensure().expect("ensure paths");
+
+    let db = Database::new(
+        paths.database.clone(),
+        CredentialCipher::from_raw_key([11u8; 32]),
+    );
+    db.initialize().expect("init db");
+    let logger = AppLogger::new(paths.log_file.clone());
+
+    // 1. 验证官方精选插件市场内置 13 款插件（含 iCloud HME 旗舰工作台）
+    let snap0 = plugins::get_plugin_workspace_snapshot(&db, &paths).expect("initial snap");
+    assert_eq!(snap0.marketplace.len(), 13);
+    assert!(snap0
+        .marketplace
+        .iter()
+        .any(|m| m.manifest.id == "official.icloud-hme-suite"));
+    assert!(snap0.installed.is_empty());
+
+    // 2. 安装 Steam 5位混合码提取器 + 本地流水账归档器
+    let snap1 = plugins::install_marketplace_plugin(&db, &paths, "official.steam-guard-pro")
+        .expect("install steam plugin");
+    assert_eq!(snap1.installed.len(), 1);
+    let snap2 = plugins::install_marketplace_plugin(&db, &paths, "official.otp-ledger-archiver")
+        .expect("install ledger plugin");
+    assert_eq!(snap2.installed.len(), 2);
+
+    // 3. 验证收信提取钩子：能从 Steam 邮件中提取 5 位字母数字混合码 R7K9M 及确认链接
+    let acc = EmailAccount {
+        account_id: Some(1),
+        email: "gamer@example.com".into(),
+        provider: "custom".into(),
+        protocol: ProtocolType::Imap,
+        host: "imap.example.com".into(),
+        port: 993,
+        security: SecurityMode::Ssl,
+        username: "gamer@example.com".into(),
+        secret: "pw".into(),
+        refresh_token: String::new(),
+        client_id: String::new(),
+        tenant: "common".into(),
+        oauth_provider: String::new(),
+        smtp_host: String::new(),
+        smtp_port: 0,
+        smtp_security: SecurityMode::Ssl,
+        proxy_id: None,
+        web_auth_status: "not_configured".into(),
+        totp_secret: String::new(),
+        has_totp: false,
+        has_oauth: false,
+        realtime_idle: false,
+        note: String::new(),
+        group_id: None,
+        tags: vec![],
+        status: AccountStatus::Success,
+        status_label: String::new(),
+        status_detail: String::new(),
+        last_fetch_at: None,
+        token_refreshed_at: None,
+        created_at: None,
+        updated_at: None,
+    };
+    db.add_accounts(&[acc.clone()]).unwrap();
+    let aid = db.list_accounts().unwrap()[0].account_id.unwrap();
+
+    let mut msgs = vec![ParsedMailMessage {
+        provider_message_id: "<steam-1@steampowered.com>".into(),
+        transport_id: "901".into(),
+        folder: "INBOX".into(),
+        subject: "您的 Steam 帐户：来自新电脑的访问".into(),
+        sender: "noreply@steampowered.com".into(),
+        sender_name: "Steam Support".into(),
+        recipients: vec!["gamer@example.com".into()],
+        catch_all_recipient: String::new(),
+        received_at: Some("2026-12-25T02:10:00Z".into()),
+        text_body: "以下是您登录帐户所需的 Steam Guard 访问码：\n\nR7K9M\n".into(),
+        html_body: r#"<a href="https://store.steampowered.com/account/authorizeddevices?token=xyz">查看设备</a>"#.into(),
+        web_html_body: String::new(),
+        matched_values: vec![],
+        action_links: vec![],
+        attachments: vec![],
+        eml_path: String::new(),
+        raw_eml: Vec::new(),
+    }];
+
+    plugins::apply_enabled_extractor_plugins_to_messages(&db, &paths, &mut msgs);
+    assert_eq!(msgs[0].matched_values.first().map(String::as_str), Some("R7K9M"));
+    assert!(msgs[0]
+        .action_links
+        .iter()
+        .any(|u| u.contains("store.steampowered.com/account/authorizeddevices")));
+
+    // 4. 验证自动化本地流水账归档钩子自动生成 UTF-8 BOM CSV
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    rt.block_on(plugins::run_enabled_automation_plugins_for_messages(
+        &db, &paths, &logger, &acc, &msgs, None,
+    ));
+    let ledger_csv = paths.plugin_exports_dir.join("otp-realtime-ledger.csv");
+    assert!(ledger_csv.is_file());
+    let csv_text = std::fs::read_to_string(&ledger_csv).unwrap();
+    assert!(csv_text.contains("R7K9M"));
+    assert!(csv_text.contains("gamer@example.com"));
+
+    // 5. 验证历史邮件一键重扫（先不带提取码入库，再调用 rescan_stored_messages_with_plugins）
+    let mut raw_unextracted = msgs[0].clone();
+    raw_unextracted.provider_message_id = "<steam-2@steampowered.com>".into();
+    raw_unextracted.transport_id = "902".into();
+    raw_unextracted.matched_values.clear();
+    raw_unextracted.action_links.clear();
+    db.save_messages(aid, &[raw_unextracted]).unwrap();
+    let rescanned = plugins::rescan_stored_messages_with_plugins(&db, &paths).unwrap();
+    assert!(rescanned >= 1);
+
+    // 6. 验证导出开发模板 ZIP 并原样本地导入 + 单文件 JS 导入 + 卸载
+    let starter_zip = tmp.path().join("starter-template.zip");
+    plugins::export_plugin_starter_template_zip(&starter_zip).expect("export starter zip");
+    let (imported_name, snap3) =
+        plugins::import_local_plugin(&db, &paths, &starter_zip).expect("import starter zip");
+    assert_eq!(imported_name, "我的自定义邮件增强插件");
+    assert_eq!(snap3.installed.len(), 3);
+
+    let single_js = tmp.path().join("quick-tool.js");
+    std::fs::write(
+        &single_js,
+        r#"/* @maildesk-plugin
+        {
+          "id": "custom.quick-js",
+          "name": "单文件极速插件",
+          "version": "1.0.2",
+          "category": "reader_action"
+        }
+        */
+        function run(ctx) { return { title: "OK" }; }"#,
+    )
+    .unwrap();
+    let (js_name, snap4) =
+        plugins::import_local_plugin(&db, &paths, &single_js).expect("import single js");
+    assert_eq!(js_name, "单文件极速插件");
+    assert_eq!(snap4.installed.len(), 4);
+
+    let snap5 =
+        plugins::uninstall_plugin(&db, &paths, "custom.quick-js").expect("uninstall plugin");
+    assert_eq!(snap5.installed.len(), 3);
+}
+
+#[test]
+fn test_icloud_hme_cookie_parser_apple_list_and_alias_mail_integration() {
+    use crate::config::AppPaths;
+    use crate::crypto::CredentialCipher;
+    use crate::db::Database;
+    use crate::domain::{
+        AccountStatus, EmailAccount, ParsedMailMessage, ProtocolType, SecurityMode,
+    };
+    use crate::icloud_hme;
+    use serde_json::json;
+
+    // 1. Header String / JSON Object / EditThisCookie JSON Array 三种 Cookie 解析验证
+    let hdr = "Cookie: X-APPLE-WEBAUTH-USER=u123; X-APPLE-WEBAUTH-TOKEN=tok_abc=123; dslang=ZH-CN";
+    let m1 = icloud_hme::parse_cookie_input(hdr).expect("parse header cookie");
+    assert_eq!(m1.get("X-APPLE-WEBAUTH-USER").map(String::as_str), Some("u123"));
+    assert_eq!(
+        m1.get("X-APPLE-WEBAUTH-TOKEN").map(String::as_str),
+        Some("tok_abc=123")
+    );
+
+    let obj_json = r#"{"X-APPLE-WEBAUTH-USER":"u456","X-APPLE-DS-WEB-SESSION-TOKEN":"ds_xyz"}"#;
+    let m2 = icloud_hme::parse_cookie_input(obj_json).expect("parse object json");
+    assert_eq!(m2.get("X-APPLE-WEBAUTH-USER").map(String::as_str), Some("u456"));
+
+    let arr_json = r#"[{"name":"X-APPLE-WEBAUTH-USER","value":"u789","domain":".icloud.com"}]"#;
+    let m3 = icloud_hme::parse_cookie_input(arr_json).expect("parse array json");
+    assert_eq!(m3.get("X-APPLE-WEBAUTH-USER").map(String::as_str), Some("u789"));
+
+    // 2. Apple HME v2/hme/list 响应解析与友好错误转换验证
+    let apple_resp = json!({
+        "success": true,
+        "result": {
+            "hmeEmails": [
+                {
+                    "hme": "velvet.cloud.01@icloud.com",
+                    "anonymousId": "anon_001",
+                    "label": "OpenAI 注册号",
+                    "isActive": true,
+                    "createTimestamp": 1735084800000i64
+                },
+                {
+                    "hme": "paused.alias.02@icloud.com",
+                    "anonymousId": "anon_002",
+                    "label": "旧测试号",
+                    "isActive": false,
+                    "createTimestamp": 1735000000000i64
+                }
+            ]
+        }
+    });
+    let parsed_aliases = icloud_hme::parse_apple_alias_list(&apple_resp);
+    assert_eq!(parsed_aliases.len(), 2);
+    assert_eq!(parsed_aliases[0].email, "velvet.cloud.01@icloud.com");
+    assert!(parsed_aliases[0].active);
+    assert!(!parsed_aliases[1].active);
+    assert!(icloud_hme::friendly_icloud_error(Some("HTTP 421: Invalid session")).contains("Cookie 已过期"));
+    assert!(icloud_hme::is_limit_error("Cannot create more addresses: rate limit exceeded"));
+
+    // 3. 验证隐藏别名与 MailDesk SQLite 收件箱和验证码的实时联动查询
+    let tmp = tempfile::tempdir().unwrap();
+    let paths = AppPaths::from_root(
+        tmp.path().to_path_buf(),
+        tmp.path().join("updates"),
+        false,
+    );
+    paths.ensure().unwrap();
+    let db = Database::new(
+        paths.database.clone(),
+        CredentialCipher::from_raw_key([22u8; 32]),
+    );
+    db.initialize().unwrap();
+
+    let main_icloud = EmailAccount {
+        account_id: None,
+        email: "owner@icloud.com".into(),
+        provider: "iCloud".into(),
+        protocol: ProtocolType::Imap,
+        host: "imap.mail.me.com".into(),
+        port: 993,
+        security: SecurityMode::Ssl,
+        username: "owner@icloud.com".into(),
+        secret: "abcd-efgh-ijkl-mnop".into(),
+        refresh_token: String::new(),
+        client_id: String::new(),
+        tenant: "common".into(),
+        oauth_provider: String::new(),
+        smtp_host: "smtp.mail.me.com".into(),
+        smtp_port: 587,
+        smtp_security: SecurityMode::Starttls,
+        proxy_id: None,
+        web_auth_status: "unknown".into(),
+        totp_secret: String::new(),
+        has_totp: false,
+        has_oauth: false,
+        realtime_idle: true,
+        note: String::new(),
+        group_id: None,
+        tags: vec![],
+        status: AccountStatus::Success,
+        status_label: String::new(),
+        status_detail: String::new(),
+        last_fetch_at: None,
+        token_refreshed_at: None,
+        created_at: None,
+        updated_at: None,
+    };
+    db.add_accounts(&[main_icloud]).unwrap();
+    let aid = db.list_accounts().unwrap()[0].account_id.unwrap();
+
+    let alias_msg = ParsedMailMessage {
+        provider_message_id: "<hme-otp-1@apple.com>".into(),
+        transport_id: "1001".into(),
+        folder: "INBOX".into(),
+        subject: "Your OpenAI verification code".into(),
+        sender: "noreply@tm.openai.com".into(),
+        sender_name: "OpenAI".into(),
+        recipients: vec!["\"Hide My Email\" <velvet.cloud.01@icloud.com>".into()],
+        catch_all_recipient: "velvet.cloud.01@icloud.com".into(),
+        received_at: Some("2026-12-25T03:00:00Z".into()),
+        text_body: "Your OpenAI verification code is 739204.".into(),
+        html_body: String::new(),
+        web_html_body: String::new(),
+        matched_values: vec!["739204".into()],
+        action_links: vec![],
+        attachments: vec![],
+        eml_path: String::new(),
+        raw_eml: Vec::new(),
+    };
+    db.save_messages(aid, &[alias_msg]).unwrap();
+
+    let found = icloud_hme::list_icloud_hme_alias_messages(&db, "velvet.cloud.01@icloud.com", 20)
+        .expect("query alias mail");
+    assert_eq!(found.len(), 1);
+    assert_eq!(found[0].codes, vec!["739204".to_string()]);
+    assert_eq!(found[0].subject, "Your OpenAI verification code");
+}

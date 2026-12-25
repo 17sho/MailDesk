@@ -31,6 +31,7 @@ import {
   SlimNavRail,
 } from "./components/WindowChrome";
 import { modCombo, PLATFORM_CRYPTO_BADGE } from "./platform";
+import { executePluginInWorkerSandbox } from "./pluginSandbox";
 import { WorkspaceTab } from "./components/WorkspaceTab";
 import {
   translateMailDetailPreservingStyle,
@@ -71,9 +72,12 @@ import {
   type Group,
   type IdleNewMailEvent,
   type ImportPreviewRow,
+  type InstalledPluginView,
   type MailAttachment,
   type MailMessageDetail,
   type MailMessageSummary,
+  type PluginExecutionOutcome,
+  type PluginWorkspaceSnapshot,
   type ProviderPreset,
   type ProxyConfig,
   type Tag,
@@ -145,6 +149,19 @@ function lazyNamed<M extends Record<string, any>, K extends keyof M>(
 
 const loadDialogsModule = () => import("./components/Dialogs");
 const loadUtilityModalsModule = () => import("./components/UtilityModals");
+const loadPluginsModule = () => import("./components/PluginsTab");
+const [PluginsTab, preloadPluginsTab] = lazyNamed(
+  loadPluginsModule,
+  "PluginsTab",
+);
+const [PluginExecutionResultModal] = lazyNamed(
+  loadPluginsModule,
+  "PluginExecutionResultModal",
+);
+const [ICloudHmeModal, preloadICloudHmeModal] = lazyNamed(
+  () => import("./components/ICloudHmeModal"),
+  "ICloudHmeModal",
+);
 const [CommandPaletteModal, preloadCommandPalette] = lazyNamed(
   () => import("./components/CommandPaletteModal"),
   "CommandPaletteModal",
@@ -198,6 +215,8 @@ function preloadAllSecondaryModals(): void {
     preloadOutlookAssistantModal(),
     preloadUtilityModals(),
     preloadDialogs(),
+    preloadPluginsTab(),
+    preloadICloudHmeModal(),
   ]);
 }
 
@@ -266,31 +285,38 @@ const DEFAULT_UI: UiPreferences = {
 export const App: React.FC = () => {
   useLocaleSnapshot();
   const dialog = useDialog();
-  const [activeTab, setActiveTabRaw] = useState<"dashboard" | "workspace">(
+  const [activeTab, setActiveTabRaw] = useState<
+    "dashboard" | "workspace" | "plugins"
+  >("dashboard");
+  const activeTabRef = useRef<"dashboard" | "workspace" | "plugins">(
     "dashboard",
   );
-  const activeTabRef = useRef<"dashboard" | "workspace">("dashboard");
   activeTabRef.current = activeTab;
   const [workspaceMounted, setWorkspaceMounted] = useState(false);
   const [workspacePrewarmed, setWorkspacePrewarmed] = useState(false);
+  const [pluginsMounted, setPluginsMounted] = useState(false);
   const [tabAnimating, setTabAnimating] = useState(false);
   const tabAnimTimerRef = useRef<number | null>(null);
 
-  const setActiveTab = useCallback((next: "dashboard" | "workspace") => {
-    setWorkspaceMounted(true);
-    if (activeTabRef.current !== next) {
-      activeTabRef.current = next;
-      setTabAnimating(true);
-      if (tabAnimTimerRef.current !== null) {
-        window.clearTimeout(tabAnimTimerRef.current);
+  const setActiveTab = useCallback(
+    (next: "dashboard" | "workspace" | "plugins") => {
+      if (next === "workspace") setWorkspaceMounted(true);
+      if (next === "plugins") setPluginsMounted(true);
+      if (activeTabRef.current !== next) {
+        activeTabRef.current = next;
+        setTabAnimating(true);
+        if (tabAnimTimerRef.current !== null) {
+          window.clearTimeout(tabAnimTimerRef.current);
+        }
+        tabAnimTimerRef.current = window.setTimeout(() => {
+          tabAnimTimerRef.current = null;
+          setTabAnimating(false);
+        }, 520);
+        setActiveTabRaw(next);
       }
-      tabAnimTimerRef.current = window.setTimeout(() => {
-        tabAnimTimerRef.current = null;
-        setTabAnimating(false);
-      }, 520);
-      setActiveTabRaw(next);
-    }
-  }, []);
+    },
+    [],
+  );
   const [presets, setPresets] = useState<ProviderPreset[]>([]);
   const [overview, setOverview] = useState<DashboardOverview | null>(null);
   const [accounts, setAccounts] = useState<EmailAccount[]>([]);
@@ -440,6 +466,21 @@ export const App: React.FC = () => {
   } | null>(null);
   const [readerHighlightQuery, setReaderHighlightQuery] = useState("");
   const [closeModalOpen, setCloseModalOpen] = useState(false);
+  const [pluginSnapshot, setPluginSnapshot] =
+    useState<PluginWorkspaceSnapshot | null>(null);
+  const [icloudHmeModalState, setIcloudHmeModalState] = useState<{
+    defaultHost: string;
+    defaultBatchCount: number;
+  } | null>(null);
+  const [runningReaderPluginId, setRunningReaderPluginId] = useState<
+    string | null
+  >(null);
+  const [readerPluginResult, setReaderPluginResult] = useState<{
+    pluginName: string;
+    pluginIcon: string;
+    accentColor: string;
+    outcome: PluginExecutionOutcome;
+  } | null>(null);
   const [externalStatusFilter, setExternalStatusFilter] = useState("");
   const [externalMailFilter, setExternalMailFilter] = useState<
     "all" | "otp" | "unread" | "junk" | "sent" | "starred" | ""
@@ -677,6 +718,8 @@ export const App: React.FC = () => {
         setEnterprise(snap.enterprise);
         if (snap.enterprise.appLockPinHash?.trim()) {
           setAppLocked(true);
+        } else {
+          api.getPluginWorkspace().then(setPluginSnapshot).catch(() => {});
         }
         setUi(normUi);
         setHiddenColumns(snap.hiddenColumns);
@@ -733,6 +776,7 @@ export const App: React.FC = () => {
                 preloadAllSecondaryModals();
                 setWorkspacePrewarmed(true);
                 setWorkspaceMounted(true);
+                setPluginsMounted(true);
               };
               const ric = (
                 window as Window & {
@@ -1072,6 +1116,36 @@ export const App: React.FC = () => {
     );
 
     track(
+      listen<boolean>("app-lock-state-changed", (ev) => {
+        const locked = Boolean(ev.payload);
+        if (locked) {
+          setLockPinInput("");
+          setLockPinError("");
+          setIsDraggingFile(false);
+        }
+        setAppLocked(locked);
+      }),
+    );
+
+    track(
+      listen<number>("fetch-started-from-tray", (ev) => {
+        setFetchRunning(true);
+        setFetchStopping(false);
+        if (typeof ev.payload === "number" && ev.payload > 0) {
+          setFetchProgress({ completed: 0, total: ev.payload });
+        }
+      }),
+    );
+
+    track(
+      listen("tray-open-settings", () => {
+        if (!appLockedRef.current) {
+          setSettingsOpen(true);
+        }
+      }),
+    );
+
+    track(
       listen<boolean>("window-visibility-changed", (ev) => {
         document.documentElement.dataset.hibernated = ev.payload ? "0" : "1";
       }),
@@ -1122,6 +1196,24 @@ export const App: React.FC = () => {
     );
 
     track(
+      listen("plugins-updated", () => {
+        if (appLockedRef.current) return;
+        api.getPluginWorkspace().then(setPluginSnapshot).catch(() => {});
+      }),
+    );
+
+    track(
+      listen("accounts-updated", () => {
+        if (appLockedRef.current) return;
+        reloadCoreData().catch(() => {});
+        reloadMessages(
+          selectedAccountIdRef.current,
+          messageQueryRef.current,
+        ).catch(() => {});
+      }),
+    );
+
+    track(
       getCurrentWebview().onDragDropEvent(async (event) => {
         if (appLockedRef.current) {
           setIsDraggingFile(false);
@@ -1153,7 +1245,24 @@ export const App: React.FC = () => {
           const path = event.payload.paths[0];
           if (!path) return;
           const low = path.toLowerCase();
+          const isPluginTabJson =
+            activeTabRef.current === "plugins" && low.endsWith(".json");
           if (
+            low.endsWith(".zip") ||
+            low.endsWith(".js") ||
+            low.endsWith(".mjs") ||
+            isPluginTabJson
+          ) {
+            try {
+              const [importedName, nextSnap] =
+                await api.importLocalPlugin(path);
+              setPluginSnapshot(nextSnap);
+              setActiveTab("plugins");
+              showToast(`🎉 已成功拖入安装插件「${importedName}」`);
+            } catch (e) {
+              showToast(`导入插件失败：${String(e)}`);
+            }
+          } else if (
             low.endsWith(".txt") ||
             low.endsWith(".csv") ||
             low.endsWith(".json")
@@ -1350,6 +1459,7 @@ export const App: React.FC = () => {
       if (ok) {
         const [recentLogs] = await Promise.all([
           api.getRecentLogs().catch(() => [] as string[]),
+          api.getPluginWorkspace().then(setPluginSnapshot).catch(() => {}),
           reloadCoreData().catch(() => {}),
           reloadMessages(
             selectedAccountIdRef.current,
@@ -2207,6 +2317,114 @@ export const App: React.FC = () => {
     ease: [0.32, 0, 0.67, 0] as const,
   };
 
+  const enabledPluginsCount = useMemo(
+    () =>
+      (pluginSnapshot?.installed ?? []).filter((p) => p.enabled).length,
+    [pluginSnapshot],
+  );
+
+  const installedICloudHmePlugin = useMemo(
+    () =>
+      (pluginSnapshot?.installed ?? []).find(
+        (p) => p.enabled && p.manifest.id === "official.icloud-hme-suite",
+      ) ?? null,
+    [pluginSnapshot],
+  );
+
+  // 当「iCloud 隐藏邮件别名套件」插件未安装或被停用时，立即自动收起弹窗并隐藏同步的虚拟别名
+  useEffect(() => {
+    if (pluginSnapshot && !installedICloudHmePlugin && icloudHmeModalState) {
+      setIcloudHmeModalState(null);
+    }
+  }, [pluginSnapshot, installedICloudHmePlugin, icloudHmeModalState]);
+
+  const effectiveAccounts = useMemo(
+    () =>
+      pluginSnapshot && !installedICloudHmePlugin
+        ? accounts.filter((a) => a.oauthProvider !== "icloud_hme")
+        : accounts,
+    [accounts, installedICloudHmePlugin, pluginSnapshot],
+  );
+
+  const effectiveGroups = useMemo(
+    () =>
+      pluginSnapshot && !installedICloudHmePlugin
+        ? groups.filter((g) => g.name !== "iCloud 隐藏别名")
+        : groups,
+    [groups, installedICloudHmePlugin, pluginSnapshot],
+  );
+
+  useEffect(() => {
+    if (
+      selectedAccountId != null &&
+      accounts.length > 0 &&
+      !effectiveAccounts.some((a) => a.accountId === selectedAccountId)
+    ) {
+      msgReqSeqRef.current += 1;
+      setSelectedAccountId(null);
+      setSelectedMessageId(null);
+      setSelectedMessageDetail(null);
+      setHydratingRemoteImages(false);
+    }
+  }, [accounts.length, effectiveAccounts, selectedAccountId]);
+
+  const openICloudHmeWorkspace = useCallback(
+    (plugin?: InstalledPluginView | null) => {
+      const target = plugin ?? installedICloudHmePlugin;
+      const host =
+        typeof target?.settings?.defaultHost === "string"
+          ? target.settings.defaultHost
+          : "icloud.com";
+      const batchCnt =
+        typeof target?.settings?.defaultBatchCount === "number"
+          ? target.settings.defaultBatchCount
+          : Number(target?.settings?.defaultBatchCount) || 3;
+      setIcloudHmeModalState({
+        defaultHost: host,
+        defaultBatchCount: batchCnt,
+      });
+    },
+    [installedICloudHmePlugin],
+  );
+
+  const enabledReaderPlugins = useMemo(
+    () =>
+      (pluginSnapshot?.installed ?? []).filter(
+        (p) => p.enabled && p.manifest.category === "reader_action",
+      ),
+    [pluginSnapshot],
+  );
+
+  const handleRunReaderPlugin = useCallback(
+    async (plugin: InstalledPluginView, detail: MailMessageDetail) => {
+      if (runningReaderPluginId) return;
+      setRunningReaderPluginId(plugin.manifest.id);
+      try {
+        const outcome = await executePluginInWorkerSandbox({
+          plugin,
+          message: detail,
+          accounts,
+          messages,
+        });
+        api
+          .getPluginWorkspace()
+          .then(setPluginSnapshot)
+          .catch(() => {});
+        setReaderPluginResult({
+          pluginName: plugin.manifest.name,
+          pluginIcon: plugin.manifest.icon,
+          accentColor: plugin.manifest.accentColor,
+          outcome,
+        });
+      } catch (e) {
+        showToast(`阅读器插件运行失败：${String(e)}`);
+      } finally {
+        setRunningReaderPluginId(null);
+      }
+    },
+    [accounts, messages, runningReaderPluginId, showToast],
+  );
+
   return (
     <I18nProvider locale={effectiveLocale}>
     <div
@@ -2231,7 +2449,7 @@ export const App: React.FC = () => {
         }`}
       >
         <CustomTitlebar
-          accountsCount={accounts.length}
+          accountsCount={effectiveAccounts.length}
           idleActiveCount={idleActiveCount}
           concurrency={concurrency}
           onConcurrencyChange={setConcurrency}
@@ -2299,8 +2517,9 @@ export const App: React.FC = () => {
         <SlimNavRail
           activeTab={activeTab}
           onSelectTab={setActiveTab}
-          accountsCount={accounts.length}
+          accountsCount={effectiveAccounts.length}
           abnormalCount={overview?.abnormalAccounts ?? 0}
+          enabledPluginsCount={enabledPluginsCount}
           logsOpen={logsOpen}
           hasLockPin={hasLockPin}
           onToggleLogs={() => setLogsOpen((v) => !v)}
@@ -2442,8 +2661,8 @@ export const App: React.FC = () => {
                 <WorkspaceTab
                     isActive={activeTab === "workspace"}
                     themeId={ui.themeId}
-                    accounts={accounts}
-                    groups={groups}
+                    accounts={effectiveAccounts}
+                    groups={effectiveGroups}
                     tags={tags}
                     proxies={proxies}
                     settings={enterprise}
@@ -2708,6 +2927,11 @@ export const App: React.FC = () => {
                     onOpenOutlookAssistant={(targets, initialTab) =>
                       setOutlookAssistantState({ targets, initialTab })
                     }
+                    onOpenICloudHme={
+                      installedICloudHmePlugin
+                        ? () => openICloudHmeWorkspace(installedICloudHmePlugin)
+                        : undefined
+                    }
                     onOpenWebmail={async (aid) => {
                       try {
                         await api.openAccountWebmail(aid);
@@ -2803,9 +3027,67 @@ export const App: React.FC = () => {
                     onDeleteMessages={handleDeleteMessages}
                     onClearJunkMessages={handleClearJunkMessages}
                     onClearAccountMessages={handleClearAccountMessages}
+                    readerPlugins={enabledReaderPlugins}
+                    runningReaderPluginId={runningReaderPluginId}
+                    onRunReaderPlugin={handleRunReaderPlugin}
                     fontSize={ui.fontSize}
                     onToast={showToast}
                   />
+              </motion.div>
+            )}
+
+            {/* 插件中心与插件市场空间层 */}
+            {(pluginsMounted || activeTab === "plugins") && (
+              <motion.div
+                initial={
+                  workspacePrewarmed
+                    ? false
+                    : { opacity: 0, y: 34, scale: 0.97 }
+                }
+                animate={
+                  activeTab === "plugins"
+                    ? { opacity: 1, y: 0, scale: 1 }
+                    : { opacity: 0, y: 34, scale: 0.97 }
+                }
+                transition={
+                  activeTab === "plugins" ? TAB_STAGE_ENTER : TAB_STAGE_EXIT
+                }
+                aria-hidden={activeTab !== "plugins"}
+                style={{
+                  visibility:
+                    activeTab === "plugins" || tabAnimating
+                      ? "visible"
+                      : "hidden",
+                  zIndex: activeTab === "plugins" ? 10 : 0,
+                  transformOrigin: "center bottom",
+                  willChange: tabAnimating ? "transform, opacity" : "auto",
+                }}
+                className={`col-start-1 row-start-1 h-full w-full overflow-hidden ${
+                  activeTab === "plugins"
+                    ? "pointer-events-auto"
+                    : "pointer-events-none"
+                }`}
+              >
+                <PluginsTab
+                  snapshot={pluginSnapshot}
+                  onSnapshotChange={setPluginSnapshot}
+                  accounts={effectiveAccounts}
+                  messages={messages}
+                  onReloadWorkspaceAfterRescan={async () => {
+                    await reloadCoreData();
+                    await reloadMessages(selectedAccountId, messageQuery);
+                    if (selectedMessageId != null) {
+                      const refreshedDetail = await api
+                        .getMessageDetail(selectedMessageId, false)
+                        .catch(() => null);
+                      if (refreshedDetail) {
+                        setSelectedMessageDetail(refreshedDetail);
+                      }
+                    }
+                  }}
+                  onOpenICloudHmeWorkspace={openICloudHmeWorkspace}
+                  onToast={showToast}
+                />
               </motion.div>
             )}
           </main>
@@ -2973,10 +3255,24 @@ export const App: React.FC = () => {
       {/* 二级业务弹窗挂载区（已静态预编译就绪，首次打开零延迟） */}
       <>
         <AnimatePresence>
+          {readerPluginResult && (
+            <PluginExecutionResultModal
+              key="modal-reader-plugin-result"
+              pluginName={readerPluginResult.pluginName}
+              pluginIcon={readerPluginResult.pluginIcon}
+              accentColor={readerPluginResult.accentColor}
+              outcome={readerPluginResult.outcome}
+              onClose={() => setReaderPluginResult(null)}
+              onToast={showToast}
+            />
+          )}
+        </AnimatePresence>
+
+        <AnimatePresence>
           {commandPaletteOpen && (
             <CommandPaletteModal
               key="modal-cmd-palette"
-              accounts={accounts}
+              accounts={effectiveAccounts}
               messages={messages}
               currentThemeId={ui.themeId}
               themeMode={ui.themeMode}
@@ -3020,6 +3316,11 @@ export const App: React.FC = () => {
               onOpenOutlookAssistant={() => {
                 setOutlookAssistantState({ targets: accounts });
               }}
+              onOpenICloudHme={
+                installedICloudHmePlugin
+                  ? () => openICloudHmeWorkspace(installedICloudHmePlugin)
+                  : undefined
+              }
               onOpenFulltextHit={(
                 hit: FulltextSearchHit,
                 searchQuery: string,
@@ -3371,6 +3672,44 @@ export const App: React.FC = () => {
               onExternalLink={handleExternalLink}
               onToast={showToast}
               onClose={() => setStandaloneEmlDetail(null)}
+            />
+          )}
+        </AnimatePresence>
+
+        <AnimatePresence>
+          {icloudHmeModalState && (
+            <ICloudHmeModal
+              key="modal-icloud-hme"
+              defaultHost={icloudHmeModalState.defaultHost}
+              defaultBatchCount={icloudHmeModalState.defaultBatchCount}
+              themeId={ui.themeId}
+              emailDarkAdapt={emailDarkAdapt}
+              onClose={() => setIcloudHmeModalState(null)}
+              onToast={showToast}
+              onJumpToAliasInWorkspace={(
+                maildeskAccountId,
+                aliasEmail,
+                targetMessageId,
+              ) => {
+                setActiveTab("workspace");
+                msgReqSeqRef.current += 1;
+                const syncedAliasAcc = accounts.find(
+                  (a) => a.email.toLowerCase() === aliasEmail.toLowerCase(),
+                );
+                const resolvedAid =
+                  syncedAliasAcc?.accountId ?? maildeskAccountId;
+                const nextQuery = syncedAliasAcc?.accountId ? "" : aliasEmail;
+                setSelectedAccountId(resolvedAid);
+                setMessageQuery(nextQuery);
+                setReaderHighlightQuery("");
+                setSelectedMessageId(null);
+                setSelectedMessageDetail(null);
+                reloadMessages(resolvedAid, nextQuery).then(() => {
+                  if (targetMessageId != null) {
+                    handleSelectMessage(targetMessageId);
+                  }
+                });
+              }}
             />
           )}
         </AnimatePresence>

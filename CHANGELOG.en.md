@@ -6,6 +6,23 @@ This document tracks all new features, UI/UX refinements, and security fixes acr
 
 ---
 
+## [v1.6.7] - 2026-12-25
+
+### 🧩 Plugin Center & Extension Marketplace
+- **Built-In Official Plugin Marketplace & Remote Registry Subscriptions**: Added a dedicated **Plugins** workspace featuring curated official extensions (**AI & SaaS OTP Extractor Pack**, **Cloud & E-Commerce OTP Rules**, **Telegram Bot Forwarder**, **Local CSV OTP Ledger**, **Email Security Header & Link Inspector**, and **iCloud Hide My Email Suite**). Supports 1-click install, enable/disable, visual settings schema, uninstall, and custom remote `JSON` registry subscriptions.
+- **Local Plugin Import & Isolated Web Worker Sandbox**: Import `.zip` packages, plugin folders, or single `.js` scripts directly from disk, or export a **Starter Plugin Template (`.zip`)** in one click. Third-party JS actions execute inside a permission-scoped, timeout-guarded `Web Worker` sandbox with 1-click **Rescan Historical Mail Library**.
+
+### ☁️ iCloud Hide My Email Suite (`official.icloud-hme-suite`)
+- **Isolated Embedded WebView Login & 1-Click Renewal**: Manage multiple Global (`icloud.com`) and China Mainland (`icloud.com.cn`) iCloud+ accounts simultaneously. Features per-account isolated WebView2 popup sign-in (preserving Apple `HSA-TRUST` trusted-device cookies on renewal to avoid repeated SMS 2FA) plus manual Cookie Header / JSON import, encrypted locally with `Windows DPAPI / macOS Keychain + AES-256-GCM`.
+- **Cross-Account Batch Alias Generator & Background Auto-Scheduler**: Batch-generate Hide My Email aliases with round-robin account polling and Apple hourly rate-limit protection, run a configurable background timed alias generator, toggle alias forwarding active/inactive, permanently delete aliases, and export to `TXT / CSV / JSON`.
+- **Passwordless iCloud Webmail (`CoreMail`) Sync & Cross-Account Forwarding Aggregation**: Automatically syncs all HME aliases and the primary `@icloud.com` inbox into the main **Mail** workspace while the plugin is installed and enabled (and cleanly retracts all virtual entries immediately when disabled or uninstalled). Directly fetches Inbox & Junk messages via `CoreMail` JSON-RPC without requiring an App-Specific Password, and automatically aggregates externally forwarded (`forwardToEmail`) alias emails across any receiving mailbox added to MailDesk.
+
+### ✨ Modern System Tray Control Center & UI Polish
+- **Pre-Warmed Custom Windows System Tray Control Center**: Upgraded the Windows right-click tray menu to an instant (`< 2ms`), DWM rounded-corner control card that automatically avoids overlapping the Windows 11/10 `^` tray overflow flyout, displaying live account/unread/proxy counters, a 1-click latest OTP copy card, background fetch all, global proxy rotation switch, Settings shortcut, and `Alt+X` window toggle.
+- **Floating Sidebar Count Badges & Complete 8-Language Localization**: Redesigned multi-digit (`99+`) badges on the slim navigation rail into opaque floating corner micro-pills with surface ring cutouts so badges never overlap navigation icons, and added full 8-language dictionary coverage across all new plugin, tray, and iCloud HME interfaces.
+
+---
+
 ## [v1.6.2] - 2026-12-25
 
 ### 🛡️ Security Hardening & Privacy Lock Upgrades

@@ -508,4 +508,177 @@ export const api = {
   readClipboardText: () => invoke<string>("read_clipboard_text_cmd"),
   writeClipboardText: (text: string, sensitive: boolean = false) =>
     invoke<void>("write_clipboard_text_cmd", { text, sensitive }),
+  getTrayMenuState: () =>
+    invoke<import("./types").TrayMenuStatePayload>("get_tray_menu_state_cmd"),
+  syncTrayMenuHeight: (logicalHeight: number) =>
+    invoke<void>("sync_tray_menu_height_cmd", { logicalHeight }),
+  trayMenuAction: (action: import("./types").TrayMenuAction) =>
+    invoke<import("./types").TrayMenuStatePayload>("tray_menu_action_cmd", {
+      action,
+    }),
+
+  // 插件中心与插件市场
+  getPluginWorkspace: () =>
+    invoke<import("./types").PluginWorkspaceSnapshot>("get_plugin_workspace_cmd"),
+  installMarketplacePlugin: (pluginId: string) =>
+    invoke<import("./types").PluginWorkspaceSnapshot>(
+      "install_marketplace_plugin_cmd",
+      { pluginId },
+    ),
+  toggleInstalledPlugin: (pluginId: string, enabled: boolean) =>
+    invoke<import("./types").PluginWorkspaceSnapshot>(
+      "toggle_installed_plugin_cmd",
+      { pluginId, enabled },
+    ),
+  savePluginSettings: (pluginId: string, settings: Record<string, unknown>) =>
+    invoke<import("./types").PluginWorkspaceSnapshot>(
+      "save_plugin_settings_cmd",
+      { pluginId, settings },
+    ),
+  uninstallPlugin: (pluginId: string) =>
+    invoke<import("./types").PluginWorkspaceSnapshot>("uninstall_plugin_cmd", {
+      pluginId,
+    }),
+  importLocalPlugin: (path: string) =>
+    invoke<[string, import("./types").PluginWorkspaceSnapshot]>(
+      "import_local_plugin_cmd",
+      { path },
+    ),
+  exportPluginStarterTemplate: (targetPath: string) =>
+    invoke<void>("export_plugin_starter_template_cmd", { targetPath }),
+  addPluginRegistrySource: (name: string, url: string) =>
+    invoke<import("./types").PluginWorkspaceSnapshot>(
+      "add_plugin_registry_source_cmd",
+      { name, url },
+    ),
+  removePluginRegistrySource: (sourceId: string) =>
+    invoke<import("./types").PluginWorkspaceSnapshot>(
+      "remove_plugin_registry_source_cmd",
+      { sourceId },
+    ),
+  refreshPluginRegistries: () =>
+    invoke<import("./types").PluginWorkspaceSnapshot>(
+      "refresh_plugin_registries_cmd",
+    ),
+  rescanMessagesWithPlugins: () =>
+    invoke<number>("rescan_messages_with_plugins_cmd"),
+  recordPluginRun: (pluginId: string) =>
+    invoke<void>("record_plugin_run_cmd", { pluginId }),
+  openPluginsDirectory: (exports: boolean = false) =>
+    invoke<void>("open_plugins_directory_cmd", { exports }),
+
+  // iCloud 隐藏邮件别名 (HME) 旗舰工作台插件
+  getICloudHmeWorkspace: () =>
+    invoke<import("./types").ICloudHmeWorkspaceSnapshot>(
+      "get_icloud_hme_workspace_cmd",
+    ),
+  loginICloudHmeWebview: (
+    name: string,
+    host: string,
+    targetAccountId: string | null = null,
+  ) =>
+    invoke<import("./types").ICloudHmeUpsertOutcome>(
+      "login_icloud_hme_webview_cmd",
+      { name, host, targetAccountId },
+    ),
+  upsertICloudHmeCookie: (
+    name: string,
+    cookieInput: string,
+    host: string,
+    targetAccountId: string | null = null,
+  ) =>
+    invoke<import("./types").ICloudHmeUpsertOutcome>(
+      "upsert_icloud_hme_cookie_cmd",
+      { name, cookieInput, host, targetAccountId },
+    ),
+  validateICloudHmeAccount: (accountId: string) =>
+    invoke<import("./types").ICloudHmeWorkspaceSnapshot>(
+      "validate_icloud_hme_account_cmd",
+      { accountId },
+    ),
+  syncAllICloudHmeAliases: () =>
+    invoke<import("./types").ICloudHmeWorkspaceSnapshot>(
+      "sync_all_icloud_hme_aliases_cmd",
+    ),
+  renameICloudHmeAccount: (accountId: string, name: string) =>
+    invoke<import("./types").ICloudHmeWorkspaceSnapshot>(
+      "rename_icloud_hme_account_cmd",
+      { accountId, name },
+    ),
+  removeICloudHmeAccount: (accountId: string) =>
+    invoke<import("./types").ICloudHmeWorkspaceSnapshot>(
+      "remove_icloud_hme_account_cmd",
+      { accountId },
+    ),
+  createICloudHmeAliasesBatch: (
+    accountIds: string[],
+    countPerAccount: number,
+    labelPrefix: string,
+    intervalMs: number = 2500,
+  ) =>
+    invoke<import("./types").ICloudHmeBatchCreateOutcome>(
+      "create_icloud_hme_aliases_batch_cmd",
+      { accountIds, countPerAccount, labelPrefix, intervalMs },
+    ),
+  toggleICloudHmeAliasActive: (
+    accountId: string,
+    anonymousId: string,
+    email: string,
+    active: boolean,
+  ) =>
+    invoke<import("./types").ICloudHmeWorkspaceSnapshot>(
+      "toggle_icloud_hme_alias_active_cmd",
+      { accountId, anonymousId, email, active },
+    ),
+  deleteICloudHmeAlias: (
+    accountId: string,
+    anonymousId: string,
+    email: string,
+  ) =>
+    invoke<import("./types").ICloudHmeWorkspaceSnapshot>(
+      "delete_icloud_hme_alias_cmd",
+      { accountId, anonymousId, email },
+    ),
+  refreshICloudHmeMails: (accountId: string | null = null) =>
+    invoke<[number, import("./types").ICloudHmeWorkspaceSnapshot]>(
+      "refresh_icloud_hme_mails_cmd",
+      { accountId },
+    ),
+  listICloudHmeAliasMessages: (aliasEmail: string, limit: number = 30) =>
+    invoke<import("./types").ICloudHmeAliasMailItem[]>(
+      "list_icloud_hme_alias_messages_cmd",
+      { aliasEmail, limit },
+    ),
+  bindICloudHmeImapToMaildesk: (
+    hmeAccountId: string,
+    icloudEmail: string,
+    appPassword: string,
+  ) =>
+    invoke<import("./types").ICloudHmeWorkspaceSnapshot>(
+      "bind_icloud_hme_imap_to_maildesk_cmd",
+      { hmeAccountId, icloudEmail, appPassword },
+    ),
+  exportICloudHmeAliasesFile: (
+    destPath: string,
+    format: "txt" | "csv" | "json",
+    onlyActive: boolean,
+    filterAccountId: string | null = null,
+  ) =>
+    invoke<number>("export_icloud_hme_aliases_file_cmd", {
+      destPath,
+      format,
+      onlyActive,
+      filterAccountId,
+    }),
+  configureICloudHmeScheduler: (
+    config: import("./types").ICloudHmeSchedulerConfig,
+  ) =>
+    invoke<import("./types").ICloudHmeWorkspaceSnapshot>(
+      "configure_icloud_hme_scheduler_cmd",
+      { config },
+    ),
+  runICloudHmeSchedulerRoundNow: () =>
+    invoke<import("./types").ICloudHmeBatchCreateOutcome>(
+      "run_icloud_hme_scheduler_round_now_cmd",
+    ),
 };

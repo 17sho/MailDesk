@@ -782,3 +782,249 @@ impl GlobalHotkeyController {
         }
     }
 }
+
+/// 为自定义系统托盘右键悬浮菜单窗口配置 Win11 DWM 硬件圆角、原生阴影与沉浸式明暗边框
+/// 注意：配合 WebviewWindowBuilder `.decorations(false).shadow(false)` 使用，
+/// 使 tao 的 WM_NCCALCSIZE 保持 0 像素非客户区内缩（彻底杜绝经典 Win32 标题栏图标与右上角红叉残留），
+/// 同时由 DWM 硬件合成器直接裁剪 8px 圆角并绘制系统级悬浮阴影。
+#[cfg(windows)]
+pub fn apply_win11_tray_popup_style(win: &tauri::WebviewWindow, is_dark: bool) {
+    use windows_sys::Win32::Graphics::Dwm::{
+        DwmSetWindowAttribute, DWMWA_TRANSITIONS_FORCEDISABLED, DWMWA_USE_IMMERSIVE_DARK_MODE,
+        DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_ROUND,
+    };
+
+    if let Ok(hwnd) = win.hwnd() {
+        let raw_hwnd = hwnd.0 as *mut core::ffi::c_void;
+        let corner_pref = DWMWCP_ROUND;
+        let dark_mode: i32 = if is_dark { 1 } else { 0 };
+        let disable_transitions: i32 = 1;
+        unsafe {
+            let _ = DwmSetWindowAttribute(
+                raw_hwnd,
+                DWMWA_WINDOW_CORNER_PREFERENCE as u32,
+                &corner_pref as *const _ as *const _,
+                std::mem::size_of_val(&corner_pref) as u32,
+            );
+            let _ = DwmSetWindowAttribute(
+                raw_hwnd,
+                DWMWA_USE_IMMERSIVE_DARK_MODE as u32,
+                &dark_mode as *const _ as *const _,
+                std::mem::size_of_val(&dark_mode) as u32,
+            );
+            let _ = DwmSetWindowAttribute(
+                raw_hwnd,
+                DWMWA_TRANSITIONS_FORCEDISABLED as u32,
+                &disable_transitions as *const _ as *const _,
+                std::mem::size_of_val(&disable_transitions) as u32,
+            );
+        }
+    }
+}
+
+#[cfg(not(windows))]
+pub fn apply_win11_tray_popup_style(_win: &tauri::WebviewWindow, _is_dark: bool) {}
+
+/// 显示并将托盘悬浮窗设为前台焦点窗口，确保点击任意外部区域时系统立即投递失焦收起事件
+pub fn show_and_focus_tray_popup(win: &tauri::WebviewWindow, is_dark: bool) {
+    let _ = win.show();
+    apply_win11_tray_popup_style(win, is_dark);
+    let _ = win.set_focus();
+    #[cfg(windows)]
+    {
+        use windows_sys::Win32::UI::WindowsAndMessaging::SetForegroundWindow;
+        if let Ok(hwnd) = win.hwnd() {
+            unsafe {
+                let _ = SetForegroundWindow(hwnd.0 as _);
+            }
+        }
+    }
+}
+
+/// 获取当前物理屏幕鼠标坐标（作为托盘右键坐标兜底与跨屏校验）
+#[cfg(windows)]
+pub fn current_cursor_physical_pos() -> Option<(i32, i32)> {
+    use windows_sys::Win32::Foundation::POINT;
+    use windows_sys::Win32::UI::WindowsAndMessaging::GetCursorPos;
+    let mut pt = POINT { x: 0, y: 0 };
+    let ok = unsafe { GetCursorPos(&mut pt) };
+    if ok != 0 {
+        Some((pt.x, pt.y))
+    } else {
+        None
+    }
+}
+
+#[cfg(not(windows))]
+pub fn current_cursor_physical_pos() -> Option<(i32, i32)> {
+    None
+}
+
+/// 查询指定物理屏幕坐标所在显示器的完整区域与排除任务栏后的工作区 `(mon_rect, work_rect)`
+#[cfg(windows)]
+pub fn monitor_work_area_for_point(
+    x: i32,
+    y: i32,
+) -> Option<((i32, i32, i32, i32), (i32, i32, i32, i32))> {
+    #[repr(C)]
+    #[derive(Copy, Clone)]
+    struct RawPoint {
+        x: i32,
+        y: i32,
+    }
+    #[repr(C)]
+    #[derive(Copy, Clone, Default)]
+    struct RawRect {
+        left: i32,
+        top: i32,
+        right: i32,
+        bottom: i32,
+    }
+    #[repr(C)]
+    struct RawMonitorInfo {
+        cb_size: u32,
+        rc_monitor: RawRect,
+        rc_work: RawRect,
+        dw_flags: u32,
+    }
+    extern "system" {
+        fn MonitorFromPoint(pt: RawPoint, dw_flags: u32) -> *mut core::ffi::c_void;
+        fn GetMonitorInfoW(
+            h_monitor: *mut core::ffi::c_void,
+            lpmi: *mut RawMonitorInfo,
+        ) -> i32;
+    }
+    const MONITOR_DEFAULTTONEAREST: u32 = 2;
+    unsafe {
+        let hmon = MonitorFromPoint(RawPoint { x, y }, MONITOR_DEFAULTTONEAREST);
+        if hmon.is_null() {
+            return None;
+        }
+        let mut mi = RawMonitorInfo {
+            cb_size: std::mem::size_of::<RawMonitorInfo>() as u32,
+            rc_monitor: RawRect::default(),
+            rc_work: RawRect::default(),
+            dw_flags: 0,
+        };
+        if GetMonitorInfoW(hmon, &mut mi) != 0 {
+            Some((
+                (
+                    mi.rc_monitor.left,
+                    mi.rc_monitor.top,
+                    mi.rc_monitor.right,
+                    mi.rc_monitor.bottom,
+                ),
+                (
+                    mi.rc_work.left,
+                    mi.rc_work.top,
+                    mi.rc_work.right,
+                    mi.rc_work.bottom,
+                ),
+            ))
+        } else {
+            None
+        }
+    }
+}
+
+#[cfg(not(windows))]
+pub fn monitor_work_area_for_point(
+    _x: i32,
+    _y: i32,
+) -> Option<((i32, i32, i32, i32), (i32, i32, i32, i32))> {
+    None
+}
+
+/// 若点击坐标位于 Windows 11/10 系统托盘折叠溢出悬浮面板 (`^` 图标弹出的网格面板) 内，
+/// 返回该溢出面板的真实物理屏幕矩形 `(left, top, right, bottom)`，供托盘菜单整块避让、彻底杜绝重叠遮挡。
+#[cfg(windows)]
+pub fn tray_overflow_flyout_rect_for_point(x: i32, y: i32) -> Option<(i32, i32, i32, i32)> {
+    use std::ptr::null;
+    use windows_sys::Win32::Foundation::{POINT, RECT};
+    use windows_sys::Win32::Graphics::Dwm::{DwmGetWindowAttribute, DWMWA_EXTENDED_FRAME_BOUNDS};
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        FindWindowW, GetAncestor, GetClassNameW, GetWindowRect, GetWindowThreadProcessId,
+        IsWindowVisible, WindowFromPoint, GA_ROOT,
+    };
+
+    unsafe fn visible_extended_rect(hwnd: *mut core::ffi::c_void) -> Option<(i32, i32, i32, i32)> {
+        if hwnd.is_null() || IsWindowVisible(hwnd) == 0 {
+            return None;
+        }
+        let mut r = RECT {
+            left: 0,
+            top: 0,
+            right: 0,
+            bottom: 0,
+        };
+        let hr = DwmGetWindowAttribute(
+            hwnd,
+            DWMWA_EXTENDED_FRAME_BOUNDS as u32,
+            &mut r as *mut _ as *mut _,
+            std::mem::size_of::<RECT>() as u32,
+        );
+        if hr != 0 && GetWindowRect(hwnd, &mut r) == 0 {
+            return None;
+        }
+        if r.right > r.left && r.bottom > r.top {
+            Some((r.left, r.top, r.right, r.bottom))
+        } else {
+            None
+        }
+    }
+
+    unsafe {
+        // 1. 优先精确匹配 Windows 11 XAML 托盘溢出面板与 Windows 10 托盘溢出窗口类名
+        for cls in [
+            "TopLevelWindowForOverflowXamlIsland\0",
+            "NotifyIconOverflowWindow\0",
+        ] {
+            let wide: Vec<u16> = cls.encode_utf16().collect();
+            let h = FindWindowW(wide.as_ptr(), null());
+            if let Some((l, t, r, b)) = visible_extended_rect(h) {
+                if x >= l - 12 && x <= r + 12 && y >= t - 12 && y <= b + 12 {
+                    return Some((l, t, r, b));
+                }
+            }
+        }
+
+        // 2. 通用命中兜底：通过点击坐标反查底层顶层窗口，兼容未来任意 Windows 预览版溢出面板类名变更
+        let h_pt = WindowFromPoint(POINT { x, y });
+        if !h_pt.is_null() {
+            let root = GetAncestor(h_pt, GA_ROOT);
+            let target = if root.is_null() { h_pt } else { root };
+            let mut pid: u32 = 0;
+            let _ = GetWindowThreadProcessId(target, &mut pid);
+            if pid != 0 && pid != std::process::id() {
+                let mut cls_buf = [0u16; 128];
+                let len = GetClassNameW(target, cls_buf.as_mut_ptr(), cls_buf.len() as i32);
+                if len > 0 {
+                    let cls_name = String::from_utf16_lossy(&cls_buf[..(len as usize)]);
+                    let lower = cls_name.to_ascii_lowercase();
+                    let is_taskbar_or_desktop = lower == "shell_traywnd"
+                        || lower == "shell_secondarytraywnd"
+                        || lower == "progman"
+                        || lower == "workerw";
+                    if !is_taskbar_or_desktop {
+                        if let Some((l, t, r, b)) = visible_extended_rect(target) {
+                            let w = r - l;
+                            let h = b - t;
+                            if lower.contains("overflow")
+                                || lower.contains("notifyicon")
+                                || (lower.contains("xamlisland") && w <= 760 && h <= 640)
+                            {
+                                return Some((l, t, r, b));
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    None
+}
+
+#[cfg(not(windows))]
+pub fn tray_overflow_flyout_rect_for_point(_x: i32, _y: i32) -> Option<(i32, i32, i32, i32)> {
+    None
+}

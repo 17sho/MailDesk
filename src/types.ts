@@ -5,7 +5,7 @@ declare global {
 export const APP_VERSION: string =
   typeof __APP_VERSION__ !== "undefined" && __APP_VERSION__
     ? __APP_VERSION__
-    : "1.6.2";
+    : "1.6.7";
 
 export type ProtocolType = "imap" | "pop3" | "graph";
 export type SecurityMode = "ssl" | "starttls" | "plain";
@@ -913,4 +913,251 @@ export function isOutlookFamilyAccount(acc: EmailAccount): boolean {
     h.includes("outlook.com") ||
     /@(outlook|hotmail|live|msn)\./i.test(em)
   );
+}
+
+export type TrayMenuAction =
+  | "copy_code"
+  | "fetch_all"
+  | "stop_fetch"
+  | "toggle_proxy"
+  | "lock_app"
+  | "open_settings"
+  | "show_main"
+  | "hide"
+  | "quit";
+
+export interface TrayMenuStatePayload {
+  version: string;
+  openSeq: number;
+  themeId: ThemeId;
+  language: string;
+  fontSize: number;
+  fontWeight: number;
+  fontFamily: string;
+  appLocked: boolean;
+  hasLockPin: boolean;
+  fetchRunning: boolean;
+  totalAccounts: number;
+  healthyAccounts: number;
+  abnormalAccounts: number;
+  unreadMessages: number;
+  idleActiveCount: number;
+  proxyEnabled: boolean;
+  enabledProxies: number;
+  latestCode: string;
+  latestCodeEmail: string;
+  latestCodeSubject: string;
+}
+
+// ======================== 插件中心与插件市场类型 ========================
+
+export type PluginCategory =
+  | "extractor"
+  | "automation"
+  | "reader_action"
+  | "batch_tool";
+
+export interface PluginSelectOption {
+  value: string;
+  label: string;
+}
+
+export interface PluginSettingField {
+  key: string;
+  label: string;
+  description: string;
+  fieldType: "text" | "password" | "number" | "boolean" | "select";
+  defaultValue: unknown;
+  placeholder: string;
+  options: PluginSelectOption[];
+}
+
+export interface PluginExtractorRule {
+  senderContains: string[];
+  subjectContains: string[];
+  codePatterns: string[];
+  linkPatterns: string[];
+}
+
+export interface PluginAutomationSpec {
+  mode: "telegram_bot" | "im_webhook" | "local_ledger";
+  onlyWithCode: boolean;
+}
+
+export interface PluginManifest {
+  id: string;
+  name: string;
+  version: string;
+  author: string;
+  description: string;
+  category: PluginCategory;
+  icon: string;
+  accentColor: string;
+  tags: string[];
+  permissions: string[];
+  featured: boolean;
+  downloadsHint: number;
+  settingsSchema: PluginSettingField[];
+  extractorRules: PluginExtractorRule[];
+  automationSpec: PluginAutomationSpec | null;
+  entry: string;
+  scriptCode: string;
+  homepage: string;
+}
+
+export interface InstalledPluginView {
+  manifest: PluginManifest;
+  enabled: boolean;
+  source: "official" | "remote" | "local" | string;
+  sourceLabel: string;
+  installedAt: string;
+  settings: Record<string, unknown>;
+  hasUpdate: boolean;
+  latestVersion: string;
+  installDir: string;
+  runCount: number;
+  lastRunAt: string | null;
+}
+
+export interface MarketplacePluginItem {
+  manifest: PluginManifest;
+  source: "official" | "remote" | string;
+  sourceLabel: string;
+  installed: boolean;
+  installedVersion: string;
+  enabled: boolean;
+  hasUpdate: boolean;
+}
+
+export interface PluginRegistrySource {
+  id: string;
+  name: string;
+  url: string;
+  enabled: boolean;
+  lastSyncedAt: string | null;
+  pluginCount: number;
+  lastError: string;
+}
+
+export interface PluginWorkspaceSnapshot {
+  installed: InstalledPluginView[];
+  marketplace: MarketplacePluginItem[];
+  registries: PluginRegistrySource[];
+  pluginsDir: string;
+  exportsDir: string;
+}
+
+export interface PluginExecutionResultItem {
+  label: string;
+  value: string;
+  badge?: string;
+}
+
+export interface PluginExecutionOutcome {
+  title: string;
+  badge?: string;
+  summary: string;
+  markdown?: string;
+  items?: PluginExecutionResultItem[];
+  copyText?: string;
+}
+
+// ======================== iCloud 隐藏邮件别名 (HME) 旗舰工作台类型 ========================
+
+export interface ICloudHmeAccountView {
+  id: string;
+  name: string;
+  realEmail: string;
+  icloudEmail: string;
+  forwardToEmail?: string;
+  host: "icloud.com" | "icloud.com.cn" | string;
+  status: "active" | "error" | string;
+  aliasTotal: number;
+  aliasActive: number;
+  lastValidated: string | null;
+  lastError: string | null;
+  friendlyError: string;
+  cookieCount: number;
+  boundMaildeskAccountId: number | null;
+  boundMaildeskIdle: boolean;
+  createdAt: string;
+}
+
+export interface ICloudHmeAliasView {
+  email: string;
+  anonymousId: string;
+  label: string;
+  active: boolean;
+  createdAt: string;
+  accountId: string;
+  accountName: string;
+  accountEmail: string;
+  mailCount: number;
+  unreadCount: number;
+  latestCode: string;
+  latestSubject: string;
+  latestReceivedAt: string;
+}
+
+export interface ICloudHmeAliasMailItem {
+  messageId: number;
+  accountId: number;
+  accountEmail: string;
+  folder: string;
+  subject: string;
+  sender: string;
+  receivedAt: string;
+  codes: string[];
+  links: string[];
+  preview: string;
+  isRead: boolean;
+}
+
+export interface ICloudHmeSchedulerConfig {
+  enabled: boolean;
+  intervalMinutes: number;
+  countPerAccount: number;
+  labelPrefix: string;
+}
+
+export interface ICloudHmeSchedulerStatus {
+  running: boolean;
+  config: ICloudHmeSchedulerConfig;
+  totalCreated: number;
+  lastRoundAt: string | null;
+  nextRoundAt: string | null;
+  lastRoundSummary: string;
+  recentLogs: string[];
+}
+
+export interface ICloudHmeWorkspaceSnapshot {
+  accounts: ICloudHmeAccountView[];
+  aliases: ICloudHmeAliasView[];
+  scheduler: ICloudHmeSchedulerStatus;
+  loginInProgress: boolean;
+}
+
+export interface ICloudHmeUpsertOutcome {
+  action: "add" | "renew" | string;
+  account: ICloudHmeAccountView;
+  syncedAliases: number;
+  snapshot: ICloudHmeWorkspaceSnapshot;
+}
+
+export interface ICloudHmeBatchCreateItem {
+  accountId: string;
+  accountName: string;
+  email: string | null;
+  label: string;
+  ok: boolean;
+  hitLimit: boolean;
+  error: string;
+}
+
+export interface ICloudHmeBatchCreateOutcome {
+  createdCount: number;
+  failedCount: number;
+  hitLimit: boolean;
+  items: ICloudHmeBatchCreateItem[];
+  snapshot: ICloudHmeWorkspaceSnapshot;
 }

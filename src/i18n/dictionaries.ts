@@ -4353,7 +4353,7 @@ export const EXACT_DICT: Record<string, LocaleTuple7> = {
   "已复制验证链接": [
     "已複製驗證連結",
     "Copied verification link",
-    "認証リンクをコピーしました",
+    "確認リンクをコピーしました",
     "인증 링크 복사됨",
     "Ссылка подтверждения скопирована",
     "Enlace de verificación copiado",
@@ -12756,6 +12756,2130 @@ export const EXACT_DICT: Record<string, LocaleTuple7> = {
     "Mantenimiento y reglas nube Outlook",
     "Maintenance & règles cloud Outlook"
   ],
+  "前往插件中心与扩展市场": [
+    "前往外掛中心與擴充市場",
+    "Go to Plugin Center & Marketplace",
+    "プラグインセンターとマーケットへ移動",
+    "플러그인 센터 및 마켓으로 이동",
+    "Перейти в центр и магазин плагинов",
+    "Ir al centro y mercado de plugins",
+    "Aller au centre et marché de plugins"
+  ],
+  "选装平台专属接码器、推送流转、阅读器增强工具或导入本地插件": [
+    "選裝平台專屬接碼器、推送流轉、閱讀器增強工具或匯入本機外掛",
+    "Install platform OTP extractors, push bots, reader tools, or import local plugins",
+    "プラットフォーム別の認証コード抽出、通知連携、リーダー拡張の追加やローカル導入",
+    "플랫폼 전용 코드 추출기, 푸시 봇, 리더 도구 설치 또는 로컬 플러그인 가져오기",
+    "Установка экстракторов кодов, ботов уведомлений, инструментов чтения и локальных плагинов",
+    "Instale extractores OTP, bots de envío, mejoras del lector o importe plugins locales",
+    "Installez des extracteurs OTP, bots, outils de lecture ou importez des plugins locaux"
+  ],
+  "plugin market extension 插件 市场 扩展 导入 脚本": [
+    "plugin market extension 外掛 市場 擴充 匯入 腳本",
+    "plugin market extension import script",
+    "plugin market extension プラグイン マーケット 拡張 インポート",
+    "plugin market extension 플러그인 마켓 확장 가져오기 스크립트",
+    "plugin market extension плагин магазин расширение импорт скрипт",
+    "plugin market extension plugin mercado extensión importar script",
+    "plugin market extension plugin marché extension importer script"
+  ],
+  "验证码/链接提取": [
+    "驗證碼/連結提取",
+    "OTP & Link Extractors",
+    "コード・リンク抽出",
+    "코드/링크 추출기",
+    "Извлечение кодов/ссылок",
+    "Extracción de códigos/enlaces",
+    "Extraction de codes/liens"
+  ],
+  "收信自动化流转": [
+    "收信自動化流轉",
+    "Mail Automation & Push",
+    "受信自動化・転送",
+    "수신 자동화 및 전달",
+    "Автоматизация и пуш",
+    "Automatización y reenvío",
+    "Automatisation et transfert"
+  ],
+  "阅读器增强工具": [
+    "閱讀器增強工具",
+    "Reader Enhancements",
+    "リーダー拡張ツール",
+    "메일 리더 확장 도구",
+    "Инструменты чтения",
+    "Herramientas del lector",
+    "Outils du lecteur"
+  ],
+  "账号与数据批处理": [
+    "帳號與資料批次處理",
+    "Account & Data Batch Tools",
+    "アカウント・データ一括処理",
+    "계정 및 데이터 일괄 도구",
+    "Пакетные инструменты",
+    "Herramientas por lotes",
+    "Outils de traitement par lot"
+  ],
+  "通用扩展": [
+    "通用擴充",
+    "General Extension",
+    "汎用拡張機能",
+    "일반 확장",
+    "Общее расширение",
+    "Extensión general",
+    "Extension générale"
+  ],
+  "读取邮件内容": [
+    "讀取郵件內容",
+    "Read Mail Content",
+    "メール内容の読み取り",
+    "메일 내용 읽기",
+    "Чтение писем",
+    "Leer contenido de correo",
+    "Lire le contenu des e-mails"
+  ],
+  "写入验证码/链接提取槽": [
+    "寫入驗證碼/連結提取槽",
+    "Write Extracted Codes/Links",
+    "認証コード・リンク抽出への書込",
+    "추출된 코드/링크 기록",
+    "Запись извлечённых кодов",
+    "Guardar códigos/enlaces extraídos",
+    "Écrire les codes/liens extraits"
+  ],
+  "读取脱敏账号列表": [
+    "讀取脫敏帳號清單",
+    "Read Masked Account List",
+    "マスク済みアカウント一覧の読取",
+    "마스킹된 계정 목록 읽기",
+    "Чтение списка аккаунтов",
+    "Leer lista de cuentas enmascaradas",
+    "Lire la liste des comptes masqués"
+  ],
+  "HTTPS 外部推送": [
+    "HTTPS 外部推送",
+    "HTTPS Outbound Webhook",
+    "HTTPS 外部通知送信",
+    "HTTPS 외부 웹훅 전송",
+    "Внешние HTTPS-уведомления",
+    "Envío externo HTTPS",
+    "Notification HTTPS externe"
+  ],
+  "写入插件导出目录": [
+    "寫入外掛匯出目錄",
+    "Write to Plugin Exports Folder",
+    "プラグイン出力フォルダへの書込",
+    "플러그인 내보내기 폴더 쓰기",
+    "Запись в папку экспорта",
+    "Escribir en carpeta de exportación",
+    "Écrire dans le dossier d'export"
+  ],
+  "复制结果到剪贴板": [
+    "複製結果到剪貼簿",
+    "Copy Output to Clipboard",
+    "結果をクリップボードにコピー",
+    "결과를 클립보드에 복사",
+    "Копирование в буфер обмена",
+    "Copiar al portapapeles",
+    "Copier dans le presse-papiers"
+  ],
+  "已复制插件输出结果": [
+    "已複製外掛輸出結果",
+    "Plugin output copied to clipboard",
+    "プラグイン出力結果をコピーしました",
+    "플러그인 출력 결과를 복사했습니다",
+    "Результат плагина скопирован",
+    "Resultado del plugin copiado",
+    "Résultat du plugin copié"
+  ],
+  "单击任一条目即可复制": [
+    "單擊任一條目即可複製",
+    "Click any item to copy",
+    "項目をクリックしてコピー",
+    "항목을 클릭하여 복사",
+    "Нажмите на элемент для копирования",
+    "Haga clic en un elemento para copiar",
+    "Cliquez sur un élément pour copier"
+  ],
+  "输出详情 / 报告内容": [
+    "輸出詳情 / 報告內容",
+    "Output Details / Report",
+    "出力詳細 / レポート内容",
+    "출력 상세 / 보고서 내용",
+    "Подробности / Отчёт",
+    "Detalles de salida / Informe",
+    "Détails de sortie / Rapport"
+  ],
+  "已复制结果": [
+    "已複製結果",
+    "Copied",
+    "コピー済み",
+    "복사됨",
+    "Скопировано",
+    "Copiado",
+    "Copié"
+  ],
+  "一键复制结果": [
+    "一鍵複製結果",
+    "Copy Result",
+    "結果をコピー",
+    "결과 복사",
+    "Копировать результат",
+    "Copiar resultado",
+    "Copier le résultat"
+  ],
+  "该插件开箱即用，无需额外配置参数": [
+    "該外掛開箱即用，無需額外設定參數",
+    "This plugin works out-of-the-box with no extra configuration needed",
+    "このプラグインは追加設定なしですぐに動作します",
+    "이 플러그인은 추가 설정 없이 바로 작동합니다",
+    "Этот плагин работает сразу без дополнительной настройки",
+    "Este plugin funciona de inmediato sin configuración adicional",
+    "Ce plugin fonctionne immédiatement sans configuration supplémentaire"
+  ],
+  "正在保存…": [
+    "正在儲存…",
+    "Saving…",
+    "保存中…",
+    "저장 중…",
+    "Сохранение…",
+    "Guardando…",
+    "Enregistrement…"
+  ],
+  "保存配置": [
+    "儲存設定",
+    "Save Settings",
+    "設定を保存",
+    "설정 저장",
+    "Сохранить",
+    "Guardar ajustes",
+    "Enregistrer"
+  ],
+  "已成功订阅并同步远程插件市场源": [
+    "已成功訂閱並同步遠端外掛市場源",
+    "Remote plugin registry subscribed and synced",
+    "リモートプラグインソースを購読・同期しました",
+    "원격 플러그인 마켓 소스를 구독하고 동기화했습니다",
+    "Удалённый каталог плагинов подключён и синхронизирован",
+    "Fuente remota de plugins suscrita y sincronizada",
+    "Source distante de plugins ajoutée et synchronisée"
+  ],
+  "远程插件市场订阅源已刷新": [
+    "遠端外掛市場訂閱源已重新整理",
+    "Remote plugin registries refreshed",
+    "リモートプラグインソースを更新しました",
+    "원격 플러그인 마켓 소스를 새로고침했습니다",
+    "Удалённые каталоги плагинов обновлены",
+    "Fuentes remotas de plugins actualizadas",
+    "Sources distantes de plugins actualisées"
+  ],
+  "远程插件市场订阅源": [
+    "遠端外掛市場訂閱源",
+    "Remote Marketplace Sources",
+    "リモートマーケット購読ソース",
+    "원격 플러그인 마켓 구독 소스",
+    "Удалённые источники плагинов",
+    "Fuentes remotas del mercado",
+    "Sources distantes du marché"
+  ],
+  "添加社区或团队私有插件源 (HTTPS JSON)": [
+    "新增社群或團隊私有外掛源 (HTTPS JSON)",
+    "Add Community or Private Team Registry (HTTPS JSON)",
+    "コミュニティまたはチーム専用プラグインソースを追加 (HTTPS JSON)",
+    "커뮤니티 또는 팀 전용 플러그인 소스 추가 (HTTPS JSON)",
+    "Добавить каталог сообщества или команды (HTTPS JSON)",
+    "Añadir fuente comunitaria o privada (HTTPS JSON)",
+    "Ajouter une source communautaire ou privée (HTTPS JSON)"
+  ],
+  "源名称（可选，如团队内网源）": [
+    "源名稱（可選，如團隊私有源）",
+    "Source name (optional, e.g. Team Registry)",
+    "ソース名（任意、例：チーム共有）",
+    "소스 이름 (선택, 예: 팀 레지스트리)",
+    "Название источника (необязательно)",
+    "Nombre de fuente (opcional)",
+    "Nom de la source (optionnel)"
+  ],
+  "仅支持公网 HTTPS JSON 清单，自动执行防 SSRF 安全校验": [
+    "僅支援公網 HTTPS JSON 清單，自動執行防 SSRF 安全校驗",
+    "Public HTTPS JSON registries only; protected by automatic SSRF validation",
+    "公開 HTTPS JSON のみ対応（自動 SSRF 保護検証付き）",
+    "공인 HTTPS JSON 매니페스트만 지원 (자동 SSRF 보안 검증 적용)",
+    "Только публичные HTTPS JSON с защитой от SSRF",
+    "Solo manifiestos HTTPS JSON públicos con protección anti-SSRF",
+    "Uniquement JSON HTTPS publics avec protection anti-SSRF"
+  ],
+  "添加并同步": [
+    "新增並同步",
+    "Add & Sync",
+    "追加して同期",
+    "추가 및 동기화",
+    "Добавить",
+    "Añadir y sincronizar",
+    "Ajouter et synchroniser"
+  ],
+  "已生效的市场源": [
+    "已生效的市場源",
+    "Active Marketplace Sources",
+    "有効なマーケットソース",
+    "활성화된 마켓 소스",
+    "Активные источники",
+    "Fuentes activas",
+    "Sources actives"
+  ],
+  "刷新全部订阅源": [
+    "重新整理全部訂閱源",
+    "Refresh All Sources",
+    "すべて更新",
+    "모든 소스 새로고침",
+    "Обновить все",
+    "Actualizar todas",
+    "Tout actualiser"
+  ],
+  "MailDesk 官方精选插件市场": [
+    "MailDesk 官方精選外掛市場",
+    "MailDesk Official Featured Marketplace",
+    "MailDesk 公式厳選プラグインマーケット",
+    "MailDesk 공식 추천 플러그인 마켓",
+    "Официальный каталог MailDesk",
+    "Mercado oficial destacado de MailDesk",
+    "Marché officiel sélectionné MailDesk"
+  ],
+  "客户端内置离线加速源 · 官方安全审计签名": [
+    "用戶端內建離線加速源 · 官方安全稽核簽章",
+    "Built-in offline-ready catalog · Security audited by MailDesk",
+    "クライアント内蔵オフライン対応 · 公式セキュリティ監査済み",
+    "클라이언트 내장 오프라인 지원 소스 · 공식 보안 감사 완료",
+    "Встроенный офлайн-каталог · Проверено MailDesk",
+    "Catálogo integrado sin conexión · Auditado oficialmente",
+    "Catalogue intégré hors-ligne · Audité officiellement"
+  ],
+  "内置常驻": [
+    "內建常駐",
+    "Built-in",
+    "内蔵",
+    "기본 내장",
+    "Встроенный",
+    "Integrado",
+    "Intégré"
+  ],
+  "移除此订阅源": [
+    "移除此訂閱源",
+    "Remove Source",
+    "このソースを削除",
+    "이 소스 제거",
+    "Удалить источник",
+    "Eliminar fuente",
+    "Supprimer la source"
+  ],
+  "卸载插件": [
+    "解除安裝外掛",
+    "Uninstall Plugin",
+    "プラグインの削除",
+    "플러그인 제거",
+    "Удаление плагина",
+    "Desinstalar plugin",
+    "Désinstaller le plugin"
+  ],
+  "确认卸载": [
+    "確認解除安裝",
+    "Uninstall",
+    "削除する",
+    "제거 확인",
+    "Удалить",
+    "Desinstalar",
+    "Désinstaller"
+  ],
+  "MailDesk 插件包 (.zip / .js / .json)": [
+    "MailDesk 外掛包 (.zip / .js / .json)",
+    "MailDesk Plugin Package (.zip / .js / .json)",
+    "MailDesk プラグインパッケージ (.zip / .js / .json)",
+    "MailDesk 플러그인 패키지 (.zip / .js / .json)",
+    "Пакет плагина MailDesk (.zip / .js / .json)",
+    "Paquete de plugin MailDesk (.zip / .js / .json)",
+    "Paquet de plugin MailDesk (.zip / .js / .json)"
+  ],
+  "已完成全库邮件扫描（当前没有需要更新的提取记录）": [
+    "已完成全庫郵件掃描（目前沒有需要更新的提取記錄）",
+    "Completed full mailbox rescan (no extraction records needed updates)",
+    "全メールの再スキャンが完了しました（更新が必要な抽出項目はありません）",
+    "전체 메일 재스캔 완료 (업데이트할 추출 항목 없음)",
+    "Повторное сканирование завершено (обновлений не требуется)",
+    "Escaneo completado (no hay registros nuevos que actualizar)",
+    "Analyse terminée (aucun enregistrement à mettre à jour)"
+  ],
+  "示例测试邮件 · Order ORD-20268899 Confirmation": [
+    "範例測試郵件 · Order ORD-20268899 Confirmation",
+    "Sample Test Email · Order ORD-20268899 Confirmation",
+    "サンプルテストメール · Order ORD-20268899 Confirmation",
+    "샘플 테스트 메일 · Order ORD-20268899 Confirmation",
+    "Тестовое письмо · Order ORD-20268899 Confirmation",
+    "Correo de prueba · Order ORD-20268899 Confirmation",
+    "E-mail de test · Order ORD-20268899 Confirmation"
+  ],
+  "您好！您的示例验证码为 860939，测试订单编号 ORD-20268899，序列号 ABCD-EFGH-JKLM-NPQR。\n点击确认：https://example.com/verify?utm_source=email&code=860939": [
+    "您好！您的範例驗證碼為 860939，測試訂單編號 ORD-20268899，序號 ABCD-EFGH-JKLM-NPQR。\n點擊確認：https://example.com/verify?utm_source=email&code=860939",
+    "Hello! Your sample code is 860939, order ORD-20268899, key ABCD-EFGH-JKLM-NPQR.\nVerify: https://example.com/verify?utm_source=email&code=860939",
+    "サンプル認証コード: 860939、注文番号 ORD-20268899、シリアル ABCD-EFGH-JKLM-NPQR。\n確認: https://example.com/verify?utm_source=email&code=860939",
+    "샘플 인증코드: 860939, 주문번호 ORD-20268899, 시리얼 ABCD-EFGH-JKLM-NPQR.\n확인: https://example.com/verify?utm_source=email&code=860939",
+    "Тестовый код: 860939, заказ ORD-20268899, ключ ABCD-EFGH-JKLM-NPQR.\nСсылка: https://example.com/verify?utm_source=email&code=860939",
+    "Código de ejemplo: 860939, pedido ORD-20268899, clave ABCD-EFGH-JKLM-NPQR.\nVerificar: https://example.com/verify?utm_source=email&code=860939",
+    "Code exemple : 860939, commande ORD-20268899, clé ABCD-EFGH-JKLM-NPQR.\nVérifier : https://example.com/verify?utm_source=email&code=860939"
+  ],
+  "全部类型": [
+    "全部類型",
+    "All Categories",
+    "すべて",
+    "전체 유형",
+    "Все категории",
+    "Todas",
+    "Toutes"
+  ],
+  "插件中心与扩展市场": [
+    "外掛中心與擴充市場",
+    "Plugin Center & Marketplace",
+    "プラグインセンター＆マーケット",
+    "플러그인 센터 및 확장 마켓",
+    "Центр и магазин плагинов",
+    "Centro y mercado de plugins",
+    "Centre et marché des plugins"
+  ],
+  "从官方精选市场一键选装平台接码器、推送机器人与阅读器增强工具，或自由导入本地自定义插件包 (.zip / 文件夹 / .js)": [
+    "從官方精選市場一鍵選裝平台接碼器、推送機器人與閱讀器增強工具，或自由匯入本機自訂外掛包 (.zip / 資料夾 / .js)",
+    "Install platform OTP extractors, push bots, and reader tools from the Marketplace, or import custom local plugins (.zip / folder / .js)",
+    "公式マーケットから抽出器・通知ボット・リーダー拡張をワンクリック導入、またはローカルプラグイン (.zip / フォルダ / .js) をインポート",
+    "공식 마켓에서 플랫폼 코드 추출기, 푸시 봇, 리더 도구를 원클릭 설치하거나 로컬 플러그인(.zip / 폴더 / .js)을 가져오세요",
+    "Устанавливайте экстракторы кодов, ботов и расширения из магазина или импортируйте собственные плагины (.zip / папка / .js)",
+    "Instale extractores OTP, bots y mejoras del lector desde el mercado, o importe plugins locales (.zip / carpeta / .js)",
+    "Installez des extracteurs OTP, bots et outils de lecture depuis le marché, ou importez vos plugins locaux (.zip / dossier / .js)"
+  ],
+  "使用当前已启用的提取器插件重新扫描本地全部历史邮件": [
+    "使用目前已啟用的提取器外掛重新掃描本機全部歷史郵件",
+    "Re-scan all stored local emails using currently enabled extractor plugins",
+    "有効な抽出プラグインを使って保存済みの全メールを再スキャンします",
+    "현재 활성화된 추출기 플러그인으로 저장된 모든 메일을 다시 스캔합니다",
+    "Повторно сканировать все локальные письма активными экстракторами",
+    "Reescanear todos los correos locales con los plugins extractores activos",
+    "Réanalyser tous les e-mails locaux avec les extracteurs activés"
+  ],
+  "重扫历史邮件": [
+    "重掃歷史郵件",
+    "Rescan Mail",
+    "過去メール再抽出",
+    "기존 메일 재스캔",
+    "Пересканировать",
+    "Reescanear correo",
+    "Réanalyser"
+  ],
+  "导出含完整中文示例与说明文档的插件开发模板包": [
+    "匯出含完整範例與說明文件的外掛開發範本包",
+    "Export a starter plugin template ZIP with working examples and documentation",
+    "サンプルコードと解説ドキュメント付きのプラグイン開発テンプレートを書き出し",
+    "예제 코드와 가이드 문서가 포함된 플러그인 개발 템플릿 ZIP 내보내기",
+    "Экспортировать шаблон разработки плагина с примером и документацией",
+    "Exportar plantilla ZIP de desarrollo de plugins con ejemplos y guía",
+    "Exporter un modèle ZIP de développement de plugin avec exemples"
+  ],
+  "导出开发模板": [
+    "匯出開發範本",
+    "Starter Template",
+    "開発テンプレート",
+    "개발 템플릿",
+    "Шаблон разработки",
+    "Plantilla dev",
+    "Modèle dev"
+  ],
+  "市场订阅源": [
+    "市場訂閱源",
+    "Registries",
+    "購読ソース",
+    "마켓 소스",
+    "Источники",
+    "Fuentes",
+    "Sources"
+  ],
+  "导入本地插件": [
+    "匯入本機外掛",
+    "Import Plugin",
+    "ローカル導入",
+    "로컬 플러그인 가져오기",
+    "Импорт плагина",
+    "Importar plugin",
+    "Importer un plugin"
+  ],
+  "选择插件包或脚本文件": [
+    "選擇外掛包或腳本檔案",
+    "Select Plugin Package or Script File",
+    "プラグインパッケージまたはスクリプトを選択",
+    "플러그인 패키지 또는 스크립트 파일 선택",
+    "Выбрать архив или файл скрипта",
+    "Seleccionar paquete o archivo de script",
+    "Choisir un paquet ou fichier script"
+  ],
+  "支持 .zip 压缩包、单文件 .js 或 manifest.json": [
+    "支援 .zip 壓縮包、單檔案 .js 或 manifest.json",
+    "Supports .zip archives, single-file .js, or manifest.json",
+    ".zip アーカイブ、単一 .js ファイル、manifest.json に対応",
+    ".zip 압축파일, 단일 .js 스크립트 또는 manifest.json 지원",
+    "Поддерживаются .zip, одиночный .js или manifest.json",
+    "Admite archivos .zip, .js individual o manifest.json",
+    "Prend en charge .zip, fichier .js unique ou manifest.json"
+  ],
+  "选择本地插件文件夹": [
+    "選擇本機外掛資料夾",
+    "Select Local Plugin Folder",
+    "ローカルプラグインフォルダを選択",
+    "로컬 플러그인 폴더 선택",
+    "Выбрать локальную папку плагина",
+    "Seleccionar carpeta de plugin local",
+    "Choisir un dossier de plugin local"
+  ],
+  "直接导入包含 manifest.json 的开发目录": [
+    "直接匯入包含 manifest.json 的開發目錄",
+    "Import a development directory containing manifest.json",
+    "manifest.json を含む開発フォルダを直接インポート",
+    "manifest.json이 포함된 개발 폴더 직접 가져오기",
+    "Прямой импорт папки с manifest.json",
+    "Importar directamente carpeta con manifest.json",
+    "Importer directement un dossier avec manifest.json"
+  ],
+  "插件市场": [
+    "外掛市場",
+    "Marketplace",
+    "マーケット",
+    "플러그인 마켓",
+    "Магазин",
+    "Mercado",
+    "Marché"
+  ],
+  "已安装插件": [
+    "已安裝外掛",
+    "Installed",
+    "インストール済み",
+    "설치된 플러그인",
+    "Установленные",
+    "Instalados",
+    "Installés"
+  ],
+  "搜索插件、平台如 Steam / OpenAI / Telegram…": [
+    "搜尋外掛、平台如 Steam / OpenAI / Telegram…",
+    "Search plugins or platforms e.g. Steam / OpenAI / Telegram…",
+    "プラグインやサービス名で検索 (Steam / OpenAI / Telegram…)",
+    "플러그인 또는 플랫폼 검색 (Steam / OpenAI / Telegram…)",
+    "Поиск плагинов и платформ (Steam / OpenAI / Telegram…)",
+    "Buscar plugins o plataformas (Steam / OpenAI / Telegram…)",
+    "Rechercher un plugin ou service (Steam / OpenAI / Telegram…)"
+  ],
+  "未找到匹配的插件": [
+    "未找到符合的外掛",
+    "No Matching Plugins Found",
+    "一致するプラグインが見つかりません",
+    "일치하는 플러그인을 찾을 수 없습니다",
+    "Подходящие плагины не найдены",
+    "No se encontraron plugins coincidentes",
+    "Aucun plugin correspondant trouvé"
+  ],
+  "尝试切换分类筛选词，或点击右上角「导入本地插件」安装你自己的插件包": [
+    "嘗試切換分類篩選詞，或點擊右上角「匯入本機外掛」安裝你自己的外掛包",
+    "Try switching categories, or click 'Import Plugin' at top-right to load your own package",
+    "カテゴリを切り替えるか、右上の「ローカル導入」から独自のプラグインを追加してください",
+    "카테고리를 변경하거나 오른쪽 상단 '로컬 플러그인 가져오기'를 클릭해 직접 추가해 보세요",
+    "Смените фильтр категории или нажмите «Импорт плагина» справа вверху",
+    "Cambie el filtro de categoría o haga clic en «Importar plugin» arriba a la derecha",
+    "Changez de catégorie ou cliquez sur « Importer un plugin » en haut à droite"
+  ],
+  "精选": [
+    "精選",
+    "Featured",
+    "厳選",
+    "추천",
+    "Рекомендуем",
+    "Destacado",
+    "Sélection"
+  ],
+  "配置": [
+    "設定",
+    "Configure",
+    "設定",
+    "설정",
+    "Настроить",
+    "Ajustes",
+    "Configurer"
+  ],
+  "运行": [
+    "執行",
+    "Run",
+    "実行",
+    "실행",
+    "Запуск",
+    "Ejecutar",
+    "Exécuter"
+  ],
+  "已安装": [
+    "已安裝",
+    "Installed",
+    "導入済み",
+    "설치됨",
+    "Установлено",
+    "Instalado",
+    "Installé"
+  ],
+  "一键安装": [
+    "一鍵安裝",
+    "Install",
+    "インストール",
+    "원클릭 설치",
+    "Установить",
+    "Instalar",
+    "Installer"
+  ],
+  "尚未安装任何扩展插件": [
+    "尚未安裝任何擴充外掛",
+    "No Plugins Installed Yet",
+    "プラグインがまだインストールされていません",
+    "아직 설치된 확장 플러그인이 없습니다",
+    "Плагины ещё не установлены",
+    "Aún no hay plugins instalados",
+    "Aucun plugin installé pour le moment"
+  ],
+  "没有符合当前筛选条件的已安装插件": [
+    "沒有符合目前篩選條件的已安裝外掛",
+    "No Installed Plugins Match Current Filter",
+    "現在のフィルタに一致するインストール済みプラグインはありません",
+    "현재 필터와 일치하는 설치된 플러그인이 없습니다",
+    "Нет установленных плагинов по выбранному фильтру",
+    "Ningún plugin instalado coincide con el filtro actual",
+    "Aucun plugin installé ne correspond au filtre actuel"
+  ],
+  "你可以前往「插件市场」一键安装官方精选接码器、推送流转与阅读器工具，或点击右上角「导入本地插件」加载自定义插件。": [
+    "你可以前往「外掛市場」一鍵安裝官方精選接碼器、推送流轉與閱讀器工具，或點擊右上角「匯入本機外掛」載入自訂外掛。",
+    "Browse the Marketplace to install official OTP extractors, push bots, and reader tools in 1 click, or import your own local plugin.",
+    "「マーケット」から公式抽出器・通知ボット・リーダーツールをワンクリック導入するか、右上からローカルプラグインを追加できます。",
+    "'플러그인 마켓'에서 공식 추천 추출기, 푸시 봇, 리더 도구를 설치하거나 오른쪽 상단에서 로컬 플러그인을 가져올 수 있습니다.",
+    "Откройте «Магазин» для установки официальных плагинов в один клик или импортируйте локальный пакет справа вверху.",
+    "Visite el «Mercado» para instalar extractores, bots y herramientas en un clic, o importe un plugin local.",
+    "Parcourez le « Marché » pour installer des extensions officielles en un clic, ou importez un plugin local."
+  ],
+  "浏览精选插件市场": [
+    "瀏覽精選外掛市場",
+    "Browse Marketplace",
+    "マーケットを見る",
+    "추천 마켓 둘러보기",
+    "Открыть магазин",
+    "Explorar mercado",
+    "Parcourir le marché"
+  ],
+  "导入本地插件包": [
+    "匯入本機外掛包",
+    "Import Local Package",
+    "ローカルパッケージ導入",
+    "로컬 패키지 가져오기",
+    "Импорт локального пакета",
+    "Importar paquete local",
+    "Importer un paquet local"
+  ],
+  "点击停用此插件": [
+    "點擊停用此外掛",
+    "Click to disable plugin",
+    "クリックして無効化",
+    "클릭하여 플러그인 비활성화",
+    "Нажмите, чтобы отключить",
+    "Clic para desactivar",
+    "Cliquez pour désactiver"
+  ],
+  "点击启用此插件": [
+    "點擊啟用此外掛",
+    "Click to enable plugin",
+    "クリックして有効化",
+    "클릭하여 플러그인 활성화",
+    "Нажмите, чтобы включить",
+    "Clic para activar",
+    "Cliquez pour activer"
+  ],
+  "权限声明：": [
+    "權限宣告：",
+    "Permissions:",
+    "権限：",
+    "권한:",
+    "Разрешения:",
+    "Permisos:",
+    "Permissions :"
+  ],
+  "立即运行工具": [
+    "立即執行工具",
+    "Run Tool Now",
+    "今すぐ実行",
+    "지금 도구 실행",
+    "Запустить",
+    "Ejecutar ahora",
+    "Exécuter l'outil"
+  ],
+  "试用沙箱测试": [
+    "試用沙箱測試",
+    "Test in Sandbox",
+    "サンドボックス試用",
+    "샌드박스 테스트",
+    "Тест в песочнице",
+    "Probar en sandbox",
+    "Tester en bac à sable"
+  ],
+  "立即重扫邮件": [
+    "立即重掃郵件",
+    "Rescan Mail Now",
+    "メールを再スキャン",
+    "지금 메일 재스캔",
+    "Пересканировать письма",
+    "Reescanear correos",
+    "Réanalyser les e-mails"
+  ],
+  "参数配置": [
+    "參數設定",
+    "Settings",
+    "パラメータ設定",
+    "매개변수 설정",
+    "Параметры",
+    "Configuración",
+    "Paramètres"
+  ],
+  "卸载": [
+    "解除安裝",
+    "Uninstall",
+    "削除",
+    "제거",
+    "Удалить",
+    "Desinstalar",
+    "Désinstaller"
+  ],
+  "提示：你也可以直接把解压后的插件文件夹放入本地 plugins 目录，MailDesk 会自动识别加载": [
+    "提示：你也可以直接把解壓後的外掛資料夾放入本機 plugins 目錄，MailDesk 會自動識別載入",
+    "Tip: You can also drop unpacked plugin folders directly into the local 'plugins' directory for automatic discovery",
+    "ヒント：展開したプラグインフォルダをローカルの plugins フォルダに直接配置しても自動認識されます",
+    "팁: 압축 해제한 플러그인 폴더를 로컬 plugins 폴더에 직접 넣어도 자동으로 인식됩니다",
+    "Совет: распакованные папки плагинов можно также поместить прямо в локальную папку plugins",
+    "Consejo: también puede colocar carpetas de plugins directamente en el directorio local 'plugins'",
+    "Astuce : vous pouvez aussi déposer vos dossiers de plugins directement dans le répertoire local « plugins »"
+  ],
+  "打开本地插件目录": [
+    "開啟本機外掛目錄",
+    "Open Plugins Folder",
+    "プラグインフォルダを開く",
+    "로컬 플러그인 폴더 열기",
+    "Открыть папку плагинов",
+    "Abrir carpeta de plugins",
+    "Ouvrir le dossier plugins"
+  ],
+  "打开流水导出目录": [
+    "開啟流水匯出目錄",
+    "Open Exports Folder",
+    "出力フォルダを開く",
+    "내보내기 폴더 열기",
+    "Открыть папку экспорта",
+    "Abrir carpeta de exportación",
+    "Ouvrir le dossier d'export"
+  ],
+  "插件中心与插件市场": [
+    "外掛中心與外掛市場",
+    "Plugin Center & Marketplace",
+    "プラグインセンター＆マーケット",
+    "플러그인 센터 및 마켓",
+    "Центр и магазин плагинов",
+    "Centro y mercado de plugins",
+    "Centre et marché des plugins"
+  ],
+  "插件": [
+    "外掛",
+    "Plugins",
+    "拡張",
+    "플러그인",
+    "Плагины",
+    "Plugins",
+    "Plugins"
+  ],
+  "已启用的阅读器增强插件": [
+    "已啟用的閱讀器增強外掛",
+    "Enabled Reader Plugins",
+    "有効なリーダー拡張プラグイン",
+    "활성화된 리더 확장 플러그인",
+    "Активные плагины чтения",
+    "Plugins activos del lector",
+    "Plugins de lecture activés"
+  ],
+  "该插件未包含可执行脚本 (main.js)": [
+    "該外掛未包含可執行腳本 (main.js)",
+    "This plugin does not contain an executable script (main.js)",
+    "このプラグインには実行可能なスクリプト (main.js) が含まれていません",
+    "이 플러그인에는 실행 가능한 스크립트(main.js)가 없습니다",
+    "Плагин не содержит исполняемого скрипта (main.js)",
+    "Este plugin no contiene un script ejecutable (main.js)",
+    "Ce plugin ne contient pas de script exécutable (main.js)"
+  ],
+  "插件运行异常": [
+    "外掛執行異常",
+    "Plugin runtime error",
+    "プラグイン実行エラー",
+    "플러그인 실행 오류",
+    "Ошибка выполнения плагина",
+    "Error de ejecución del plugin",
+    "Erreur d'exécution du plugin"
+  ],
+  "插件沙箱运行错误": [
+    "外掛沙箱執行錯誤",
+    "Plugin sandbox execution error",
+    "プラグインサンドボックス実行エラー",
+    "플러그인 샌드박스 실행 오류",
+    "Ошибка песочницы плагина",
+    "Error en el sandbox del plugin",
+    "Erreur du bac à sable du plugin"
+  ],
+  "官方精选市场": [
+    "官方精選市場",
+    "Official Marketplace",
+    "公式マーケット",
+    "공식 추천 마켓",
+    "Официальный магазин",
+    "Mercado oficial",
+    "Marché officiel"
+  ],
+  "本地导入": [
+    "本機匯入",
+    "Local Import",
+    "ローカル導入",
+    "로컬 가져오기",
+    "Локальный импорт",
+    "Importación local",
+    "Import local"
+  ],
+  "本地目录发现": [
+    "本機目錄發現",
+    "Local Folder",
+    "ローカルフォルダ検出",
+    "로컬 폴더 감지",
+    "Локальная папка",
+    "Carpeta local",
+    "Dossier local"
+  ],
+  "MailDesk 官方团队": [
+    "MailDesk 官方團隊",
+    "MailDesk Team",
+    "MailDesk 公式チーム",
+    "MailDesk 공식 팀",
+    "Команда MailDesk",
+    "Equipo oficial MailDesk",
+    "Équipe officielle MailDesk"
+  ],
+  "MailDesk 官方安全组": [
+    "MailDesk 官方安全組",
+    "MailDesk Security Team",
+    "MailDesk セキュリティチーム",
+    "MailDesk 보안팀",
+    "Команда безопасности MailDesk",
+    "Equipo de seguridad MailDesk",
+    "Équipe sécurité MailDesk"
+  ],
+  "Steam 令牌与市场确认增强包": [
+    "Steam 令牌與市集確認增強包",
+    "Steam Guard & Trade Confirmation Extractor",
+    "Steam ガード＆マーケット確認抽出パック",
+    "Steam 가드 및 장터 확인 추출 팩",
+    "Экстрактор кодов и обменов Steam Guard",
+    "Extractor de códigos y confirmaciones de Steam Guard",
+    "Extracteur Steam Guard et confirmations d'échange"
+  ],
+  "AI 平台全系接码包 (OpenAI / Claude / Cursor)": [
+    "AI 平台全系接碼包 (OpenAI / Claude / Cursor)",
+    "AI Suite OTP & Magic Link Pack (OpenAI / Claude / Cursor)",
+    "AI サービス認証コード＆マジックリンク抽出 (OpenAI / Claude / Cursor)",
+    "AI 플랫폼 통합 코드 추출 팩 (OpenAI / Claude / Cursor)",
+    "Пакет кодов для ИИ-платформ (OpenAI / Claude / Cursor)",
+    "Pack OTP para plataformas IA (OpenAI / Claude / Cursor)",
+    "Pack OTP plateformes IA (OpenAI / Claude / Cursor)"
+  ],
+  "开发者与云厂商接码包 (GitHub / AWS / Cloudflare)": [
+    "開發者與雲端廠商接碼包 (GitHub / AWS / Cloudflare)",
+    "Developer & Cloud OTP Pack (GitHub / AWS / Cloudflare)",
+    "開発者＆クラウド認証抽出パック (GitHub / AWS / Cloudflare)",
+    "개발자 및 클라우드 인증코드 팩 (GitHub / AWS / Cloudflare)",
+    "Пакет кодов для разработчиков и облаков (GitHub / AWS / Cloudflare)",
+    "Pack OTP para desarrolladores y nube (GitHub / AWS / Cloudflare)",
+    "Pack OTP développeurs et cloud (GitHub / AWS / Cloudflare)"
+  ],
+  "海外社媒与账号接码包 (Discord / TikTok / X / Apple)": [
+    "海外社媒與帳號接碼包 (Discord / TikTok / X / Apple)",
+    "Global Social & Gaming OTP Pack (Discord / TikTok / X / Apple)",
+    "海外SNS＆アカウント認証抽出 (Discord / TikTok / X / Apple)",
+    "글로벌 소셜 및 계정 코드 팩 (Discord / TikTok / X / Apple)",
+    "Коды соцсетей и сервисов (Discord / TikTok / X / Apple)",
+    "Pack OTP redes sociales (Discord / TikTok / X / Apple)",
+    "Pack OTP réseaux sociaux (Discord / TikTok / X / Apple)"
+  ],
+  "跨境电商与支付风控提取器 (PayPal / Stripe / Amazon)": [
+    "跨境電商與支付風控提取器 (PayPal / Stripe / Amazon)",
+    "E-Commerce & Payment Risk Extractor (PayPal / Stripe / Amazon)",
+    "越境EC＆決済リスク通知抽出 (PayPal / Stripe / Amazon)",
+    "글로벌 커머스 및 결제 보안 추출기 (PayPal / Stripe / Amazon)",
+    "Экстрактор кодов платежей и e-commerce (PayPal / Stripe / Amazon)",
+    "Extractor para comercio y pagos (PayPal / Stripe / Amazon)",
+    "Extracteur e-commerce et paiements (PayPal / Stripe / Amazon)"
+  ],
+  "Telegram Bot 秒级接码卡片推送": [
+    "Telegram Bot 秒級接碼卡片推送",
+    "Telegram Bot Instant OTP Card Pusher",
+    "Telegram Bot リアルタイム認証コード通知",
+    "Telegram 봇 실시간 인증코드 카드 푸시",
+    "Мгновенная отправка кодов в Telegram-бота",
+    "Envío instantáneo de códigos por Telegram Bot",
+    "Notification instantanée de codes via Telegram Bot"
+  ],
+  "飞书 / 钉钉 / 企业微信 群机器人接码流转": [
+    "飛書 / 釘釘 / 企業微信 群機器人接碼流轉",
+    "Lark / DingTalk / WeCom Group Bot Relay",
+    "Lark / DingTalk / WeCom グループボット転送",
+    "Lark / DingTalk / WeCom 그룹 봇 코드 전달",
+    "Пересылка кодов в групповые боты Lark / DingTalk / WeCom",
+    "Reenvío a bots de grupo Lark / DingTalk / WeCom",
+    "Relais vers bots de groupe Lark / DingTalk / WeCom"
+  ],
+  "本地验证码实时流水账归档 (CSV / JSONL)": [
+    "本機驗證碼即時流水帳歸檔 (CSV / JSONL)",
+    "Local Real-Time OTP Ledger Archiver (CSV / JSONL)",
+    "ローカル認証コードリアルタイム台帳記録 (CSV / JSONL)",
+    "로컬 실시간 인증코드 원장 아카이버 (CSV / JSONL)",
+    "Локальный журнал кодов в реальном времени (CSV / JSONL)",
+    "Archivador local en tiempo real de códigos (CSV / JSONL)",
+    "Archivage local en temps réel des codes (CSV / JSONL)"
+  ],
+  "邮件安全与钓鱼伪造深度鉴定": [
+    "郵件安全與釣魚偽造深度鑑定",
+    "Email Security & Anti-Phishing Inspector",
+    "メールセキュリティ＆フィッシング偽装診断",
+    "메일 보안 및 피싱 위조 정밀 검사기",
+    "Проверка безопасности и защита от фишинга",
+    "Inspector de seguridad y antifraude de correo",
+    "Inspecteur de sécurité et anti-hameçonnage"
+  ],
+  "正文网址 / 邮箱 / 卡密令牌全提取器": [
+    "內文網址 / 郵箱 / 卡密權杖全提取器",
+    "Body URL / Email / Serial Key Harvester",
+    "本文URL・メール・シリアルキー一括抽出",
+    "본문 URL / 이메일 / 시리얼 키 통합 추출기",
+    "Извлечение всех ссылок, адресов и ключей из текста",
+    "Extractor de URLs, correos y claves del mensaje",
+    "Extracteur d'URLs, e-mails et clés de licence"
+  ],
+  "净化追踪器并导出纯净 Markdown": [
+    "淨化追蹤器並匯出純淨 Markdown",
+    "Strip Trackers & Export Clean Markdown",
+    "トラッカー除去＆クリーン Markdown 変換",
+    "추적 픽셀 제거 및 깔끔한 Markdown 변환",
+    "Очистка трекеров и экспорт в чистый Markdown",
+    "Limpiar rastreadores y exportar Markdown limpio",
+    "Supprimer les traqueurs et exporter en Markdown propre"
+  ],
+  "邮箱资产域名分布与健康度诊断报表": [
+    "郵箱資產網域分佈與健康度診斷報表",
+    "Mailbox Domain Distribution & Health Diagnostic Report",
+    "メールドメイン分布＆健全性診断レポート",
+    "계정 도메인 분포 및 상태 진단 리포트",
+    "Отчёт по доменам и здоровью почтовых аккаунтов",
+    "Informe de distribución de dominios y salud de cuentas",
+    "Rapport de distribution des domaines et santé des comptes"
+  ],
+  "打开 iCloud 隐藏邮件别名 (Hide My Email) 工作台": [
+    "開啟 iCloud 隱藏郵件別名 (Hide My Email) 工作台",
+    "Open iCloud Hide My Email Workspace",
+    "iCloud メールを非公開 (Hide My Email) ワークスペースを開く",
+    "iCloud 나의 이메일 가리기 (Hide My Email) 워크스페이스 열기",
+    "Открыть панель iCloud Hide My Email",
+    "Abrir espacio de trabajo iCloud Hide My Email",
+    "Ouvrir l'espace iCloud Masquer mon adresse e-mail"
+  ],
+  "应用内弹窗登录自动抓包续期、批量产号与别名专属接码查询": [
+    "應用內彈窗登入自動抓包續期、批次產號與別名專屬接碼查詢",
+    "In-app popup login & renewal, batch alias creation, and per-alias OTP inbox",
+    "アプリ内ログイン自動更新、一括エイリアス作成、エイリアス別受信・認証コード確認",
+    "앱 내 팝업 로그인 자동 갱신, 일괄 별칭 생성 및 별칭별 인증코드 조회",
+    "Встроенный вход и продление, массовое создание псевдонимов и коды по каждому адресу",
+    "Inicio de sesión en ventana integrada, creación por lotes y códigos por alias",
+    "Connexion intégrée auto-renouvelée, création en lot et codes par alias"
+  ],
+  "icloud hme hide my email 苹果 隐藏邮件 别名 隐私邮箱 续期 产号": [
+    "icloud hme hide my email 蘋果 隱藏郵件 別名 隱私郵箱 續期 產號",
+    "icloud hme hide my email apple alias privacy renew batch",
+    "icloud hme hide my email アップル 非公開 エイリアス 更新 作成",
+    "icloud hme hide my email 애플 이메일 가리기 별칭 갱신 생성",
+    "icloud hme hide my email apple псевдоним продление",
+    "icloud hme hide my email apple alias privacidad renovar",
+    "icloud hme hide my email apple alias confidentialité renouveler"
+  ],
+  "已关闭 iCloud 登录窗口": [
+    "已關閉 iCloud 登入視窗",
+    "iCloud sign-in window closed",
+    "iCloud ログインウィンドウを閉じました",
+    "iCloud 로그인 창이 닫혔습니다",
+    "Окно входа iCloud закрыто",
+    "Ventana de inicio de sesión de iCloud cerrada",
+    "Fenêtre de connexion iCloud fermée"
+  ],
+  "请先粘贴 iCloud Cookie（支持 Header String 或 JSON）": [
+    "請先貼上 iCloud Cookie（支援 Header String 或 JSON）",
+    "Please paste iCloud cookies first (Header String or JSON)",
+    "先に iCloud Cookie を貼り付けてください（Header String または JSON）",
+    "먼저 iCloud 쿠키를 붙여넣어 주세요 (Header String 또는 JSON)",
+    "Сначала вставьте Cookie iCloud (Header String или JSON)",
+    "Pegue primero las cookies de iCloud (Header String o JSON)",
+    "Veuillez d'abord coller les cookies iCloud (Header String ou JSON)"
+  ],
+  "已更新账号显示名称": [
+    "已更新帳號顯示名稱",
+    "Account display name updated",
+    "アカウント表示名を更新しました",
+    "계정 표시 이름이 업데이트되었습니다",
+    "Отображаемое имя аккаунта обновлено",
+    "Nombre de la cuenta actualizado",
+    "Nom d'affichage du compte mis à jour"
+  ],
+  "请填写主 @icloud.com 邮箱地址与 16 位 App 专用密码": [
+    "請填寫主 @icloud.com 郵箱地址與 16 位 App 專用密碼",
+    "Please enter your primary @icloud.com email and 16-char App-Specific Password",
+    "メインの @icloud.com アドレスと16桁のApp用パスワードを入力してください",
+    "기본 @icloud.com 주소와 16자리 앱 암호를 입력해 주세요",
+    "Введите основной адрес @icloud.com и 16-значный пароль приложения",
+    "Ingrese su correo @icloud.com principal y la contraseña específica de app de 16 caracteres",
+    "Saisissez votre adresse @icloud.com principale et le mot de passe d'application de 16 caractères"
+  ],
+  "当前没有会话正常的 iCloud+ 账号，请先添加或一键续期": [
+    "目前沒有工作階段正常的 iCloud+ 帳號，請先新增或一鍵續期",
+    "No active iCloud+ account available — please add or renew an account first",
+    "有効な iCloud+ アカウントがありません。先に追加またはワンクリック更新してください",
+    "활성 상태인 iCloud+ 계정이 없습니다. 먼저 추가하거나 갱신해 주세요",
+    "Нет активных аккаунтов iCloud+ — сначала добавьте или продлите аккаунт",
+    "No hay cuentas iCloud+ activas; añada o renueve una primero",
+    "Aucun compte iCloud+ actif — veuillez d'abord ajouter ou renouveler un compte"
+  ],
+  "（已达本小时 Apple 配额上限）": [
+    "（已達本小時 Apple 配額上限）",
+    " (Apple hourly quota reached)",
+    "（Apple の1時間あたり上限に到達）",
+    " (Apple 시간당 한도 도달)",
+    " (достигнут часовой лимит Apple)",
+    " (límite por hora de Apple alcanzado)",
+    " (quota horaire Apple atteint)"
+  ],
+  "创建未成功": [
+    "建立未成功",
+    "Creation unsuccessful",
+    "作成できませんでした",
+    "생성 실패",
+    "Не удалось создать",
+    "No se pudo crear",
+    "Échec de la création"
+  ],
+  "纯文本邮箱列表": [
+    "純文字郵箱清單",
+    "Plain Text Email List",
+    "プレーンテキスト一覧",
+    "일반 텍스트 이메일 목록",
+    "Текстовый список адресов",
+    "Lista de correos en texto plano",
+    "Liste d'e-mails texte brut"
+  ],
+  "Excel CSV 表格": [
+    "Excel CSV 表格",
+    "Excel CSV Spreadsheet",
+    "Excel CSV シート",
+    "Excel CSV 스프레드시트",
+    "Таблица Excel CSV",
+    "Tabla CSV de Excel",
+    "Tableau CSV Excel"
+  ],
+  "JSON 结构化数据": [
+    "JSON 結構化資料",
+    "Structured JSON Data",
+    "JSON 構造化データ",
+    "JSON 구조화 데이터",
+    "Структурированный JSON",
+    "Datos JSON estructurados",
+    "Données JSON structurées"
+  ],
+  "导出 iCloud 隐藏邮件别名": [
+    "匯出 iCloud 隱藏郵件別名",
+    "Export iCloud Hide My Email Aliases",
+    "iCloud 非公開メールエイリアスをエクスポート",
+    "iCloud 나의 이메일 가리기 별칭 내보내기",
+    "Экспорт псевдонимов iCloud Hide My Email",
+    "Exportar alias de iCloud Hide My Email",
+    "Exporter les alias iCloud Masquer mon adresse e-mail"
+  ],
+  "后台定时自动产号调度器已启动": [
+    "背景定時自動產號排程器已啟動",
+    "Background scheduled alias generator started",
+    "バックグラウンド自動作成スケジューラを開始しました",
+    "백그라운드 예약 자동 생성 스케줄러가 시작되었습니다",
+    "Фоновый планировщик создания псевдонимов запущен",
+    "Programador automático en segundo plano iniciado",
+    "Planificateur automatique en arrière-plan démarré"
+  ],
+  "已保存并停止定时自动产号调度器": [
+    "已儲存並停止定時自動產號排程器",
+    "Scheduler settings saved and stopped",
+    "設定を保存し自動作成スケジューラを停止しました",
+    "설정을 저장하고 자동 생성 스케줄러를 중지했습니다",
+    "Настройки сохранены, планировщик остановлен",
+    "Configuración guardada y programador detenido",
+    "Paramètres enregistrés et planificateur arrêté"
+  ],
+  "（触发配额保护）": [
+    "（觸發配額保護）",
+    " (quota guard triggered)",
+    "（クォータ保護作動）",
+    " (한도 보호 작동)",
+    " (сработала защита квоты)",
+    " (protección de cuota activada)",
+    " (protection de quota activée)"
+  ],
+  "全部正常账号 (自动跨号轮询)": [
+    "全部正常帳號 (自動跨號輪詢)",
+    "All Active Accounts (Round-Robin)",
+    "すべての有効アカウント（自動ローテーション）",
+    "모든 정상 계정 (자동 순환 생성)",
+    "Все активные аккаунты (по очереди)",
+    "Todas las cuentas activas (rotación automática)",
+    "Tous les comptes actifs (rotation auto)"
+  ],
+  "全部 iCloud 账号": [
+    "全部 iCloud 帳號",
+    "All iCloud Accounts",
+    "すべての iCloud アカウント",
+    "모든 iCloud 계정",
+    "Все аккаунты iCloud",
+    "Todas las cuentas de iCloud",
+    "Tous les comptes iCloud"
+  ],
+  "iCloud 隐藏邮件别名 (Hide My Email) 工作台": [
+    "iCloud 隱藏郵件別名 (Hide My Email) 工作台",
+    "iCloud Hide My Email Workspace",
+    "iCloud メールを非公開 (Hide My Email) ワークスペース",
+    "iCloud 나의 이메일 가리기 (Hide My Email) 워크스페이스",
+    "Рабочая панель iCloud Hide My Email",
+    "Espacio de trabajo iCloud Hide My Email",
+    "Espace iCloud Masquer mon adresse e-mail"
+  ],
+  "原生 DPAPI 加密": [
+    "原生 DPAPI 加密",
+    "Native DPAPI Encrypted",
+    "ネイティブ DPAPI 暗号化",
+    "네이티브 DPAPI 암호화",
+    "Нативное шифрование DPAPI",
+    "Cifrado DPAPI nativo",
+    "Chiffrement DPAPI natif"
+  ],
+  "定时产号运行中": [
+    "定時產號執行中",
+    "Scheduler Active",
+    "自動作成稼働中",
+    "예약 생성 실행 중",
+    "Планировщик активен",
+    "Programador activo",
+    "Planificateur actif"
+  ],
+  "定时自动产号": [
+    "定時自動產號",
+    "Auto Scheduler",
+    "自動スケジュール作成",
+    "예약 자동 생성",
+    "Авто-планировщик",
+    "Auto-programador",
+    "Planificateur auto"
+  ],
+  "正在加载 iCloud 隐藏邮件别名工作台...": [
+    "正在載入 iCloud 隱藏郵件別名工作台...",
+    "Loading iCloud Hide My Email workspace...",
+    "iCloud 非公開メールワークスペースを読み込み中...",
+    "iCloud 나의 이메일 가리기 워크스페이스 불러오는 중...",
+    "Загрузка панели iCloud Hide My Email...",
+    "Cargando espacio de trabajo iCloud Hide My Email...",
+    "Chargement de l'espace iCloud Hide My Email..."
+  ],
+  "一键创建 @icloud.com 隐藏邮件别名": [
+    "一鍵建立 @icloud.com 隱藏郵件別名",
+    "Create @icloud.com Hide My Email Aliases",
+    "@icloud.com 非公開メールエイリアスを一括作成",
+    "@icloud.com 나의 이메일 가리기 별칭 원클릭 생성",
+    "Создание скрытых адресов @icloud.com",
+    "Crear alias ocultos @icloud.com en un clic",
+    "Créer des alias masqués @icloud.com en un clic"
+  ],
+  "Apple 官方限制单个 iCloud+ 账号每小时约可创建 5 个新别名": [
+    "Apple 官方限制單個 iCloud+ 帳號每小時約可建立 5 個新別名",
+    "Apple limits each iCloud+ account to roughly 5 new aliases per hour",
+    "Apple の仕様により1アカウントあたり1時間に約5個まで新規作成可能です",
+    "Apple 정책상 계정당 시간당 약 5개의 새 별칭을 생성할 수 있습니다",
+    "Лимит Apple: около 5 новых псевдонимов в час на один аккаунт iCloud+",
+    "Apple limita cada cuenta iCloud+ a unos 5 nuevos alias por hora",
+    "Apple limite chaque compte iCloud+ à environ 5 nouveaux alias par heure"
+  ],
+  "去登录第一个 iCloud+ 账号 →": [
+    "去登入第一個 iCloud+ 帳號 →",
+    "Sign in to your first iCloud+ account →",
+    "最初の iCloud+ アカウントにログイン →",
+    "첫 번째 iCloud+ 계정 로그인하기 →",
+    "Войти в первый аккаунт iCloud+ →",
+    "Iniciar sesión en tu primera cuenta iCloud+ →",
+    "Connecter votre premier compte iCloud+ →"
+  ],
+  "归属 iCloud+ 账号": [
+    "歸屬 iCloud+ 帳號",
+    "Target iCloud+ Account",
+    "対象 iCloud+ アカウント",
+    "대상 iCloud+ 계정",
+    "Целевой аккаунт iCloud+",
+    "Cuenta iCloud+ de destino",
+    "Compte iCloud+ cible"
+  ],
+  "每号创建数量": [
+    "每號建立數量",
+    "Count per Account",
+    "アカウントごとの作成数",
+    "계정당 생성 개수",
+    "Кол-во на аккаунт",
+    "Cantidad por cuenta",
+    "Nombre par compte"
+  ],
+  "备注标签（选填）": [
+    "備註標籤（選填）",
+    "Label (Optional)",
+    "ラベル（任意）",
+    "메모 라벨 (선택)",
+    "Метка (необязательно)",
+    "Etiqueta (opcional)",
+    "Libellé (facultatif)"
+  ],
+  "如 OpenAI / Cursor / 留空自动编号": [
+    "如 OpenAI / Cursor / 留空自動編號",
+    "e.g. OpenAI / Cursor / blank for auto-numbering",
+    "例: OpenAI / Cursor / 空欄で自動採番",
+    "예: OpenAI / Cursor / 비워두면 자동 번호 지정",
+    "Напр. OpenAI / Cursor / пусто для авто-нумерации",
+    "Ej. OpenAI / Cursor / vacío para autonumerar",
+    "Ex. OpenAI / Cursor / vide pour numérotation auto"
+  ],
+  "创建中...": [
+    "建立中...",
+    "Creating...",
+    "作成中...",
+    "생성 중...",
+    "Создание...",
+    "Creando...",
+    "Création..."
+  ],
+  "立即创建": [
+    "立即建立",
+    "Create Now",
+    "今すぐ作成",
+    "지금 생성",
+    "Создать",
+    "Crear ahora",
+    "Créer"
+  ],
+  "复制本次全部": [
+    "複製本次全部",
+    "Copy All New",
+    "今回分をすべてコピー",
+    "이번 생성분 전체 복사",
+    "Копировать все новые",
+    "Copiar nuevos",
+    "Copier les nouveaux"
+  ],
+  "搜索隐藏别名、备注标签、所属账号或最新验证码...": [
+    "搜尋隱藏別名、備註標籤、所屬帳號或最新驗證碼...",
+    "Search aliases, labels, owner account, or latest OTP code...",
+    "エイリアス、ラベル、親アカウント、最新認証コードを検索...",
+    "숨김 별칭, 라벨, 소속 계정 또는 최신 인증코드 검색...",
+    "Поиск по псевдониму, метке, аккаунту или коду...",
+    "Buscar alias, etiqueta, cuenta o último código...",
+    "Rechercher un alias, libellé, compte ou dernier code..."
+  ],
+  "活跃转发中": [
+    "活躍轉寄中",
+    "Active Forwarding",
+    "有効（転送中）",
+    "활성 전달 중",
+    "Активен (пересылка)",
+    "Reenvío activo",
+    "Transfert actif"
+  ],
+  "已暂停转发": [
+    "已暫停轉寄",
+    "Forwarding Paused",
+    "転送一時停止",
+    "전달 일시중지됨",
+    "Пересылка приостановлена",
+    "Reenvío pausado",
+    "Transfert suspendu"
+  ],
+  "已有收件记录": [
+    "已有收件記錄",
+    "Has Received Mail",
+    "受信履歴あり",
+    "수신 메일 있음",
+    "Есть входящие",
+    "Con correos recibidos",
+    "Avec e-mails reçus"
+  ],
+  "同步云端别名": [
+    "同步雲端別名",
+    "Sync Cloud Aliases",
+    "クラウド同期",
+    "클라우드 별칭 동기화",
+    "Синхр. с облаком",
+    "Sincronizar nube",
+    "Sync. cloud"
+  ],
+  "复制列表": [
+    "複製清單",
+    "Copy List",
+    "一覧をコピー",
+    "목록 복사",
+    "Копировать список",
+    "Copiar lista",
+    "Copier la liste"
+  ],
+  "尚未登录任何 iCloud+ 账号": [
+    "尚未登入任何 iCloud+ 帳號",
+    "No iCloud+ Accounts Signed In Yet",
+    "iCloud+ アカウントがまだ登録されていません",
+    "아직 로그인된 iCloud+ 계정이 없습니다",
+    "Пока не добавлено ни одного аккаунта iCloud+",
+    "Aún no ha iniciado sesión en ninguna cuenta iCloud+",
+    "Aucun compte iCloud+ connecté pour le moment"
+  ],
+  "暂无符合筛选条件的隐藏邮件别名": [
+    "暫無符合篩選條件的隱藏郵件別名",
+    "No Hide My Email aliases match current filters",
+    "条件に一致する非公開メールエイリアスがありません",
+    "현재 필터와 일치하는 숨김 이메일 별칭이 없습니다",
+    "Нет скрытых псевдонимов по выбранному фильтру",
+    "Ningún alias coincide con los filtros actuales",
+    "Aucun alias ne correspond aux filtres actuels"
+  ],
+  "点击上方「iCloud+ 账号」标签页，使用内置弹窗登录一次 iCloud，即可自动同步云端全部历史隐藏别名并随时批量创建。": [
+    "點擊上方「iCloud+ 帳號」分頁，使用內建彈窗登入一次 iCloud，即可自動同步雲端全部歷史隱藏別名並隨時批次建立。",
+    "Switch to the 'iCloud+ Accounts' tab above and sign in once via the built-in window to automatically sync all cloud aliases and create new ones in batches.",
+    "上の「iCloud+ アカウント」タブから内蔵ウィンドウで一度ログインすると、既存の全エイリアスが自動同期され一括作成が可能になります。",
+    "상단 'iCloud+ 계정' 탭에서 내장 팝업으로 한 번 로그인하면 클라우드의 모든 별칭이 자동 동기화되며 일괄 생성할 수 있습니다.",
+    "Перейдите на вкладку «Аккаунты iCloud+» выше и войдите через встроенное окно, чтобы синхронизировать все псевдонимы и создавать новые.",
+    "Abra la pestaña «Cuentas iCloud+» arriba e inicie sesión una vez para sincronizar todos sus alias en la nube y crear nuevos por lotes.",
+    "Ouvrez l'onglet « Comptes iCloud+ » ci-dessus et connectez-vous une fois pour synchroniser tous vos alias cloud et en créer en lot."
+  ],
+  "你可以在上方一键创建新的 @icloud.com 隐藏别名，或点击「同步云端别名」拉取 Apple 云端完整列表。": [
+    "你可以在上方一鍵建立新的 @icloud.com 隱藏別名，或點擊「同步雲端別名」拉取 Apple 雲端完整清單。",
+    "Create new @icloud.com aliases above or click 'Sync Cloud Aliases' to pull the full list from Apple.",
+    "上部から新しい @icloud.com エイリアスを作成するか、「クラウド同期」で最新の全一覧を取得できます。",
+    "위에서 새 @icloud.com 별칭을 생성하거나 '클라우드 별칭 동기화'를 눌러 전체 목록을 가져오세요.",
+    "Создайте новые адреса @icloud.com выше или нажмите «Синхр. с облаком» для загрузки полного списка.",
+    "Cree nuevos alias @icloud.com arriba o pulse «Sincronizar nube» para obtener la lista completa.",
+    "Créez de nouveaux alias @icloud.com ci-dessus ou cliquez sur « Sync. cloud » pour récupérer la liste complète."
+  ],
+  "立即弹窗登录 iCloud+": [
+    "立即彈窗登入 iCloud+",
+    "Sign In to iCloud+ Now",
+    "今すぐ iCloud+ にログイン",
+    "지금 iCloud+ 팝업 로그인",
+    "Войти в iCloud+",
+    "Iniciar sesión en iCloud+",
+    "Se connecter à iCloud+"
+  ],
+  "复制此隐藏别名邮箱": [
+    "複製此隱藏別名郵箱",
+    "Copy this Hide My Email address",
+    "この非公開メールアドレスをコピー",
+    "이 숨김 별칭 주소 복사",
+    "Копировать этот скрытый адрес",
+    "Copiar este alias oculto",
+    "Copier cet alias masqué"
+  ],
+  "点击复制该别名最新收到的验证码": [
+    "點擊複製該別名最新收到的驗證碼",
+    "Click to copy latest verification code sent to this alias",
+    "クリックしてこのエイリアスの最新認証コードをコピー",
+    "클릭하여 이 별칭으로 수신된 최신 인증코드 복사",
+    "Нажмите, чтобы скопировать последний код для этого псевдонима",
+    "Clic para copiar el último código recibido en este alias",
+    "Cliquer pour copier le dernier code reçu sur cet alias"
+  ],
+  "跳转到 MailDesk 邮箱页查看该别名完整邮件": [
+    "跳轉到 MailDesk 郵箱頁查看該別名完整郵件",
+    "Open full emails for this alias in MailDesk Workspace",
+    "MailDesk メール画面でこのエイリアスの全メールを表示",
+    "MailDesk 메일 탭에서 이 별칭의 전체 메일 보기",
+    "Открыть письма этого псевдонима в рабочем пространстве MailDesk",
+    "Ver todos los correos de este alias en la bandeja de MailDesk",
+    "Voir tous les e-mails de cet alias dans l'espace MailDesk"
+  ],
+  "暂停此别名的邮件转发": [
+    "暫停此別名的郵件轉寄",
+    "Pause email forwarding for this alias",
+    "このエイリアスのメール転送を一時停止",
+    "이 별칭의 메일 전달 일시중지",
+    "Приостановить пересылку для этого псевдонима",
+    "Pausar reenvío de correo para este alias",
+    "Suspendre le transfert d'e-mails pour cet alias"
+  ],
+  "恢复此别名的邮件转发": [
+    "恢復此別名的郵件轉寄",
+    "Resume email forwarding for this alias",
+    "このエイリアスのメール転送を再開",
+    "이 별칭의 메일 전달 재개",
+    "Возобновить пересылку для этого псевдонима",
+    "Reanudar reenvío de correo para este alias",
+    "Reprendre le transfert d'e-mails pour cet alias"
+  ],
+  "从 iCloud 云端彻底删除此别名": [
+    "從 iCloud 雲端徹底刪除此別名",
+    "Permanently delete this alias from iCloud",
+    "iCloud からこのエイリアスを完全に削除",
+    "iCloud 클라우드에서 이 별칭 영구 삭제",
+    "Удалить этот псевдоним из iCloud навсегда",
+    "Eliminar permanentemente este alias de iCloud",
+    "Supprimer définitivement cet alias d'iCloud"
+  ],
+  "工作台查看": [
+    "工作台查看",
+    "Open in Inbox",
+    "受信箱で開く",
+    "메일함에서 보기",
+    "В почте",
+    "Ver en bandeja",
+    "Ouvrir boîte"
+  ],
+  "查询本地收件库...": [
+    "查詢本地收件庫...",
+    "Querying local mail database...",
+    "ローカル受信DBを検索中...",
+    "로컬 메일함 조회 중...",
+    "Поиск в локальной базе писем...",
+    "Consultando base de correo local...",
+    "Recherche dans la base locale..."
+  ],
+  "暂未查到投递给该别名的本地邮件": [
+    "暫未查到投遞給該別名的本地郵件",
+    "No local emails found for this alias yet",
+    "このエイリアス宛のローカルメールはまだありません",
+    "아직 이 별칭으로 수신된 로컬 메일이 없습니다",
+    "Локальных писем для этого псевдонима пока не найдено",
+    "Aún no hay correos locales para este alias",
+    "Aucun e-mail local trouvé pour cet alias"
+  ],
+  "隐藏别名的所有来信都会自动转发到你的主 @icloud.com 收件箱。若尚未绑定主邮箱 IMAP 收信，请前往「iCloud+ 账号」页一键绑定 App 专用密码。": [
+    "隱藏別名的所有來信都會自動轉寄到你的主 @icloud.com 收件匣。若尚未綁定主郵箱 IMAP 收信，請前往「iCloud+ 帳號」頁一鍵綁定 App 專用密碼。",
+    "All mail sent to Hide My Email aliases forwards to your primary @icloud.com inbox. Link your App-Specific Password in the 'iCloud+ Accounts' tab for real-time IMAP IDLE push.",
+    "非公開エイリアス宛のメールはメインの @icloud.com 受信箱へ自動転送されます。「iCloud+ アカウント」タブからApp用パスワードを連携するとリアルタイム受信できます。",
+    "숨김 별칭으로 오는 모든 메일은 기본 @icloud.com 받은편지함으로 전달됩니다. 'iCloud+ 계정' 탭에서 앱 암호를 연결하면 실시간 수신됩니다.",
+    "Все письма на скрытые адреса пересылаются в основной ящик @icloud.com. Привяжите пароль приложения во вкладке «Аккаунты iCloud+» для приёма писем.",
+    "Todos los correos de los alias se reenvían a tu @icloud.com principal. Vincula tu contraseña específica de app en «Cuentas iCloud+» para recibirlos en tiempo real.",
+    "Tous les e-mails des alias sont transférés vers votre boîte @icloud.com principale. Liez votre mot de passe d'application dans « Comptes iCloud+ »."
+  ],
+  "(无主题)": [
+    "(無主題)",
+    "(No Subject)",
+    "(件名なし)",
+    "(제목 없음)",
+    "(Без темы)",
+    "(Sin asunto)",
+    "(Sans objet)"
+  ],
+  "免扩展 · 应用内弹窗登录 iCloud 自动抓包与续期": [
+    "免擴充功能 · 應用內彈窗登入 iCloud 自動抓包與續期",
+    "Extension-Free In-App iCloud Sign-In & Auto Cookie Renewal",
+    "拡張機能不要・アプリ内 iCloud ログイン自動取得＆ワンクリック更新",
+    "확장 프로그램 불필요 · 앱 내 iCloud 팝업 로그인 및 자동 쿠키 갱신",
+    "Встроенный вход в iCloud и авто-захват/продление Cookie без расширений",
+    "Inicio de sesión iCloud integrado y renovación automática sin extensiones",
+    "Connexion iCloud intégrée et renouvellement automatique sans extension"
+  ],
+  "点击右侧按钮后将弹出独立隔离的 iCloud 官方登录小窗，完成密码与双重认证后自动捕获 HttpOnly 会话 Cookie（同邮箱自动续期、新邮箱自动新增），并保留信任设备状态减少后续二次验证。": [
+    "點擊右側按鈕後將彈出獨立隔離的 iCloud 官方登入小窗，完成密碼與雙重認證後自動捕獲 HttpOnly 工作階段 Cookie（同郵箱自動續期、新郵箱自動新增），並保留信任裝置狀態減少後續二次驗證。",
+    "Opens an isolated official iCloud sign-in window. Once password & 2FA complete, HttpOnly session cookies are captured automatically (existing email renews, new email adds) while preserving device trust.",
+    "独立した公式 iCloud ログインウィンドウを開きます。パスワードと2ファクタ認証完了後に HttpOnly Cookie を自動取得（既存は更新、新規は追加）し、信頼済みデバイス状態も保持します。",
+    "격리된 공식 iCloud 로그인 창이 열리며 비밀번호와 이중 인증 완료 시 HttpOnly 세션 쿠키를 자동 캡처(동일 이메일은 갱신, 신규는 추가)하고 신뢰 기기 상태를 유지합니다.",
+    "Открывает изолированное окно входа iCloud. После ввода пароля и 2FA автоматически сохраняет HttpOnly Cookie (обновляет существующий или добавляет новый аккаунт) с сохранением доверенного устройства.",
+    "Abre una ventana aislada oficial de iCloud. Al completar contraseña y 2FA captura automáticamente las cookies HttpOnly (renueva si ya existe o añade si es nueva) conservando la confianza del dispositivo.",
+    "Ouvre une fenêtre isolée officielle iCloud. Après mot de passe et 2FA, capture automatiquement les cookies HttpOnly (renouvelle ou ajoute) tout en conservant l'appareil de confiance."
+  ],
+  "iCloud 账号区域": [
+    "iCloud 帳號區域",
+    "iCloud Region",
+    "iCloud リージョン",
+    "iCloud 계정 지역",
+    "Регион iCloud",
+    "Región de iCloud",
+    "Région iCloud"
+  ],
+  "iCloud 全球区 (icloud.com)": [
+    "iCloud 全球區 (icloud.com)",
+    "iCloud Global (icloud.com)",
+    "iCloud グローバル (icloud.com)",
+    "iCloud 글로벌 (icloud.com)",
+    "iCloud Глобальный (icloud.com)",
+    "iCloud Global (icloud.com)",
+    "iCloud Monde (icloud.com)"
+  ],
+  "iCloud 中国区 · 云上贵州 (icloud.com.cn)": [
+    "iCloud 中國區 · 雲上貴州 (icloud.com.cn)",
+    "iCloud China Mainland · GCBD (icloud.com.cn)",
+    "iCloud 中国本土 (icloud.com.cn)",
+    "iCloud 중국 본토 (icloud.com.cn)",
+    "iCloud Китай · GCBD (icloud.com.cn)",
+    "iCloud China continental (icloud.com.cn)",
+    "iCloud Chine continentale (icloud.com.cn)"
+  ],
+  "备注名称（选填，留空自动用 Apple ID）": [
+    "備註名稱（選填，留空自動用 Apple ID）",
+    "Display Name (Optional, defaults to Apple ID)",
+    "表示名（任意・空欄で Apple ID を使用）",
+    "표시 이름 (선택, 비워두면 Apple ID 사용)",
+    "Имя аккаунта (пусто = Apple ID)",
+    "Nombre (opcional, por defecto Apple ID)",
+    "Nom (facultatif, Apple ID par défaut)"
+  ],
+  "如 主力美区 iCloud+ / 国区 1 号": [
+    "如 主力美區 iCloud+ / 國區 1 號",
+    "e.g. Primary US iCloud+ / Account #1",
+    "例: メイン iCloud+ / サブ1号",
+    "예: 메인 미국 iCloud+ / 계정 1호",
+    "Напр. Основной iCloud+ / Аккаунт 1",
+    "Ej. Principal iCloud+ / Cuenta 1",
+    "Ex. Principal iCloud+ / Compte 1"
+  ],
+  "等待小窗完成 iCloud 登录...": [
+    "等待小窗完成 iCloud 登入...",
+    "Waiting for iCloud sign-in window...",
+    "ウィンドウでの iCloud ログイン待機中...",
+    "팝업 창에서 iCloud 로그인 대기 중...",
+    "Ожидание входа в окне iCloud...",
+    "Esperando inicio de sesión en ventana iCloud...",
+    "En attente de connexion dans la fenêtre iCloud..."
+  ],
+  "弹窗登录 iCloud 自动添加": [
+    "彈窗登入 iCloud 自動新增",
+    "Sign In via Popup & Auto-Add",
+    "ポップアップで iCloud ログイン追加",
+    "팝업으로 iCloud 로그인 및 자동 추가",
+    "Войти через окно iCloud и добавить",
+    "Iniciar sesión en ventana y añadir",
+    "Connexion popup iCloud et ajout auto"
+  ],
+  "收起手动粘贴 Cookie 面板": [
+    "收起手動貼上 Cookie 面板",
+    "Hide manual Cookie paste panel",
+    "手動 Cookie 貼り付け欄を閉じる",
+    "수동 쿠키 붙여넣기 패널 접기",
+    "Скрыть ручную вставку Cookie",
+    "Ocultar panel manual de cookies",
+    "Masquer le panneau de collage manuel"
+  ],
+  "已有现成 Cookie？点击展开手动粘贴 Header String / JSON 导入": [
+    "已有現成 Cookie？點擊展開手動貼上 Header String / JSON 匯入",
+    "Already have cookies? Click to paste Header String / JSON manually",
+    "既存の Cookie をお持ちですか？クリックして Header String / JSON を貼り付け",
+    "기존 쿠키가 있으신가요? 클릭하여 Header String / JSON 직접 붙여넣기",
+    "Уже есть Cookie? Нажмите, чтобы вставить Header String / JSON вручную",
+    "¿Ya tienes cookies? Haz clic para pegar Header String / JSON",
+    "Vous avez déjà des cookies ? Cliquez pour coller Header String / JSON"
+  ],
+  "粘贴 X-APPLE-WEBAUTH-USER=...; X-APPLE-WEBAUTH-TOKEN=... 或 {\"X-APPLE-...\": \"...\"} JSON（自动按邮箱去重续期）": [
+    "貼上 X-APPLE-WEBAUTH-USER=...; X-APPLE-WEBAUTH-TOKEN=... 或 {\"X-APPLE-...\": \"...\"} JSON（自動按郵箱去重續期）",
+    "Paste X-APPLE-WEBAUTH-USER=...; X-APPLE-WEBAUTH-TOKEN=... or JSON object (auto deduplicates & renews by email)",
+    "X-APPLE-WEBAUTH-USER=...; ... または JSON を貼り付け（同一メールは自動更新）",
+    "X-APPLE-WEBAUTH-USER=...; ... 또는 JSON 붙여넣기 (동일 이메일 자동 갱신)",
+    "Вставьте X-APPLE-WEBAUTH-USER=...; ... или JSON (авто-обновление по email)",
+    "Pegue X-APPLE-WEBAUTH-USER=...; ... o JSON (renueva automáticamente si coincide el correo)",
+    "Collez X-APPLE-WEBAUTH-USER=...; ... ou JSON (renouvellement auto par e-mail)"
+  ],
+  "校验并导入 Cookie": [
+    "校驗並匯入 Cookie",
+    "Validate & Import Cookies",
+    "検証して Cookie をインポート",
+    "쿠키 검증 및 가져오기",
+    "Проверить и импортировать Cookie",
+    "Validar e importar cookies",
+    "Valider et importer les cookies"
+  ],
+  "暂未添加任何 iCloud+ 账号，请点击上方「弹窗登录 iCloud 自动添加」开始使用": [
+    "暫未新增任何 iCloud+ 帳號，請點擊上方「彈窗登入 iCloud 自動新增」開始使用",
+    "No iCloud+ accounts added yet — click 'Sign In via Popup & Auto-Add' above to begin",
+    "iCloud+ アカウントがありません。上の「ポップアップで iCloud ログイン追加」から開始してください",
+    "추가된 iCloud+ 계정이 없습니다. 상단 '팝업으로 iCloud 로그인 및 자동 추가'를 눌러 시작하세요",
+    "Аккаунты iCloud+ ещё не добавлены — нажмите «Войти через окно iCloud» выше",
+    "Aún no hay cuentas iCloud+; pulse «Iniciar sesión en ventana y añadir» arriba",
+    "Aucun compte iCloud+ ajouté — cliquez sur « Connexion popup iCloud » ci-dessus"
+  ],
+  "修改账号显示名称": [
+    "修改帳號顯示名稱",
+    "Edit account display name",
+    "アカウント表示名を変更",
+    "계정 표시 이름 수정",
+    "Изменить имя аккаунта",
+    "Editar nombre de cuenta",
+    "Modifier le nom du compte"
+  ],
+  "中国区": [
+    "中國區",
+    "China",
+    "中国区",
+    "중국",
+    "Китай",
+    "China",
+    "Chine"
+  ],
+  "全球区": [
+    "全球區",
+    "Global",
+    "グローバル",
+    "글로벌",
+    "Глобальный",
+    "Global",
+    "Monde"
+  ],
+  "会话有效": [
+    "工作階段有效",
+    "Session Active",
+    "セッション有効",
+    "세션 유효",
+    "Сессия активна",
+    "Sesión activa",
+    "Session active"
+  ],
+  "需续期": [
+    "需續期",
+    "Needs Renewal",
+    "要更新",
+    "갱신 필요",
+    "Требует продления",
+    "Requiere renovar",
+    "À renouveler"
+  ],
+  "已联动工作台 IDLE 实时收信": [
+    "已聯動工作台 IDLE 即時收信",
+    "Linked to Inbox (IDLE Live Push)",
+    "受信箱連携済み (IDLE リアルタイム)",
+    "메일함 연동됨 (IDLE 실시간 수신)",
+    "Привязан к почте (IDLE в реальном времени)",
+    "Vinculado a bandeja (IDLE en vivo)",
+    "Lié à la boîte (IDLE temps réel)"
+  ],
+  "已加入工作台收件箱": [
+    "已加入工作台收件匣",
+    "Linked to MailDesk Inbox",
+    "受信箱に追加済み",
+    "메일함에 추가됨",
+    "Добавлен в почту MailDesk",
+    "Añadido a bandeja MailDesk",
+    "Ajouté à la boîte MailDesk"
+  ],
+  "绑定 IMAP 收件密码到工作台": [
+    "綁定 IMAP 收件密碼到工作台",
+    "Link IMAP App Password to Inbox",
+    "IMAP App用パスワードを受信箱に連携",
+    "IMAP 앱 암호를 메일함에 연결",
+    "Привязать IMAP-пароль приложения",
+    "Vincular contraseña IMAP a bandeja",
+    "Lier mot de passe IMAP à la boîte"
+  ],
+  "绑定主 @icloud.com 收件箱（所有隐藏别名来信将实时推送并提取验证码）": [
+    "綁定主 @icloud.com 收件匣（所有隱藏別名來信將即時推送並提取驗證碼）",
+    "Link primary @icloud.com inbox (receives real-time push & OTP codes for all aliases)",
+    "メインの @icloud.com 受信箱を連携（全エイリアスのメールをリアルタイム受信＆コード抽出）",
+    "기본 @icloud.com 받은편지함 연결 (모든 별칭 수신 메일 실시간 푸시 및 코드 추출)",
+    "Привязка основного ящика @icloud.com (мгновенный приём писем и кодов со всех псевдонимов)",
+    "Vincular buzón @icloud.com principal (recibe correos y códigos de todos los alias en vivo)",
+    "Lier la boîte @icloud.com principale (réception temps réel et codes pour tous les alias)"
+  ],
+  "你的 @icloud.com 主邮箱": [
+    "你的 @icloud.com 主郵箱",
+    "Your primary @icloud.com email",
+    "メインの @icloud.com メールアドレス",
+    "기본 @icloud.com 이메일 주소",
+    "Ваш основной адрес @icloud.com",
+    "Tu correo @icloud.com principal",
+    "Votre e-mail @icloud.com principal"
+  ],
+  "Apple 16位 App 专用密码 (xxxx-xxxx-...)": [
+    "Apple 16位 App 專用密碼 (xxxx-xxxx-...)",
+    "Apple 16-char App-Specific Password (xxxx-xxxx-...)",
+    "Apple 16桁のApp用パスワード (xxxx-xxxx-...)",
+    "Apple 16자리 앱 암호 (xxxx-xxxx-...)",
+    "16-значный пароль приложения Apple (xxxx-xxxx-...)",
+    "Contraseña de app de Apple de 16 caracteres (xxxx-xxxx-...)",
+    "Mot de passe d'application Apple 16 caract. (xxxx-xxxx-...)"
+  ],
+  "去 Apple 官网生成 App 专用密码 ↗": [
+    "去 Apple 官網產生 App 專用密碼 ↗",
+    "Generate App-Specific Password on Apple ID ↗",
+    "Apple 公式サイトでApp用パスワードを生成 ↗",
+    "Apple 공식 사이트에서 앱 암호 생성하기 ↗",
+    "Создать пароль приложения на сайте Apple ↗",
+    "Generar contraseña específica en Apple ↗",
+    "Générer un mot de passe d'application sur Apple ↗"
+  ],
+  "测试并接入工作台": [
+    "測試並接入工作台",
+    "Test & Connect Inbox",
+    "テストして受信箱に接続",
+    "테스트 및 메일함 연결",
+    "Проверить и подключить",
+    "Probar y conectar",
+    "Tester et connecter"
+  ],
+  "一键弹窗续期": [
+    "一鍵彈窗續期",
+    "1-Click Popup Renew",
+    "ワンクリック更新",
+    "원클릭 팝업 갱신",
+    "Продление в 1 клик",
+    "Renovar en 1 clic",
+    "Renouveler en 1 clic"
+  ],
+  "校验": [
+    "校驗",
+    "Verify",
+    "検証",
+    "검증",
+    "Проверить",
+    "Verificar",
+    "Vérifier"
+  ],
+  "移除": [
+    "移除",
+    "Remove",
+    "削除",
+    "제거",
+    "Убрать",
+    "Quitar",
+    "Retirer"
+  ],
+  "后台定时自动产号调度器": [
+    "背景定時自動產號排程器",
+    "Background Scheduled Alias Generator",
+    "バックグラウンド自動エイリアス作成スケジューラ",
+    "백그라운드 예약 별칭 자동 생성 스케줄러",
+    "Фоновый планировщик создания псевдонимов",
+    "Programador automático de alias en segundo plano",
+    "Planificateur automatique d'alias en arrière-plan"
+  ],
+  "在 Windows 后台与系统托盘驻留期间按设定周期自动为所有在线 iCloud+ 账号补充隐藏别名，遇到 Apple 每小时限额自动熔断保护。": [
+    "在 Windows 背景與系統匣駐留期間按設定週期自動為所有在線 iCloud+ 帳號補充隱藏別名，遇到 Apple 每小時限額自動熔斷保護。",
+    "Automatically generates new Hide My Email aliases across active iCloud+ accounts on schedule while running in the background or system tray, with automatic hourly quota circuit-breaking.",
+    "バックグラウンドやトレイ常駐中に指定間隔ですべての有効な iCloud+ アカウントに新しいエイリアスを自動補充します（Apple の時間制限に達すると自動保護停止）。",
+    "백그라운드 및 트레이 상주 중 설정된 주기마다 모든 활성 iCloud+ 계정에 숨김 별칭을 자동 보충하며 Apple 시간당 한도 도달 시 자동 보호 중단됩니다.",
+    "Автоматически создаёт новые скрытые псевдонимы по расписанию в фоне и системном трее с авто-защитой при достижении часового лимита Apple.",
+    "Genera automáticamente nuevos alias ocultos según el horario mientras permanece en segundo plano o bandeja del sistema, con protección ante el límite por hora de Apple.",
+    "Génère automatiquement de nouveaux alias masqués selon la planification en arrière-plan avec protection automatique du quota horaire Apple."
+  ],
+  "轮次间隔（分钟，建议 ≥65）": [
+    "輪次間隔（分鐘，建議 ≥65）",
+    "Interval (minutes, ≥65 recommended)",
+    "実行間隔（分、65以上推奨）",
+    "실행 간격 (분, 65 이상 권장)",
+    "Интервал (мин., реком. ≥65)",
+    "Intervalo (min, recomendado ≥65)",
+    "Intervalle (min, ≥65 conseillé)"
+  ],
+  "每账号单轮创建数量 (1-10)": [
+    "每帳號單輪建立數量 (1-10)",
+    "Aliases per Account / Round (1-10)",
+    "1回あたりの作成数 / アカウント (1-10)",
+    "계정당 회차별 생성 수 (1-10)",
+    "Псевдонимов за раунд (1-10)",
+    "Alias por cuenta / ronda (1-10)",
+    "Alias par compte / cycle (1-10)"
+  ],
+  "自动产号备注前缀（选填）": [
+    "自動產號備註前綴（選填）",
+    "Auto Label Prefix (Optional)",
+    "自動ラベル接頭辞（任意）",
+    "자동 생성 라벨 접두사 (선택)",
+    "Префикс метки (необяз.)",
+    "Prefijo de etiqueta (opcional)",
+    "Préfixe de libellé (facultatif)"
+  ],
+  "如 AutoPool": [
+    "如 AutoPool",
+    "e.g. AutoPool",
+    "例: AutoPool",
+    "예: AutoPool",
+    "Напр. AutoPool",
+    "Ej. AutoPool",
+    "Ex. AutoPool"
+  ],
+  "保存参数": [
+    "儲存參數",
+    "Save Config",
+    "設定を保存",
+    "설정 저장",
+    "Сохранить",
+    "Guardar",
+    "Enregistrer"
+  ],
+  "跑一轮": [
+    "跑一輪",
+    "Run Once",
+    "1回実行",
+    "1회 실행",
+    "Запустить раз",
+    "Ejecutar ronda",
+    "Lancer 1 cycle"
+  ],
+  "当前状态": [
+    "目前狀態",
+    "Status",
+    "現在の状態",
+    "현재 상태",
+    "Статус",
+    "Estado actual",
+    "État actuel"
+  ],
+  "后台运行中": [
+    "背景執行中",
+    "Running in Background",
+    "バックグラウンド稼働中",
+    "백그라운드 실행 중",
+    "Работает в фоне",
+    "Activo en segundo plano",
+    "Actif en arrière-plan"
+  ],
+  "累计自动产号": [
+    "累計自動產號",
+    "Total Auto-Created",
+    "累計自動作成数",
+    "누적 자동 생성",
+    "Всего создано авто",
+    "Total auto-creados",
+    "Total auto-créés"
+  ],
+  "预计下一轮触发": [
+    "預計下一輪觸發",
+    "Next Scheduled Run",
+    "次回実行予定",
+    "다음 실행 예정",
+    "Следующий запуск",
+    "Próxima ejecución",
+    "Prochain cycle"
+  ],
+  "上一轮摘要": [
+    "上一輪摘要",
+    "Last Round Summary",
+    "前回の実行結果",
+    "이전 회차 요약",
+    "Итог прошлого раунда",
+    "Resumen anterior",
+    "Résumé précédent"
+  ],
+  "尚未执行": [
+    "尚未執行",
+    "Not run yet",
+    "未実行",
+    "아직 실행 안 됨",
+    "Ещё не запускался",
+    "Aún no ejecutado",
+    "Pas encore exécuté"
+  ],
+  "iCloud HME 实时运行日志": [
+    "iCloud HME 即時執行日誌",
+    "iCloud HME Live Activity Log",
+    "iCloud HME リアルタイム実行ログ",
+    "iCloud HME 실시간 실행 로그",
+    "Журнал активности iCloud HME",
+    "Registro en vivo de iCloud HME",
+    "Journal d'activité iCloud HME"
+  ],
+  "连接 Apple iCloud 官方接口": [
+    "連接 Apple iCloud 官方介面",
+    "Connect to Official Apple iCloud API",
+    "Apple iCloud 公式APIへの接続",
+    "Apple iCloud 공식 API 연결",
+    "Доступ к официальному API Apple iCloud",
+    "Conectar a la API oficial de Apple iCloud",
+    "Connexion à l'API officielle Apple iCloud"
+  ],
+  "打开面板": [
+    "開啟面板",
+    "Open Panel",
+    "パネルを開く",
+    "패널 열기",
+    "Открыть",
+    "Abrir panel",
+    "Ouvrir"
+  ],
+  "打开管理面板": [
+    "開啟管理面板",
+    "Open Workspace Panel",
+    "管理パネルを開く",
+    "관리 패널 열기",
+    "Открыть панель управления",
+    "Abrir panel de gestión",
+    "Ouvrir le panneau de gestion"
+  ],
+  "17sho · MailDesk 官方团队": [
+    "17sho · MailDesk 官方團隊",
+    "17sho · MailDesk Official Team",
+    "17sho · MailDesk 公式チーム",
+    "17sho · MailDesk 공식 팀",
+    "17sho · Команда MailDesk",
+    "17sho · Equipo oficial de MailDesk",
+    "17sho · Équipe officielle MailDesk"
+  ],
+  "原生内置 icloud-hme-full 全套能力：免 Python / 免扩展应用内弹窗登录 iCloud 自动抓包与一键续期（DPAPI 加密保存）、全球区与中国区多账号管理、单个/跨号批量创建 @icloud.com 隐私别名、后台定时产号调度器，并与 MailDesk 收件箱和验证码提取无缝联动。": [
+    "原生內建 icloud-hme-full 全套能力：免 Python / 免擴充功能應用內彈窗登入 iCloud 自動抓包與一鍵續期（DPAPI 加密儲存）、全球區與中國區多帳號管理、單個/跨號批次建立 @icloud.com 隱私別名、背景定時產號排程器，並與 MailDesk 收件匣和驗證碼提取無縫聯動。",
+    "Full native port of icloud-hme-full (zero Python/extension needed): in-app iCloud popup sign-in & 1-click renewal (DPAPI-encrypted), Global & China multi-account management, batch @icloud.com alias generation, background scheduler, and seamless MailDesk OTP inbox integration.",
+    "icloud-hme-full の全機能をネイティブ内蔵（Python・拡張機能不要）：アプリ内 iCloud ポップアップログイン＆ワンクリック更新（DPAPI暗号化）、マルチアカウント管理、@icloud.com 非公開エイリアス一括作成、自動スケジューラ、MailDesk 受信箱＆認証コード連携。",
+    "icloud-hme-full 전체 기능 네이티브 내장 (Python/확장 불필요): 앱 내 iCloud 팝업 로그인 및 원클릭 갱신(DPAPI 암호화), 글로벌/중국 다중 계정 관리, @icloud.com 별칭 일괄 생성, 백그라운드 스케줄러 및 MailDesk 인증코드 수신함 완벽 연동.",
+    "Полный нативный порт icloud-hme-full без Python и расширений: встроенный вход и продление Cookie в 1 клик (шифрование DPAPI), мультиаккаунт, массовое создание скрытых адресов @icloud.com, фоновый планировщик и интеграция с почтой и кодами MailDesk.",
+    "Integración nativa completa de icloud-hme-full sin Python ni extensiones: inicio de sesión iCloud en ventana integrada y renovación en 1 clic (cifrado DPAPI), multicuenta, creación masiva de alias @icloud.com, programador automático y vínculo directo con códigos OTP.",
+    "Port natif complet d'icloud-hme-full sans Python ni extension : connexion popup iCloud et renouvellement en 1 clic (chiffré DPAPI), multi-comptes, création en lot d'alias @icloud.com, planificateur d'arrière-plan et liaison directe avec la boîte OTP MailDesk."
+  ],
+  "iCloud+": [
+    "iCloud+",
+    "iCloud+",
+    "iCloud+",
+    "iCloud+",
+    "iCloud+",
+    "iCloud+",
+    "iCloud+"
+  ],
+  "隐藏邮件别名": [
+    "隱藏郵件別名",
+    "Hide My Email",
+    "メールを非公開",
+    "나의 이메일 가리기",
+    "Скрыть e-mail",
+    "Ocultar mi correo",
+    "Masquer mon e-mail"
+  ],
+  "批量产号": [
+    "批次產號",
+    "Batch Aliases",
+    "一括作成",
+    "일괄 생성",
+    "Массовое создание",
+    "Creación en lote",
+    "Création en lot"
+  ],
+  "默认 iCloud 服务区域": [
+    "預設 iCloud 服務區域",
+    "Default iCloud Region",
+    "デフォルト iCloud リージョン",
+    "기본 iCloud 서비스 지역",
+    "Регион iCloud по умолчанию",
+    "Región iCloud predeterminada",
+    "Région iCloud par défaut"
+  ],
+  "新建登录窗口时的默认区域（登录时若发生跨区跳转也会自动识别）": [
+    "新建登入視窗時的預設區域（登入時若發生跨區跳轉也會自動識別）",
+    "Default region for new sign-in windows (cross-region redirects are also auto-detected)",
+    "新規ログイン時の既定リージョン（リダイレクト時も自動判別されます）",
+    "새 로그인 창의 기본 지역 (리디렉션 발생 시에도 자동 감지됨)",
+    "Регион по умолчанию для окна входа (перенаправления определяются автоматически)",
+    "Región por defecto al abrir ventana de acceso (detecta redirecciones automáticamente)",
+    "Région par défaut pour la fenêtre de connexion (redirections détectées automatiquement)"
+  ],
+  "默认单次批量创建数量": [
+    "預設單次批次建立數量",
+    "Default Batch Creation Count",
+    "デフォルト一括作成数",
+    "기본 일괄 생성 개수",
+    "Количество за раз по умолчанию",
+    "Cantidad por lote predeterminada",
+    "Nombre par lot par défaut"
+  ],
+  "打开批量创建面板时的默认每号创建个数（Apple 限制每号每小时约 5 个）": [
+    "開啟批次建立面板時的預設每號建立個數（Apple 限制每號每小時約 5 個）",
+    "Default aliases per account when opening the panel (Apple allows ~5/hour/account)",
+    "パネル起動時の既定作成数（Apple の制限は1アカウント毎時約5個）",
+    "패널 열 때 계정당 기본 생성 개수 (Apple 제한: 계정당 시간당 약 5개)",
+    "Число псевдонимов по умолчанию при открытии панели (лимит Apple ~5/час)",
+    "Cantidad predeterminada al abrir el panel (Apple permite ~5/hora por cuenta)",
+    "Nombre par défaut à l'ouverture du panneau (limite Apple ~5/heure/compte)"
+  ],
+  "已同步 iCloud 云端收件箱（当前无新邮件）": [
+    "已同步 iCloud 雲端收件匣（目前無新郵件）",
+    "iCloud cloud inbox synced (no new mail)",
+    "iCloud クラウド受信箱を同期しました（新着メールなし）",
+    "iCloud 클라우드 받은편지함 동기화 완료 (새 메일 없음)",
+    "Почта iCloud синхронизирована (новых писем нет)",
+    "Buzón en la nube de iCloud sincronizado (sin correos nuevos)",
+    "Boîte cloud iCloud synchronisée (aucun nouvel e-mail)"
+  ],
+  "收取邮件中...": [
+    "收取郵件中...",
+    "Fetching mail...",
+    "メール受信中...",
+    "메일 수신 중...",
+    "Загрузка писем...",
+    "Recibiendo correo...",
+    "Réception..."
+  ],
+  "收取最新邮件": [
+    "收取最新郵件",
+    "Fetch Latest Mail",
+    "最新メールを受信",
+    "최신 메일 수신",
+    "Получить письма",
+    "Recibir correos",
+    "Relever le courrier"
+  ],
+  "返回列表": [
+    "返回清單",
+    "Back to List",
+    "一覧に戻る",
+    "목록으로",
+    "К списку",
+    "Volver",
+    "Retour"
+  ],
+  "从 iCloud 云端免密拉取最新邮件": [
+    "從 iCloud 雲端免密拉取最新郵件",
+    "Fetch latest emails directly from iCloud Webmail (passwordless)",
+    "iCloud クラウドから最新メールを直接取得",
+    "iCloud 클라우드에서 최신 메일 바로 가져오기",
+    "Получить свежие письма напрямую из iCloud Webmail",
+    "Obtener últimos correos directamente de iCloud Webmail",
+    "Récupérer les derniers e-mails directement depuis iCloud Webmail"
+  ],
+  "刷新收件": [
+    "重新整理收件",
+    "Refresh",
+    "更新",
+    "새로고침",
+    "Обновить",
+    "Actualizar",
+    "Actualiser"
+  ],
+  "正在加载完整邮件正文...": [
+    "正在載入完整郵件內文...",
+    "Loading full message body...",
+    "メール本文を読み込み中...",
+    "전체 메일 본문 불러오는 중...",
+    "Загрузка текста письма...",
+    "Cargando cuerpo completo del correo...",
+    "Chargement du contenu complet..."
+  ],
+  "正在从 iCloud 免密拉取最新邮件...": [
+    "正在從 iCloud 免密拉取最新郵件...",
+    "Fetching latest emails from iCloud Webmail...",
+    "iCloud から最新メールを取得中...",
+    "iCloud에서 최신 메일 가져오는 중...",
+    "Получение новых писем из iCloud...",
+    "Obteniendo últimos correos de iCloud...",
+    "Récupération des derniers e-mails iCloud..."
+  ],
+  "该隐藏别名当前暂无收到邮件": [
+    "該隱藏別名目前暫無收到郵件",
+    "No emails received for this Hide My Email alias yet",
+    "この非公開メールエイリアス宛のメールはまだありません",
+    "이 숨김 이메일 별칭으로 수신된 메일이 아직 없습니다",
+    "На этот скрытый псевдоним писем пока не поступало",
+    "Este alias oculto aún no ha recibido correos",
+    "Aucun e-mail reçu pour cet alias masqué pour le moment"
+  ],
+  "已通过当前 iCloud 会话免密检查云端收件箱与垃圾箱。所有隐藏别名也已自动同步至左侧「邮箱 → iCloud 隐藏别名」分组，支持直接并发取件。": [
+    "已透過目前 iCloud 工作階段免密檢查雲端收件匣與垃圾匣。所有隱藏別名也已自動同步至左側「郵箱 → iCloud 隱藏別名」分組，支援直接並行取件。",
+    "Checked iCloud Inbox & Junk directly via your active iCloud session. All aliases are also synced to 'Mailboxes → iCloud Hide My Email' for batch fetching.",
+    "現在の iCloud セッションで受信箱と迷惑メールを確認しました。全エイリアスは左側の「メール → iCloud 非公開エイリアス」にも自動同期され一括受信に対応しています。",
+    "현재 iCloud 세션으로 받은편지함과 정크 메일함을 확인했습니다. 모든 별칭은 좌측 '메일 → iCloud 숨김 별칭' 그룹에도 자동 동기화되어 일괄 수신할 수 있습니다.",
+    "Входящие и Спам проверены через активную сессию iCloud. Все псевдонимы также синхронизированы в группу «Почта → Скрытые псевдонимы iCloud».",
+    "Se revisaron Bandeja de entrada y Spam mediante tu sesión iCloud activa. Todos los alias también están sincronizados en «Correos → Alias ocultos de iCloud».",
+    "Boîte de réception et indésirables vérifiés via votre session iCloud. Tous les alias sont aussi synchronisés dans « Boîtes → Alias masqués iCloud »."
+  ],
+  "再次从云端拉取": [
+    "再次從雲端拉取",
+    "Fetch from Cloud Again",
+    "クラウドから再取得",
+    "클라우드에서 다시 가져오기",
+    "Проверить облако ещё раз",
+    "Consultar nube de nuevo",
+    "Vérifier à nouveau le cloud"
+  ],
+  "Webmail 免密直连已同步「邮箱」": [
+    "Webmail 免密直連已同步「郵箱」",
+    "Webmail Direct Sync Ready (Synced to Mailboxes)",
+    "Webmail 直結・メール一覧に同期済み",
+    "Webmail 무비밀번호 직결 ('메일' 탭 동기화됨)",
+    "Прямой доступ Webmail (синхр. с «Почтой»)",
+    "Webmail directo activo (sincronizado en Correos)",
+    "Webmail direct actif (synchronisé dans Boîtes)"
+  ],
+  "已额外开启 IDLE 推送": [
+    "已額外開啟 IDLE 推送",
+    "IMAP IDLE Push Enabled",
+    "IDLE プッシュ有効",
+    "IDLE 실시간 푸시 켜짐",
+    "IMAP IDLE включён",
+    "Push IMAP IDLE activo",
+    "Push IMAP IDLE actif"
+  ],
+  "可选：绑定 IMAP 推送": [
+    "可選：綁定 IMAP 推送",
+    "Optional: Link IMAP Push",
+    "任意：IMAP プッシュ連携",
+    "선택: IMAP 푸시 연결",
+    "Опц.: IMAP IDLE",
+    "Opcional: IMAP Push",
+    "Option : Push IMAP"
+  ],
+  "打开 iCloud 隐藏邮件别名 (Hide My Email) 工作台：批量产号、一键弹窗续期与免密同步收信": [
+    "開啟 iCloud 隱藏郵件別名 (Hide My Email) 工作台：批次產號、一鍵彈窗續期與免密同步收信",
+    "Open iCloud Hide My Email Workspace: batch aliases, 1-click renewal & passwordless mail sync",
+    "iCloud 非公開メールワークスペースを開く：一括作成、ワンクリック更新、パスワード不要メール同期",
+    "iCloud 나의 이메일 가리기 워크스페이스 열기: 일괄 생성, 원클릭 갱신 및 무비밀번호 메일 수신",
+    "Открыть панель iCloud Hide My Email: массовое создание, продление в 1 клик и приём почты",
+    "Abrir espacio iCloud Hide My Email: creación por lotes, renovación en 1 clic y correo directo",
+    "Ouvrir l'espace iCloud Hide My Email : création en lot, renouvellement 1 clic et réception directe"
+  ],
+  "iCloud 隐藏别名": [
+    "iCloud 隱藏別名",
+    "iCloud HME",
+    "iCloud 非公開別名",
+    "iCloud 숨김 별칭",
+    "iCloud HME",
+    "Alias iCloud",
+    "Alias iCloud"
+  ],
+  "通过 iCloud Web 会话 Cookie 免密直连拉取邮件（点击打开 iCloud 隐藏别名工作台）": [
+    "透過 iCloud Web 工作階段 Cookie 免密直連拉取郵件（點擊開啟 iCloud 隱藏別名工作台）",
+    "Passwordless mail sync via iCloud Web session cookies (click to open iCloud HME Workspace)",
+    "iCloud Web セッション Cookie で直接メールを取得（クリックで管理パネルを開く）",
+    "iCloud 웹 세션 쿠키로 비밀번호 없이 메일 수신 (클릭하여 iCloud HME 패널 열기)",
+    "Прямое получение писем через Cookie сессии iCloud (нажмите для открытия панели)",
+    "Sincronización sin contraseña vía cookies web de iCloud (clic para abrir panel)",
+    "Réception sans mot de passe via cookies web iCloud (cliquer pour ouvrir)"
+  ],
+  "Cookie 免密直连": [
+    "Cookie 免密直連",
+    "Cookie Direct",
+    "Cookie 直結",
+    "쿠키 무암호 직결",
+    "Cookie напрямую",
+    "Cookie directo",
+    "Cookie direct"
+  ],
+  "iCloud Webmail 免密直连就绪": [
+    "iCloud Webmail 免密直連就緒",
+    "iCloud Webmail direct sync ready",
+    "iCloud Webmail 直結準備完了",
+    "iCloud Webmail 직결 준비됨",
+    "Прямой доступ iCloud Webmail готов",
+    "iCloud Webmail directo listo",
+    "iCloud Webmail direct prêt"
+  ],
+  "iCloud 免密云端同步正常": [
+    "iCloud 免密雲端同步正常",
+    "iCloud cloud sync OK",
+    "iCloud クラウド同期正常",
+    "iCloud 클라우드 동기화 정상",
+    "Синхронизация iCloud в норме",
+    "Sincronización iCloud correcta",
+    "Synchronisation iCloud OK"
+  ],
   "最大登录间隔不能小于最小登录间隔": [
     "最大登入間隔不能小於最小登入間隔",
     "Max login delay cannot be less than min login delay",
@@ -12845,6 +14969,231 @@ export const EXACT_DICT: Record<string, LocaleTuple7> = {
     "Дата:",
     "Fecha:",
     "Date :"
+  ],
+  "IMAP IDLE 秒级接码监听在线数": [
+    "IMAP IDLE 秒級接碼監聽在線數",
+    "Active IMAP IDLE instant code watchers",
+    "IMAP IDLE リアルタイム監視接続数",
+    "IMAP IDLE 실시간 코드 감지 활성 수",
+    "Активные подключения IMAP IDLE",
+    "Conexiones activas de IMAP IDLE",
+    "Connexions IMAP IDLE actives"
+  ],
+  "已锁定": [
+    "已鎖定",
+    "Locked",
+    "ロック中",
+    "잠금됨",
+    "Заблокировано",
+    "Bloqueado",
+    "Verrouillé"
+  ],
+  "同步中": [
+    "同步中",
+    "Syncing",
+    "同期中",
+    "동기화 중",
+    "Синхронизация",
+    "Sincronizando",
+    "Synchro…"
+  ],
+  "运行正常": [
+    "運作正常",
+    "Healthy",
+    "正常稼働",
+    "정상 작동",
+    "В норме",
+    "En línea",
+    "Opérationnel"
+  ],
+  "节点": [
+    "節點",
+    "Proxies",
+    "ノード",
+    "프록시",
+    "Прокси",
+    "Nodos",
+    "Nœuds"
+  ],
+  "隐私屏幕已锁定": [
+    "隱私螢幕已鎖定",
+    "Privacy Screen Locked",
+    "プライバシー画面ロック中",
+    "개인정보 화면 잠금됨",
+    "Экран конфиденциальности заблокирован",
+    "Pantalla de privacidad bloqueada",
+    "Écran de confidentialité verrouillé"
+  ],
+  "点击唤出主窗口并解锁后可复制验证码": [
+    "點擊喚出主視窗並解鎖後可複製驗證碼",
+    "Click to open main window and unlock to copy code",
+    "クリックしてメイン画面を開きロック解除後にコピー",
+    "클릭하여 메인 창을 열고 잠금 해제 후 코드 복사",
+    "Нажмите, чтобы открыть окно и разблокировать",
+    "Clic para abrir la ventana y desbloquear",
+    "Cliquez pour ouvrir et déverrouiller l'application"
+  ],
+  "最新验证码": [
+    "最新驗證碼",
+    "Latest Code",
+    "最新認証コード",
+    "최신 인증코드",
+    "Последний код",
+    "Último código",
+    "Dernier code"
+  ],
+  "一键复制": [
+    "一鍵複製",
+    "Copy",
+    "コピー",
+    "복사",
+    "Копировать",
+    "Copiar",
+    "Copier"
+  ],
+  "暂无最新验证码": [
+    "暫無最新驗證碼",
+    "No Verification Code Yet",
+    "最新の認証コードはありません",
+    "최신 인증코드 없음",
+    "Нет новых кодов",
+    "Sin códigos recientes",
+    "Aucun code récent"
+  ],
+  "收信提取验证码后可在此一键秒拷": [
+    "收信提取驗證碼後可在此一鍵秒拷",
+    "Extracted verification codes will appear here for 1-click copy",
+    "受信メールから抽出された認証コードをここで即コピーできます",
+    "수신 메일에서 추출된 인증코드를 여기서 바로 복사할 수 있습니다",
+    "Извлечённые коды появятся здесь для быстрого копирования",
+    "Los códigos extraídos aparecerán aquí para copiarlos con un clic",
+    "Les codes extraits apparaîtront ici pour une copie en un clic"
+  ],
+  "停止后台取件": [
+    "停止背景取件",
+    "Stop Background Fetch",
+    "バックグラウンド受信を停止",
+    "백그라운드 메일 가져오기 중지",
+    "Остановить фоновую проверку",
+    "Detener recepción en segundo plano",
+    "Arrêter la relève en arrière-plan"
+  ],
+  "立即后台全部取件": [
+    "立即背景全部取件",
+    "Fetch All Accounts Now",
+    "今すぐ全アカウントを受信",
+    "지금 전체 계정 가져오기",
+    "Проверить все аккаунты сейчас",
+    "Recibir todas las cuentas ahora",
+    "Relever tous les comptes maintenant"
+  ],
+  "后台正在并发同步邮件，点击安全停止": [
+    "背景正在並行同步郵件，點擊安全停止",
+    "Syncing mail in background · Click to stop safely",
+    "バックグラウンドで同期中 · クリックで安全に停止",
+    "백그라운드 동기화 중 · 클릭하여 안전하게 중지",
+    "Идёт фоновая синхронизация · Нажмите для остановки",
+    "Sincronizando en segundo plano · Clic para detener",
+    "Synchronisation en cours · Cliquez pour arrêter"
+  ],
+  "后台静默同步全部已配置邮箱": [
+    "背景靜默同步全部已設定郵箱",
+    "Silently sync all configured mailboxes in background",
+    "設定済みの全メールボックスをバックグラウンドで同期",
+    "설정된 모든 메일함을 백그라운드에서 동기화",
+    "Фоновая синхронизация всех настроенных ящиков",
+    "Sincronizar todos los buzones en segundo plano",
+    "Synchroniser toutes les boîtes en arrière-plan"
+  ],
+  "全局代理轮询": [
+    "全域代理輪詢",
+    "Global Proxy Rotation",
+    "グローバルプロキシ巡回",
+    "글로벌 프록시 순환",
+    "Глобальная ротация прокси",
+    "Rotación global de proxy",
+    "Rotation proxy globale"
+  ],
+  "已开启代理池路由轮询": [
+    "已開啟代理池路由輪詢",
+    "Proxy pool routing rotation enabled",
+    "プロキシプール巡回ルーティングが有効です",
+    "프록시 풀 라우팅 순환 켜짐",
+    "Ротация пула прокси включена",
+    "Rotación del pool de proxy activada",
+    "Rotation du pool proxy activée"
+  ],
+  "未开启 · 当前使用本机网络直连": [
+    "未開啟 · 目前使用本機網路直連",
+    "Off · Using direct local connection",
+    "オフ · 直接接続を使用中",
+    "꺼짐 · 로컬 직접 연결 사용 중",
+    "Выкл · Прямое подключение",
+    "Desactivado · Conexión directa local",
+    "Désactivé · Connexion directe locale"
+  ],
+  "立即锁定隐私屏幕": [
+    "立即鎖定隱私螢幕",
+    "Lock Privacy Screen Now",
+    "今すぐ画面をロック",
+    "지금 개인정보 화면 잠금",
+    "Заблокировать экран сейчас",
+    "Bloquear pantalla ahora",
+    "Verrouiller l'écran maintenant"
+  ],
+  "隐藏敏感邮件与验证码明文": [
+    "隱藏敏感郵件與驗證碼明文",
+    "Hide sensitive emails and plaintext verification codes",
+    "機密メールと認証コードの表示を隠します",
+    "민감한 메일 및 인증코드 텍스트 숨기기",
+    "Скрыть письма и коды подтверждения",
+    "Ocultar correos sensibles y códigos visibles",
+    "Masquer les e-mails sensibles et les codes"
+  ],
+  "打开系统设置": [
+    "開啟系統設定",
+    "Open Preferences",
+    "環境設定を開く",
+    "환경설정 열기",
+    "Открыть настройки",
+    "Abrir ajustes",
+    "Ouvrir les paramètres"
+  ],
+  "外观主题、收信策略与自动化规则": [
+    "外觀主題、收信策略與自動化規則",
+    "Themes, fetch policies, and automation rules",
+    "外観テーマ、受信ポリシー、自動化ルール",
+    "테마, 수신 정책 및 자동화 규칙",
+    "Темы, правила получения и автоматизация",
+    "Temas, políticas de recepción y automatización",
+    "Thèmes, stratégies de relève et automatisation"
+  ],
+  "显示主窗口": [
+    "顯示主視窗",
+    "Show Main Window",
+    "メイン画面を表示",
+    "메인 창 표시",
+    "Главное окно",
+    "Ventana principal",
+    "Fenêtre principale"
+  ],
+  "彻底退出 MailDesk": [
+    "徹底結束 MailDesk",
+    "Quit MailDesk Completely",
+    "MailDesk を完全に終了",
+    "MailDesk 완전히 종료",
+    "Полностью выйти из MailDesk",
+    "Salir completamente de MailDesk",
+    "Quitter complètement MailDesk"
+  ],
+  "退出": [
+    "結束",
+    "Quit",
+    "終了",
+    "종료",
+    "Выход",
+    "Salir",
+    "Quitter"
   ]
 };
 
@@ -17052,6 +19401,717 @@ export const TEMPLATE_DICT: Record<string, LocaleTuple7> = {
     "{0}Mantenimiento y reglas nube Outlook",
     "{0}Maintenance & règles cloud Outlook"
   ],
+  "🎉 已成功拖入安装插件「{0}」": [
+    "🎉 已成功拖入安裝外掛「{0}」",
+    "🎉 Installed dropped plugin \"{0}\"",
+    "🎉 ドロップされたプラグイン「{0}」を導入しました",
+    "🎉 드롭한 플러그인 \"{0}\" 설치 완료",
+    "🎉 Плагин «{0}» успешно установлен",
+    "🎉 Plugin arrastrado «{0}» instalado",
+    "🎉 Plugin déposé « {0} » installé"
+  ],
+  "导入插件失败：{0}": [
+    "匯入外掛失敗：{0}",
+    "Failed to import plugin: {0}",
+    "プラグインのインポートに失敗：{0}",
+    "플러그인 가져오기 실패: {0}",
+    "Ошибка импорта плагина: {0}",
+    "Error al importar plugin: {0}",
+    "Échec de l'importation du plugin : {0}"
+  ],
+  "阅读器插件运行失败：{0}": [
+    "閱讀器外掛執行失敗：{0}",
+    "Reader plugin failed: {0}",
+    "リーダープラグイン実行失敗：{0}",
+    "리더 플러그인 실행 실패: {0}",
+    "Ошибка плагина чтения: {0}",
+    "Fallo del plugin del lector: {0}",
+    "Échec du plugin de lecture : {0}"
+  ],
+  "结构化提取明细 ({0})": [
+    "結構化提取明細 ({0})",
+    "Extracted Items ({0})",
+    "抽出アイテム一覧 ({0})",
+    "구조화된 추출 항목 ({0})",
+    "Извлечённые элементы ({0})",
+    "Elementos extraídos ({0})",
+    "Éléments extraits ({0})"
+  ],
+  "配置插件 · {0}": [
+    "設定外掛 · {0}",
+    "Configure · {0}",
+    "プラグイン設定 · {0}",
+    "플러그인 설정 · {0}",
+    "Настройка · {0}",
+    "Configurar · {0}",
+    "Configurer · {0}"
+  ],
+  "{0} 款插件": [
+    "{0} 款外掛",
+    "{0} plugins",
+    "{0} 件",
+    "{0}개 플러그인",
+    "Плагинов: {0}",
+    "{0} plugins",
+    "{0} plugins"
+  ],
+  "已移除订阅源：{0}": [
+    "已移除訂閱源：{0}",
+    "Removed source: {0}",
+    "購読ソースを削除しました：{0}",
+    "구독 소스 제거됨: {0}",
+    "Источник удалён: {0}",
+    "Fuente eliminada: {0}",
+    "Source supprimée : {0}"
+  ],
+  "✨ 已安装并启用插件「{0}」": [
+    "✨ 已安裝並啟用外掛「{0}」",
+    "✨ Installed and enabled \"{0}\"",
+    "✨ プラグイン「{0}」をインストールして有効化しました",
+    "✨ 플러그인 \"{0}\" 설치 및 활성화 완료",
+    "✨ Плагин «{0}» установлен и включён",
+    "✨ Plugin «{0}» instalado y activado",
+    "✨ Plugin « {0} » installé et activé"
+  ],
+  "安装插件失败：{0}": [
+    "安裝外掛失敗：{0}",
+    "Plugin installation failed: {0}",
+    "プラグインのインストールに失敗：{0}",
+    "플러그인 설치 실패: {0}",
+    "Ошибка установки плагина: {0}",
+    "Error al instalar plugin: {0}",
+    "Échec de l'installation : {0}"
+  ],
+  "已启用插件「{0}」": [
+    "已啟用外掛「{0}」",
+    "Enabled plugin \"{0}\"",
+    "プラグイン「{0}」を有効化しました",
+    "플러그인 \"{0}\" 활성화됨",
+    "Плагин «{0}» включён",
+    "Plugin «{0}» activado",
+    "Plugin « {0} » activé"
+  ],
+  "已停用插件「{0}」": [
+    "已停用外掛「{0}」",
+    "Disabled plugin \"{0}\"",
+    "プラグイン「{0}」を無効化しました",
+    "플러그인 \"{0}\" 비활성화됨",
+    "Плагин «{0}» отключён",
+    "Plugin «{0}» desactivado",
+    "Plugin « {0} » désactivé"
+  ],
+  "确认卸载插件「{0}」({1}) 吗？": [
+    "確認解除安裝外掛「{0}」({1}) 嗎？",
+    "Uninstall plugin \"{0}\" ({1})?",
+    "プラグイン「{0}」({1}) を削除しますか？",
+    "플러그인 \"{0}\" ({1})을(를) 제거하시겠습니까?",
+    "Удалить плагин «{0}» ({1})?",
+    "¿Desinstalar el plugin «{0}» ({1})?",
+    "Désinstaller le plugin « {0} » ({1}) ?"
+  ],
+  "已卸载插件「{0}」": [
+    "已解除安裝外掛「{0}」",
+    "Uninstalled plugin \"{0}\"",
+    "プラグイン「{0}」を削除しました",
+    "플러그인 \"{0}\" 제거됨",
+    "Плагин «{0}» удалён",
+    "Plugin «{0}» desinstalado",
+    "Plugin « {0} » désinstallé"
+  ],
+  "🎉 已成功导入并启用本地插件「{0}」": [
+    "🎉 已成功匯入並啟用本機外掛「{0}」",
+    "🎉 Imported and enabled local plugin \"{0}\"",
+    "🎉 ローカルプラグイン「{0}」を導入して有効化しました",
+    "🎉 로컬 플러그인 \"{0}\" 가져오기 및 활성화 완료",
+    "🎉 Локальный плагин «{0}» импортирован и включён",
+    "🎉 Plugin local «{0}» importado y activado",
+    "🎉 Plugin local « {0} » importé et activé"
+  ],
+  "🎉 已从文件夹导入并启用插件「{0}」": [
+    "🎉 已從資料夾匯入並啟用外掛「{0}」",
+    "🎉 Imported and enabled plugin \"{0}\" from folder",
+    "🎉 フォルダからプラグイン「{0}」を導入して有効化しました",
+    "🎉 폴더에서 플러그인 \"{0}\" 가져오기 완료",
+    "🎉 Плагин «{0}» импортирован из папки и включён",
+    "🎉 Plugin «{0}» importado desde carpeta",
+    "🎉 Plugin « {0} » importé depuis le dossier"
+  ],
+  "导入插件目录失败：{0}": [
+    "匯入外掛目錄失敗：{0}",
+    "Failed to import plugin folder: {0}",
+    "プラグインフォルダの導入に失敗：{0}",
+    "플러그인 폴더 가져오기 실패: {0}",
+    "Ошибка импорта папки плагина: {0}",
+    "Error al importar carpeta de plugin: {0}",
+    "Échec de l'importation du dossier : {0}"
+  ],
+  "已导出插件开发脚手架模板至 {0}": [
+    "已匯出外掛開發範本至 {0}",
+    "Exported plugin starter template to {0}",
+    "開発テンプレートを {0} に書き出しました",
+    "플러그인 개발 템플릿을 {0}에 내보냈습니다",
+    "Шаблон плагина экспортирован в {0}",
+    "Plantilla exportada a {0}",
+    "Modèle exporté vers {0}"
+  ],
+  "导出开发模板失败：{0}": [
+    "匯出開發範本失敗：{0}",
+    "Failed to export starter template: {0}",
+    "開発テンプレートの書き出しに失敗：{0}",
+    "개발 템플릿 내보내기 실패: {0}",
+    "Ошибка экспорта шаблона: {0}",
+    "Error al exportar plantilla: {0}",
+    "Échec de l'exportation du modèle : {0}"
+  ],
+  "✅ 已应用提取器插件重扫历史邮件，新增/优化 {0} 封邮件的提取结果": [
+    "✅ 已套用提取器外掛重掃歷史郵件，新增/最佳化 {0} 封郵件的提取結果",
+    "✅ Rescanned historical mail with extractor plugins; enriched {0} messages",
+    "✅ 抽出プラグインで過去メールを再スキャンし、{0} 通の抽出結果を更新しました",
+    "✅ 추출기 플러그인으로 기존 메일을 재스캔하여 {0}통의 추출 결과를 업데이트했습니다",
+    "✅ Пересканировано активными экстракторами: обновлено писем — {0}",
+    "✅ Correo histórico reescaneado: {0} mensajes actualizados",
+    "✅ E-mails réanalysés avec succès : {0} messages enrichis"
+  ],
+  "重扫邮件失败：{0}": [
+    "重掃郵件失敗：{0}",
+    "Rescan failed: {0}",
+    "再スキャン失敗：{0}",
+    "메일 재스캔 실패: {0}",
+    "Ошибка сканирования: {0}",
+    "Error al reescanear: {0}",
+    "Échec de la réanalyse : {0}"
+  ],
+  "插件执行失败：{0}": [
+    "外掛執行失敗：{0}",
+    "Plugin execution failed: {0}",
+    "プラグイン実行失敗：{0}",
+    "플러그인 실행 실패: {0}",
+    "Ошибка запуска плагина: {0}",
+    "Error al ejecutar plugin: {0}",
+    "Échec d'exécution du plugin : {0}"
+  ],
+  "已启用 {0} / 已安装 {1} · 市场 {2} 款": [
+    "已啟用 {0} / 已安裝 {1} · 市場 {2} 款",
+    "{0} Enabled / {1} Installed · {2} in Market",
+    "有効 {0} / 導入済 {1} · マーケット {2} 件",
+    "활성 {0} / 설치됨 {1} · 마켓 {2}개",
+    "Вкл: {0} / Уст: {1} · В магазине: {2}",
+    "{0} activos / {1} instalados · {2} en mercado",
+    "{0} activés / {1} installés · {2} sur le marché"
+  ],
+  "更新 v{0}": [
+    "更新 v{0}",
+    "Update v{0}",
+    "更新 v{0}",
+    "업데이트 v{0}",
+    "Обновить v{0}",
+    "Actualizar v{0}",
+    "MAJ v{0}"
+  ],
+  "已运行 {0} 次": [
+    "已執行 {0} 次",
+    "Ran {0} times",
+    "実行 {0} 回",
+    "{0}회 실행됨",
+    "Запусков: {0}",
+    "Ejecutado {0} veces",
+    "Exécuté {0} fois"
+  ],
+  "升级 v{0}": [
+    "升級 v{0}",
+    "Upgrade v{0}",
+    "v{0} へ更新",
+    "v{0} 업그레이드",
+    "Обновить до v{0}",
+    "Subir a v{0}",
+    "Mettre à niveau v{0}"
+  ],
+  "已保存插件「{0}」的参数配置": [
+    "已儲存外掛「{0}」的參數設定",
+    "Saved settings for \"{0}\"",
+    "プラグイン「{0}」の設定を保存しました",
+    "\"{0}\" 플러그인 설정이 저장되었습니다",
+    "Настройки плагина «{0}» сохранены",
+    "Configuración de «{0}» guardada",
+    "Paramètres de « {0} » enregistrés"
+  ],
+  "运行阅读器插件：{0}": [
+    "執行閱讀器外掛：{0}",
+    "Run reader plugin: {0}",
+    "リーダープラグインを実行：{0}",
+    "리더 플러그인 실행: {0}",
+    "Запустить плагин чтения: {0}",
+    "Ejecutar plugin del lector: {0}",
+    "Exécuter le plugin : {0}"
+  ],
+  "运行阅读器扩展插件 ({0})": [
+    "執行閱讀器擴充外掛 ({0})",
+    "Run reader plugins ({0})",
+    "リーダー拡張プラグインを実行 ({0})",
+    "리더 확장 플러그인 실행 ({0})",
+    "Плагины чтения ({0})",
+    "Plugins del lector ({0})",
+    "Plugins de lecture ({0})"
+  ],
+  "插件 ({0})": [
+    "外掛 ({0})",
+    "Plugins ({0})",
+    "拡張 ({0})",
+    "플러그인 ({0})",
+    "Плагины ({0})",
+    "Plugins ({0})",
+    "Plugins ({0})"
+  ],
+  "插件执行超时 ({0}ms)，已被安全沙箱自动终止": [
+    "外掛執行逾時 ({0}ms)，已被安全沙箱自動終止",
+    "Plugin timed out ({0}ms) and was terminated by sandbox",
+    "プラグインがタイムアウト ({0}ms) したためサンドボックスにより強制終了されました",
+    "플러그인 실행 시간 초과({0}ms)로 보안 샌드박스에서 자동 종료되었습니다",
+    "Превышено время выполнения ({0} мс), плагин остановлен песочницей",
+    "Tiempo agotado ({0}ms), terminado por el sandbox",
+    "Délai dépassé ({0} ms), arrêté par le bac à sable"
+  ],
+  "启动插件隔离沙箱失败：{0}": [
+    "啟動外掛隔離沙箱失敗：{0}",
+    "Failed to start plugin sandbox: {0}",
+    "プラグイン隔離サンドボックスの起動に失敗：{0}",
+    "플러그인 격리 샌드박스 시작 실패: {0}",
+    "Не удалось запустить песочницу: {0}",
+    "Error al iniciar el sandbox: {0}",
+    "Échec du lancement du bac à sable : {0}"
+  ],
+  "插件脚本语法或运行错误：{0}": [
+    "外掛腳本語法或執行錯誤：{0}",
+    "Plugin script syntax or runtime error: {0}",
+    "スクリプト構文または実行エラー：{0}",
+    "플러그인 스크립트 구문 또는 런타임 오류: {0}",
+    "Синтаксическая ошибка или сбой скрипта: {0}",
+    "Error de sintaxis o ejecución en el script: {0}",
+    "Erreur de syntaxe ou d'exécution du script : {0}"
+  ],
+  "读取 iCloud HME 状态失败：{0}": [
+    "讀取 iCloud HME 狀態失敗：{0}",
+    "Failed to load iCloud HME state: {0}",
+    "iCloud HME 状態の読み込みに失敗しました：{0}",
+    "iCloud HME 상태 불러오기 실패: {0}",
+    "Ошибка загрузки состояния iCloud HME: {0}",
+    "Error al cargar estado de iCloud HME: {0}",
+    "Échec du chargement de l'état iCloud HME : {0}"
+  ],
+  "已成功续期 iCloud+ 账号 {0}（同步 {1} 个别名）": [
+    "已成功續期 iCloud+ 帳號 {0}（同步 {1} 個別名）",
+    "Renewed iCloud+ account {0} ({1} aliases synced)",
+    "iCloud+ アカウント {0} を更新しました（{1} 件同期）",
+    "iCloud+ 계정 {0} 갱신 완료 ({1}개 별칭 동기화)",
+    "Аккаунт iCloud+ {0} продлён (синхр. псевдонимов: {1})",
+    "Cuenta iCloud+ {0} renovada ({1} alias sincronizados)",
+    "Compte iCloud+ {0} renouvelé ({1} alias synchronisés)"
+  ],
+  "已成功添加 iCloud+ 账号 {0}（同步 {1} 个别名）": [
+    "已成功新增 iCloud+ 帳號 {0}（同步 {1} 個別名）",
+    "Added iCloud+ account {0} ({1} aliases synced)",
+    "iCloud+ アカウント {0} を追加しました（{1} 件同期）",
+    "iCloud+ 계정 {0} 추가 완료 ({1}개 별칭 동기화)",
+    "Добавлен аккаунт iCloud+ {0} (синхр. псевдонимов: {1})",
+    "Cuenta iCloud+ {0} añadida ({1} alias sincronizados)",
+    "Compte iCloud+ {0} ajouté ({1} alias synchronisés)"
+  ],
+  "iCloud 登录未完成：{0}": [
+    "iCloud 登入未完成：{0}",
+    "iCloud sign-in incomplete: {0}",
+    "iCloud ログイン未完了：{0}",
+    "iCloud 로그인 미완료: {0}",
+    "Вход в iCloud не завершён: {0}",
+    "Inicio de sesión iCloud incompleto: {0}",
+    "Connexion iCloud incomplète : {0}"
+  ],
+  "同邮箱自动去重续期成功：{0}": [
+    "同郵箱自動去重續期成功：{0}",
+    "Existing account renewed via deduplication: {0}",
+    "同一メールのアカウントを自動更新しました：{0}",
+    "동일 이메일 자동 중복 제거 및 갱신 완료: {0}",
+    "Аккаунт обновлён по совпадению email: {0}",
+    "Cuenta existente renovada automáticamente: {0}",
+    "Compte existant renouvelé automatiquement : {0}"
+  ],
+  "成功导入新 iCloud+ 账号：{0}（共 {1} 个别名）": [
+    "成功匯入新 iCloud+ 帳號：{0}（共 {1} 個別名）",
+    "Imported new iCloud+ account: {0} ({1} aliases)",
+    "新しい iCloud+ アカウントをインポートしました：{0}（計 {1} 件）",
+    "새 iCloud+ 계정 가져오기 완료: {0} (총 {1}개 별칭)",
+    "Импортирован аккаунт iCloud+: {0} (псевдонимов: {1})",
+    "Nueva cuenta iCloud+ importada: {0} ({1} alias)",
+    "Nouveau compte iCloud+ importé : {0} ({1} alias)"
+  ],
+  "Cookie 校验失败：{0}": [
+    "Cookie 校驗失敗：{0}",
+    "Cookie validation failed: {0}",
+    "Cookie の検証に失敗しました：{0}",
+    "쿠키 검증 실패: {0}",
+    "Ошибка проверки Cookie: {0}",
+    "Validación de cookies fallida: {0}",
+    "Échec de validation des cookies : {0}"
+  ],
+  "会话有效：{0}（共 {1} 个别名）": [
+    "工作階段有效：{0}（共 {1} 個別名）",
+    "Session active: {0} ({1} aliases)",
+    "セッション有効：{0}（計 {1} 件）",
+    "세션 유효: {0} (총 {1}개 별칭)",
+    "Сессия активна: {0} (псевдонимов: {1})",
+    "Sesión activa: {0} ({1} alias)",
+    "Session active : {0} ({1} alias)"
+  ],
+  "改名失败：{0}": [
+    "改名失敗：{0}",
+    "Rename failed: {0}",
+    "名前変更に失敗しました：{0}",
+    "이름 변경 실패: {0}",
+    "Ошибка переименования: {0}",
+    "Error al renombrar: {0}",
+    "Échec du renommage : {0}"
+  ],
+  "已从插件面板移除账号 {0}（不影响云端已有别名）": [
+    "已從外掛面板移除帳號 {0}（不影響雲端已有別名）",
+    "Removed {0} from panel (cloud aliases remain untouched)",
+    "パネルから {0} を削除しました（クラウド上のエイリアスは保持されます）",
+    "패널에서 {0} 계정을 제거했습니다 (클라우드 별칭은 유지됨)",
+    "Аккаунт {0} удалён из панели (псевдонимы в облаке сохранены)",
+    "Cuenta {0} quitada del panel (los alias en la nube se conservan)",
+    "Compte {0} retiré du panneau (les alias cloud sont conservés)"
+  ],
+  "移除失败：{0}": [
+    "移除失敗：{0}",
+    "Remove failed: {0}",
+    "削除に失敗しました：{0}",
+    "제거 실패: {0}",
+    "Ошибка удаления: {0}",
+    "Error al quitar: {0}",
+    "Échec du retrait : {0}"
+  ],
+  "已成功绑定 {0} 到 MailDesk 收件箱并开启 IMAP IDLE 实时推信": [
+    "已成功綁定 {0} 到 MailDesk 收件匣並開啟 IMAP IDLE 即時推信",
+    "Linked {0} to MailDesk Inbox with IMAP IDLE live push enabled",
+    "{0} を MailDesk 受信箱に連携し IMAP IDLE リアルタイム受信を有効化しました",
+    "{0} 계정을 MailDesk 메일함에 연결하고 IMAP IDLE 실시간 푸시를 활성화했습니다",
+    "{0} привязан к почте MailDesk с включённым IMAP IDLE",
+    "{0} vinculado a MailDesk con IMAP IDLE en tiempo real activado",
+    "{0} lié à MailDesk avec réception temps réel IMAP IDLE activée"
+  ],
+  "成功创建 {0} 个 @icloud.com 隐藏邮件别名{1}": [
+    "成功建立 {0} 個 @icloud.com 隱藏郵件別名{1}",
+    "Created {0} @icloud.com Hide My Email alias(es){1}",
+    "@icloud.com 非公開メールエイリアスを {0} 件作成しました{1}",
+    "@icloud.com 숨김 이메일 별칭 {0}개 생성 완료{1}",
+    "Создано скрытых псевдонимов @icloud.com: {0}{1}",
+    "Se crearon {0} alias ocultos @icloud.com{1}",
+    "{0} alias masqué(s) @icloud.com créé(s){1}"
+  ],
+  "创建未成功：{0}": [
+    "建立未成功：{0}",
+    "Creation unsuccessful: {0}",
+    "作成できませんでした：{0}",
+    "생성 실패: {0}",
+    "Не удалось создать: {0}",
+    "No se pudo crear: {0}",
+    "Création non réussie : {0}"
+  ],
+  "创建别名失败：{0}": [
+    "建立別名失敗：{0}",
+    "Failed to create alias: {0}",
+    "エイリアス作成失敗：{0}",
+    "별칭 생성 실패: {0}",
+    "Ошибка создания псевдонима: {0}",
+    "Error al crear alias: {0}",
+    "Échec de création de l'alias : {0}"
+  ],
+  "云端完整别名同步完成（共 {0} 个隐私别名）": [
+    "雲端完整別名同步完成（共 {0} 個隱私別名）",
+    "Cloud alias sync complete ({0} total aliases)",
+    "クラウド同期完了（合計 {0} 件のエイリアス）",
+    "클라우드 전체 별칭 동기화 완료 (총 {0}개)",
+    "Синхронизация с облаком завершена (всего {0})",
+    "Sincronización en la nube completada ({0} alias en total)",
+    "Synchronisation cloud terminée ({0} alias au total)"
+  ],
+  "云端同步异常：{0}": [
+    "雲端同步異常：{0}",
+    "Cloud sync error: {0}",
+    "クラウド同期エラー：{0}",
+    "클라우드 동기화 오류: {0}",
+    "Ошибка синхронизации с облаком: {0}",
+    "Error de sincronización en la nube: {0}",
+    "Erreur de synchronisation cloud : {0}"
+  ],
+  "已恢复别名转发：{0}": [
+    "已恢復別名轉寄：{0}",
+    "Forwarding resumed for {0}",
+    "エイリアス転送を再開しました：{0}",
+    "별칭 전달 재개됨: {0}",
+    "Пересылка возобновлена: {0}",
+    "Reenvío reanudado para {0}",
+    "Transfert repris pour {0}"
+  ],
+  "已暂停别名转发：{0}": [
+    "已暫停別名轉寄：{0}",
+    "Forwarding paused for {0}",
+    "エイリアス転送を一時停止しました：{0}",
+    "별칭 전달 일시중지됨: {0}",
+    "Пересылка приостановлена: {0}",
+    "Reenvío pausado para {0}",
+    "Transfert suspendu pour {0}"
+  ],
+  "操作失败：{0}": [
+    "操作失敗：{0}",
+    "Operation failed: {0}",
+    "操作に失敗しました：{0}",
+    "작업 실패: {0}",
+    "Ошибка операции: {0}",
+    "Operación fallida: {0}",
+    "Échec de l'opération : {0}"
+  ],
+  "已彻底删除隐藏邮件别名：{0}": [
+    "已徹底刪除隱藏郵件別名：{0}",
+    "Permanently deleted Hide My Email alias: {0}",
+    "非公開メールエイリアスを完全に削除しました：{0}",
+    "숨김 이메일 별칭 영구 삭제됨: {0}",
+    "Скрытый псевдоним удалён навсегда: {0}",
+    "Alias oculto eliminado permanentemente: {0}",
+    "Alias masqué supprimé définitivement : {0}"
+  ],
+  "删除失败：{0}": [
+    "刪除失敗：{0}",
+    "Delete failed: {0}",
+    "削除に失敗しました：{0}",
+    "삭제 실패: {0}",
+    "Ошибка удаления: {0}",
+    "Error al eliminar: {0}",
+    "Échec de la suppression : {0}"
+  ],
+  "读取别名邮件失败：{0}": [
+    "讀取別名郵件失敗：{0}",
+    "Failed to load alias messages: {0}",
+    "エイリアスメールの読み込み失敗：{0}",
+    "별칭 메일 불러오기 실패: {0}",
+    "Ошибка чтения писем псевдонима: {0}",
+    "Error al leer correos del alias: {0}",
+    "Échec de lecture des e-mails de l'alias : {0}"
+  ],
+  "已导出 {0} 个隐藏邮件别名至 {1}": [
+    "已匯出 {0} 個隱藏郵件別名至 {1}",
+    "Exported {0} Hide My Email aliases to {1}",
+    "{0} 件の非公開メールエイリアスを {1} にエクスポートしました",
+    "숨김 이메일 별칭 {0}개를 {1} 경로로 내보냈습니다",
+    "Экспортировано псевдонимов ({0}) в {1}",
+    "Exportados {0} alias ocultos a {1}",
+    "{0} alias masqués exportés vers {1}"
+  ],
+  "配置调度器失败：{0}": [
+    "設定排程器失敗：{0}",
+    "Failed to configure scheduler: {0}",
+    "スケジューラ設定失敗：{0}",
+    "스케줄러 설정 실패: {0}",
+    "Ошибка настройки планировщика: {0}",
+    "Error al configurar programador: {0}",
+    "Échec de configuration du planificateur : {0}"
+  ],
+  "单轮自动产号执行完毕：成功创建 {0} 个别名{1}": [
+    "單輪自動產號執行完畢：成功建立 {0} 個別名{1}",
+    "Scheduler round complete: created {0} alias(es){1}",
+    "単発自動作成完了：{0} 件のエイリアスを作成しました{1}",
+    "단일 회차 자동 생성 완료: {0}개 별칭 생성{1}",
+    "Раунд завершён: создано {0} псевдонимов{1}",
+    "Ronda completada: {0} alias creados{1}",
+    "Cycle terminé : {0} alias créés{1}"
+  ],
+  "执行单轮产号失败：{0}": [
+    "執行單輪產號失敗：{0}",
+    "Scheduler round failed: {0}",
+    "単発自動作成に失敗しました：{0}",
+    "단일 회차 생성 실패: {0}",
+    "Ошибка выполнения раунда: {0}",
+    "Error al ejecutar ronda: {0}",
+    "Échec du cycle : {0}"
+  ],
+  "{0} ({1} 活跃)": [
+    "{0} ({1} 活躍)",
+    "{0} ({1} active)",
+    "{0} ({1} 有効)",
+    "{0} ({1} 활성)",
+    "{0} ({1} акт.)",
+    "{0} ({1} activos)",
+    "{0} ({1} actifs)"
+  ],
+  "账号 {0}/{1} 在线": [
+    "帳號 {0}/{1} 在線",
+    "Accounts {0}/{1} online",
+    "アカウント {0}/{1} 有効",
+    "계정 {0}/{1} 온라인",
+    "Аккаунты {0}/{1} активны",
+    "Cuentas {0}/{1} en línea",
+    "Comptes {0}/{1} actifs"
+  ],
+  "隐私别名 {0}/{1} 活跃": [
+    "隱私別名 {0}/{1} 活躍",
+    "Aliases {0}/{1} active",
+    "エイリアス {0}/{1} 有効",
+    "별칭 {0}/{1} 활성",
+    "Псевдонимы {0}/{1} активны",
+    "Alias {0}/{1} activos",
+    "Alias {0}/{1} actifs"
+  ],
+  "工作台已联动收信 {0} 封": [
+    "工作台已聯動收信 {0} 封",
+    "{0} alias emails received",
+    "連携受信メール {0} 通",
+    "연동 수신 메일 {0}통",
+    "Получено писем: {0}",
+    "{0} correos recibidos",
+    "{0} e-mails reçus"
+  ],
+  "隐藏别名池 ({0})": [
+    "隱藏別名池 ({0})",
+    "Aliases ({0})",
+    "エイリアス一覧 ({0})",
+    "숨김 별칭 풀 ({0})",
+    "Псевдонимы ({0})",
+    "Alias ocultos ({0})",
+    "Alias masqués ({0})"
+  ],
+  "iCloud+ 账号 ({0})": [
+    "iCloud+ 帳號 ({0})",
+    "iCloud+ Accounts ({0})",
+    "iCloud+ アカウント ({0})",
+    "iCloud+ 계정 ({0})",
+    "Аккаунты iCloud+ ({0})",
+    "Cuentas iCloud+ ({0})",
+    "Comptes iCloud+ ({0})"
+  ],
+  "{0} 个": [
+    "{0} 個",
+    "{0}",
+    "{0} 個",
+    "{0}개",
+    "{0} шт.",
+    "{0}",
+    "{0}"
+  ],
+  "本次新建 ({0})：": [
+    "本次新建 ({0})：",
+    "Newly created ({0}):",
+    "今回新規作成 ({0})：",
+    "이번에 새로 생성됨 ({0}):",
+    "Новые ({0}):",
+    "Recién creados ({0}):",
+    "Nouveaux ({0}) :"
+  ],
+  "已复制本次新建的 {0} 个隐藏别名": [
+    "已複製本次新建的 {0} 個隱藏別名",
+    "Copied {0} newly created aliases",
+    "新規作成した {0} 件のエイリアスをコピーしました",
+    "새로 생성된 {0}개 별칭을 복사했습니다",
+    "Скопировано новых псевдонимов: {0}",
+    "Copiados {0} alias recién creados",
+    "{0} nouveaux alias copiés"
+  ],
+  "已复制当前筛选的 {0} 个别名邮箱": [
+    "已複製目前篩選的 {0} 個別名郵箱",
+    "Copied {0} filtered alias addresses",
+    "絞り込み中の {0} 件のエイリアスをコピーしました",
+    "현재 필터링된 {0}개 별칭 주소를 복사했습니다",
+    "Скопировано отфильтрованных адресов: {0}",
+    "Copiados {0} alias filtrados",
+    "{0} alias filtrés copiés"
+  ],
+  "已复制别名验证码：{0}": [
+    "已複製別名驗證碼：{0}",
+    "Copied alias verification code: {0}",
+    "エイリアスの認証コードをコピーしました：{0}",
+    "별칭 인증코드 복사됨: {0}",
+    "Скопирован код псевдонима: {0}",
+    "Código de verificación copiado: {0}",
+    "Code de l'alias copié : {0}"
+  ],
+  "主号：{0}": [
+    "主號：{0}",
+    "Account: {0}",
+    "親アカウント：{0}",
+    "주 계정: {0}",
+    "Аккаунт: {0}",
+    "Cuenta: {0}",
+    "Compte : {0}"
+  ],
+  "最新邮件：{0}": [
+    "最新郵件：{0}",
+    "Latest mail: {0}",
+    "最新メール：{0}",
+    "최신 메일: {0}",
+    "Последнее письмо: {0}",
+    "Último correo: {0}",
+    "Dernier e-mail : {0}"
+  ],
+  "收件 {0}": [
+    "收件 {0}",
+    "Mail {0}",
+    "受信 {0}",
+    "수신 {0}",
+    "Писем {0}",
+    "Correos {0}",
+    "Reçus {0}"
+  ],
+  "别名专属收件记录 ({0})": [
+    "別名專屬收件記錄 ({0})",
+    "Emails sent to this alias ({0})",
+    "このエイリアスの受信履歴 ({0})",
+    "별칭 전용 수신 내역 ({0})",
+    "Письма на этот псевдоним ({0})",
+    "Correos recibidos en este alias ({0})",
+    "E-mails reçus sur cet alias ({0})"
+  ],
+  "活跃别名 {0} / 总计 {1}": [
+    "活躍別名 {0} / 總計 {1}",
+    "Active {0} / Total {1}",
+    "有効 {0} / 合計 {1}",
+    "활성 {0} / 전체 {1}",
+    "Активных {0} / Всего {1}",
+    "Activos {0} / Total {1}",
+    "Actifs {0} / Total {1}"
+  ],
+  "已从 iCloud 免密拉取最新邮件：新增 {0} 封": [
+    "已從 iCloud 免密拉取最新郵件：新增 {0} 封",
+    "Fetched latest iCloud mail: {0} new message(s)",
+    "iCloud から最新メールを取得：{0} 通の新着",
+    "iCloud 최신 메일 수신 완료: 새 메일 {0}통",
+    "Получена почта iCloud: новых писем — {0}",
+    "Correo iCloud actualizado: {0} nuevos",
+    "Courrier iCloud relevé : {0} nouveau(x)"
+  ],
+  "拉取 iCloud 邮件失败：{0}": [
+    "拉取 iCloud 郵件失敗：{0}",
+    "Failed to fetch iCloud mail: {0}",
+    "iCloud メールの取得に失敗しました：{0}",
+    "iCloud 메일 가져오기 실패: {0}",
+    "Ошибка получения почты iCloud: {0}",
+    "Error al obtener correo de iCloud: {0}",
+    "Échec de réception du courrier iCloud : {0}"
+  ],
+  "打开邮件正文失败：{0}": [
+    "開啟郵件內文失敗：{0}",
+    "Failed to open email body: {0}",
+    "メール本文を開けませんでした：{0}",
+    "메일 본문 열기 실패: {0}",
+    "Не удалось открыть письмо: {0}",
+    "Error al abrir el correo: {0}",
+    "Impossible d'ouvrir l'e-mail : {0}"
+  ],
+  "{0}iCloud 隐藏别名": [
+    "{0}iCloud 隱藏別名",
+    "{0}iCloud HME",
+    "{0}iCloud 非公開別名",
+    "{0}iCloud 숨김 별칭",
+    "{0}iCloud HME",
+    "{0}Alias iCloud",
+    "{0}Alias iCloud"
+  ],
   "{0} 封": [
     "{0} 封",
     "{0} msgs",
@@ -17069,6 +20129,33 @@ export const TEMPLATE_DICT: Record<string, LocaleTuple7> = {
     "Тема{0}{1}{2}·{3}{4}",
     "Tema{0}{1}{2}·{3}{4}",
     "Thème{0}{1}{2}·{3}{4}"
+  ],
+  "异常 {0}": [
+    "異常 {0}",
+    "{0} Issues",
+    "異常 {0}",
+    "오류 {0}",
+    "Ошибки: {0}",
+    "Alertas: {0}",
+    "Erreurs : {0}"
+  ],
+  "并发收取全部 {0} 个邮箱账号": [
+    "並行收取全部 {0} 個郵箱帳號",
+    "Fetch all {0} email accounts concurrently",
+    "全 {0} 件のメールアカウントを並列受信",
+    "전체 {0}개 이메일 계정 동시 가져오기",
+    "Параллельная проверка всех аккаунтов ({0})",
+    "Recibir las {0} cuentas en paralelo",
+    "Relever les {0} comptes en parallèle"
+  ],
+  "已开启 · 可用节点 {0} 个": [
+    "已開啟 · 可用節點 {0} 個",
+    "On · {0} active proxies ready",
+    "オン · 有効ノード {0} 件",
+    "켜짐 · 활성 프록시 {0}개",
+    "Вкл · Активных прокси: {0}",
+    "Activo · {0} nodos disponibles",
+    "Activé · {0} nœuds actifs"
   ]
 };
 
@@ -18098,5 +21185,14 @@ export const JSX_COMPOSITE_DICT: Record<string, LocaleTuple7> = {
     "{0}Обслуживание и облачные правила Outlook",
     "{0}Mantenimiento y reglas nube Outlook",
     "{0}Maintenance & règles cloud Outlook"
+  ],
+  "{0}iCloud 隐藏别名": [
+    "{0}iCloud 隱藏別名",
+    "{0}iCloud HME",
+    "{0}iCloud 非公開別名",
+    "{0}iCloud 숨김 별칭",
+    "{0}iCloud HME",
+    "{0}Alias iCloud",
+    "{0}Alias iCloud"
   ]
 };

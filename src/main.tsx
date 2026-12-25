@@ -1,7 +1,5 @@
 import React from "react";
 import ReactDOM from "react-dom/client";
-import { App } from "./App";
-import { DialogProvider } from "./components/UiPrimitives";
 import { applyThemeToDom, readBootThemeIdFromLocalStorage } from "./themes";
 import { applyFontPreferencesToDom } from "./types";
 import "./styles.css";
@@ -17,10 +15,30 @@ try {
   applyThemeToDom();
 }
 
-ReactDOM.createRoot(document.getElementById("root")!).render(
-  <React.StrictMode>
-    <DialogProvider>
-      <App />
-    </DialogProvider>
-  </React.StrictMode>,
-);
+const isTrayView =
+  typeof window !== "undefined" &&
+  new URLSearchParams(window.location.search).get("view") === "tray";
+
+const root = ReactDOM.createRoot(document.getElementById("root")!);
+
+if (isTrayView) {
+  import("./components/TrayMenuApp").then(({ TrayMenuApp }) => {
+    root.render(
+      <React.StrictMode>
+        <TrayMenuApp />
+      </React.StrictMode>,
+    );
+  });
+} else {
+  Promise.all([import("./App"), import("./components/UiPrimitives")]).then(
+    ([{ App }, { DialogProvider }]) => {
+      root.render(
+        <React.StrictMode>
+          <DialogProvider>
+            <App />
+          </DialogProvider>
+        </React.StrictMode>,
+      );
+    },
+  );
+}

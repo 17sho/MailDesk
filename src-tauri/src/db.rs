@@ -305,6 +305,10 @@ impl Database {
         &self.path
     }
 
+    pub fn cipher(&self) -> &CredentialCipher {
+        &self.cipher
+    }
+
     fn open_new_rw_connection(&self) -> Result<Connection, String> {
         if let Some(parent) = self.path.parent() {
             fs::create_dir_all(parent)
@@ -2384,6 +2388,48 @@ impl Database {
         Ok(deleted)
     }
 
+    fn resolve_icloud_hme_alias_email(conn: &Connection, aid: i64) -> Option<String> {
+        let pair: Option<(String, String)> = conn
+            .query_row(
+                "SELECT LOWER(TRIM(email)), LOWER(TRIM(COALESCE(oauth_provider, '')))
+                 FROM accounts WHERE id = ?1",
+                params![aid],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .optional()
+            .ok()
+            .flatten();
+        match pair {
+            Some((em, provider)) if provider == "icloud_hme" && em.contains('@') => Some(em),
+            _ => None,
+        }
+    }
+
+    fn summary_matches_virtual_alias(msg: &MailMessageSummary, aid: i64, alias_email: &str) -> bool {
+        if msg.account_id == aid || msg.account_email.trim().eq_ignore_ascii_case(alias_email) {
+            return true;
+        }
+        let check_one = |raw: &str| -> bool {
+            let trimmed = raw.trim();
+            if trimmed.is_empty() {
+                return false;
+            }
+            if let Some((_, inside)) = trimmed.rsplit_once('<') {
+                let clean = inside.trim_end_matches('>').trim();
+                if clean.eq_ignore_ascii_case(alias_email) {
+                    return true;
+                }
+            }
+            trimmed
+                .trim_matches(|c: char| c == '"' || c == '\'' || c == '<' || c == '>')
+                .eq_ignore_ascii_case(alias_email)
+        };
+        if check_one(&msg.catch_all_recipient) {
+            return true;
+        }
+        msg.recipients.iter().any(|r| check_one(r))
+    }
+
     pub fn list_messages(
         &self,
         account_id: Option<i64>,
@@ -2400,6 +2446,41 @@ impl Database {
                         FROM messages m
                         JOIN accounts a ON a.id = m.account_id";
         if let Some(aid) = account_id {
+            if let Some(alias_email) = Self::resolve_icloud_hme_alias_email(&conn, aid) {
+                let like_pat = format!(
+                    "%{}%",
+                    alias_email
+                        .replace('\\', "\\\\")
+                        .replace('%', "\\%")
+                        .replace('_', "\\_")
+                );
+                let sql = format!(
+                    "{sql_base} WHERE (
+                        m.account_id = ?1
+                        OR LOWER(COALESCE(m.catch_all_recipient, '')) = ?2
+                        OR m.recipients_json LIKE ?3 ESCAPE '\\' COLLATE NOCASE
+                     )
+                     ORDER BY COALESCE(m.received_at, m.created_at) DESC, m.id DESC LIMIT ?4"
+                );
+                let mut stmt = conn.prepare(&sql).map_err(|e| e.to_string())?;
+                let rows = stmt
+                    .query_map(
+                        params![aid, alias_email, like_pat, bounded.saturating_add(40)],
+                        Self::row_to_message_summary,
+                    )
+                    .map_err(|e| e.to_string())?;
+                let mut out = Vec::new();
+                for r in rows {
+                    let item = r.map_err(|e| e.to_string())?;
+                    if Self::summary_matches_virtual_alias(&item, aid, &alias_email) {
+                        out.push(item);
+                        if out.len() >= bounded as usize {
+                            break;
+                        }
+                    }
+                }
+                return Ok(out);
+            }
             let sql = format!(
                 "{sql_base} WHERE m.account_id = ?1
                  ORDER BY COALESCE(m.received_at, m.created_at) DESC, m.id DESC LIMIT ?2"
@@ -2435,71 +2516,76 @@ impl Database {
         let bounded = limit.clamp(1, 5000) as i64;
         let conn = self.read_conn()?;
         let has_non_ascii = !q.is_ascii();
+        let virtual_alias = account_id.and_then(|aid| {
+            Self::resolve_icloud_hme_alias_email(&conn, aid).map(|em| (aid, em))
+        });
 
         // 1. 优先命中 SQLite FTS5 全文倒排索引（针对英文品牌、域名、订单号、数字验证码毫秒级直出）
-        if let Some(fts_expr) = build_fts5_match_expr(q) {
-            let fts_res: Result<Vec<MailMessageSummary>, rusqlite::Error> = (|| {
-                let mut sql = String::from(
-                    "SELECT m.id, m.account_id, a.email, m.provider_message_id, m.transport_id,
-                            m.folder, m.sender, m.sender_name, m.recipients_json, m.catch_all_recipient,
-                            m.received_at, m.matched_values_json, m.has_html, m.attachment_count,
-                            m.eml_path, m.created_at, m.subject,
-                            COALESCE(m.is_read, 0), COALESCE(m.is_starred, 0),
-                            COALESCE(m.action_links_json, '[]') AS action_links_json, COALESCE(m.note, '') AS msg_note
-                     FROM messages_fts fts
-                     JOIN messages m ON m.id = fts.rowid
-                     JOIN accounts a ON a.id = m.account_id
-                     WHERE messages_fts MATCH ?1",
-                );
-                if let Some(aid) = account_id {
-                    sql.push_str(
-                        " AND m.account_id = ?2 ORDER BY COALESCE(m.received_at, m.created_at) DESC, m.id DESC LIMIT ?3",
+        if virtual_alias.is_none() {
+            if let Some(fts_expr) = build_fts5_match_expr(q) {
+                let fts_res: Result<Vec<MailMessageSummary>, rusqlite::Error> = (|| {
+                    let mut sql = String::from(
+                        "SELECT m.id, m.account_id, a.email, m.provider_message_id, m.transport_id,
+                                m.folder, m.sender, m.sender_name, m.recipients_json, m.catch_all_recipient,
+                                m.received_at, m.matched_values_json, m.has_html, m.attachment_count,
+                                m.eml_path, m.created_at, m.subject,
+                                COALESCE(m.is_read, 0), COALESCE(m.is_starred, 0),
+                                COALESCE(m.action_links_json, '[]') AS action_links_json, COALESCE(m.note, '') AS msg_note
+                         FROM messages_fts fts
+                         JOIN messages m ON m.id = fts.rowid
+                         JOIN accounts a ON a.id = m.account_id
+                         WHERE messages_fts MATCH ?1",
                     );
-                    let mut stmt = conn.prepare(&sql)?;
-                    let rows = stmt.query_map(params![fts_expr, aid, bounded], Self::row_to_message_summary)?;
-                    rows.collect()
-                } else {
-                    sql.push_str(
-                        " ORDER BY COALESCE(m.received_at, m.created_at) DESC, m.id DESC LIMIT ?2",
-                    );
-                    let mut stmt = conn.prepare(&sql)?;
-                    let rows = stmt.query_map(params![fts_expr, bounded], Self::row_to_message_summary)?;
-                    rows.collect()
-                }
-            })();
+                    if let Some(aid) = account_id {
+                        sql.push_str(
+                            " AND m.account_id = ?2 ORDER BY COALESCE(m.received_at, m.created_at) DESC, m.id DESC LIMIT ?3",
+                        );
+                        let mut stmt = conn.prepare(&sql)?;
+                        let rows = stmt.query_map(params![fts_expr, aid, bounded], Self::row_to_message_summary)?;
+                        rows.collect()
+                    } else {
+                        sql.push_str(
+                            " ORDER BY COALESCE(m.received_at, m.created_at) DESC, m.id DESC LIMIT ?2",
+                        );
+                        let mut stmt = conn.prepare(&sql)?;
+                        let rows = stmt.query_map(params![fts_expr, bounded], Self::row_to_message_summary)?;
+                        rows.collect()
+                    }
+                })();
 
-            if let Ok(hits) = fts_res {
-                // 纯英文/数字查询由 unicode61 FTS5 精确覆盖；含中文连续词句且 FTS 未命中时自动合并 LIKE 子串补全
-                if !hits.is_empty() && !has_non_ascii {
-                    return Ok(hits);
-                }
-                if !hits.is_empty() && (hits.len() as i64) >= bounded {
-                    return Ok(hits);
-                }
-                if !hits.is_empty() && has_non_ascii {
-                    let mut merged = hits;
-                    let seen: HashSet<i64> = merged.iter().map(|m| m.message_id).collect();
-                    let rem = (bounded as usize).saturating_sub(merged.len());
-                    if rem > 0 {
-                        if let Ok(extra) =
-                            Self::search_messages_like_conn(&conn, q, account_id, rem as i64 + 20)
-                        {
-                            for item in extra {
-                                if !seen.contains(&item.message_id) {
-                                    merged.push(item);
-                                    if merged.len() >= bounded as usize {
-                                        break;
+                if let Ok(hits) = fts_res {
+                    // 纯英文/数字查询由 unicode61 FTS5 精确覆盖；含中文连续词句且 FTS 未命中时自动合并 LIKE 子串补全
+                    if !hits.is_empty() && !has_non_ascii {
+                        return Ok(hits);
+                    }
+                    if !hits.is_empty() && (hits.len() as i64) >= bounded {
+                        return Ok(hits);
+                    }
+                    if !hits.is_empty() && has_non_ascii {
+                        let mut merged = hits;
+                        let seen: HashSet<i64> = merged.iter().map(|m| m.message_id).collect();
+                        let rem = (bounded as usize).saturating_sub(merged.len());
+                        if rem > 0 {
+                            if let Ok(extra) =
+                                Self::search_messages_like_conn(&conn, q, account_id, rem as i64 + 20)
+                            {
+                                for item in extra {
+                                    if !seen.contains(&item.message_id) {
+                                        merged.push(item);
+                                        if merged.len() >= bounded as usize {
+                                            break;
+                                        }
                                     }
                                 }
                             }
                         }
+                        return Ok(merged);
                     }
-                    return Ok(merged);
                 }
             }
         }
 
-        // 2. 中文长句中间子串或特殊符号回退参数化 LIKE（仅扫纯文本与头信息，绝不扫 HTML Base64）
+        // 2. 中文长句中间子串、特殊符号或虚拟别名跨账号归集回退参数化 LIKE
         Self::search_messages_like_conn(&conn, q, account_id, bounded)
     }
 
@@ -2535,6 +2621,46 @@ impl Database {
              )",
         );
         if let Some(aid) = account_id {
+            if let Some(alias_email) = Self::resolve_icloud_hme_alias_email(conn, aid) {
+                let alias_like = format!(
+                    "%{}%",
+                    alias_email
+                        .replace('\\', "\\\\")
+                        .replace('%', "\\%")
+                        .replace('_', "\\_")
+                );
+                sql.push_str(
+                    " AND (
+                        m.account_id = ?2
+                        OR LOWER(COALESCE(m.catch_all_recipient, '')) = ?3
+                        OR m.recipients_json LIKE ?4 ESCAPE '\\' COLLATE NOCASE
+                    ) ORDER BY COALESCE(m.received_at, m.created_at) DESC, m.id DESC LIMIT ?5",
+                );
+                let mut stmt = conn.prepare(&sql).map_err(|e| e.to_string())?;
+                let rows = stmt
+                    .query_map(
+                        params![
+                            escaped_like,
+                            aid,
+                            alias_email,
+                            alias_like,
+                            bounded.saturating_add(40)
+                        ],
+                        Self::row_to_message_summary,
+                    )
+                    .map_err(|e| e.to_string())?;
+                let mut out = Vec::new();
+                for r in rows {
+                    let item = r.map_err(|e| e.to_string())?;
+                    if Self::summary_matches_virtual_alias(&item, aid, &alias_email) {
+                        out.push(item);
+                        if out.len() >= bounded as usize {
+                            break;
+                        }
+                    }
+                }
+                return Ok(out);
+            }
             sql.push_str(
                 " AND m.account_id = ?2 ORDER BY COALESCE(m.received_at, m.created_at) DESC, m.id DESC LIMIT ?3",
             );

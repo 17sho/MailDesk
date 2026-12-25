@@ -18,6 +18,7 @@ import {
   CheckCheck,
   ChevronDown,
   ChevronRight,
+  Cloud,
   Columns3,
   Copy,
   CornerUpLeft,
@@ -37,6 +38,7 @@ import {
   Languages,
   Link2,
   ListChecks,
+  Loader2,
   Mail,
   MailOpen,
   Maximize2,
@@ -47,6 +49,7 @@ import {
   Pencil,
   Play,
   Printer,
+  Puzzle,
   Radar,
   RefreshCw,
   RotateCcw,
@@ -162,6 +165,7 @@ interface WorkspaceTabProps {
     targets: EmailAccount[],
     initialTab?: OutlookAssistantTab,
   ) => void;
+  onOpenICloudHme?: () => void;
   onOpenWebmail: (accountId: number) => void;
   onOpenStandaloneViewer: (account: EmailAccount, messageId?: number) => void;
   onOpenContentFilter: (accountId: number | null) => void;
@@ -207,6 +211,12 @@ interface WorkspaceTabProps {
   ) => Promise<void> | void;
   onClearJunkMessages?: (accountId: number | null) => void;
   onClearAccountMessages?: (accountId: number) => void;
+  readerPlugins?: import("../types").InstalledPluginView[];
+  runningReaderPluginId?: string | null;
+  onRunReaderPlugin?: (
+    plugin: import("../types").InstalledPluginView,
+    detail: MailMessageDetail,
+  ) => void;
   fontSize?: number;
   onToast: (msg: string) => void;
 }
@@ -283,8 +293,14 @@ function extractGenuineCatchAllSub(m: MailMessageSummary): string | null {
   const [ownerLocal, ownerDom] = owner.split("@");
   if (!subLocal || !subDom || !ownerLocal || !ownerDom) return null;
 
-  // 1. 同邮箱 +号别名子地址 (如 user+shop1@gmail.com)
+  // 1. 同邮箱 +号别名子地址 (如 user+shop1@gmail.com) 或主 iCloud 邮箱接收的 Hide My Email 隐私别名
   if (subDom === ownerDom && subLocal.startsWith(`${ownerLocal}+`)) {
+    return sub;
+  }
+  if (
+    subDom === "icloud.com" &&
+    (ownerDom === "icloud.com" || ownerDom === "me.com" || ownerDom === "mac.com")
+  ) {
     return sub;
   }
   // 2. 排除大众公共免费邮箱域名（公共邮箱不支持 *@gmail.com 泛解析，通常为抄送或群发他人地址）
@@ -424,7 +440,15 @@ export const WorkspaceTab: React.FC<WorkspaceTabProps> = (props) => {
     top: number;
     left: number;
   }>({ top: 10, left: 10 });
+  const [readerPluginMenuOpen, setReaderPluginMenuOpen] = useState(false);
   const lastCheckedIdxRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    if (!readerPluginMenuOpen) return;
+    const close = () => setReaderPluginMenuOpen(false);
+    window.addEventListener("click", close);
+    return () => window.removeEventListener("click", close);
+  }, [readerPluginMenuOpen]);
 
   useLayoutEffect(() => {
     if (!ctxMenu) return;
@@ -2215,6 +2239,18 @@ export const WorkspaceTab: React.FC<WorkspaceTabProps> = (props) => {
                   </motion.button>
                 )}
 
+              {props.onOpenICloudHme && checkedList.length === 0 && (
+                <motion.button
+                  whileTap={{ scale: 0.95 }}
+                  onClick={() => props.onOpenICloudHme?.()}
+                  title="打开 iCloud 隐藏邮件别名 (Hide My Email) 工作台：批量产号、一键弹窗续期与免密同步收信"
+                  className="inline-flex items-center gap-1 rounded-xl border border-cyan-500/30 bg-cyan-500/10 px-2.5 py-1 text-xs font-semibold text-cyan-700 dark:text-cyan-300 hover:bg-cyan-500/18 transition cursor-pointer whitespace-nowrap"
+                >
+                  <Cloud className="h-3.5 w-3.5 shrink-0" />
+                  iCloud 隐藏别名
+                </motion.button>
+              )}
+
               {props.onOpenAliveCheck && accounts.length > 0 && (
                 <motion.button
                   whileTap={{ scale: 0.95 }}
@@ -3162,6 +3198,16 @@ export const WorkspaceTab: React.FC<WorkspaceTabProps> = (props) => {
                                   </div>
                                 ) : null}
                               </>
+                            ) : acc.oauthProvider === "icloud_hme" ? (
+                              <button
+                                type="button"
+                                onClick={() => props.onOpenICloudHme?.()}
+                                title="通过 iCloud Web 会话 Cookie 免密直连拉取邮件（点击打开 iCloud 隐藏别名工作台）"
+                                className="md-fs-xs inline-flex items-center gap-1 rounded-md border border-cyan-500/30 bg-cyan-500/10 px-2 py-0.5 font-semibold text-cyan-700 dark:text-cyan-300 hover:bg-cyan-500/18 transition cursor-pointer"
+                              >
+                                <Cloud className="h-2.5 w-2.5 shrink-0" />
+                                <span className="truncate">Cookie 免密直连</span>
+                              </button>
                             ) : (
                               <span className="md-fs-sm text-slate-400">—</span>
                             )}
@@ -4294,6 +4340,98 @@ export const WorkspaceTab: React.FC<WorkspaceTabProps> = (props) => {
                           >
                             <Printer className="h-3.5 w-3.5" />
                           </button>
+
+                          {props.readerPlugins &&
+                            props.readerPlugins.length > 0 &&
+                            props.onRunReaderPlugin && (
+                              <div
+                                className="relative"
+                                onClick={(e) => e.stopPropagation()}
+                              >
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    const list = props.readerPlugins || [];
+                                    if (list.length === 1) {
+                                      props.onRunReaderPlugin?.(
+                                        list[0],
+                                        selectedMessageDetail,
+                                      );
+                                    } else {
+                                      setReaderPluginMenuOpen((v) => !v);
+                                    }
+                                  }}
+                                  title={
+                                    props.readerPlugins.length === 1
+                                      ? `运行阅读器插件：${props.readerPlugins[0].manifest.name}`
+                                      : `运行阅读器扩展插件 (${props.readerPlugins.length})`
+                                  }
+                                  className="md-active-pill md-text-accent inline-flex items-center gap-1 rounded-lg border px-2 py-1 text-[11px] font-bold hover:opacity-85 transition cursor-pointer"
+                                >
+                                  {props.runningReaderPluginId ? (
+                                    <Loader2 className="h-3 w-3 animate-spin" />
+                                  ) : (
+                                    <Puzzle className="h-3 w-3" />
+                                  )}
+                                  <span>
+                                    {props.readerPlugins.length === 1
+                                      ? props.readerPlugins[0].manifest.name.slice(
+                                          0,
+                                          6,
+                                        )
+                                      : `插件 (${props.readerPlugins.length})`}
+                                  </span>
+                                </button>
+
+                                <AnimatePresence>
+                                  {readerPluginMenuOpen &&
+                                    props.readerPlugins.length > 1 && (
+                                      <motion.div
+                                        initial={{
+                                          opacity: 0,
+                                          y: 6,
+                                          scale: 0.94,
+                                        }}
+                                        animate={{ opacity: 1, y: 0, scale: 1 }}
+                                        exit={{
+                                          opacity: 0,
+                                          y: 4,
+                                          scale: 0.96,
+                                          transition: TRANSITION_POPOVER_EXIT,
+                                        }}
+                                        transition={TRANSITION_POPOVER}
+                                        className="md-popover-surface absolute right-0 top-[calc(100%+0.35rem)] z-50 w-60 rounded-2xl border border-slate-200/90 dark:border-white/14 p-1.5 text-xs shadow-xl"
+                                      >
+                                        <div className="px-2.5 py-1 text-[10.5px] font-bold text-slate-400">
+                                          已启用的阅读器增强插件
+                                        </div>
+                                        {props.readerPlugins.map((plg) => (
+                                          <button
+                                            key={plg.manifest.id}
+                                            type="button"
+                                            disabled={Boolean(
+                                              props.runningReaderPluginId,
+                                            )}
+                                            onClick={() => {
+                                              setReaderPluginMenuOpen(false);
+                                              props.onRunReaderPlugin?.(
+                                                plg,
+                                                selectedMessageDetail,
+                                              );
+                                            }}
+                                            className="flex w-full items-center justify-between gap-2 rounded-xl px-2.5 py-1.5 text-left font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-100/90 dark:hover:bg-white/[0.07] disabled:opacity-45 transition cursor-pointer"
+                                          >
+                                            <span className="truncate">
+                                              {plg.manifest.name}
+                                            </span>
+                                            <Play className="h-3 w-3 shrink-0 text-[var(--md-accent)] fill-current" />
+                                          </button>
+                                        ))}
+                                      </motion.div>
+                                    )}
+                                </AnimatePresence>
+                              </div>
+                            )}
 
                           <button
                             type="button"

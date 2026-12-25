@@ -19,6 +19,7 @@ import {
   Moon,
   Palette,
   Play,
+  Puzzle,
   Send,
   Settings,
   ShieldCheck,
@@ -904,10 +905,11 @@ export const CustomTitlebar: React.FC<CustomTitlebarProps> = ({
 // ======================== 左侧精简导航栏（带弹簧滑动指示器） ========================
 
 interface SlimNavRailProps {
-  activeTab: "dashboard" | "workspace";
-  onSelectTab: (tab: "dashboard" | "workspace") => void;
+  activeTab: "dashboard" | "workspace" | "plugins";
+  onSelectTab: (tab: "dashboard" | "workspace" | "plugins") => void;
   accountsCount: number;
   abnormalCount: number;
+  enabledPluginsCount?: number;
   logsOpen: boolean;
   hasLockPin?: boolean;
   onToggleLogs: () => void;
@@ -925,6 +927,7 @@ export const SlimNavRail: React.FC<SlimNavRailProps> = ({
   onSelectTab,
   accountsCount,
   abnormalCount,
+  enabledPluginsCount = 0,
   logsOpen,
   hasLockPin = false,
   onToggleLogs,
@@ -951,32 +954,43 @@ export const SlimNavRail: React.FC<SlimNavRailProps> = ({
     {
       id: "dashboard" as const,
       label: "工作台概览",
+      shortLabel: "概览",
       icon: LayoutDashboard,
       badge: abnormalCount > 0 ? abnormalCount : 0,
-      badgeTone: "bg-red-500 text-white",
+      isAlert: true,
     },
     {
       id: "workspace" as const,
       label: "邮箱工作区",
+      shortLabel: "邮箱",
       icon: Inbox,
       badge: accountsCount,
-      badgeTone: "md-active-pill md-text-accent border",
+      isAlert: false,
+    },
+    {
+      id: "plugins" as const,
+      label: "插件中心与插件市场",
+      shortLabel: "插件",
+      icon: Puzzle,
+      badge: enabledPluginsCount,
+      isAlert: false,
     },
   ];
 
   return (
-    <aside className="md-chrome-surface relative z-20 flex w-[4.45rem] shrink-0 flex-col items-center justify-between border-r border-slate-200/80 dark:border-white/[0.07] py-2.5 select-none">
-      <div className="flex flex-col items-center gap-1.5 w-full px-1.5">
+    <aside className="md-chrome-surface relative z-20 flex w-[4.65rem] shrink-0 flex-col items-center justify-between border-r border-slate-200/80 dark:border-white/[0.07] py-2.5 select-none">
+      <div className="flex flex-col items-center gap-2 w-full px-1.5">
         {navItems.map((item) => {
           const Icon = item.icon;
           const active = activeTab === item.id;
+          const badgeText = item.badge > 99 ? "99+" : String(item.badge);
           return (
             <motion.button
               key={item.id}
               whileTap={{ scale: 0.93 }}
               onClick={() => onSelectTab(item.id)}
               title={item.label}
-              className={`group relative flex min-h-[2.85rem] w-full min-w-0 flex-col items-center justify-center rounded-xl py-1 px-0.5 transition cursor-pointer ${
+              className={`group relative flex min-h-[3.05rem] w-full min-w-0 flex-col items-center justify-end rounded-xl pt-2 pb-1 px-0.5 transition cursor-pointer ${
                 active
                   ? "md-text-accent"
                   : "text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white hover:bg-slate-100/80 dark:hover:bg-white/[0.05]"
@@ -1010,22 +1024,35 @@ export const SlimNavRail: React.FC<SlimNavRailProps> = ({
               <motion.span
                 animate={
                   active
-                    ? { scale: 1.07, y: -0.5 }
+                    ? { scale: 1.06, y: -0.5 }
                     : { scale: 1, y: 0 }
                 }
                 transition={SPRING_FAST}
                 className="relative z-10 flex items-center justify-center"
               >
-                <Icon className="h-4.5 w-4.5 shrink-0" />
+                <Icon className="h-[1.1rem] w-[1.1rem] shrink-0" />
               </motion.span>
-              <span className="md-fs-2xs relative z-10 mt-0.5 block w-full max-w-full truncate px-0.5 text-center font-semibold">
-                {item.id === "dashboard" ? "概览" : "邮箱"}
+              <span className="md-fs-2xs relative z-10 mt-1 block w-full max-w-full truncate px-0.5 text-center font-semibold leading-tight">
+                {item.shortLabel}
               </span>
               {item.badge > 0 && (
                 <span
-                  className={`md-fs-2xs absolute top-1 right-1 z-20 flex h-[1.05rem] min-w-[1.05rem] items-center justify-center rounded-full px-1 text-center font-bold leading-none tabular-nums shadow-2xs ${item.badgeTone}`}
+                  style={
+                    !item.isAlert && active
+                      ? { backgroundColor: "var(--md-accent)" }
+                      : undefined
+                  }
+                  className={`pointer-events-none absolute -top-1 -right-0.5 z-20 inline-flex h-[15px] min-w-[15px] items-center justify-center rounded-full text-[9.5px] font-extrabold leading-none tracking-tight tabular-nums ring-2 ring-[var(--md-surface)] shadow-2xs ${
+                    badgeText.length >= 2 ? "px-[4.5px]" : "px-1"
+                  } ${
+                    item.isAlert
+                      ? "bg-red-500 text-white"
+                      : active
+                        ? "text-white"
+                        : "bg-slate-200 dark:bg-slate-800 text-slate-600 dark:text-slate-200 border border-slate-300/80 dark:border-white/15"
+                  }`}
                 >
-                  {item.badge > 99 ? "99+" : item.badge}
+                  {badgeText}
                 </span>
               )}
             </motion.button>

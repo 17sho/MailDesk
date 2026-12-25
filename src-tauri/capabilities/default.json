@@ -1,8 +1,8 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "default",
-  "description": "MailDesk 主窗口权限集合",
-  "windows": ["main"],
+  "description": "MailDesk 主窗口与自定义现代托盘面板权限集合",
+  "windows": ["main", "tray_menu"],
   "permissions": [
     "core:default",
     "core:window:allow-close",
