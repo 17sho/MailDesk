@@ -1,4 +1,5 @@
 import { api } from "./api";
+import { tr } from "./i18n/core";
 import type {
   EmailAccount,
   InstalledPluginView,
@@ -12,59 +13,156 @@ export interface PluginSandboxInput {
   message?: MailMessageDetail | null;
   accounts?: EmailAccount[];
   messages?: MailMessageSummary[];
+  signal?: AbortSignal;
+}
+
+/**
+ * 将 `.mjs` / ES Module 顶层导出语法安全转换为经典 Worker 脚本可执行的函数声明并绑定 `run`，
+ * 同时保持传统 CommonJS (`module.exports`) 与全局 `function run(ctx)` 100% 兼容。
+ */
+function normalizePluginScriptForWorker(rawCode: string): string {
+  const boundAliases: string[] = [];
+  let transformed = rawCode
+    // export default async function [name](...)
+    .replace(
+      /^(\s*)export\s+default\s+async\s+function(?:\s+([A-Za-z_$][\w$]*))?\s*\(/gm,
+      (_, indent: string, fnName?: string) => {
+        if (fnName && fnName !== "run") {
+          boundAliases.push(fnName);
+          return `${indent}async function ${fnName}(`;
+        }
+        return `${indent}async function run(`;
+      },
+    )
+    // export default function [name](...)
+    .replace(
+      /^(\s*)export\s+default\s+function(?:\s+([A-Za-z_$][\w$]*))?\s*\(/gm,
+      (_, indent: string, fnName?: string) => {
+        if (fnName && fnName !== "run") {
+          boundAliases.push(fnName);
+          return `${indent}function ${fnName}(`;
+        }
+        return `${indent}function run(`;
+      },
+    )
+    // export async function run(...)
+    .replace(
+      /^(\s*)export\s+async\s+function\s+run\b/gm,
+      "$1async function run",
+    )
+    // export function run(...)
+    .replace(/^(\s*)export\s+function\s+run\b/gm, "$1function run")
+    // export const/let/var run = ...
+    .replace(/^(\s*)export\s+(const|let|var)\s+run\b/gm, "$1$2 run")
+    // export { fn as default } / export { fn as run } / export { run }
+    .replace(
+      /^(\s*)export\s*\{\s*([A-Za-z_$][\w$]*)(?:\s+as\s+(?:run|default))?\s*\}\s*;?/gm,
+      (_, indent: string, exportedName: string) => {
+        if (exportedName !== "run") {
+          boundAliases.push(exportedName);
+        }
+        return `${indent}/* esm export ${exportedName} */`;
+      },
+    )
+    // export default <expression>
+    .replace(/^(\s*)export\s+default\s+/gm, "$1self.run = ");
+
+  if (boundAliases.length > 0) {
+    const bindings = boundAliases
+      .map(
+        (name) =>
+          `if (typeof self.run !== "function" && typeof ${name} === "function") { self.run = ${name}; }`,
+      )
+      .join("\n");
+    transformed = `${transformed}\n${bindings}`;
+  }
+
+  return transformed;
 }
 
 /**
  * 在独立隔离的 Web Worker 线程内安全执行插件 JavaScript 入口 `run(ctx)`：
  * 1. 天然物理隔离主线程 DOM、localStorage 与 Tauri 原生 IPC 句柄；
  * 2. 未声明 `network:webhook` 权限的插件自动封禁 Worker 内 fetch / XHR / WebSocket；
- * 3. 传入的账号列表强制脱敏（绝不携带密码/Token/TOTP 密文）；
- * 4. 内置 4.5 秒死循环熔断看门狗 (`worker.terminate()`)，确保恶意或卡死脚本绝不拖慢主界面。
+ * 3. 按 `permissions` 最小权限裁剪传入数据，账号列表强制脱敏（绝不携带密码/Token/TOTP 密文）；
+ * 4. 内置 4.5 秒死循环熔断看门狗 (`worker.terminate()`) 与 `AbortSignal` 即时中断保护。
  */
 export async function executePluginInWorkerSandbox(
   input: PluginSandboxInput,
   timeoutMs: number = 4500,
+  signal?: AbortSignal,
 ): Promise<PluginExecutionOutcome> {
   const { plugin, message, accounts, messages } = input;
-  const code = (plugin.manifest.scriptCode || "").trim();
-  if (!code) {
-    throw new Error("该插件未包含可执行脚本 (main.js)");
+  const effectiveSignal = signal ?? input.signal;
+
+  if (effectiveSignal?.aborted) {
+    throw new Error(tr("插件执行已取消"));
   }
 
-  const allowNetwork = plugin.manifest.permissions.includes("network:webhook");
-  const safeAccounts = (accounts || []).map((a) => ({
-    accountId: a.accountId,
-    email: a.email,
-    provider: a.provider,
-    protocol: a.protocol,
-    host: a.host,
-    port: a.port,
-    hasOauth: Boolean(a.hasOauth),
-    hasTotp: Boolean(a.hasTotp),
-    realtimeIdle: Boolean(a.realtimeIdle),
-    status: a.status,
-    statusLabel: a.statusLabel,
-    statusDetail: a.statusDetail,
-    note: a.note || "",
-    lastFetchAt: a.lastFetchAt || null,
-  }));
+  const rawCode = (plugin.manifest.scriptCode || "").trim();
+  if (!rawCode) {
+    throw new Error(tr("该插件未包含可执行脚本 (main.js)"));
+  }
+  const code = normalizePluginScriptForWorker(rawCode);
 
-  const safeMessage = message
-    ? {
-        summary: message.summary,
-        textBody: message.textBody,
-        sanitizedWebHtml: message.sanitizedWebHtml,
-        usesHtml: message.usesHtml,
-        attachmentCount: message.attachments?.length ?? 0,
-      }
-    : null;
+  const permissions = plugin.manifest.permissions || [];
+  const allowNetwork = permissions.includes("network:webhook");
+  const allowAccountsRead = permissions.includes("accounts:read");
+  const allowMailRead = permissions.includes("mail:read");
+
+  const safeAccounts = allowAccountsRead
+    ? (accounts || []).map((a) => ({
+        accountId: a.accountId,
+        email: a.email,
+        provider: a.provider,
+        protocol: a.protocol,
+        host: a.host,
+        port: a.port,
+        hasOauth: Boolean(a.hasOauth),
+        hasTotp: Boolean(a.hasTotp),
+        realtimeIdle: Boolean(a.realtimeIdle),
+        status: a.status,
+        statusLabel: a.statusLabel,
+        statusDetail: a.statusDetail,
+        note: a.note || "",
+        lastFetchAt: a.lastFetchAt || null,
+      }))
+    : [];
+
+  const safeMessage =
+    allowMailRead && message
+      ? {
+          summary: message.summary,
+          textBody: message.textBody,
+          sanitizedWebHtml: message.sanitizedWebHtml,
+          usesHtml: message.usesHtml,
+          attachmentCount: message.attachments?.length ?? 0,
+        }
+      : null;
+
+  const safeMessages = !allowMailRead
+    ? []
+    : plugin.manifest.category === "reader_action"
+      ? safeMessage
+        ? [safeMessage]
+        : []
+      : (messages || []).slice(0, 1500);
+
+  const denyNetMsg = JSON.stringify(
+    tr("当前插件未声明 network:webhook 网络访问权限"),
+  );
+  const missingEntryMsg = JSON.stringify(
+    tr("插件脚本未定义 function run(ctx) 入口函数"),
+  );
+  const defaultDoneTitle = JSON.stringify(tr("插件执行完成"));
+  const defaultItemLabel = JSON.stringify(tr("结果"));
 
   const workerBootstrap = `"use strict";
 (function() {
   const allowNet = ${allowNetwork ? "true" : "false"};
   try { self.importScripts = undefined; } catch (_) {}
   if (!allowNet) {
-    const deny = function() { throw new Error("当前插件未声明 network:webhook 网络访问权限"); };
+    const deny = function() { throw new Error(${denyNetMsg}); };
     try { self.fetch = deny; } catch (_) {}
     try { self.XMLHttpRequest = deny; } catch (_) {}
     try { self.WebSocket = deny; } catch (_) {}
@@ -84,14 +182,15 @@ self.onmessage = async function(ev) {
       (typeof run === "function" && run) ||
       (typeof self.run === "function" && self.run) ||
       (module.exports && typeof module.exports.run === "function" && module.exports.run) ||
+      (module.exports && typeof module.exports.default === "function" && module.exports.default) ||
       (typeof module.exports === "function" && module.exports);
     if (typeof fn !== "function") {
-      throw new Error("插件脚本未定义 function run(ctx) 入口函数");
+      throw new Error(${missingEntryMsg});
     }
     const rawOut = await fn(ev.data);
     const out = rawOut && typeof rawOut === "object"
       ? {
-          title: String(rawOut.title || "插件执行完成"),
+          title: String(rawOut.title || ${defaultDoneTitle}),
           badge: rawOut.badge != null ? String(rawOut.badge) : undefined,
           summary: String(rawOut.summary || ""),
           markdown: rawOut.markdown != null ? String(rawOut.markdown) : undefined,
@@ -99,7 +198,7 @@ self.onmessage = async function(ev) {
           items: Array.isArray(rawOut.items)
             ? rawOut.items.slice(0, 200).map(function(it) {
                 return {
-                  label: String((it && it.label) || "结果"),
+                  label: String((it && it.label) || ${defaultItemLabel}),
                   value: String((it && it.value) || ""),
                   badge: it && it.badge != null ? String(it.badge) : undefined,
                 };
@@ -107,7 +206,7 @@ self.onmessage = async function(ev) {
             : [],
         }
       : {
-          title: "插件执行完成",
+          title: ${defaultDoneTitle},
           summary: String(rawOut ?? ""),
           items: [],
         };
@@ -126,9 +225,18 @@ self.onmessage = async function(ev) {
 
   return new Promise<PluginExecutionOutcome>((resolve, reject) => {
     let settled = false;
+    let urlRevoked = false;
     let worker: Worker | null = null;
+    let timer: number | null = null;
 
     const cleanup = () => {
+      if (timer !== null) {
+        window.clearTimeout(timer);
+        timer = null;
+      }
+      if (effectiveSignal) {
+        effectiveSignal.removeEventListener("abort", handleAbort);
+      }
       if (worker) {
         try {
           worker.terminate();
@@ -137,60 +245,97 @@ self.onmessage = async function(ev) {
         }
         worker = null;
       }
-      URL.revokeObjectURL(blobUrl);
+      if (!urlRevoked) {
+        urlRevoked = true;
+        URL.revokeObjectURL(blobUrl);
+      }
     };
 
-    const timer = window.setTimeout(() => {
+    function handleAbort() {
       if (settled) return;
       settled = true;
       cleanup();
-      reject(new Error(`插件执行超时 (${timeoutMs}ms)，已被安全沙箱自动终止`));
+      reject(new Error(tr("插件执行已取消")));
+    }
+
+    if (effectiveSignal) {
+      if (effectiveSignal.aborted) {
+        handleAbort();
+        return;
+      }
+      effectiveSignal.addEventListener("abort", handleAbort, { once: true });
+    }
+
+    timer = window.setTimeout(() => {
+      if (settled) return;
+      settled = true;
+      cleanup();
+      reject(
+        new Error(
+          tr(`插件执行超时 (${timeoutMs}ms)，已被安全沙箱自动终止`),
+        ),
+      );
     }, timeoutMs);
 
     try {
       worker = new Worker(blobUrl);
     } catch (e) {
-      window.clearTimeout(timer);
+      settled = true;
       cleanup();
-      reject(new Error(`启动插件隔离沙箱失败：${String(e)}`));
+      const msg = e instanceof Error ? e.message : String(e);
+      reject(new Error(tr(`启动插件隔离沙箱失败：${msg}`)));
       return;
     }
 
     worker.onmessage = (ev: MessageEvent) => {
       if (settled) return;
       settled = true;
-      window.clearTimeout(timer);
       cleanup();
       const data = ev.data;
       if (data && data.ok) {
         api.recordPluginRun(plugin.manifest.id).catch(() => {});
         resolve(data.result as PluginExecutionOutcome);
       } else {
-        reject(new Error(String(data?.error || "插件运行异常")));
+        reject(new Error(tr(String(data?.error || "插件运行异常"))));
       }
+    };
+
+    worker.onmessageerror = () => {
+      if (settled) return;
+      settled = true;
+      cleanup();
+      reject(new Error(tr("插件沙箱消息反序列化失败")));
     };
 
     worker.onerror = (ev: ErrorEvent) => {
       if (settled) return;
       settled = true;
-      window.clearTimeout(timer);
       cleanup();
       reject(
         new Error(
           ev.message
-            ? `插件脚本语法或运行错误：${ev.message}`
-            : "插件沙箱运行错误",
+            ? tr(`插件脚本语法或运行错误：${ev.message}`)
+            : tr("插件沙箱运行错误"),
         ),
       );
     };
 
-    worker.postMessage({
-      pluginId: plugin.manifest.id,
-      pluginName: plugin.manifest.name,
-      settings: plugin.settings || {},
-      message: safeMessage,
-      accounts: safeAccounts,
-      messages: (messages || []).slice(0, 1500),
-    });
+    try {
+      worker.postMessage({
+        pluginId: plugin.manifest.id,
+        pluginName: plugin.manifest.name,
+        settings: plugin.settings || {},
+        message: safeMessage,
+        accounts: safeAccounts,
+        messages: safeMessages,
+      });
+    } catch (e) {
+      if (!settled) {
+        settled = true;
+        cleanup();
+        const msg = e instanceof Error ? e.message : String(e);
+        reject(new Error(tr(`向插件沙箱传递上下文失败：${msg}`)));
+      }
+    }
   });
 }

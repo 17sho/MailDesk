@@ -12,6 +12,7 @@ use crate::net_proxy::build_http_client;
 use crate::plugins;
 use crate::protocols_mail::test_imap_connection;
 use chrono::{DateTime, Duration as ChronoDuration, Local, Utc};
+use lru::LruCache;
 use regex::Regex;
 use reqwest::header::{HeaderMap, HeaderValue, ACCEPT, CONTENT_TYPE, COOKIE, ORIGIN, REFERER, SET_COOKIE, USER_AGENT};
 use reqwest::Method;
@@ -20,6 +21,7 @@ use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use std::collections::{HashMap, HashSet};
 use std::fs;
+use std::num::NonZeroUsize;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
@@ -103,6 +105,8 @@ pub struct StoredHmeAccount {
     pub last_validated: Option<String>,
     #[serde(default)]
     pub last_error: Option<String>,
+    #[serde(default)]
+    pub updated_at: Option<String>,
     pub created_at: String,
 }
 
@@ -162,6 +166,9 @@ struct PersistedHmeState {
     scheduler_last_round_at: Option<String>,
     #[serde(default)]
     scheduler_last_summary: String,
+    /// 用户在主账号列表中手动删除的 HME 虚拟账号邮箱忽略集（防止对账时自动复活）
+    #[serde(default)]
+    suppressed_desk_emails: HashSet<String>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -296,8 +303,10 @@ pub struct ICloudHmeRuntime {
     /// 最近一次成功拉取 mailws 的时间与按别名归属的新邮件统计
     mailws_recent_sync: Mutex<HashMap<String, RecentMailwsSyncEntry>>,
     alive_recent_probe: Mutex<HashMap<String, (Instant, Result<String, String>)>>,
-    /// 已检查过确认无需重复拉取的邮件 GUID
-    seen_non_alias_guids: Mutex<HashSet<String>>,
+    /// 已检查过确认无需重复拉取的邮件 GUID（LRU 容量上限 8192，防止常驻内存无限增长）
+    seen_non_alias_guids: Mutex<LruCache<String, ()>>,
+    /// 联动拉取已绑定真实转发接收邮箱的 15 秒冷却时间戳（key = 真实接收邮箱 account_id）
+    pub fwd_recent_sync: Mutex<HashMap<i64, Instant>>,
 }
 
 static GLOBAL_HME_RUNTIME: OnceLock<Arc<ICloudHmeRuntime>> = OnceLock::new();
@@ -331,8 +340,40 @@ impl ICloudHmeRuntime {
             mailws_locks: Mutex::new(HashMap::new()),
             mailws_recent_sync: Mutex::new(HashMap::new()),
             alive_recent_probe: Mutex::new(HashMap::new()),
-            seen_non_alias_guids: Mutex::new(HashSet::new()),
+            seen_non_alias_guids: Mutex::new(LruCache::new(NonZeroUsize::new(8192).unwrap())),
+            fwd_recent_sync: Mutex::new(HashMap::new()),
         }
+    }
+
+    /// 停止后台定时自动创建别名调度器（供应用退出与热更新重启统一销毁调用）
+    pub fn stop_scheduler(&self) {
+        if let Ok(mut guard) = self.scheduler_stop_tx.lock() {
+            if let Some(tx) = guard.take() {
+                let _ = tx.send(true);
+            }
+        }
+        self.scheduler_running.store(false, Ordering::SeqCst);
+        if let Ok(mut next_guard) = self.next_round_at.lock() {
+            *next_guard = None;
+        }
+    }
+
+    /// 检查并抢占真实转发接收邮箱的 15 秒联动拉取冷却窗口
+    pub fn try_claim_forwarding_sync(&self, real_account_id: i64) -> bool {
+        if real_account_id <= 0 {
+            return false;
+        }
+        let now = Instant::now();
+        if let Ok(mut guard) = self.fwd_recent_sync.lock() {
+            if let Some(&last_ts) = guard.get(&real_account_id) {
+                if now.duration_since(last_ts) < Duration::from_secs(15) {
+                    return false;
+                }
+            }
+            guard.insert(real_account_id, now);
+            return true;
+        }
+        false
     }
 
     pub fn account_mailws_lock(&self, hme_account_id: &str) -> Arc<tokio::sync::Mutex<()>> {
@@ -1907,8 +1948,18 @@ async fn persist_validated_account(
                 acc.status = "active".to_string();
                 acc.alias_total = total_cnt;
                 acc.alias_active = active_cnt;
-                acc.last_validated = Some(now_iso);
+                acc.last_validated = Some(now_iso.clone());
+                acc.updated_at = Some(now_iso);
                 acc.last_error = None;
+            }
+            if !icloud_lower.is_empty() {
+                state.suppressed_desk_emails.remove(&icloud_lower);
+            }
+            for al in &merged {
+                let low = al.email.trim().to_ascii_lowercase();
+                if !low.is_empty() {
+                    state.suppressed_desk_emails.remove(&low);
+                }
             }
             state.aliases_by_account.insert(existing_id.clone(), merged);
             save_hme_state(db, &state)?;
@@ -1949,8 +2000,18 @@ async fn persist_validated_account(
                 alias_active: active_cnt,
                 last_validated: Some(now_iso.clone()),
                 last_error: None,
+                updated_at: Some(now_iso.clone()),
                 created_at: now_iso,
             };
+            if !icloud_lower.is_empty() {
+                state.suppressed_desk_emails.remove(&icloud_lower);
+            }
+            for al in &fetched_aliases {
+                let low = al.email.trim().to_ascii_lowercase();
+                if !low.is_empty() {
+                    state.suppressed_desk_emails.remove(&low);
+                }
+            }
             state.accounts.insert(new_id.clone(), record);
             state
                 .aliases_by_account
@@ -2392,6 +2453,16 @@ pub async fn validate_icloud_hme_account(
                 acc.alias_active = active;
                 acc.last_validated = Some(Utc::now().to_rfc3339());
                 acc.last_error = None;
+                let ic_low = acc.icloud_email.trim().to_ascii_lowercase();
+                if !ic_low.is_empty() {
+                    state.suppressed_desk_emails.remove(&ic_low);
+                }
+            }
+            for al in &merged {
+                let low = al.email.trim().to_ascii_lowercase();
+                if !low.is_empty() {
+                    state.suppressed_desk_emails.remove(&low);
+                }
             }
             state
                 .aliases_by_account
@@ -2636,6 +2707,10 @@ pub async fn create_icloud_hme_aliases_batch(
                 .cloned()
                 .unwrap_or_default();
             for created in newly_created {
+                let low = created.email.trim().to_ascii_lowercase();
+                if !low.is_empty() {
+                    state.suppressed_desk_emails.remove(&low);
+                }
                 if !cur_list
                     .iter()
                     .any(|a| a.email.eq_ignore_ascii_case(&created.email))
@@ -3236,6 +3311,259 @@ pub fn configure_icloud_hme_scheduler(
     Ok(get_icloud_hme_workspace(&db, &runtime))
 }
 
+/// 根据当前插件激活状态与持久化配置同步启动或停止 HME 定时产号调度器
+pub fn sync_scheduler_with_persisted_state(
+    app: &AppHandle,
+    db: &Database,
+    paths: &AppPaths,
+    runtime: &Arc<ICloudHmeRuntime>,
+    logger: &Arc<AppLogger>,
+) {
+    if !plugins::is_icloud_hme_plugin_active(db, paths) {
+        runtime.stop_scheduler();
+        return;
+    }
+    let cfg = load_hme_state(db).scheduler_config;
+    if cfg.enabled {
+        let _ = configure_icloud_hme_scheduler(
+            app.clone(),
+            db.clone(),
+            runtime.clone(),
+            logger.clone(),
+            cfg,
+        );
+    } else {
+        runtime.stop_scheduler();
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct PortableHmeAccount {
+    pub id: String,
+    pub name: String,
+    #[serde(default)]
+    pub real_email: String,
+    #[serde(default)]
+    pub icloud_email: String,
+    #[serde(default)]
+    pub forward_to_email: String,
+    #[serde(default = "default_icloud_host")]
+    pub host: String,
+    #[serde(default)]
+    pub cookies: HashMap<String, String>,
+    #[serde(default)]
+    pub cookie_count: usize,
+    #[serde(default)]
+    pub webview_profile_id: String,
+    #[serde(default = "default_active_status")]
+    pub status: String,
+    #[serde(default)]
+    pub alias_total: usize,
+    #[serde(default)]
+    pub alias_active: usize,
+    #[serde(default)]
+    pub last_validated: Option<String>,
+    #[serde(default)]
+    pub last_error: Option<String>,
+    #[serde(default)]
+    pub updated_at: Option<String>,
+    pub created_at: String,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct PortableHmeState {
+    #[serde(default)]
+    accounts: HashMap<String, PortableHmeAccount>,
+    #[serde(default)]
+    aliases_by_account: HashMap<String, Vec<StoredHmeAlias>>,
+    #[serde(default)]
+    scheduler_config: ICloudHmeSchedulerConfig,
+    #[serde(default)]
+    scheduler_total_created: usize,
+    #[serde(default)]
+    scheduler_last_round_at: Option<String>,
+    #[serde(default)]
+    scheduler_last_summary: String,
+    #[serde(default)]
+    suppressed_desk_emails: HashSet<String>,
+}
+
+/// 导出跨设备可迁移的 iCloud HME 完整状态（将每个母号的 `encrypted_cookies` 用源机 `db.cipher()` 解密为明文放入归档，由 `.mdbak` 主密码加密保护）
+pub fn export_portable_state_json(db: &Database) -> Result<Option<String>, String> {
+    let state = load_hme_state(db);
+    if state.accounts.is_empty()
+        && state.aliases_by_account.is_empty()
+        && !state.scheduler_config.enabled
+        && state.suppressed_desk_emails.is_empty()
+    {
+        return Ok(None);
+    }
+
+    let mut portable_accounts = HashMap::with_capacity(state.accounts.len());
+    for (id, acc) in state.accounts {
+        let cookies = if acc.encrypted_cookies.trim().is_empty() {
+            HashMap::new()
+        } else {
+            decrypt_cookies_map(db, &acc.encrypted_cookies)?
+        };
+        let cookie_count = if cookies.is_empty() {
+            acc.cookie_count
+        } else {
+            cookies.len()
+        };
+        portable_accounts.insert(
+            id,
+            PortableHmeAccount {
+                id: acc.id,
+                name: acc.name,
+                real_email: acc.real_email,
+                icloud_email: acc.icloud_email,
+                forward_to_email: acc.forward_to_email,
+                host: acc.host,
+                cookies,
+                cookie_count,
+                webview_profile_id: acc.webview_profile_id,
+                status: acc.status,
+                alias_total: acc.alias_total,
+                alias_active: acc.alias_active,
+                last_validated: acc.last_validated,
+                last_error: acc.last_error,
+                updated_at: acc.updated_at,
+                created_at: acc.created_at,
+            },
+        );
+    }
+
+    let portable = PortableHmeState {
+        accounts: portable_accounts,
+        aliases_by_account: state.aliases_by_account,
+        scheduler_config: state.scheduler_config,
+        scheduler_total_created: state.scheduler_total_created,
+        scheduler_last_round_at: state.scheduler_last_round_at,
+        scheduler_last_summary: state.scheduler_last_summary,
+        suppressed_desk_emails: state.suppressed_desk_emails,
+    };
+    let json_str = serde_json::to_string(&portable)
+        .map_err(|e| format!("序列化 iCloud HME 备份数据失败: {e}"))?;
+    Ok(Some(json_str))
+}
+
+/// 从 `.mdbak` 全量备份恢复 iCloud HME 母号状态与别名（使用目标机 `db.cipher()` 重新加密写回 `icloud_hme_state_v1`）
+pub fn import_portable_state_json(db: &Database, raw_json: &str) -> Result<(), String> {
+    if raw_json.trim().is_empty() {
+        return Ok(());
+    }
+    let portable: PortableHmeState = serde_json::from_str(raw_json)
+        .map_err(|e| format!("解析备份中的 iCloud HME 状态失败: {e}"))?;
+
+    let mut restored_accounts = HashMap::with_capacity(portable.accounts.len());
+    for (id, p_acc) in portable.accounts {
+        let (encrypted_cookies, cookie_count) = if p_acc.cookies.is_empty() {
+            (String::new(), p_acc.cookie_count)
+        } else {
+            let enc = encrypt_cookies_map(db, &p_acc.cookies)?;
+            (enc, p_acc.cookies.len())
+        };
+        restored_accounts.insert(
+            id,
+            StoredHmeAccount {
+                id: p_acc.id,
+                name: p_acc.name,
+                real_email: p_acc.real_email,
+                icloud_email: p_acc.icloud_email,
+                forward_to_email: p_acc.forward_to_email,
+                host: p_acc.host,
+                encrypted_cookies,
+                cookie_count,
+                webview_profile_id: p_acc.webview_profile_id,
+                status: p_acc.status,
+                alias_total: p_acc.alias_total,
+                alias_active: p_acc.alias_active,
+                last_validated: p_acc.last_validated,
+                last_error: p_acc.last_error,
+                updated_at: p_acc.updated_at,
+                created_at: p_acc.created_at,
+            },
+        );
+    }
+
+    let state = PersistedHmeState {
+        accounts: restored_accounts,
+        aliases_by_account: portable.aliases_by_account,
+        scheduler_config: portable.scheduler_config,
+        scheduler_total_created: portable.scheduler_total_created,
+        scheduler_last_round_at: portable.scheduler_last_round_at,
+        scheduler_last_summary: portable.scheduler_last_summary,
+        suppressed_desk_emails: portable.suppressed_desk_emails,
+    };
+
+    let rt = global_runtime();
+    let _guard = rt
+        .state_lock
+        .lock()
+        .unwrap_or_else(|p| p.into_inner());
+    save_hme_state(db, &state)?;
+    if let Ok(mut cache) = rt.alive_recent_probe.lock() {
+        cache.clear();
+    }
+    if let Ok(mut sync_cache) = rt.mailws_recent_sync.lock() {
+        sync_cache.clear();
+    }
+    Ok(())
+}
+
+/// 按 Cookie Key 安全合并写回会话旋转后的新 Cookie；
+/// 若同步期间母号 `updated_at` 已被新登录/手动续期更新，则同名 Cookie 保留新登录的最新值，绝不盲目用旧快照整块覆盖。
+fn merge_and_persist_rotated_hme_cookies(
+    db: &Database,
+    runtime: &ICloudHmeRuntime,
+    hme_account_id: &str,
+    snapshot_updated_at: Option<&str>,
+    session_cookies: &HashMap<String, String>,
+    mark_active: bool,
+) {
+    if session_cookies.is_empty() {
+        return;
+    }
+    let Ok(_g) = runtime.state_lock.lock() else {
+        return;
+    };
+    let mut st = load_hme_state(db);
+    let Some(a) = st.accounts.get_mut(hme_account_id) else {
+        return;
+    };
+    let latest_db_cookies = if a.encrypted_cookies.trim().is_empty() {
+        HashMap::new()
+    } else {
+        decrypt_cookies_map(db, &a.encrypted_cookies).unwrap_or_default()
+    };
+    let concurrently_relogged = a.updated_at.as_deref() != snapshot_updated_at;
+    let merged = if concurrently_relogged {
+        let mut m = session_cookies.clone();
+        for (k, v) in latest_db_cookies {
+            m.insert(k, v);
+        }
+        m
+    } else {
+        let mut m = latest_db_cookies;
+        for (k, v) in session_cookies {
+            m.insert(k.clone(), v.clone());
+        }
+        m
+    };
+    if let Ok(enc) = encrypt_cookies_map(db, &merged) {
+        a.encrypted_cookies = enc;
+        a.cookie_count = merged.len();
+        if mark_active && !concurrently_relogged {
+            a.status = "active".to_string();
+            a.last_error = None;
+        }
+        let _ = save_hme_state(db, &st);
+    }
+}
+
 // ======================== 自动同步别名到「邮箱」主列表 + 免密 iCloud Webmail 拉信引擎 ========================
 
 pub fn is_icloud_hme_alias_account(acc: &EmailAccount) -> bool {
@@ -3270,38 +3598,140 @@ fn cleanup_empty_icloud_hme_group(db: &Database) -> Result<bool, String> {
     Ok(false)
 }
 
+/// 将用户在主界面「邮箱」列表中手动删除的 HME 虚拟账号邮箱记入忽略集，防止后续对账时自动复活
+pub fn suppress_deleted_hme_desk_emails(
+    db: &Database,
+    runtime: &ICloudHmeRuntime,
+    emails: &[String],
+) {
+    let cleaned: Vec<String> = emails
+        .iter()
+        .map(|e| e.trim().to_ascii_lowercase())
+        .filter(|e| !e.is_empty() && e.contains('@'))
+        .collect();
+    if cleaned.is_empty() {
+        return;
+    }
+    if let Ok(_guard) = runtime.state_lock.lock() {
+        let mut state = load_hme_state(db);
+        let mut dirty = false;
+        for em in cleaned {
+            if state.suppressed_desk_emails.insert(em) {
+                dirty = true;
+            }
+        }
+        if dirty {
+            let _ = save_hme_state(db, &state);
+        }
+    }
+}
+
+/// 当用户手动重新添加同邮箱账号时，将其从 HME 虚拟账号忽略集中移出
+pub fn unsuppress_hme_desk_emails(
+    db: &Database,
+    runtime: &ICloudHmeRuntime,
+    emails: &[String],
+) {
+    let cleaned: Vec<String> = emails
+        .iter()
+        .map(|e| e.trim().to_ascii_lowercase())
+        .filter(|e| !e.is_empty() && e.contains('@'))
+        .collect();
+    if cleaned.is_empty() {
+        return;
+    }
+    if let Ok(_guard) = runtime.state_lock.lock() {
+        let mut state = load_hme_state(db);
+        let mut dirty = false;
+        for em in cleaned {
+            if state.suppressed_desk_emails.remove(&em) {
+                dirty = true;
+            }
+        }
+        if dirty {
+            let _ = save_hme_state(db, &state);
+        }
+    }
+}
+
+/// 查找某个 iCloud HME 虚拟别名账号所属父账号在本地库内已绑定的真实转发接收邮箱（非 `icloud_hme` 虚拟号）
+pub fn resolve_bound_forwarding_account(
+    db: &Database,
+    alias_acc: &EmailAccount,
+) -> Option<EmailAccount> {
+    if !is_icloud_hme_alias_account(alias_acc) {
+        return None;
+    }
+    let state = load_hme_state(db);
+    let alias_low = alias_acc.email.trim().to_ascii_lowercase();
+    let cid = alias_acc.client_id.trim();
+
+    let parent_acc = if !cid.is_empty() {
+        state.accounts.get(cid)
+    } else {
+        None
+    }
+    .or_else(|| {
+        for (aid, list) in &state.aliases_by_account {
+            if list.iter().any(|a| a.email.trim().eq_ignore_ascii_case(&alias_low)) {
+                if let Some(acc) = state.accounts.get(aid) {
+                    return Some(acc);
+                }
+            }
+        }
+        state
+            .accounts
+            .values()
+            .find(|acc| acc.icloud_email.trim().eq_ignore_ascii_case(&alias_low))
+    })?;
+
+    let mut candidates = Vec::new();
+    for raw in [
+        parent_acc.forward_to_email.as_str(),
+        parent_acc.icloud_email.as_str(),
+        parent_acc.real_email.as_str(),
+    ] {
+        let clean = raw.trim().to_ascii_lowercase();
+        if !clean.is_empty() && clean.contains('@') && !candidates.contains(&clean) {
+            candidates.push(clean);
+        }
+    }
+    if candidates.is_empty() {
+        return None;
+    }
+
+    let all_accounts = db.list_accounts().ok()?;
+    for cand in &candidates {
+        if let Some(real_acc) = all_accounts.iter().find(|m| {
+            !is_icloud_hme_alias_account(m) && m.email.trim().eq_ignore_ascii_case(cand)
+        }) {
+            return Some(real_acc.clone());
+        }
+    }
+    None
+}
+
 /// 将已登录 iCloud+ 账号下的隐藏邮件别名（以及主 @icloud.com 收件箱）自动同步到主界面「邮箱」菜单；
-/// 若 `official.icloud-hme-suite` 插件未安装或已停用，则立即撤回全部同步的虚拟别名账号与空分组。
+/// 若 `official.icloud-hme-suite` 插件未安装或暂时停用，仅停止后台定时产号调度器，绝不物理删除 `icloud_hme` 虚拟账号及本地历史邮件/备注/`.eml`！
 pub fn reconcile_icloud_hme_to_maildesk_accounts(
     db: &Database,
     paths: &AppPaths,
 ) -> Result<bool, String> {
-    let existing_accounts = db.list_accounts()?;
-
-    if !plugins::is_plugin_installed_and_enabled(db, "official.icloud-hme-suite") {
-        let mut changed = false;
-        let purge_ids: Vec<i64> = existing_accounts
-            .iter()
-            .filter(|a| is_icloud_hme_alias_account(a))
-            .filter_map(|a| a.account_id)
-            .collect();
-        if !purge_ids.is_empty() {
-            let _ = db.delete_accounts(&purge_ids, &paths.eml_dir)?;
-            changed = true;
-        }
-        if cleanup_empty_icloud_hme_group(db).unwrap_or(false) {
-            changed = true;
-        }
-        return Ok(changed);
+    if !plugins::is_icloud_hme_plugin_active(db, paths) {
+        global_runtime().stop_scheduler();
+        return Ok(false);
     }
+
+    let existing_accounts = db.list_accounts()?;
 
     let state = load_hme_state(db);
     let mut desired: HashMap<String, DesiredHmeSyncEntry<'_>> = HashMap::new();
 
     for (acc_id, acc) in &state.accounts {
-        // 同步主 @icloud.com 云端收件箱条目（确保直接发往主号或隐藏收件人的信件也 100% 可见）
+        // 同步主 @icloud.com 云端收件箱条目（跳过用户已手动从主列表删除并记入忽略集的邮箱）
         let primary_ic = acc.icloud_email.trim().to_ascii_lowercase();
         if !primary_ic.is_empty()
+            && !state.suppressed_desk_emails.contains(&primary_ic)
             && (primary_ic.ends_with("@icloud.com")
                 || primary_ic.ends_with("@me.com")
                 || primary_ic.ends_with("@mac.com"))
@@ -3320,7 +3750,10 @@ pub fn reconcile_icloud_hme_to_maildesk_accounts(
         if let Some(list) = state.aliases_by_account.get(acc_id) {
             for alias in list {
                 let low = alias.email.trim().to_ascii_lowercase();
-                if !low.is_empty() && low.contains('@') {
+                if !low.is_empty()
+                    && low.contains('@')
+                    && !state.suppressed_desk_emails.contains(&low)
+                {
                     desired.insert(
                         low,
                         DesiredHmeSyncEntry {
@@ -4210,7 +4643,15 @@ pub async fn sync_icloud_hme_mailws_for_hme_account(
         }
     }
 
-    let (host, cookies, acc_real_email, mut acc_icloud_email, mut acc_forward_to, mut alias_emails_set) = {
+    let (
+        host,
+        cookies,
+        acc_real_email,
+        mut acc_icloud_email,
+        mut acc_forward_to,
+        mut alias_emails_set,
+        snapshot_updated_at,
+    ) = {
         let state = load_hme_state(db);
         let acc = state
             .accounts
@@ -4233,6 +4674,7 @@ pub async fn sync_icloud_hme_mailws_for_hme_account(
             acc.icloud_email.trim().to_ascii_lowercase(),
             acc.forward_to_email.trim().to_ascii_lowercase(),
             aliases,
+            acc.updated_at.clone(),
         )
     };
 
@@ -4715,7 +5157,7 @@ pub async fn sync_icloud_hme_mailws_for_hme_account(
                 if matched_targets.is_empty() {
                     if !envelope_addrs.is_empty() {
                         if let Ok(mut g) = runtime.seen_non_alias_guids.lock() {
-                            g.insert(row.guid.clone());
+                            g.put(row.guid.clone(), ());
                         }
                     }
                     continue;
@@ -4758,19 +5200,15 @@ pub async fn sync_icloud_hme_mailws_for_hme_account(
         }
     }
 
-    // 写回可能旋转更新的 mailws Set-Cookie
-    if let Ok(enc) = encrypt_cookies_map(db, &client.cookies) {
-        if let Ok(_g) = runtime.state_lock.lock() {
-            let mut st = load_hme_state(db);
-            if let Some(a) = st.accounts.get_mut(hme_account_id) {
-                a.encrypted_cookies = enc;
-                a.cookie_count = client.cookies.len();
-                a.status = "active".to_string();
-                a.last_error = None;
-            }
-            let _ = save_hme_state(db, &st);
-        }
-    }
+    // 按 Cookie Key 合并写回可能旋转更新的 mailws Set-Cookie（若期间母号已被新登录更新则保留新登录最新值）
+    merge_and_persist_rotated_hme_cookies(
+        db,
+        runtime,
+        hme_account_id,
+        snapshot_updated_at.as_deref(),
+        &client.cookies,
+        true,
+    );
 
     let mut total_fetched = 0usize;
     let mut total_inserted = 0usize;
@@ -4929,7 +5367,7 @@ pub async fn refresh_icloud_hme_mails(
     Ok((total_new, get_icloud_hme_workspace(db, runtime)))
 }
 
-/// 批量测活或单号连接测试：同一 iCloud+ 主号下 15 秒内复用同一次会话握手结果，避免触发 Apple 风控
+/// 批量测活或单号连接测试：同一 iCloud+ 主号 + 同一代理出口下 15 秒内复用同一次会话握手结果，避免触发 Apple 风控
 pub async fn probe_hme_alias_alive(
     db: &Database,
     account: &EmailAccount,
@@ -4943,32 +5381,66 @@ pub async fn probe_hme_alias_alive(
     let lock = runtime.account_mailws_lock(hme_id);
     let _guard = lock.lock().await;
 
+    let target_email_low = account.email.trim().to_ascii_lowercase();
+    let proxy_identity = proxy
+        .map(|p| p.identity())
+        .unwrap_or_else(|| "direct".to_string());
+    let cache_key = format!("{hme_id}::{proxy_identity}");
+
+    let (host, cookies, snapshot_updated_at, is_deactivated_alias) = {
+        let state = load_hme_state(db);
+        let acc = state
+            .accounts
+            .get(hme_id)
+            .ok_or_else(|| "关联的 iCloud+ 主账号已不存在".to_string())?;
+        let deactivated = state
+            .aliases_by_account
+            .get(hme_id)
+            .and_then(|list| {
+                list.iter()
+                    .find(|al| al.email.trim().eq_ignore_ascii_case(&target_email_low))
+            })
+            .map(|al| !al.active)
+            .unwrap_or(false);
+        let cookies = decrypt_cookies_map(db, &acc.encrypted_cookies)?;
+        (
+            acc.host.clone(),
+            cookies,
+            acc.updated_at.clone(),
+            deactivated,
+        )
+    };
+
+    if is_deactivated_alias {
+        return Err("该 iCloud 隐藏别名已在云端停用转发".to_string());
+    }
+
     if let Ok(cache) = runtime.alive_recent_probe.lock() {
-        if let Some((ts, res)) = cache.get(hme_id) {
+        if let Some((ts, res)) = cache.get(&cache_key) {
             if ts.elapsed() < Duration::from_secs(15) {
                 return res.clone();
             }
         }
     }
 
-    let (host, cookies) = {
-        let state = load_hme_state(db);
-        let acc = state
-            .accounts
-            .get(hme_id)
-            .ok_or_else(|| "关联的 iCloud+ 主账号已不存在".to_string())?;
-        let cookies = decrypt_cookies_map(db, &acc.encrypted_cookies)?;
-        (acc.host.clone(), cookies)
-    };
-
     let mut client = ICloudHmeClient::new(cookies, &host, proxy)?;
     let probe_res = match client.validate_session().await {
-        Ok(id) => Ok(format!("iCloud+ 会话有效 ({})", id.apple_id)),
+        Ok(id) => {
+            merge_and_persist_rotated_hme_cookies(
+                db,
+                &runtime,
+                hme_id,
+                snapshot_updated_at.as_deref(),
+                &client.cookies,
+                true,
+            );
+            Ok(format!("iCloud+ 会话有效 ({})", id.apple_id))
+        }
         Err(e) => Err(friendly_icloud_error(Some(&e))),
     };
 
     if let Ok(mut cache) = runtime.alive_recent_probe.lock() {
-        cache.insert(hme_id.to_string(), (Instant::now(), probe_res.clone()));
+        cache.insert(cache_key, (Instant::now(), probe_res.clone()));
     }
     probe_res
 }

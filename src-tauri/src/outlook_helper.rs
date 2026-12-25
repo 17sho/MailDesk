@@ -7,7 +7,10 @@ use crate::enterprise::{copy_text_with_optional_burn, generate_totp_code};
 use crate::net_proxy::{
     build_http_client, ensure_local_webview_socks5_bridge, ComplianceThrottle,
 };
-use crate::oauth::{resolve_authorized_email, DEFAULT_MICROSOFT_PUBLIC_CLIENT_ID};
+use crate::oauth::{
+    accept_dual_stack_loopback, invalidate_cached_oauth_token, read_oauth_callback_request_path,
+    resolve_authorized_email, DEFAULT_MICROSOFT_PUBLIC_CLIENT_ID,
+};
 use crate::AppState;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use base64::Engine;
@@ -19,9 +22,8 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use tauri::{AppHandle, Emitter, Manager, WebviewUrl, WebviewWindowBuilder, WindowEvent};
-use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::io::AsyncWriteExt;
 use tokio::net::TcpListener;
-use tokio::time::timeout;
 use url::Url;
 use uuid::Uuid;
 
@@ -65,10 +67,17 @@ pub fn purge_stale_webview_profiles(paths: &AppPaths) {
     }
 }
 
-/// 主窗口确认退出软件时，一并安全关闭全部隔离授权与养护子窗口，避免子窗口阻止进程退出
+/// 主窗口确认退出软件或触发隐私锁屏时，一并安全关闭全部隔离授权、养护与 iCloud 登录子窗口，避免子窗口泄漏或阻止进程退出
 pub fn close_all_auxiliary_webviews(app: &AppHandle) {
+    let hme_rt = crate::icloud_hme::global_runtime();
+    hme_rt.login_seq.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+    hme_rt.login_active.store(false, std::sync::atomic::Ordering::SeqCst);
+
     for (label, win) in app.webview_windows() {
-        if label.starts_with("md_oauth_") || label.starts_with("md_maint_") {
+        if label.starts_with("md_oauth_")
+            || label.starts_with("md_maint_")
+            || label == "icloud-hme-login"
+        {
             let _ = win.close();
         }
     }
@@ -285,6 +294,8 @@ pub async fn authorize_oauth_isolated_webview(
         .await
         .map_err(|e| format!("无法绑定本地隔离授权回调端口: {e}"))?;
     let cb_port = listener.local_addr().map_err(|e| e.to_string())?.port();
+    let listener_v6 = TcpListener::bind(("[::1]", cb_port)).await.ok();
+    let _callback_port_guard = crate::net_proxy::register_local_oauth_callback_port(cb_port);
     let redirect_uri = format!("http://localhost:{cb_port}");
 
     let auth_url = if is_google {
@@ -413,7 +424,10 @@ pub async fn authorize_oauth_isolated_webview(
     tokio::pin!(closed_rx);
     let code = loop {
         let accept_res = tokio::select! {
-            acc_res = tokio::time::timeout_at(deadline, listener.accept()) => acc_res,
+            acc_res = tokio::time::timeout_at(
+                deadline,
+                accept_dual_stack_loopback(&listener, listener_v6.as_ref()),
+            ) => acc_res,
             _ = &mut closed_rx => {
                 return Err("已关闭隔离授权窗口，登录已取消".to_string());
             }
@@ -432,20 +446,8 @@ pub async fn authorize_oauth_isolated_webview(
             }
         };
 
-        let mut buf = vec![0u8; 8192];
-        let Ok(Ok(n)) = timeout(Duration::from_secs(5), socket.read(&mut buf)).await else {
+        let Some(req_path) = read_oauth_callback_request_path(&mut socket).await else {
             // 忽略 WebView2 预连接空闲套接字，继续等待真实回调
-            continue;
-        };
-        if n == 0 {
-            continue;
-        }
-        let req_text = String::from_utf8_lossy(&buf[..n]);
-        let Some(req_path) = req_text
-            .lines()
-            .next()
-            .and_then(|line| line.split_whitespace().nth(1))
-        else {
             continue;
         };
 
@@ -578,12 +580,17 @@ pub async fn authorize_oauth_isolated_webview(
 
     let prov_norm = if is_google { "google" } else { "microsoft" }.to_string();
 
-    // 若针对已有账号发起隔离授权（例如纯密码号转 OAuth2 Token），自动加密写回该账号并广播同步事件
+    // 若针对已有账号发起隔离授权（例如纯密码号转 OAuth2 Token 或重抓令牌），结合令牌受众与原协议安全加密写回并广播同步事件
     if let Some(aid) = account_id {
-        if let Ok(updated) =
-            st.db
-                .update_account_oauth_bundle(aid, &cid, &t, &refresh_token, &prov_norm)
-        {
+        if let Ok(updated) = st.db.update_account_oauth_bundle_with_hint(
+            aid,
+            &cid,
+            &t,
+            &refresh_token,
+            &prov_norm,
+            Some(access_token),
+        ) {
+            invalidate_cached_oauth_token(Some(aid), &updated.email);
             st.db.record_audit(
                 "outlook_isolated_oauth",
                 "success",
@@ -897,6 +904,7 @@ fn handle_maintenance_bridge_call(
             }
             "save_password" => match st.db.update_account_secret_only(account_id, &val) {
                 Ok(updated) => {
+                    invalidate_cached_oauth_token(Some(account_id), &updated.email);
                     st.db.record_audit(
                         "outlook_change_password",
                         "success",
@@ -943,6 +951,8 @@ fn handle_maintenance_bridge_call(
                     .update_account_primary_email(account_id, &val, &note_tag)
                 {
                     Ok(updated) => {
+                        invalidate_cached_oauth_token(Some(account_id), &old_email);
+                        invalidate_cached_oauth_token(Some(account_id), &updated.email);
                         st.db.record_audit(
                             "outlook_update_alias",
                             "success",

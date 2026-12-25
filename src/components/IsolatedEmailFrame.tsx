@@ -243,6 +243,8 @@ export const IsolatedEmailFrame: React.FC<IsolatedEmailFrameProps> = ({
 }) => {
   const iframeRef = useRef<HTMLIFrameElement | null>(null);
   const plainRef = useRef<HTMLDivElement | null>(null);
+  const highlightKeywordRef = useRef<string | undefined>(highlightKeyword);
+  highlightKeywordRef.current = highlightKeyword;
   const scale = useMemo(() => computeFontMetrics(fontSize).scale, [fontSize]);
 
   const resolvedThemeId =
@@ -263,18 +265,11 @@ export const IsolatedEmailFrame: React.FC<IsolatedEmailFrameProps> = ({
         : "";
     let injected = `${SCROLLBAR_STYLE}${zoomHint}`;
     if (darkAdapt) {
-      const low = html.toLowerCase();
-      if (
-        low.includes("prefers-color-scheme: dark") ||
-        low.includes("prefers-color-scheme:dark")
-      ) {
-        injected += `<style>html,body{background-color:${darkPreset.nativeDarkBg};color:#e2e8f0;color-scheme:dark;}</style>`;
-      } else {
-        injected += darkPreset.css;
-      }
+      // 统一注入主题定制智能反色护眼样式（避免自带 prefers-color-scheme: dark 的邮件在浅色系统下呈现刺眼白底白字）
+      injected += darkPreset.css;
     }
-    return html.includes("</head>")
-      ? html.replace("</head>", `${injected}</head>`)
+    return /<\/head>/i.test(html)
+      ? html.replace(/<\/head>/i, () => `${injected}</head>`)
       : `${injected}${html}`;
   }, [html, usesHtml, darkAdapt, scale, darkPreset]);
 
@@ -434,14 +429,14 @@ export const IsolatedEmailFrame: React.FC<IsolatedEmailFrameProps> = ({
           );
         };
 
-        if (ev.key === "Escape" || ev.key === "F5") {
+        if (ev.key === "Escape" || ev.key === "F5" || ev.key === "F3") {
           forwardToHost();
           return;
         }
         if (
           (ev.ctrlKey || ev.metaKey) &&
           !ev.altKey &&
-          ["k", "l", ",", "n", "i", "m"].includes(k)
+          ["k", "l", ",", "n", "i", "m", "f"].includes(k)
         ) {
           forwardToHost();
           return;
@@ -456,8 +451,12 @@ export const IsolatedEmailFrame: React.FC<IsolatedEmailFrameProps> = ({
               activeEl!.isContentEditable);
           const hasSelection =
             (doc.getSelection()?.toString() ?? "").trim() !== "";
+          const hasModalBackdrop = Boolean(
+            document.querySelector(".md-modal-backdrop"),
+          );
           const normKey = ev.key.length === 1 ? k : ev.key;
           if (
+            !hasModalBackdrop &&
             !isEditable &&
             !hasSelection &&
             [
@@ -468,8 +467,6 @@ export const IsolatedEmailFrame: React.FC<IsolatedEmailFrameProps> = ({
               "u",
               "r",
               "f",
-              "ArrowUp",
-              "ArrowDown",
               "Delete",
               "Backspace",
             ].includes(normKey)
@@ -479,11 +476,10 @@ export const IsolatedEmailFrame: React.FC<IsolatedEmailFrameProps> = ({
           }
         }
         if (
-          ev.key === "F3" ||
           ev.key === "F7" ||
           ev.key === "F12" ||
           ((ev.ctrlKey || ev.metaKey) &&
-            ["r", "p", "s", "u", "g", "f", "j"].includes(k)) ||
+            ["r", "p", "s", "u", "g", "j"].includes(k)) ||
           (ev.altKey && (ev.key === "ArrowLeft" || ev.key === "ArrowRight"))
         ) {
           ev.preventDefault();
@@ -494,7 +490,7 @@ export const IsolatedEmailFrame: React.FC<IsolatedEmailFrameProps> = ({
       };
       doc.addEventListener("keydown", keyHandler);
       doc.addEventListener("wheel", wheelHandler, { passive: false });
-      applyIframeKeywordHighlights(doc, highlightKeyword);
+      applyIframeKeywordHighlights(doc, highlightKeywordRef.current);
       return () => {
         doc.removeEventListener("click", handler);
         doc.removeEventListener("contextmenu", ctxHandler);

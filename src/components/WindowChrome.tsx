@@ -1,9 +1,11 @@
-import React, { useEffect, useRef, useState } from "react";
+import React, { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { api } from "../api";
 import { useLocale } from "../i18n/core";
 import { AnimatePresence, motion } from "framer-motion";
 import {
+  BookOpen,
   ChevronDown,
   Command,
   Copy as RestoreIcon,
@@ -274,7 +276,7 @@ export const CustomTitlebar: React.FC<CustomTitlebarProps> = ({
       } py-1 shrink-0 select-none z-30`}
     >
       {/* 左侧品牌徽标 + 动态安全/取件/实时接码胶囊 */}
-      <div className="flex flex-1 items-center gap-2 min-w-0">
+      <div className="flex flex-1 items-center gap-2 min-w-0 overflow-hidden">
         <div className="flex items-center gap-2 shrink-0">
           <div
             className="relative flex h-[1.95rem] w-[1.95rem] shrink-0 items-center justify-center overflow-visible"
@@ -298,13 +300,22 @@ export const CustomTitlebar: React.FC<CustomTitlebarProps> = ({
           </div>
         </div>
 
-        {/* 全局命令唤醒条 */}
+        {/* 全局命令唤醒条（窄窗/大字号下自动收缩为紧凑图标钮，避免挤压右侧按钮） */}
+        <motion.button
+          data-no-drag
+          whileTap={{ scale: 0.95 }}
+          onClick={onOpenCommandPalette}
+          title={`打开全局命令与搜索面板 (${modCombo("K")})`}
+          className="md-hover-accent-border inline-flex xl:hidden h-7 w-7 shrink-0 items-center justify-center rounded-xl border border-slate-200/85 dark:border-white/10 bg-slate-100/70 dark:bg-white/[0.04] text-slate-500 dark:text-slate-400 hover:text-slate-800 dark:hover:text-slate-200 transition cursor-pointer"
+        >
+          <Command className="h-3.5 w-3.5" />
+        </motion.button>
         <motion.button
           data-no-drag
           whileTap={{ scale: 0.97 }}
           onClick={onOpenCommandPalette}
           title={`打开全局命令与搜索面板 (${modCombo("K")})`}
-          className="md-fs-sm md-hover-accent-border hidden lg:inline-flex items-center gap-1.5 rounded-xl border border-slate-200/85 dark:border-white/10 bg-slate-100/70 dark:bg-white/[0.04] px-2.5 py-1 text-slate-500 dark:text-slate-400 hover:text-slate-800 dark:hover:text-slate-200 transition cursor-pointer whitespace-nowrap min-w-0"
+          className="md-fs-sm md-hover-accent-border hidden xl:inline-flex items-center gap-1.5 rounded-xl border border-slate-200/85 dark:border-white/10 bg-slate-100/70 dark:bg-white/[0.04] px-2.5 py-1 text-slate-500 dark:text-slate-400 hover:text-slate-800 dark:hover:text-slate-200 transition cursor-pointer whitespace-nowrap min-w-0"
         >
           <Command className="h-3 w-3 shrink-0" />
           <span className="hidden 2xl:inline truncate">搜索账号、验证码或命令…</span>
@@ -501,7 +512,7 @@ export const CustomTitlebar: React.FC<CustomTitlebarProps> = ({
       </div>
 
       {/* 右侧：更新胶囊 + 多主题画廊色盘 + 日夜快切 + Windows 11 窗口控制键（左侧伸展空白区完整开放窗口拖动） */}
-      <div className="flex flex-1 self-stretch items-center justify-end shrink-0">
+      <div className="flex flex-1 min-w-0 self-stretch items-center justify-end">
         {updateInfo?.hasUpdate && (
           <motion.button
             initial={{ scale: 0.9, opacity: 0 }}
@@ -519,14 +530,16 @@ export const CustomTitlebar: React.FC<CustomTitlebarProps> = ({
               updateState === "ready"
                 ? "bg-gradient-to-r from-emerald-500 to-teal-600"
                 : "md-accent-gradient"
-            } md-fs-sm mr-2 inline-flex items-center gap-1 rounded-full px-2.5 py-1 font-bold text-white shadow-sm cursor-pointer whitespace-nowrap`}
+            } md-fs-sm mr-2 inline-flex max-w-[10.5rem] min-w-0 items-center gap-1 rounded-full px-2.5 py-1 font-bold text-white shadow-sm cursor-pointer whitespace-nowrap`}
           >
             <Sparkles className="h-3 w-3 shrink-0" />
-            {updateState === "ready"
-              ? `重启升级 v${updateInfo.latestVersion}`
-              : updateState === "downloading"
-                ? `后台更新 ${updatePercent ?? 0}%`
-                : `v${updateInfo.latestVersion}`}
+            <span className="truncate">
+              {updateState === "ready"
+                ? `重启升级 v${updateInfo.latestVersion}`
+                : updateState === "downloading"
+                  ? `后台更新 ${updatePercent ?? 0}%`
+                  : `v${updateInfo.latestVersion}`}
+            </span>
           </motion.button>
         )}
 
@@ -835,7 +848,7 @@ export const CustomTitlebar: React.FC<CustomTitlebarProps> = ({
 
         {/* Windows 标准标题栏三键（macOS 使用左上角系统原生红黄绿控制钮） */}
         {!IS_MAC && (
-          <div className="flex self-stretch items-stretch">
+          <div className="flex shrink-0 self-stretch items-stretch">
             <button
               onClick={() => appWindow.minimize()}
               title="最小化"
@@ -919,6 +932,7 @@ interface SlimNavRailProps {
   ) => void;
   onExportEncryptedBackup: () => void;
   onImportEncryptedBackup: () => void;
+  onOpenUserGuide: () => void;
   onOpenSettings: () => void;
 }
 
@@ -935,20 +949,44 @@ export const SlimNavRail: React.FC<SlimNavRailProps> = ({
   onExportBundle,
   onExportEncryptedBackup,
   onImportEncryptedBackup,
+  onOpenUserGuide,
   onOpenSettings,
 }) => {
   useLocale();
   const [exportOpen, setExportOpen] = useState(false);
+  const exportBtnRef = useRef<HTMLButtonElement | null>(null);
+  const exportMenuRef = useRef<HTMLDivElement | null>(null);
+  const [exportPos, setExportPos] = useState<{ top: number; left: number }>({
+    top: 200,
+    left: 80,
+  });
 
   useEffect(() => {
     const close = () => setExportOpen(false);
     window.addEventListener("click", close);
+    window.addEventListener("resize", close);
     window.addEventListener("maildesk-app-locked", close);
     return () => {
       window.removeEventListener("click", close);
+      window.removeEventListener("resize", close);
       window.removeEventListener("maildesk-app-locked", close);
     };
   }, []);
+
+  useLayoutEffect(() => {
+    if (!exportOpen || !exportBtnRef.current) return;
+    const btnRect = exportBtnRef.current.getBoundingClientRect();
+    const menuH = exportMenuRef.current?.offsetHeight || 296;
+    const pad = 12;
+    const clampedTop = Math.max(
+      pad,
+      Math.min(btnRect.top, window.innerHeight - menuH - pad),
+    );
+    setExportPos({
+      top: clampedTop,
+      left: Math.round(btnRect.right + 8),
+    });
+  }, [exportOpen]);
 
   const navItems = [
     {
@@ -1042,7 +1080,7 @@ export const SlimNavRail: React.FC<SlimNavRailProps> = ({
                       ? { backgroundColor: "var(--md-accent)" }
                       : undefined
                   }
-                  className={`pointer-events-none absolute -top-1 -right-0.5 z-20 inline-flex h-[15px] min-w-[15px] items-center justify-center rounded-full text-[9.5px] font-extrabold leading-none tracking-tight tabular-nums ring-2 ring-[var(--md-surface)] shadow-2xs ${
+                  className={`pointer-events-none absolute -top-1 -right-0.5 z-20 inline-flex h-[15px] min-w-[15px] items-center justify-center rounded-full text-[9.5px] font-extrabold leading-none tracking-tight tabular-nums ring-2 ring-[var(--md-chrome-bg)] shadow-2xs ${
                     badgeText.length >= 2 ? "px-[4.5px]" : "px-1"
                   } ${
                     item.isAlert
@@ -1073,9 +1111,10 @@ export const SlimNavRail: React.FC<SlimNavRailProps> = ({
           </span>
         </motion.button>
 
-        {/* 安全导出悬浮卡片 */}
+        {/* 安全导出悬浮卡片（Portal 顶层视口自适应防裁剪） */}
         <div className="relative w-full" onClick={(e) => e.stopPropagation()}>
           <motion.button
+            ref={exportBtnRef}
             whileTap={{ scale: 0.92 }}
             onClick={() => setExportOpen((v) => !v)}
             title="安全导出数据与审计报告"
@@ -1091,92 +1130,115 @@ export const SlimNavRail: React.FC<SlimNavRailProps> = ({
             </span>
           </motion.button>
 
-          <AnimatePresence>
-            {exportOpen && (
-              <motion.div
-                initial={{ opacity: 0, x: -10, y: 2, scale: 0.915 }}
-                animate={{ opacity: 1, x: 0, y: 0, scale: 1 }}
-                exit={{
-                  opacity: 0,
-                  x: -6,
-                  scale: 0.95,
-                  transition: TRANSITION_POPOVER_EXIT,
-                }}
-                transition={TRANSITION_POPOVER}
-                style={{ transformOrigin: "top left" }}
-                className="md-popover-surface absolute left-[calc(100%+0.45rem)] top-0 z-50 w-[16.5rem] max-h-[calc(100vh-4rem)] overflow-y-auto rounded-xl border border-slate-200/90 dark:border-white/12 p-1.5 text-xs"
-              >
-                <div className="md-fs-xs px-2.5 py-1 font-bold text-slate-400">
-                  跨设备全量加密迁移
-                </div>
-                <button
-                  onClick={() => {
-                    setExportOpen(false);
-                    onExportEncryptedBackup();
-                  }}
-                  className="md-text-accent flex w-full items-center justify-between gap-2 rounded-lg px-2.5 py-1.5 text-left font-semibold hover:bg-slate-100 dark:hover:bg-white/8 cursor-pointer"
-                >
-                  <span>导出加密迁移包 (.mdbak)</span>
-                  <ShieldCheck className="h-3.5 w-3.5 shrink-0" />
-                </button>
-                <button
-                  onClick={() => {
-                    setExportOpen(false);
-                    onImportEncryptedBackup();
-                  }}
-                  className="flex w-full rounded-lg px-2.5 py-1.5 text-left text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-white/8 cursor-pointer"
-                >
-                  从加密迁移包恢复 (.mdbak)
-                </button>
-                <div className="my-1 border-t border-slate-100 dark:border-white/8" />
-                <div className="md-fs-xs px-2.5 py-1 font-bold text-slate-400">
-                  明文凭据与结果导出
-                </div>
-                <button
-                  onClick={() => {
-                    setExportOpen(false);
-                    onExportBundle("accounts_txt");
-                  }}
-                  className="flex w-full rounded-lg px-2.5 py-1.5 text-left font-semibold text-slate-800 dark:text-slate-100 hover:bg-slate-100 dark:hover:bg-white/8 cursor-pointer"
-                >
-                  导出账号明文凭据 TXT (----)
-                </button>
-                <button
-                  onClick={() => {
-                    setExportOpen(false);
-                    onExportBundle("accounts_csv");
-                  }}
-                  className="flex w-full rounded-lg px-2.5 py-1.5 text-left text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-white/8 cursor-pointer"
-                >
-                  导出账号明文凭据 CSV (全字段)
-                </button>
-                <button
-                  onClick={() => {
-                    setExportOpen(false);
-                    onExportBundle("messages_csv");
-                  }}
-                  className="flex w-full rounded-lg px-2.5 py-1.5 text-left text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-white/8 cursor-pointer"
-                >
-                  导出收发邮件与提取结果 CSV
-                </button>
-                <div className="my-1 border-t border-slate-100 dark:border-white/8" />
-                <button
-                  onClick={() => {
-                    setExportOpen(false);
-                    onExportBundle("audit_zip");
-                  }}
-                  className="flex w-full rounded-lg px-2.5 py-1.5 text-left text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-white/8 cursor-pointer"
-                >
-                  导出脱敏审计报告 ZIP
-                </button>
-              </motion.div>
+          {typeof document !== "undefined" &&
+            createPortal(
+              <AnimatePresence>
+                {exportOpen && (
+                  <motion.div
+                    ref={exportMenuRef}
+                    data-no-drag
+                    onClick={(e) => e.stopPropagation()}
+                    initial={{ opacity: 0, x: -10, y: 2, scale: 0.915 }}
+                    animate={{ opacity: 1, x: 0, y: 0, scale: 1 }}
+                    exit={{
+                      opacity: 0,
+                      x: -6,
+                      scale: 0.95,
+                      transition: TRANSITION_POPOVER_EXIT,
+                    }}
+                    transition={TRANSITION_POPOVER}
+                    style={{
+                      top: exportPos.top,
+                      left: exportPos.left,
+                      transformOrigin: "top left",
+                    }}
+                    className="md-popover-surface fixed z-[75] w-[16.5rem] max-h-[calc(100vh-1.5rem)] overflow-y-auto rounded-xl border border-slate-200/90 dark:border-white/12 p-1.5 text-xs"
+                  >
+                    <div className="md-fs-xs px-2.5 py-1 font-bold text-slate-400">
+                      跨设备全量加密迁移
+                    </div>
+                    <button
+                      onClick={() => {
+                        setExportOpen(false);
+                        onExportEncryptedBackup();
+                      }}
+                      className="md-text-accent flex w-full items-center justify-between gap-2 rounded-lg px-2.5 py-1.5 text-left font-semibold hover:bg-slate-100 dark:hover:bg-white/8 cursor-pointer"
+                    >
+                      <span>导出加密迁移包 (.mdbak)</span>
+                      <ShieldCheck className="h-3.5 w-3.5 shrink-0" />
+                    </button>
+                    <button
+                      onClick={() => {
+                        setExportOpen(false);
+                        onImportEncryptedBackup();
+                      }}
+                      className="flex w-full rounded-lg px-2.5 py-1.5 text-left text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-white/8 cursor-pointer"
+                    >
+                      从加密迁移包恢复 (.mdbak)
+                    </button>
+                    <div className="my-1 border-t border-slate-100 dark:border-white/8" />
+                    <div className="md-fs-xs px-2.5 py-1 font-bold text-slate-400">
+                      明文凭据与结果导出
+                    </div>
+                    <button
+                      onClick={() => {
+                        setExportOpen(false);
+                        onExportBundle("accounts_txt");
+                      }}
+                      className="flex w-full rounded-lg px-2.5 py-1.5 text-left font-semibold text-slate-800 dark:text-slate-100 hover:bg-slate-100 dark:hover:bg-white/8 cursor-pointer"
+                    >
+                      导出账号明文凭据 TXT (----)
+                    </button>
+                    <button
+                      onClick={() => {
+                        setExportOpen(false);
+                        onExportBundle("accounts_csv");
+                      }}
+                      className="flex w-full rounded-lg px-2.5 py-1.5 text-left text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-white/8 cursor-pointer"
+                    >
+                      导出账号明文凭据 CSV (全字段)
+                    </button>
+                    <button
+                      onClick={() => {
+                        setExportOpen(false);
+                        onExportBundle("messages_csv");
+                      }}
+                      className="flex w-full rounded-lg px-2.5 py-1.5 text-left text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-white/8 cursor-pointer"
+                    >
+                      导出收发邮件与提取结果 CSV
+                    </button>
+                    <div className="my-1 border-t border-slate-100 dark:border-white/8" />
+                    <button
+                      onClick={() => {
+                        setExportOpen(false);
+                        onExportBundle("audit_zip");
+                      }}
+                      className="flex w-full rounded-lg px-2.5 py-1.5 text-left text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-white/8 cursor-pointer"
+                    >
+                      导出脱敏审计报告 ZIP
+                    </button>
+                  </motion.div>
+                )}
+              </AnimatePresence>,
+              document.body,
             )}
-          </AnimatePresence>
         </div>
       </div>
 
-      {/* 底部：运行日志 + 系统设置 */}
+      {/* 底部：使用说明 + 运行日志 + 系统设置 */}
       <div className="flex flex-col items-center gap-1.5 w-full px-1.5">
+        <motion.button
+          whileTap={{ scale: 0.92 }}
+          onClick={onOpenUserGuide}
+          title="使用说明与快捷键指南"
+          className="flex min-h-[2.65rem] w-full min-w-0 overflow-hidden flex-col items-center justify-center rounded-xl py-1 px-0.5 text-slate-500 dark:text-slate-400 hover:bg-slate-100/80 dark:hover:bg-white/[0.05] hover:text-slate-900 dark:hover:text-white transition cursor-pointer"
+        >
+          <BookOpen className="h-4 w-4 shrink-0" />
+          <span className="md-fs-2xs mt-0.5 block w-full max-w-full truncate px-0.5 text-center">
+            说明
+          </span>
+        </motion.button>
+
         <motion.button
           whileTap={{ scale: 0.92 }}
           onClick={onToggleLogs}

@@ -9,7 +9,7 @@ use crate::domain::{
     UpdateCheckOutcome, WebhookConfig,
 };
 use crate::mail_parser::{extract_matches, validate_custom_regex};
-use crate::net_proxy::build_http_client;
+use crate::net_proxy::{build_http_client, build_http_client_pinned};
 /// 自动化规则邮件转发（兼容 `save_eml = false` 免落盘模式与 `Graph ⇄ SMTP` 双栈自动投递）
 async fn forward_parsed_automation_message(
     account: &EmailAccount,
@@ -68,17 +68,25 @@ async fn forward_parsed_automation_message(
         String::new()
     };
 
-    // 若开启了落盘或携带了原始字节且不超过 25MB，额外附上原始 forwarded.eml 供归档；未开启落盘时直接无损转发正文
+    // 若开启了落盘或携带了原始字节，额外附上原始 original-message.eml 供归档；
+    // 注意：Graph 直接发信 JSON 载荷存在 3 MiB 硬限制，因此 Graph 通道当 `raw_eml.len() > 2_800_000` 时自动跳过附加 `.eml` 原件！
+    const GRAPH_AUTO_FORWARD_MAX_EML_BYTES: usize = 2_800_000;
+    let max_eml_for_primary = if account.protocol == ProtocolType::Graph {
+        GRAPH_AUTO_FORWARD_MAX_EML_BYTES
+    } else {
+        MAX_RAW_MESSAGE_SIZE
+    };
     let mut attachments = Vec::new();
-    let eml_opt = if !msg.raw_eml.is_empty() && msg.raw_eml.len() <= MAX_RAW_MESSAGE_SIZE {
+    let eml_opt = if !msg.raw_eml.is_empty() && msg.raw_eml.len() <= max_eml_for_primary {
         Some(msg.raw_eml.clone())
     } else if !msg.eml_path.is_empty() && Path::new(&msg.eml_path).is_file() {
         fs::read(&msg.eml_path)
             .ok()
-            .filter(|b| !b.is_empty() && b.len() <= MAX_RAW_MESSAGE_SIZE)
+            .filter(|b| !b.is_empty() && b.len() <= max_eml_for_primary)
     } else {
         None
     };
+    let attached_eml_len = eml_opt.as_ref().map(|b| b.len()).unwrap_or(0);
     if let Some(raw_bytes) = eml_opt {
         attachments.push(OutgoingAttachment {
             filename: "original-message.eml".to_string(),
@@ -119,7 +127,11 @@ async fn forward_parsed_automation_message(
             return (s_st, s_det);
         }
         let graph_acc = account.with_outlook_graph_defaults();
-        let (g_st, g_det) = send_via_graph(&graph_acc, &draft, proxy).await;
+        let mut graph_draft = draft;
+        if attached_eml_len > GRAPH_AUTO_FORWARD_MAX_EML_BYTES {
+            graph_draft.attachments.clear();
+        }
+        let (g_st, g_det) = send_via_graph(&graph_acc, &graph_draft, proxy).await;
         if g_st.is_success() {
             (g_st, g_det)
         } else {
@@ -358,25 +370,71 @@ pub fn is_public_ip(ip: &IpAddr) -> bool {
     }
 }
 
+/// 判断主机名是否属于本地回环、内网保留后缀或知名通配 DNS Rebinding 反射域名
+pub fn is_blocked_local_or_rebinding_host(low_host: &str) -> bool {
+    let low = low_host
+        .trim()
+        .trim_matches(['[', ']'])
+        .trim_end_matches('.')
+        .to_ascii_lowercase();
+    low.is_empty()
+        || low == "localhost"
+        || low.ends_with(".localhost")
+        || low.ends_with(".local")
+        || low.ends_with(".internal")
+        || low == "nip.io"
+        || low.ends_with(".nip.io")
+        || low == "sslip.io"
+        || low.ends_with(".sslip.io")
+        || low == "localtest.me"
+        || low.ends_with(".localtest.me")
+        || low == "lvh.me"
+        || low.ends_with(".lvh.me")
+}
+
+/// 判断是否为本机透明 TUN 虚拟网卡常用的 Fake-IP 段 (`198.18.0.0/15`)
+fn is_tun_fake_ip(ip: &IpAddr) -> bool {
+    match ip {
+        IpAddr::V4(v4) => v4.octets()[0] == 198 && (v4.octets()[1] == 18 || v4.octets()[1] == 19),
+        IpAddr::V6(v6) => v6
+            .to_ipv4_mapped()
+            .map(|v4| v4.octets()[0] == 198 && (v4.octets()[1] == 18 || v4.octets()[1] == 19))
+            .unwrap_or(false),
+    }
+}
+
+/// 判断域名 DNS 解析出的目标 IP 是否安全（允许公网 IP 及透明 TUN `198.18.0.0/15`，严格拦截其余一切私网/回环/链路本地/元数据地址）
+pub fn is_allowed_resolved_outbound_ip(ip: &IpAddr) -> bool {
+    is_public_ip(ip) || is_tun_fake_ip(ip)
+}
+
 pub fn verify_host_resolves_public(host: &str, port: u16) -> Result<(), String> {
+    let _ = resolve_verified_outbound_addrs(host, port, false)?;
+    Ok(())
+}
+
+/// 解析并校验出站目标主机，在直连模式下返回已通过安全校验的 `SocketAddr` 列表供 `resolve_to_addrs` 绑定以防御 DNS Rebinding
+pub fn resolve_verified_outbound_addrs(
+    host: &str,
+    port: u16,
+    via_proxy: bool,
+) -> Result<Vec<std::net::SocketAddr>, String> {
     let low = host
         .trim()
         .trim_matches(['[', ']'])
         .trim_end_matches('.')
         .to_ascii_lowercase();
-    if low.is_empty()
-        || low == "localhost"
-        || low.ends_with(".localhost")
-        || low.ends_with(".local")
-        || low.ends_with(".internal")
-    {
-        return Err("安全策略禁止访问本地回环或内网保留主机".to_string());
+    if is_blocked_local_or_rebinding_host(&low) {
+        return Err("安全策略禁止访问本地回环、内网保留或 DNS 反射重绑定主机".to_string());
     }
     if let Ok(ip) = low.parse::<IpAddr>() {
         if !is_public_ip(&ip) {
             return Err("安全策略禁止访问私网或保留 IP 地址".to_string());
         }
-        return Ok(());
+        return Ok(vec![std::net::SocketAddr::new(ip, port)]);
+    }
+    if via_proxy {
+        return Ok(Vec::new());
     }
     let addrs: Vec<_> = (low.as_str(), port)
         .to_socket_addrs()
@@ -385,41 +443,21 @@ pub fn verify_host_resolves_public(host: &str, port: u16) -> Result<(), String> 
     if addrs.is_empty() {
         return Err(format!("主机 {host} 未解析到任何 IP 地址"));
     }
-    for sa in addrs {
-        if !is_public_ip(&sa.ip()) {
-            return Err(format!("主机 {host} 解析到非公网地址，已阻断 SSRF 风险"));
+    for sa in &addrs {
+        if !is_allowed_resolved_outbound_ip(&sa.ip()) {
+            return Err(format!("主机 {host} 解析到私网或回环地址，已阻断 SSRF 风险"));
         }
     }
-    Ok(())
+    Ok(addrs)
 }
 
 /// 代理感知的出站 SSRF 主机安全校验：
-/// - 任何情况下均严禁访问 localhost/.local/.internal 及字面量私网/保留段 IP；
-/// - 当流量实际经由代理/全局前置代理隧道转发时，不再调用本机 DNS（避免国内 DNS 污染或 Clash Fake-IP 198.18.x.x 误杀公网域名），交由代理端解析。
+/// - 任何情况下均严禁访问 localhost/.local/.internal、.nip.io/.sslip.io/localtest.me/lvh.me 及字面量私网/保留段 IP；
+/// - 直连模式下拦截所有非 `198.18.0.0/15` 的私网/回环解析结果；
+/// - 当流量实际经由代理/全局前置代理隧道转发时，交由代理端解析域名。
 pub fn verify_host_safe_for_outbound(host: &str, port: u16, via_proxy: bool) -> Result<(), String> {
-    let low = host
-        .trim()
-        .trim_matches(['[', ']'])
-        .trim_end_matches('.')
-        .to_ascii_lowercase();
-    if low.is_empty()
-        || low == "localhost"
-        || low.ends_with(".localhost")
-        || low.ends_with(".local")
-        || low.ends_with(".internal")
-    {
-        return Err("安全策略禁止访问本地回环或内网保留主机".to_string());
-    }
-    if let Ok(ip) = low.parse::<IpAddr>() {
-        if !is_public_ip(&ip) {
-            return Err("安全策略禁止访问私网或保留 IP 地址".to_string());
-        }
-        return Ok(());
-    }
-    if via_proxy {
-        return Ok(());
-    }
-    verify_host_resolves_public(host, port)
+    let _ = resolve_verified_outbound_addrs(host, port, via_proxy)?;
+    Ok(())
 }
 
 // ======================== 远程图片安全下载与魔数嗅探 ========================
@@ -541,7 +579,10 @@ pub fn sniff_image_magic(bytes: &[u8]) -> Option<&'static str> {
     }
 }
 
-async fn validate_safe_image_url_async(raw_url: &str, via_proxy: bool) -> Result<Url, String> {
+async fn validate_safe_image_url_async(
+    raw_url: &str,
+    via_proxy: bool,
+) -> Result<(Url, String, Vec<std::net::SocketAddr>), String> {
     if raw_url.len() > 4096 || raw_url.chars().any(|c| c.is_control()) {
         return Err("图片 URL 超长或含控制字符".to_string());
     }
@@ -554,22 +595,19 @@ async fn validate_safe_image_url_async(raw_url: &str, via_proxy: bool) -> Result
     }
     let host_raw = parsed.host_str().ok_or_else(|| "图片 URL 缺少主机名".to_string())?;
     let host = host_raw.trim_matches(['[', ']']).trim_end_matches('.').to_ascii_lowercase();
-    if host.is_empty()
-        || host == "localhost"
-        || host.ends_with(".localhost")
-        || host.ends_with(".local")
-        || host.ends_with(".internal")
-    {
-        return Err("禁止访问本地或内网保留主机名".to_string());
+    if is_blocked_local_or_rebinding_host(&host) {
+        return Err("禁止访问本地、内网保留或 DNS 反射重绑定主机名".to_string());
     }
     if let Ok(ip) = host.parse::<IpAddr>() {
         if !is_public_ip(&ip) {
             return Err("禁止加载私网或保留网段 IP 图片".to_string());
         }
-        return Ok(parsed);
+        let port = parsed.port_or_known_default().unwrap_or(80);
+        return Ok((parsed, host, vec![std::net::SocketAddr::new(ip, port)]));
     }
 
-    // 直连模式下使用异步非阻塞 DNS 解析校验公网地址（限时 2.2s，绝不阻塞 Tokio 工作线程）；代理模式下由远端代理解析避免本机 DNS 污染卡死
+    // 直连模式下使用异步非阻塞 DNS 解析校验并锁定 IP（防 DNS Rebinding）；代理模式下由远端代理解析
+    let mut resolved = Vec::new();
     if !via_proxy {
         let port = parsed.port_or_known_default().unwrap_or(80);
         let addrs = tokio::time::timeout(
@@ -579,28 +617,34 @@ async fn validate_safe_image_url_async(raw_url: &str, via_proxy: bool) -> Result
         .await
         .map_err(|_| "图片域名 DNS 解析超时".to_string())?
         .map_err(|e| format!("图片域名 DNS 解析失败: {e}"))?;
-        let mut count = 0usize;
         for sa in addrs {
-            count += 1;
-            if !is_public_ip(&sa.ip()) {
-                return Err("图片域名解析结果包含非公网 IP".to_string());
+            if !is_allowed_resolved_outbound_ip(&sa.ip()) {
+                return Err("图片域名解析结果包含私网或回环 IP".to_string());
             }
+            resolved.push(sa);
         }
-        if count == 0 {
+        if resolved.is_empty() {
             return Err("图片域名未返回可用 IP".to_string());
         }
     }
-    Ok(parsed)
+    Ok((parsed, host, resolved))
 }
 
 async fn download_one_remote_image(
-    client: &reqwest::Client,
+    proxy_client: &reqwest::Client,
+    proxy: Option<&ProxyConfig>,
     initial_url: &str,
     via_proxy: bool,
 ) -> Option<(String, Vec<u8>)> {
-    let mut current = validate_safe_image_url_async(initial_url, via_proxy).await.ok()?;
+    let (mut current, mut cur_host, mut pinned_addrs) =
+        validate_safe_image_url_async(initial_url, via_proxy).await.ok()?;
     for _hop in 0..=3 {
-        let mut resp = client
+        let hop_client = if via_proxy || pinned_addrs.is_empty() {
+            proxy_client.clone()
+        } else {
+            build_http_client_pinned(proxy, 5, Some((&cur_host, &pinned_addrs))).ok()?
+        };
+        let mut resp = hop_client
             .get(current.as_str())
             .header("User-Agent", "MailDesk/1.0 (email image viewer)")
             .send()
@@ -610,7 +654,11 @@ async fn download_one_remote_image(
         if matches!(code, 301 | 302 | 303 | 307 | 308) {
             let loc = resp.headers().get("location")?.to_str().ok()?;
             let next_url = current.join(loc).ok()?;
-            current = validate_safe_image_url_async(next_url.as_str(), via_proxy).await.ok()?;
+            let (next_parsed, next_host, next_addrs) =
+                validate_safe_image_url_async(next_url.as_str(), via_proxy).await.ok()?;
+            current = next_parsed;
+            cur_host = next_host;
+            pinned_addrs = next_addrs;
             continue;
         }
         if !(200..300).contains(&code) {
@@ -667,9 +715,10 @@ pub async fn download_remote_images_for_html(
         let mut handles = Vec::new();
         for url in chunk {
             let c = client.clone();
+            let px = proxy.cloned();
             let u = url.clone();
             handles.push(tokio::spawn(async move {
-                let got = download_one_remote_image(&c, &u, via_proxy).await;
+                let got = download_one_remote_image(&c, px.as_ref(), &u, via_proxy).await;
                 (u, got)
             }));
         }
@@ -776,6 +825,46 @@ pub fn validate_webhook_url(raw_url: &str, allowed_hosts: &[String]) -> Result<U
     Ok(parsed)
 }
 
+fn validate_webhook_url_with_proxy(
+    raw_url: &str,
+    allowed_hosts: &[String],
+    proxy: Option<&ProxyConfig>,
+) -> Result<(Url, String, Vec<std::net::SocketAddr>), String> {
+    if raw_url.len() > 2048 || raw_url.chars().any(|c| c.is_control()) {
+        return Err("Webhook URL 长度超限或包含非法字符".to_string());
+    }
+    let parsed = Url::parse(raw_url).map_err(|_| "Webhook URL 格式无效".to_string())?;
+    if parsed.scheme() != "https" {
+        return Err("安全策略要求 Webhook 必须使用 HTTPS 协议".to_string());
+    }
+    if !parsed.username().is_empty() || parsed.password().is_some() {
+        return Err("Webhook URL 禁止内嵌用户名或密码".to_string());
+    }
+    let host = parsed
+        .host_str()
+        .ok_or_else(|| "Webhook URL 缺少主机名".to_string())?
+        .trim_matches(['[', ']'])
+        .trim_end_matches('.')
+        .to_ascii_lowercase();
+    let mut allow_set: HashSet<String> = allowed_hosts
+        .iter()
+        .map(|h| h.trim().trim_end_matches('.').to_ascii_lowercase())
+        .filter(|h| !h.is_empty())
+        .collect();
+    for &trusted in BUILTIN_TRUSTED_WEBHOOK_HOSTS {
+        allow_set.insert(trusted.to_string());
+    }
+    if !allow_set.contains(&host) {
+        return Err(format!(
+            "主机 {host} 不在允许白名单中，请先在“Webhook 允许主机”中添加"
+        ));
+    }
+    let via_proxy = proxy.is_some() || crate::net_proxy::current_upstream_proxy().is_some();
+    let pinned_addrs =
+        resolve_verified_outbound_addrs(&host, parsed.port().unwrap_or(443), via_proxy)?;
+    Ok((parsed, host, pinned_addrs))
+}
+
 fn escape_html_min(s: &str) -> String {
     s.replace('&', "&amp;")
         .replace('<', "&lt;")
@@ -788,12 +877,13 @@ pub async fn push_webhook(
     payload: &Value,
 ) -> Result<(), String> {
     let normalized = normalize_webhook_target_url(webhook);
-    let valid_url = validate_webhook_url(&normalized, allowed_hosts)?;
+    let (valid_url, host, pinned_addrs) =
+        validate_webhook_url_with_proxy(&normalized, allowed_hosts, None)?;
     let body_bytes = serde_json::to_vec(payload).map_err(|e| e.to_string())?;
     if body_bytes.len() > 64 * 1024 {
         return Err("Webhook 载荷超过 64 KiB 上限".to_string());
     }
-    let client = build_http_client(None, 12)?;
+    let client = build_http_client_pinned(None, 12, Some((&host, &pinned_addrs)))?;
     let mut req = client
         .post(valid_url.as_str())
         .header("Content-Type", "application/json")
@@ -824,9 +914,20 @@ pub async fn push_formatted_webhook(
     allowed_hosts: &[String],
     msg: &WebhookPushMessage,
 ) -> Result<String, String> {
+    push_formatted_webhook_with_proxy(webhook, allowed_hosts, msg, None).await
+}
+
+/// 支持透传账号/全局代理路由且在直连模式下绑定已校验 IP 的多平台推送
+pub async fn push_formatted_webhook_with_proxy(
+    webhook: &WebhookConfig,
+    allowed_hosts: &[String],
+    msg: &WebhookPushMessage,
+    proxy: Option<&ProxyConfig>,
+) -> Result<String, String> {
     let plat = webhook.platform.trim().to_ascii_lowercase();
     let normalized = normalize_webhook_target_url(webhook);
-    let mut target_url = validate_webhook_url(&normalized, allowed_hosts)?;
+    let (mut target_url, target_host, pinned_addrs) =
+        validate_webhook_url_with_proxy(&normalized, allowed_hosts, proxy)?;
     let has_code = !msg.primary_code.trim().is_empty();
     let has_link = msg
         .primary_link
@@ -1060,7 +1161,7 @@ pub async fn push_formatted_webhook(
     if body_bytes.len() > 64 * 1024 {
         return Err("推送载荷超过 64 KiB 上限".to_string());
     }
-    let client = build_http_client(None, 12)?;
+    let client = build_http_client_pinned(proxy, 12, Some((&target_host, &pinned_addrs)))?;
     let mut req = client
         .post(target_url.as_str())
         .header("Content-Type", "application/json")
@@ -1197,15 +1298,18 @@ pub async fn visit_activation_link_safely(
     };
     let port = parsed.port_or_known_default().unwrap_or(443);
     let via_proxy = proxy.is_some() || crate::net_proxy::current_upstream_proxy().is_some();
-    if let Err(e) = verify_host_safe_for_outbound(host, port, via_proxy) {
-        return BatchLinkVisitItem {
-            url: trimmed.to_string(),
-            ok: false,
-            status_code: 0,
-            detail: format!("安全阻断: {e}"),
-        };
-    }
-    let client = match build_http_client(proxy, 15) {
+    let pinned_addrs = match resolve_verified_outbound_addrs(host, port, via_proxy) {
+        Ok(addrs) => addrs,
+        Err(e) => {
+            return BatchLinkVisitItem {
+                url: trimmed.to_string(),
+                ok: false,
+                status_code: 0,
+                detail: format!("安全阻断: {e}"),
+            };
+        }
+    };
+    let client = match build_http_client_pinned(proxy, 15, Some((host, &pinned_addrs))) {
         Ok(c) => c,
         Err(e) => {
             return BatchLinkVisitItem {
@@ -1401,7 +1505,10 @@ pub async fn run_automation_for_messages(
                         primary_link: msg.action_links.first().cloned(),
                         is_test: false,
                     };
-                    if let Err(e) = push_formatted_webhook(wh, &settings.webhook_hosts, &push_msg).await {
+                    if let Err(e) =
+                        push_formatted_webhook_with_proxy(wh, &settings.webhook_hosts, &push_msg, proxy)
+                            .await
+                    {
                         rule_ok = false;
                         detail_notes.push(format!("webhook={e}"));
                     } else {
@@ -1462,7 +1569,9 @@ pub async fn run_automation_for_messages(
                         continue;
                     }
                 }
-                let res = push_formatted_webhook(wh, &settings.webhook_hosts, &push_msg).await;
+                let res =
+                    push_formatted_webhook_with_proxy(wh, &settings.webhook_hosts, &push_msg, proxy)
+                        .await;
                 db.record_audit(
                     "webhook_auto_push",
                     if res.is_ok() { "success" } else { "failed" },
@@ -1488,7 +1597,11 @@ pub async fn audit_outlook_security_rules(
     account: &EmailAccount,
     proxy: Option<&ProxyConfig>,
 ) -> SecurityAuditOutcome {
-    if account.client_id.trim().is_empty() || account.refresh_token.trim().is_empty() {
+    let account_mutex = crate::oauth::get_account_oauth_mutex(account.account_id, &account.email);
+    let _oauth_guard = account_mutex.lock().await;
+    let (cid, rt, tenant_raw) = crate::oauth::resolve_effective_oauth_credentials(account);
+
+    if cid.trim().is_empty() || rt.trim().is_empty() {
         return SecurityAuditOutcome {
             kind: "error".to_string(),
             findings: Vec::new(),
@@ -1503,10 +1616,10 @@ pub async fn audit_outlook_security_rules(
         };
     };
 
-    let tenant = if account.tenant.trim().is_empty() {
+    let tenant = if tenant_raw.trim().is_empty() {
         "common"
     } else {
-        account.tenant.trim()
+        tenant_raw.trim()
     };
     let encoded_tenant: String =
         url::form_urlencoded::byte_serialize(tenant.as_bytes()).collect();
@@ -1515,8 +1628,8 @@ pub async fn audit_outlook_security_rules(
     let token_resp = match client
         .post(&token_url)
         .form(&[
-            ("client_id", account.client_id.as_str()),
-            ("refresh_token", account.refresh_token.as_str()),
+            ("client_id", cid.as_str()),
+            ("refresh_token", rt.as_str()),
             ("grant_type", "refresh_token"),
             (
                 "scope",
@@ -2952,6 +3065,9 @@ fn strip_totp_tag_prefix(raw: &str) -> &str {
 
 /// 组装单个账号的标准 `----` 明文凭据串（可直接再次导入本软件或通用批量工具）
 pub fn format_account_credential_line(a: &EmailAccount) -> String {
+    if crate::icloud_hme::is_icloud_hme_alias_account(a) {
+        return a.email.trim().to_string();
+    }
     let mut cols = vec![a.email.trim().to_string()];
     let has_oauth = !a.client_id.trim().is_empty() && !a.refresh_token.trim().is_empty();
     let clean_totp = strip_totp_tag_prefix(&a.totp_secret);
@@ -2964,7 +3080,7 @@ pub fn format_account_credential_line(a: &EmailAccount) -> String {
         if !clean_totp.is_empty() {
             cols.push(format!("2FA:{clean_totp}"));
         }
-    } else {
+    } else if !a.secret.trim().is_empty() || !clean_totp.is_empty() {
         cols.push(a.secret.trim().to_string());
         if a.provider == "custom" && !a.host.trim().is_empty() && a.port > 0 {
             cols.push(a.host.trim().to_string());
@@ -3007,10 +3123,12 @@ pub fn export_accounts_csv_file(path: &Path, accounts: &[EmailAccount]) -> Resul
         ])
         .map_err(|e| e.to_string())?;
         for a in accounts {
+            let is_hme = crate::icloud_hme::is_icloud_hme_alias_account(a);
+            let safe_client_id = if is_hme { "" } else { a.client_id.as_str() };
             wtr.write_record([
                 sanitize_csv_cell(&a.email),
                 sanitize_csv_cell(&a.secret),
-                sanitize_csv_cell(&a.client_id),
+                sanitize_csv_cell(safe_client_id),
                 sanitize_csv_cell(&a.refresh_token),
                 sanitize_csv_cell(&a.totp_secret),
                 sanitize_csv_cell(&a.note),
@@ -3679,6 +3797,12 @@ struct PortableBackupArchive {
     accounts: Vec<EmailAccount>,
     webhooks: Vec<WebhookConfig>,
     automation_rules: Vec<AutomationRule>,
+    #[serde(default)]
+    icloud_hme_portable_json: Option<String>,
+    #[serde(default)]
+    plugin_manager_portable_json: Option<String>,
+    #[serde(default)]
+    plugin_bundles: Vec<crate::plugins::PortablePluginBundle>,
 }
 
 pub fn export_encrypted_backup_file(
@@ -3686,9 +3810,21 @@ pub fn export_encrypted_backup_file(
     passphrase: &str,
     db: &Database,
 ) -> Result<usize, String> {
+    export_encrypted_backup_file_with_paths(target_path, passphrase, db, None)
+}
+
+pub fn export_encrypted_backup_file_with_paths(
+    target_path: &Path,
+    passphrase: &str,
+    db: &Database,
+    paths: Option<&crate::config::AppPaths>,
+) -> Result<usize, String> {
     let accounts = db.list_accounts()?;
+    let icloud_hme_portable_json = crate::icloud_hme::export_portable_state_json(db)?;
+    let (plugin_manager_portable_json, plugin_bundles) =
+        crate::plugins::export_portable_plugin_state(db, paths)?;
     let archive = PortableBackupArchive {
-        version: "1.2.0".to_string(),
+        version: "1.3.0".to_string(),
         exported_at: Utc::now().to_rfc3339(),
         enterprise_settings: db.load_enterprise_settings(),
         ui_preferences: db.load_ui_preferences(),
@@ -3701,6 +3837,9 @@ pub fn export_encrypted_backup_file(
         accounts: accounts.clone(),
         webhooks: db.list_webhooks()?,
         automation_rules: db.list_automation_rules()?,
+        icloud_hme_portable_json,
+        plugin_manager_portable_json,
+        plugin_bundles,
     };
     let json_bytes = serde_json::to_vec(&archive)
         .map_err(|e| format!("序列化加密备份数据失败: {e}"))?;
@@ -3717,10 +3856,20 @@ pub fn import_encrypted_backup_file(
     passphrase: &str,
     db: &Database,
 ) -> Result<BackupRestoreOutcome, String> {
+    import_encrypted_backup_file_with_paths(source_path, passphrase, db, None)
+}
+
+pub fn import_encrypted_backup_file_with_paths(
+    source_path: &Path,
+    passphrase: &str,
+    db: &Database,
+    paths: Option<&crate::config::AppPaths>,
+) -> Result<BackupRestoreOutcome, String> {
     let blob = fs::read(source_path).map_err(|e| format!("读取加密备份文件失败: {e}"))?;
     let plain = decrypt_portable_backup(&blob, passphrase)?;
     let archive: PortableBackupArchive = serde_json::from_slice(&plain)
         .map_err(|e| format!("解析加密备份包结构失败: {e}"))?;
+    crate::oauth::clear_all_cached_oauth_tokens();
 
     // 1. 恢复分组树并建立旧 ID -> 新 ID 映射
     let mut group_id_map: HashMap<i64, i64> = HashMap::new();
@@ -3849,6 +3998,22 @@ pub fn import_encrypted_backup_file(
         if db.upsert_automation_rule(&rule).is_ok() {
             rules_restored += 1;
         }
+    }
+
+    // 6. 恢复 iCloud HME 母号状态（目标机 cipher 重加密）与已安装插件状态/磁盘包
+    if let Some(ref hme_json) = archive.icloud_hme_portable_json {
+        crate::icloud_hme::import_portable_state_json(db, hme_json)?;
+    }
+    if archive.plugin_manager_portable_json.is_some() || !archive.plugin_bundles.is_empty() {
+        crate::plugins::import_portable_plugin_state(
+            db,
+            paths,
+            archive.plugin_manager_portable_json.as_deref(),
+            &archive.plugin_bundles,
+        )?;
+    }
+    if let Some(p) = paths {
+        let _ = crate::icloud_hme::reconcile_icloud_hme_to_maildesk_accounts(db, p);
     }
 
     Ok(BackupRestoreOutcome {

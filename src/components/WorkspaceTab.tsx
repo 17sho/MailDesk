@@ -66,12 +66,13 @@ import {
   Zap,
 } from "lucide-react";
 import { api } from "../api";
-import { useLocale } from "../i18n/core";
+import { tr, useLocale } from "../i18n/core";
 import { formatFullLocalTime, formatSmartLocalTime } from "../timeFormat";
 import {
   classifyFolderKind,
   computeFontMetrics,
   formatAccountCredentialLine,
+  isICloudHmeAccount,
   isOutlookFamilyAccount,
   type OutlookAssistantTab,
   STATUS_COLORS,
@@ -281,13 +282,19 @@ const PUBLIC_FREEMAIL_DOMAINS = new Set([
   "protonmail.com",
 ]);
 
-function extractGenuineCatchAllSub(m: MailMessageSummary): string | null {
+function extractGenuineCatchAllSub(
+  m: MailMessageSummary,
+  activeAccEmail?: string | null,
+): string | null {
   if (classifyFolderKind(m.folder) === "sent") return null;
   const sub = (m.catchAllRecipient || "").trim();
   const owner = (m.accountEmail || "").trim().toLowerCase();
   if (!sub || !sub.includes("@") || !owner || !owner.includes("@")) return null;
   const subLow = sub.toLowerCase();
   if (subLow === owner) return null;
+  if (activeAccEmail && subLow === activeAccEmail.trim().toLowerCase()) {
+    return null;
+  }
 
   const [subLocal, subDom] = subLow.split("@");
   const [ownerLocal, ownerDom] = owner.split("@");
@@ -332,10 +339,15 @@ export const WorkspaceTab: React.FC<WorkspaceTabProps> = (props) => {
   } = props;
 
   const dialog = useDialog();
-  useLocale();
+  const currentLocale = useLocale();
   const fontMetrics = useMemo(
     () => computeFontMetrics(props.fontSize),
     [props.fontSize],
+  );
+
+  const activeAccount = useMemo(
+    () => accounts.find((a) => a.accountId === selectedAccountId) ?? null,
+    [accounts, selectedAccountId],
   );
 
   // 可持久化三向分栏尺寸与侧栏收起状态（根据当前字号自动保底最小宽度）
@@ -452,22 +464,38 @@ export const WorkspaceTab: React.FC<WorkspaceTabProps> = (props) => {
 
   useLayoutEffect(() => {
     if (!ctxMenu) return;
-    const el = ctxMenuRef.current;
-    const w = el?.offsetWidth || Math.round(260 * fontMetrics.scale);
-    const h = el?.offsetHeight || Math.round(270 * fontMetrics.scale);
-    const pad = 10;
-    const vw = window.innerWidth;
-    const vh = window.innerHeight;
+    const clampMenu = () => {
+      const el = ctxMenuRef.current;
+      const w = el?.offsetWidth || Math.round(260 * fontMetrics.scale);
+      const h = el?.offsetHeight || Math.round(270 * fontMetrics.scale);
+      const pad = 10;
+      const vw = window.innerWidth;
+      const vh = window.innerHeight;
 
-    let left = ctxMenu.x;
-    if (left + w > vw - pad) {
-      left = Math.max(pad, ctxMenu.x - w >= pad ? ctxMenu.x - w : vw - w - pad);
-    }
-    let top = ctxMenu.y;
-    if (top + h > vh - pad) {
-      top = Math.max(pad, ctxMenu.y - h >= pad ? ctxMenu.y - h : vh - h - pad);
-    }
-    setCtxMenuPos({ top, left });
+      let left = ctxMenu.x;
+      if (left + w > vw - pad) {
+        left = Math.max(
+          pad,
+          ctxMenu.x - w >= pad ? ctxMenu.x - w : vw - w - pad,
+        );
+      }
+      let top = ctxMenu.y;
+      if (top + h > vh - pad) {
+        top = Math.max(
+          pad,
+          ctxMenu.y - h >= pad ? ctxMenu.y - h : vh - h - pad,
+        );
+      }
+      setCtxMenuPos((prev) =>
+        prev.top === top && prev.left === left ? prev : { top, left },
+      );
+    };
+    clampMenu();
+    const el = ctxMenuRef.current;
+    if (!el || typeof ResizeObserver === "undefined") return;
+    const ro = new ResizeObserver(() => clampMenu());
+    ro.observe(el);
+    return () => ro.disconnect();
   }, [ctxMenu, ctxDiagOpen, fontMetrics.scale]);
 
   useLayoutEffect(() => {
@@ -630,6 +658,7 @@ export const WorkspaceTab: React.FC<WorkspaceTabProps> = (props) => {
   useEffect(() => {
     if (props.mailFilterExternal) {
       setMailViewFilter(props.mailFilterExternal);
+      setSelectedCatchAllSub("");
       onClearExternalFilter();
     }
   }, [props.mailFilterExternal, onClearExternalFilter]);
@@ -683,7 +712,7 @@ export const WorkspaceTab: React.FC<WorkspaceTabProps> = (props) => {
   const catchAllSubBoxes = useMemo(() => {
     const counts = new Map<string, { display: string; count: number }>();
     for (const m of baseFilteredMessages) {
-      const sub = extractGenuineCatchAllSub(m);
+      const sub = extractGenuineCatchAllSub(m, activeAccount?.email);
       if (!sub) continue;
       const key = sub.toLowerCase();
       const prev = counts.get(key);
@@ -699,15 +728,17 @@ export const WorkspaceTab: React.FC<WorkspaceTabProps> = (props) => {
         (a, b) =>
           b.count - a.count || NATURAL_COLLATOR.compare(a.sub, b.sub),
       );
-  }, [baseFilteredMessages]);
+  }, [baseFilteredMessages, activeAccount?.email]);
 
   const visibleMessages = useMemo(() => {
     if (!selectedCatchAllSub) return baseFilteredMessages;
     const target = selectedCatchAllSub.toLowerCase();
     return baseFilteredMessages.filter(
-      (m) => extractGenuineCatchAllSub(m)?.toLowerCase() === target,
+      (m) =>
+        extractGenuineCatchAllSub(m, activeAccount?.email)?.toLowerCase() ===
+        target,
     );
-  }, [baseFilteredMessages, selectedCatchAllSub]);
+  }, [baseFilteredMessages, selectedCatchAllSub, activeAccount?.email]);
 
   const uniqueActionLinksInScope = useMemo(() => {
     const set = new Set<string>();
@@ -926,7 +957,28 @@ export const WorkspaceTab: React.FC<WorkspaceTabProps> = (props) => {
   useEffect(() => {
     mailVirtualizer.measure();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [fontMetrics.mailCardEstimateHeight, effectiveMailListWidth]);
+  }, [
+    fontMetrics.mailCardEstimateHeight,
+    effectiveMailListWidth,
+    selectedAccountId === null,
+    mailBatchMode,
+    currentLocale,
+  ]);
+
+  const lastScrolledMsgIdRef = useRef<number | null>(null);
+  useEffect(() => {
+    const targetId = props.selectedMessageId;
+    if (targetId == null) {
+      lastScrolledMsgIdRef.current = null;
+      return;
+    }
+    if (lastScrolledMsgIdRef.current === targetId) return;
+    const idx = visibleMessages.findIndex((m) => m.messageId === targetId);
+    if (idx >= 0) {
+      lastScrolledMsgIdRef.current = targetId;
+      mailVirtualizer.scrollToIndex(idx, { align: "auto" });
+    }
+  }, [props.selectedMessageId, visibleMessages, mailVirtualizer]);
 
   // Superhuman 风格全键盘极速刷信流 (F5 单号极速刷新、J/K/↑/↓ 翻信、C 复制验证码、S 星标、U 未读、R 回复、F 转发)
   useEffect(() => {
@@ -968,23 +1020,27 @@ export const WorkspaceTab: React.FC<WorkspaceTabProps> = (props) => {
       if (k === "j" || e.key === "ArrowDown") {
         if (visibleMessages.length === 0) return;
         e.preventDefault();
-        const curId = selectedMessageDetail?.summary.messageId;
+        const curId =
+          props.selectedMessageId ?? selectedMessageDetail?.summary.messageId;
         const curIdx = visibleMessages.findIndex((m) => m.messageId === curId);
         const nextIdx =
           curIdx < 0 ? 0 : Math.min(visibleMessages.length - 1, curIdx + 1);
         const nextMsg = visibleMessages[nextIdx];
         if (nextMsg && nextMsg.messageId !== curId) {
+          lastScrolledMsgIdRef.current = nextMsg.messageId;
           onSelectMessage(nextMsg.messageId);
           mailVirtualizer.scrollToIndex(nextIdx, { align: "auto" });
         }
       } else if (k === "k" || e.key === "ArrowUp") {
         if (visibleMessages.length === 0) return;
         e.preventDefault();
-        const curId = selectedMessageDetail?.summary.messageId;
+        const curId =
+          props.selectedMessageId ?? selectedMessageDetail?.summary.messageId;
         const curIdx = visibleMessages.findIndex((m) => m.messageId === curId);
         const prevIdx = curIdx <= 0 ? 0 : curIdx - 1;
         const prevMsg = visibleMessages[prevIdx];
         if (prevMsg && prevMsg.messageId !== curId) {
+          lastScrolledMsgIdRef.current = prevMsg.messageId;
           onSelectMessage(prevMsg.messageId);
           mailVirtualizer.scrollToIndex(prevIdx, { align: "auto" });
         }
@@ -1032,12 +1088,20 @@ export const WorkspaceTab: React.FC<WorkspaceTabProps> = (props) => {
             checkedVisibleMailIds,
             `已勾选的 ${checkedVisibleMailIds.length} 封邮件`,
           );
-        } else if (selectedMessageDetail) {
-          e.preventDefault();
-          openMailDeleteModal(
-            [selectedMessageDetail.summary.messageId],
-            selectedMessageDetail.summary.subject || "（无主题）",
-          );
+        } else {
+          const fallbackTargetId =
+            selectedMessageDetail?.summary.messageId ?? props.selectedMessageId;
+          if (fallbackTargetId != null) {
+            e.preventDefault();
+            const fallbackSummary =
+              selectedMessageDetail?.summary.messageId === fallbackTargetId
+                ? selectedMessageDetail.summary
+                : visibleMessages.find((m) => m.messageId === fallbackTargetId);
+            openMailDeleteModal(
+              [fallbackTargetId],
+              fallbackSummary?.subject || "（无主题）",
+            );
+          }
         }
       }
     };
@@ -1073,9 +1137,14 @@ export const WorkspaceTab: React.FC<WorkspaceTabProps> = (props) => {
         localStorage.setItem("md.topRatio", String(Math.round(clamped)));
       } else if (activeDrag === "maillist" && rightColumnRef.current) {
         const rect = rightColumnRef.current.getBoundingClientRect();
-        const maxMailW = Math.max(
-          fontMetrics.minMailListWidth + 120,
-          Math.min(Math.round(580 * fontMetrics.scale), rect.width - 260),
+        const minReaderW = Math.round(280 * Math.min(1.18, fontMetrics.scale));
+        const hardLimit = Math.max(
+          fontMetrics.minMailListWidth,
+          rect.width - minReaderW,
+        );
+        const maxMailW = Math.min(
+          Math.round(580 * fontMetrics.scale),
+          hardLimit,
         );
         const next = Math.min(
           maxMailW,
@@ -1376,6 +1445,7 @@ export const WorkspaceTab: React.FC<WorkspaceTabProps> = (props) => {
   const rowVirtualizer = useVirtualizer({
     count: filteredAccounts.length,
     getScrollElement: () => tableParentRef.current,
+    getItemKey: (index) => filteredAccounts[index]?.accountId ?? index,
     estimateSize: () => fontMetrics.accountRowHeight,
     overscan: 14,
   });
@@ -1409,11 +1479,6 @@ export const WorkspaceTab: React.FC<WorkspaceTabProps> = (props) => {
       onToast("复制失败");
     }
   };
-
-  const activeAccount = useMemo(
-    () => accounts.find((a) => a.accountId === selectedAccountId) ?? null,
-    [accounts, selectedAccountId],
-  );
 
   const statusBuckets = useMemo(() => {
     const okIds: number[] = [];
@@ -1823,7 +1888,12 @@ export const WorkspaceTab: React.FC<WorkspaceTabProps> = (props) => {
               )
             }
           >
-            <span className="truncate">{g.name}</span>
+            <span
+              data-no-i18n={g.name !== "iCloud 隐藏别名" ? "true" : undefined}
+              className="truncate"
+            >
+              {g.name}
+            </span>
             <div className="flex items-center gap-1">
               <button
                 title="新建子分组"
@@ -2090,7 +2160,9 @@ export const WorkspaceTab: React.FC<WorkspaceTabProps> = (props) => {
                       className="h-2 w-2 shrink-0 rounded-full"
                       style={{ backgroundColor: t.color }}
                     />
-                    <span className="truncate max-w-[7rem]">{t.name}</span>
+                    <span data-no-i18n="true" className="truncate max-w-[7rem]">
+                      {t.name}
+                    </span>
                     <button
                       onClick={() => t.tagId && props.onDeleteTag(t.tagId)}
                       className="ml-0.5 text-slate-400 hover:text-red-500 cursor-pointer"
@@ -2411,6 +2483,7 @@ export const WorkspaceTab: React.FC<WorkspaceTabProps> = (props) => {
                   value: String(t.tagId!),
                   label: t.name,
                   dotColor: t.color,
+                  noI18n: true,
                 })),
               ]}
             />
@@ -2545,7 +2618,10 @@ export const WorkspaceTab: React.FC<WorkspaceTabProps> = (props) => {
                         { value: "none", label: "移回未分组" },
                         ...groups.map((g) => ({
                           value: String(g.groupId),
-                          label: `移至：${g.name}`,
+                          label: `${tr("移至：")}${
+                            g.name === "iCloud 隐藏别名" ? tr(g.name) : g.name
+                          }`,
+                          noI18n: true,
                         })),
                       ]}
                     />
@@ -2568,13 +2644,15 @@ export const WorkspaceTab: React.FC<WorkspaceTabProps> = (props) => {
                         options={[
                           ...tags.map((t) => ({
                             value: `add:${t.tagId}`,
-                            label: `打上：${t.name}`,
+                            label: `${tr("打上：")}${t.name}`,
                             dotColor: t.color,
+                            noI18n: true,
                           })),
                           ...tags.map((t) => ({
                             value: `del:${t.tagId}`,
-                            label: `移除：${t.name}`,
+                            label: `${tr("移除：")}${t.name}`,
                             dotColor: "#94a3b8",
+                            noI18n: true,
                           })),
                         ]}
                       />
@@ -2596,8 +2674,9 @@ export const WorkspaceTab: React.FC<WorkspaceTabProps> = (props) => {
                           { value: "none", label: "解绑固定代理" },
                           ...proxies.map((p) => ({
                             value: String(p.proxyId!),
-                            label: `绑定：${p.name || `${p.host}:${p.port}`}`,
+                            label: `${tr("绑定：")}${p.name || `${p.host}:${p.port}`}`,
                             dotColor: p.enabled ? "#10b981" : "#94a3b8",
+                            noI18n: true,
                           })),
                         ]}
                       />
@@ -2608,7 +2687,8 @@ export const WorkspaceTab: React.FC<WorkspaceTabProps> = (props) => {
                         (a) =>
                           a.accountId != null &&
                           checkedIds.has(a.accountId) &&
-                          a.protocol === "imap",
+                          a.protocol === "imap" &&
+                          !isICloudHmeAccount(a),
                       ) && (
                         <UiSelect
                           size="sm"
@@ -2617,10 +2697,22 @@ export const WorkspaceTab: React.FC<WorkspaceTabProps> = (props) => {
                           placeholder="实时 IDLE…"
                           onChange={(val) => {
                             if (!val) return;
-                            props.onBatchToggleRealtimeIdle?.(
-                              checkedList,
-                              val === "on",
-                            );
+                            const imapIds = checkedList.filter((id) => {
+                              const acc = accounts.find(
+                                (x) => x.accountId === id,
+                              );
+                              return (
+                                acc &&
+                                acc.protocol === "imap" &&
+                                !isICloudHmeAccount(acc)
+                              );
+                            });
+                            if (imapIds.length > 0) {
+                              props.onBatchToggleRealtimeIdle?.(
+                                imapIds,
+                                val === "on",
+                              );
+                            }
                             setBatchIdleValue("");
                           }}
                           options={[
@@ -2638,26 +2730,49 @@ export const WorkspaceTab: React.FC<WorkspaceTabProps> = (props) => {
                         />
                       )}
 
-                    <motion.button
-                      whileTap={{ scale: 0.95 }}
-                      onClick={() => props.onComposeForAccounts(checkedList)}
-                      className="inline-flex items-center gap-1 rounded-xl border border-slate-200/80 dark:border-white/10 bg-white dark:bg-white/[0.04] px-2.5 py-1 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-white/8 transition cursor-pointer whitespace-nowrap"
-                    >
-                      <Send className="h-3 w-3 shrink-0" />
-                      批量发件
-                    </motion.button>
-
-                    {props.onBatchEditAccounts && (
+                    {accounts.some(
+                      (a) =>
+                        a.accountId != null &&
+                        checkedIds.has(a.accountId) &&
+                        !isICloudHmeAccount(a),
+                    ) && (
                       <motion.button
                         whileTap={{ scale: 0.95 }}
-                        onClick={() => props.onBatchEditAccounts?.(checkedList)}
-                        title="批量修改所选账号的收发服务器端口、统一密码/备注或清空失效令牌"
+                        onClick={() => props.onComposeForAccounts(checkedList)}
                         className="inline-flex items-center gap-1 rounded-xl border border-slate-200/80 dark:border-white/10 bg-white dark:bg-white/[0.04] px-2.5 py-1 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-white/8 transition cursor-pointer whitespace-nowrap"
                       >
-                        <SlidersHorizontal className="h-3 w-3 shrink-0 md-text-accent" />
-                        批量改配置
+                        <Send className="h-3 w-3 shrink-0" />
+                        批量发件
                       </motion.button>
                     )}
+
+                    {props.onBatchEditAccounts &&
+                      accounts.some(
+                        (a) =>
+                          a.accountId != null &&
+                          checkedIds.has(a.accountId) &&
+                          !isICloudHmeAccount(a),
+                      ) && (
+                        <motion.button
+                          whileTap={{ scale: 0.95 }}
+                          onClick={() => {
+                            const editableIds = checkedList.filter((id) => {
+                              const acc = accounts.find(
+                                (x) => x.accountId === id,
+                              );
+                              return acc && !isICloudHmeAccount(acc);
+                            });
+                            if (editableIds.length > 0) {
+                              props.onBatchEditAccounts?.(editableIds);
+                            }
+                          }}
+                          title="批量修改所选账号的收发服务器端口、统一密码/备注或清空失效令牌"
+                          className="inline-flex items-center gap-1 rounded-xl border border-slate-200/80 dark:border-white/10 bg-white dark:bg-white/[0.04] px-2.5 py-1 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-white/8 transition cursor-pointer whitespace-nowrap"
+                        >
+                          <SlidersHorizontal className="h-3 w-3 shrink-0 md-text-accent" />
+                          批量改配置
+                        </motion.button>
+                      )}
 
                     {(props.onOpenCredentialExport || props.onExportAccounts) && (
                       <motion.button
@@ -2870,8 +2985,9 @@ export const WorkspaceTab: React.FC<WorkspaceTabProps> = (props) => {
                       showPlainSecrets || revealedRowIds.has(aid);
                     const stStyle =
                       STATUS_COLORS[acc.status] ?? STATUS_COLORS.disconnected;
-                    const serverLabel =
-                      acc.protocol === "graph"
+                    const serverLabel = isICloudHmeAccount(acc)
+                      ? `iCloud Web (${acc.host || "icloud.com"})`
+                      : acc.protocol === "graph"
                         ? "Microsoft Graph"
                         : `${acc.host}:${acc.port}`;
 
@@ -2947,7 +3063,9 @@ export const WorkspaceTab: React.FC<WorkspaceTabProps> = (props) => {
                           className="min-w-0 flex items-center gap-1.5 font-semibold text-slate-800 dark:text-slate-100"
                           title="单击切换查看该账号邮件，双击打开独立阅读器"
                         >
-                          <span className="truncate">{acc.email}</span>
+                          <span data-no-i18n="true" className="truncate">
+                            {acc.email}
+                          </span>
                           <button
                             type="button"
                             onClick={(e) => {
@@ -3116,7 +3234,7 @@ export const WorkspaceTab: React.FC<WorkspaceTabProps> = (props) => {
                                         : "md-hover-accent-border border-slate-200/80 dark:border-white/10 bg-slate-100/80 dark:bg-white/[0.05] text-slate-700 dark:text-slate-200"
                                     }`}
                                   >
-                                    <span className="truncate">
+                                    <span data-no-i18n="true" className="truncate">
                                       {isRowRevealed ? acc.secret : "••••••"}
                                     </span>
                                     {copiedCredKey === `${aid}:sec` ? (
@@ -3167,7 +3285,7 @@ export const WorkspaceTab: React.FC<WorkspaceTabProps> = (props) => {
                                       <span className="md-fs-2xs font-sans font-bold opacity-80 shrink-0">
                                         RT
                                       </span>
-                                      <span className="truncate">
+                                      <span data-no-i18n="true" className="truncate">
                                         {isRowRevealed
                                           ? acc.refreshToken
                                           : "••••••"}
@@ -3198,16 +3316,26 @@ export const WorkspaceTab: React.FC<WorkspaceTabProps> = (props) => {
                                   </div>
                                 ) : null}
                               </>
-                            ) : acc.oauthProvider === "icloud_hme" ? (
-                              <button
-                                type="button"
-                                onClick={() => props.onOpenICloudHme?.()}
-                                title="通过 iCloud Web 会话 Cookie 免密直连拉取邮件（点击打开 iCloud 隐藏别名工作台）"
-                                className="md-fs-xs inline-flex items-center gap-1 rounded-md border border-cyan-500/30 bg-cyan-500/10 px-2 py-0.5 font-semibold text-cyan-700 dark:text-cyan-300 hover:bg-cyan-500/18 transition cursor-pointer"
-                              >
-                                <Cloud className="h-2.5 w-2.5 shrink-0" />
-                                <span className="truncate">Cookie 免密直连</span>
-                              </button>
+                            ) : isICloudHmeAccount(acc) ? (
+                              props.onOpenICloudHme ? (
+                                <button
+                                  type="button"
+                                  onClick={() => props.onOpenICloudHme?.()}
+                                  title="通过 iCloud Web 会话 Cookie 免密直连拉取邮件（点击打开 iCloud 隐藏别名工作台）"
+                                  className="md-fs-xs inline-flex items-center gap-1 rounded-md border border-cyan-500/30 bg-cyan-500/10 px-2 py-0.5 font-semibold text-cyan-700 dark:text-cyan-300 hover:bg-cyan-500/18 transition cursor-pointer"
+                                >
+                                  <Cloud className="h-2.5 w-2.5 shrink-0" />
+                                  <span className="truncate">Cookie 免密直连</span>
+                                </button>
+                              ) : (
+                                <span
+                                  title="通过 iCloud Web 会话 Cookie 免密直连拉取邮件"
+                                  className="md-fs-xs inline-flex items-center gap-1 rounded-md border border-cyan-500/25 bg-cyan-500/8 px-2 py-0.5 font-semibold text-cyan-700 dark:text-cyan-300"
+                                >
+                                  <Cloud className="h-2.5 w-2.5 shrink-0" />
+                                  <span className="truncate">Cookie 免密直连</span>
+                                </span>
+                              )
                             ) : (
                               <span className="md-fs-sm text-slate-400">—</span>
                             )}
@@ -3226,7 +3354,9 @@ export const WorkspaceTab: React.FC<WorkspaceTabProps> = (props) => {
                                 title={`备注：${acc.note}（点击修改）`}
                                 className="md-fs-xs md-hover-accent-border inline-flex max-w-full items-center gap-1 rounded-md border border-slate-200/80 dark:border-white/10 bg-slate-100/75 dark:bg-white/[0.05] px-1.5 py-0.5 text-slate-700 dark:text-slate-200 transition cursor-pointer"
                               >
-                                <span className="truncate">{acc.note}</span>
+                                <span data-no-i18n="true" className="truncate">
+                                  {acc.note}
+                                </span>
                               </button>
                             ) : (
                               <button
@@ -3253,11 +3383,14 @@ export const WorkspaceTab: React.FC<WorkspaceTabProps> = (props) => {
                         )}
                         {isColVisible("protocol") && (
                           <div className="md-fs-xs min-w-0 truncate uppercase font-bold text-slate-400">
-                            {acc.protocol}
+                            {isICloudHmeAccount(acc) ? "WEB" : acc.protocol}
                           </div>
                         )}
                         {isColVisible("server") && (
-                          <div className="md-fs-sm min-w-0 truncate text-slate-500 dark:text-slate-400 font-mono">
+                          <div
+                            data-no-i18n="true"
+                            className="md-fs-sm min-w-0 truncate text-slate-500 dark:text-slate-400 font-mono"
+                          >
                             {serverLabel}
                           </div>
                         )}
@@ -3277,7 +3410,9 @@ export const WorkspaceTab: React.FC<WorkspaceTabProps> = (props) => {
                                     className="h-1.5 w-1.5 shrink-0 rounded-full"
                                     style={{ backgroundColor: t.color }}
                                   />
-                                  <span className="truncate">{t.name}</span>
+                                  <span data-no-i18n="true" className="truncate">
+                                    {t.name}
+                                  </span>
                                 </span>
                               ))
                             )}
@@ -3356,6 +3491,7 @@ export const WorkspaceTab: React.FC<WorkspaceTabProps> = (props) => {
             <div className="flex min-h-[2.5rem] items-center justify-between gap-2 px-3 py-1.5 border-b border-slate-200/70 dark:border-white/[0.06]">
               <div className="flex items-center gap-1.5 min-w-0 flex-1">
                 <span
+                  data-no-i18n={activeAccount ? "true" : undefined}
                   title={activeAccount ? activeAccount.email : "全部收件"}
                   className="truncate text-xs font-bold text-slate-800 dark:text-slate-100"
                 >
@@ -3403,10 +3539,26 @@ export const WorkspaceTab: React.FC<WorkspaceTabProps> = (props) => {
 
                 {mailViewFilter === "junk" &&
                   junkCountInScope > 0 &&
-                  props.onClearJunkMessages && (
+                  (props.onClearJunkMessages || props.onDeleteMessages) && (
                     <button
                       type="button"
                       onClick={async () => {
+                        if (
+                          selectedAccountId != null &&
+                          activeAccount &&
+                          isICloudHmeAccount(activeAccount) &&
+                          props.onDeleteMessages
+                        ) {
+                          const junkIds = messages
+                            .filter((m) => classifyFolderKind(m.folder) === "junk")
+                            .map((m) => m.messageId);
+                          openMailDeleteModal(
+                            junkIds,
+                            `当前别名下的 ${junkIds.length} 封垃圾箱邮件`,
+                          );
+                          return;
+                        }
+                        if (!props.onClearJunkMessages) return;
                         const ok = await dialog.confirm({
                           title: "清空本地垃圾箱邮件",
                           message: selectedAccountId
@@ -3430,7 +3582,23 @@ export const WorkspaceTab: React.FC<WorkspaceTabProps> = (props) => {
                 {unreadCountInScope > 0 && (
                   <button
                     type="button"
-                    onClick={() => props.onMarkAllRead(selectedAccountId)}
+                    onClick={() => {
+                      if (
+                        selectedAccountId != null &&
+                        activeAccount &&
+                        isICloudHmeAccount(activeAccount) &&
+                        props.onBatchSetMessagesRead
+                      ) {
+                        const unreadIds = messages
+                          .filter((m) => !m.isRead)
+                          .map((m) => m.messageId);
+                        if (unreadIds.length > 0) {
+                          props.onBatchSetMessagesRead(unreadIds, true);
+                        }
+                        return;
+                      }
+                      props.onMarkAllRead(selectedAccountId);
+                    }}
                     title={`全部标为已读（当前 ${unreadCountInScope} 封未读）`}
                     className="rounded-lg p-1 text-slate-500 dark:text-slate-400 hover:bg-white dark:hover:bg-white/10 hover:text-slate-800 dark:hover:text-white transition cursor-pointer"
                   >
@@ -3591,6 +3759,7 @@ export const WorkspaceTab: React.FC<WorkspaceTabProps> = (props) => {
                         value: item.sub,
                         label: item.sub,
                         badge: `${item.count}`,
+                        noI18n: true,
                       })),
                     ]}
                   />
@@ -3895,6 +4064,7 @@ export const WorkspaceTab: React.FC<WorkspaceTabProps> = (props) => {
                                 />
                               )}
                               <span
+                                data-no-i18n={m.subject ? "true" : undefined}
                                 className={`truncate text-xs ${
                                   !m.isRead
                                     ? "font-extrabold text-slate-950 dark:text-white"
@@ -3959,68 +4129,101 @@ export const WorkspaceTab: React.FC<WorkspaceTabProps> = (props) => {
                                     </span>
                                   );
                                 }
-                                if (
-                                  fk !== "inbox" &&
-                                  m.folder &&
-                                  m.folder.toUpperCase() !== "INBOX"
-                                ) {
-                                  return (
-                                    <span className="md-fs-xs rounded-md bg-slate-100 dark:bg-white/8 px-1.5 py-0.5 leading-none text-slate-500 dark:text-slate-400">
-                                      {m.folder}
-                                    </span>
-                                  );
-                                }
-                                return null;
-                              })()}
+                                  if (
+                                    fk !== "inbox" &&
+                                    m.folder &&
+                                    m.folder.toUpperCase() !== "INBOX"
+                                  ) {
+                                    return (
+                                      <span
+                                        data-no-i18n="true"
+                                        className="md-fs-xs rounded-md bg-slate-100 dark:bg-white/8 px-1.5 py-0.5 leading-none text-slate-500 dark:text-slate-400"
+                                      >
+                                        {m.folder}
+                                      </span>
+                                    );
+                                  }
+                                  return null;
+                                })()}
+                              </div>
                             </div>
-                          </div>
 
-                          <div className="md-fs-sm mt-1 flex items-center justify-between gap-2 min-w-0 text-slate-500 dark:text-slate-400">
-                            <div className="flex items-center gap-1.5 min-w-0">
-                              {!activeAccount && m.accountEmail && (
-                                <span
-                                  title={`归属收件邮箱：${m.accountEmail}`}
-                                  className="md-fs-2xs shrink-0 max-w-[9.5rem] truncate rounded bg-slate-200/75 dark:bg-white/[0.07] px-1.5 py-0.5 leading-none font-semibold text-slate-600 dark:text-slate-300"
-                                >
-                                  {m.accountEmail}
-                                </span>
-                              )}
-                              {(() => {
-                                const genuineSub = extractGenuineCatchAllSub(m);
-                                if (!genuineSub) return null;
-                                return (
-                                  <button
-                                    type="button"
-                                    onClick={(e) => {
-                                      e.stopPropagation();
-                                      setSelectedCatchAllSub((cur) =>
-                                        cur.toLowerCase() ===
-                                        genuineSub.toLowerCase()
-                                          ? ""
-                                          : genuineSub,
-                                      );
-                                    }}
-                                    title={`泛解析投递子号：${genuineSub}（点击按此子号过滤）`}
-                                    className="md-fs-2xs shrink-0 max-w-[8.8rem] truncate rounded bg-violet-500/15 px-1.5 py-0.5 leading-none font-mono font-semibold text-violet-700 dark:text-violet-300 hover:bg-violet-500/25 cursor-pointer"
-                                  >
-                                    子号 {genuineSub}
-                                  </button>
-                                );
-                              })()}
-                              <span
-                                title={m.senderDisplay || undefined}
-                                className="truncate"
-                              >
-                                {classifyFolderKind(m.folder) === "sent" &&
-                                m.recipients.length > 0
-                                  ? `发往：${m.recipients.join(", ")}`
-                                  : !activeAccount
+                            <div className="md-fs-sm mt-1 flex items-center justify-between gap-2 min-w-0 text-slate-500 dark:text-slate-400">
+                              <div className="flex items-center gap-1.5 min-w-0">
+                                {(!activeAccount ||
+                                  (isICloudHmeAccount(activeAccount) &&
+                                    m.accountEmail &&
+                                    m.accountEmail.toLowerCase() !==
+                                      activeAccount.email.toLowerCase())) &&
+                                  m.accountEmail && (
+                                    <span
+                                      data-no-i18n="true"
+                                      title={
+                                        activeAccount
+                                          ? `来源接收邮箱：${m.accountEmail}`
+                                          : `归属收件邮箱：${m.accountEmail}`
+                                      }
+                                      className="md-fs-2xs shrink-0 max-w-[9.5rem] truncate rounded bg-slate-200/75 dark:bg-white/[0.07] px-1.5 py-0.5 leading-none font-semibold text-slate-600 dark:text-slate-300"
+                                    >
+                                      {m.accountEmail}
+                                    </span>
+                                  )}
+                                {(() => {
+                                  const genuineSub = extractGenuineCatchAllSub(
+                                    m,
+                                    activeAccount?.email,
+                                  );
+                                  if (!genuineSub) return null;
+                                  return (
+                                    <button
+                                      type="button"
+                                      onClick={(e) => {
+                                        e.stopPropagation();
+                                        setSelectedCatchAllSub((cur) =>
+                                          cur.toLowerCase() ===
+                                          genuineSub.toLowerCase()
+                                            ? ""
+                                            : genuineSub,
+                                        );
+                                      }}
+                                      title={`泛解析投递子号：${genuineSub}（点击按此子号过滤）`}
+                                      className="md-fs-2xs shrink-0 max-w-[8.8rem] truncate rounded bg-violet-500/15 px-1.5 py-0.5 leading-none font-mono font-semibold text-violet-700 dark:text-violet-300 hover:bg-violet-500/25 cursor-pointer"
+                                    >
+                                      {tr("子号")}{" "}
+                                      <span data-no-i18n="true">{genuineSub}</span>
+                                    </button>
+                                  );
+                                })()}
+                                {(() => {
+                                  const isSentRow =
+                                    classifyFolderKind(m.folder) === "sent" &&
+                                    m.recipients.length > 0;
+                                  if (isSentRow) {
+                                    return (
+                                      <span
+                                        data-no-i18n="true"
+                                        title={m.recipients.join(", ")}
+                                        className="truncate"
+                                      >
+                                        {`${tr("发往：")}${m.recipients.join(", ")}`}
+                                      </span>
+                                    );
+                                  }
+                                  const rawSender = !activeAccount
                                     ? m.senderName?.trim() ||
                                       m.sender?.trim() ||
-                                      m.senderDisplay ||
-                                      "未知发件人"
-                                    : m.senderDisplay || "未知发件人"}
-                              </span>
+                                      m.senderDisplay
+                                    : m.senderDisplay;
+                                  return (
+                                    <span
+                                      data-no-i18n={rawSender ? "true" : undefined}
+                                      title={m.senderDisplay || undefined}
+                                      className="truncate"
+                                    >
+                                      {rawSender || "未知发件人"}
+                                    </span>
+                                  );
+                                })()}
                             </div>
                             {m.matchedValues.length === 0 &&
                               (m.actionLinks?.length ?? 0) === 0 &&
@@ -4061,20 +4264,22 @@ export const WorkspaceTab: React.FC<WorkspaceTabProps> = (props) => {
                                     onOpenExternal={props.onExternalLink}
                                   />
                                 )}
-                                {m.note && (
-                                  <button
-                                    type="button"
-                                    onClick={(e) => {
-                                      e.stopPropagation();
-                                      handleEditMessageNote(m);
-                                    }}
-                                    title={`邮件备注：${m.note}（点击编辑）`}
-                                    className="md-fs-2xs inline-flex max-w-[10rem] items-center gap-1 rounded-md border border-amber-500/30 bg-amber-500/12 px-1.5 py-0.5 font-semibold text-amber-700 dark:text-amber-300 hover:bg-amber-500/20 cursor-pointer"
-                                  >
-                                    <Bookmark className="h-2.5 w-2.5 shrink-0 fill-current" />
-                                    <span className="truncate">{m.note}</span>
-                                  </button>
-                                )}
+                                  {m.note && (
+                                    <button
+                                      type="button"
+                                      onClick={(e) => {
+                                        e.stopPropagation();
+                                        handleEditMessageNote(m);
+                                      }}
+                                      title={`邮件备注：${m.note}（点击编辑）`}
+                                      className="md-fs-2xs inline-flex max-w-[10rem] items-center gap-1 rounded-md border border-amber-500/30 bg-amber-500/12 px-1.5 py-0.5 font-semibold text-amber-700 dark:text-amber-300 hover:bg-amber-500/20 cursor-pointer"
+                                    >
+                                      <Bookmark className="h-2.5 w-2.5 shrink-0 fill-current" />
+                                      <span data-no-i18n="true" className="truncate">
+                                        {m.note}
+                                      </span>
+                                    </button>
+                                  )}
                                 {m.attachmentCount > 0 && (
                                   <span className="md-fs-xs inline-flex items-center gap-0.5 text-slate-400">
                                     <Paperclip className="h-3 w-3" />
@@ -4125,7 +4330,15 @@ export const WorkspaceTab: React.FC<WorkspaceTabProps> = (props) => {
                   <div className="md-pane-subtle border-b border-slate-200/70 dark:border-white/[0.07] px-5 py-3 space-y-2.5">
                     <div className="flex flex-wrap items-start justify-between gap-2.5">
                       <h3 className="md-fs-lg min-w-[12rem] flex-1 font-extrabold tracking-tight text-slate-900 dark:text-white select-text leading-snug break-words flex items-center gap-2">
-                        <span>
+                        <span
+                          data-no-i18n={
+                            (activeTranslation
+                              ? activeTranslation.subject
+                              : selectedMessageDetail.summary.subject)
+                              ? "true"
+                              : undefined
+                          }
+                        >
                           {(activeTranslation
                             ? activeTranslation.subject
                             : selectedMessageDetail.summary.subject) ||
@@ -4366,20 +4579,17 @@ export const WorkspaceTab: React.FC<WorkspaceTabProps> = (props) => {
                                       ? `运行阅读器插件：${props.readerPlugins[0].manifest.name}`
                                       : `运行阅读器扩展插件 (${props.readerPlugins.length})`
                                   }
-                                  className="md-active-pill md-text-accent inline-flex items-center gap-1 rounded-lg border px-2 py-1 text-[11px] font-bold hover:opacity-85 transition cursor-pointer"
+                                  className="md-active-pill md-text-accent inline-flex max-w-[9.5rem] items-center gap-1 rounded-lg border px-2 py-1 text-[11px] font-bold hover:opacity-85 transition cursor-pointer"
                                 >
                                   {props.runningReaderPluginId ? (
-                                    <Loader2 className="h-3 w-3 animate-spin" />
+                                    <Loader2 className="h-3 w-3 shrink-0 animate-spin" />
                                   ) : (
-                                    <Puzzle className="h-3 w-3" />
+                                    <Puzzle className="h-3 w-3 shrink-0" />
                                   )}
-                                  <span>
+                                  <span className="truncate">
                                     {props.readerPlugins.length === 1
-                                      ? props.readerPlugins[0].manifest.name.slice(
-                                          0,
-                                          6,
-                                        )
-                                      : `插件 (${props.readerPlugins.length})`}
+                                      ? tr(props.readerPlugins[0].manifest.name)
+                                      : `${tr("插件")} (${props.readerPlugins.length})`}
                                   </span>
                                 </button>
 
@@ -4422,7 +4632,7 @@ export const WorkspaceTab: React.FC<WorkspaceTabProps> = (props) => {
                                             className="flex w-full items-center justify-between gap-2 rounded-xl px-2.5 py-1.5 text-left font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-100/90 dark:hover:bg-white/[0.07] disabled:opacity-45 transition cursor-pointer"
                                           >
                                             <span className="truncate">
-                                              {plg.manifest.name}
+                                              {tr(plg.manifest.name)}
                                             </span>
                                             <Play className="h-3 w-3 shrink-0 text-[var(--md-accent)] fill-current" />
                                           </button>
@@ -4507,7 +4717,14 @@ export const WorkspaceTab: React.FC<WorkspaceTabProps> = (props) => {
                         />
                         <div className="min-w-0 select-text">
                           <div className="flex items-center gap-2 min-w-0">
-                            <span className="truncate text-xs font-bold text-slate-800 dark:text-slate-100">
+                            <span
+                              data-no-i18n={
+                                selectedMessageDetail.summary.senderDisplay
+                                  ? "true"
+                                  : undefined
+                              }
+                              className="truncate text-xs font-bold text-slate-800 dark:text-slate-100"
+                            >
                               {selectedMessageDetail.summary.senderDisplay || "未知发件人"}
                             </span>
                             <span
@@ -4524,12 +4741,19 @@ export const WorkspaceTab: React.FC<WorkspaceTabProps> = (props) => {
                             </span>
                           </div>
                           <div className="md-fs-sm truncate text-slate-400">
-                            收件人：
-                            {selectedMessageDetail.summary.recipients.join(", ") ||
-                              selectedMessageDetail.summary.accountEmail}
-                            {selectedMessageDetail.summary.catchAllRecipient
-                              ? ` · 投递目标 ${selectedMessageDetail.summary.catchAllRecipient}`
-                              : ""}
+                            <span>收件人：</span>
+                            <span data-no-i18n="true">
+                              {selectedMessageDetail.summary.recipients.join(", ") ||
+                                selectedMessageDetail.summary.accountEmail}
+                            </span>
+                            {selectedMessageDetail.summary.catchAllRecipient ? (
+                              <>
+                                <span> · {tr("投递目标")} </span>
+                                <span data-no-i18n="true">
+                                  {selectedMessageDetail.summary.catchAllRecipient}
+                                </span>
+                              </>
+                            ) : null}
                           </div>
                         </div>
                       </div>
@@ -4552,7 +4776,7 @@ export const WorkspaceTab: React.FC<WorkspaceTabProps> = (props) => {
                               className="md-fs-xs inline-flex max-w-[14rem] items-center gap-1 rounded-md border border-amber-500/35 bg-amber-500/12 px-2 py-0.5 font-bold text-amber-700 dark:text-amber-300 hover:bg-amber-500/20 cursor-pointer"
                             >
                               <Bookmark className="h-3 w-3 shrink-0 fill-current" />
-                              <span className="truncate">
+                              <span data-no-i18n="true" className="truncate">
                                 {selectedMessageDetail.summary.note}
                               </span>
                             </button>
@@ -4637,7 +4861,7 @@ export const WorkspaceTab: React.FC<WorkspaceTabProps> = (props) => {
                               className="inline-flex items-center gap-1.5 px-2.5 py-1 hover:bg-slate-200/50 dark:hover:bg-white/8 transition cursor-pointer"
                             >
                               <Paperclip className="md-text-accent h-3 w-3 shrink-0" />
-                              <span className="truncate max-w-[14rem]">
+                              <span data-no-i18n="true" className="truncate max-w-[14rem]">
                                 {att.filename}
                               </span>
                               <span className="md-fs-2xs text-slate-400 shrink-0">
@@ -4760,10 +4984,16 @@ export const WorkspaceTab: React.FC<WorkspaceTabProps> = (props) => {
             className="md-popover-surface fixed z-50 w-[16.25rem] max-h-[calc(100vh-1.25rem)] overflow-y-auto rounded-2xl border border-slate-200/90 dark:border-white/12 p-1.5 text-xs text-slate-700 dark:text-slate-200"
           >
             <div className="flex items-center justify-between gap-1.5 px-2 py-1 border-b border-slate-100 dark:border-white/8 mb-1.5">
-              <span className="md-fs-xs font-bold text-slate-600 dark:text-slate-300 truncate">
+              <span
+                data-no-i18n="true"
+                className="md-fs-xs font-bold text-slate-600 dark:text-slate-300 truncate"
+              >
                 {ctxMenu.account.email}
               </span>
-              <span className="md-fs-2xs rounded bg-slate-100 dark:bg-white/8 px-1.5 py-0.5 font-bold uppercase text-slate-400 shrink-0">
+              <span
+                data-no-i18n="true"
+                className="md-fs-2xs rounded bg-slate-100 dark:bg-white/8 px-1.5 py-0.5 font-bold uppercase text-slate-400 shrink-0"
+              >
                 {ctxMenu.account.provider}
               </span>
             </div>
@@ -4809,12 +5039,18 @@ export const WorkspaceTab: React.FC<WorkspaceTabProps> = (props) => {
 
               <button
                 type="button"
-                title="复制完整账号凭据串 (----)"
+                title={
+                  isICloudHmeAccount(ctxMenu.account)
+                    ? "复制隐私别名邮箱地址"
+                    : "复制完整账号凭据串 (----)"
+                }
                 onClick={() => {
                   copyText(
                     formatAccountCredentialLine(ctxMenu.account),
-                    "完整凭据串",
-                    true,
+                    isICloudHmeAccount(ctxMenu.account)
+                      ? "邮箱地址"
+                      : "完整凭据串",
+                    !isICloudHmeAccount(ctxMenu.account),
                   );
                   setCtxMenu(null);
                 }}
@@ -4844,12 +5080,18 @@ export const WorkspaceTab: React.FC<WorkspaceTabProps> = (props) => {
 
               <button
                 type="button"
-                title="使用此邮箱写信"
+                disabled={isICloudHmeAccount(ctxMenu.account)}
+                title={
+                  isICloudHmeAccount(ctxMenu.account)
+                    ? "iCloud 隐藏别名为只收隐私地址，不支持直接发信"
+                    : "使用此邮箱写信"
+                }
                 onClick={() => {
+                  if (isICloudHmeAccount(ctxMenu.account)) return;
                   props.onComposeForAccounts([ctxMenu.account.accountId!]);
                   setCtxMenu(null);
                 }}
-                className="flex flex-col items-center justify-center gap-0.5 rounded-xl bg-slate-100/75 dark:bg-white/[0.045] hover:bg-slate-200/70 dark:hover:bg-white/10 py-1.5 transition cursor-pointer"
+                className="flex flex-col items-center justify-center gap-0.5 rounded-xl bg-slate-100/75 dark:bg-white/[0.045] hover:bg-slate-200/70 dark:hover:bg-white/10 py-1.5 disabled:opacity-35 transition cursor-pointer"
               >
                 <Send className="h-3.5 w-3.5 text-emerald-500" />
                 <span className="md-fs-2xs font-semibold">写信</span>
@@ -4915,29 +5157,30 @@ export const WorkspaceTab: React.FC<WorkspaceTabProps> = (props) => {
               </>
             )}
 
-            {ctxMenu.account.protocol === "imap" && (
-              <button
-                onClick={() => {
-                  props.onToggleRealtimeIdle(
-                    ctxMenu.account.accountId!,
-                    !ctxMenu.account.realtimeIdle,
-                  );
-                  setCtxMenu(null);
-                }}
-                className="flex w-full items-center gap-2 rounded-xl px-2.5 py-1.5 hover:bg-slate-100 dark:hover:bg-white/8 transition cursor-pointer"
-              >
-                <Zap
-                  className={`h-3.5 w-3.5 ${
-                    ctxMenu.account.realtimeIdle
-                      ? "text-emerald-500 fill-current"
-                      : "text-slate-400"
-                  }`}
-                />
-                {ctxMenu.account.realtimeIdle
-                  ? "关闭秒级接码监听 (IDLE)"
-                  : "开启秒级接码监听 (IDLE)"}
-              </button>
-            )}
+            {ctxMenu.account.protocol === "imap" &&
+              !isICloudHmeAccount(ctxMenu.account) && (
+                <button
+                  onClick={() => {
+                    props.onToggleRealtimeIdle(
+                      ctxMenu.account.accountId!,
+                      !ctxMenu.account.realtimeIdle,
+                    );
+                    setCtxMenu(null);
+                  }}
+                  className="flex w-full items-center gap-2 rounded-xl px-2.5 py-1.5 hover:bg-slate-100 dark:hover:bg-white/8 transition cursor-pointer"
+                >
+                  <Zap
+                    className={`h-3.5 w-3.5 ${
+                      ctxMenu.account.realtimeIdle
+                        ? "text-emerald-500 fill-current"
+                        : "text-slate-400"
+                    }`}
+                  />
+                  {ctxMenu.account.realtimeIdle
+                    ? "关闭秒级接码监听 (IDLE)"
+                    : "开启秒级接码监听 (IDLE)"}
+                </button>
+              )}
 
             <button
               onClick={() => {
@@ -4997,15 +5240,30 @@ export const WorkspaceTab: React.FC<WorkspaceTabProps> = (props) => {
               {ctxMenu.account.note ? "修改账号备注" : "添加账号备注"}
             </button>
 
-            <button
-              onClick={() => {
-                props.onEditAccount(ctxMenu.account);
-                setCtxMenu(null);
-              }}
-              className="flex w-full items-center gap-2 rounded-xl px-2.5 py-1.5 hover:bg-slate-100 dark:hover:bg-white/8 transition cursor-pointer"
-            >
-              <Pencil className="h-3.5 w-3.5 text-slate-400" /> 编辑邮箱配置
-            </button>
+            {isICloudHmeAccount(ctxMenu.account) ? (
+              props.onOpenICloudHme ? (
+                <button
+                  onClick={() => {
+                    setCtxMenu(null);
+                    props.onOpenICloudHme?.();
+                  }}
+                  className="flex w-full items-center gap-2 rounded-xl px-2.5 py-1.5 font-semibold text-cyan-700 dark:text-cyan-300 hover:bg-cyan-500/12 transition cursor-pointer"
+                >
+                  <Cloud className="h-3.5 w-3.5 text-cyan-500" />
+                  管理 iCloud 隐藏别名
+                </button>
+              ) : null
+            ) : (
+              <button
+                onClick={() => {
+                  props.onEditAccount(ctxMenu.account);
+                  setCtxMenu(null);
+                }}
+                className="flex w-full items-center gap-2 rounded-xl px-2.5 py-1.5 hover:bg-slate-100 dark:hover:bg-white/8 transition cursor-pointer"
+              >
+                <Pencil className="h-3.5 w-3.5 text-slate-400" /> 编辑邮箱配置
+              </button>
+            )}
 
             {proxies.length > 0 && (
               <div className="md-fs-sm px-2.5 py-1 text-slate-400 flex items-center justify-between gap-2">
@@ -5031,6 +5289,7 @@ export const WorkspaceTab: React.FC<WorkspaceTabProps> = (props) => {
                     ...proxies.map((p) => ({
                       value: String(p.proxyId!),
                       label: p.name || `${p.host}:${p.port}`,
+                      noI18n: true,
                     })),
                   ]}
                 />
@@ -5061,8 +5320,9 @@ export const WorkspaceTab: React.FC<WorkspaceTabProps> = (props) => {
                     value: String(t.tagId!),
                     label: t.name,
                     dotColor: t.color,
+                    noI18n: true,
                     badge: ctxMenu.account.tags.some((x) => x.tagId === t.tagId)
-                      ? "已设"
+                      ? tr("已设")
                       : undefined,
                   }))}
                 />
@@ -5095,37 +5355,41 @@ export const WorkspaceTab: React.FC<WorkspaceTabProps> = (props) => {
                   className="overflow-hidden"
                 >
                   <div className="mt-0.5 space-y-0.5 rounded-xl bg-slate-50/80 dark:bg-white/[0.03] p-1">
-                    {ctxMenu.account.clientId && (
+                    {ctxMenu.account.clientId &&
+                      !isICloudHmeAccount(ctxMenu.account) && (
+                        <button
+                          onClick={() => {
+                            copyText(ctxMenu.account.clientId, "Client ID");
+                            setCtxMenu(null);
+                          }}
+                          className="flex w-full items-center gap-2 rounded-lg px-2 py-1.5 hover:bg-slate-100 dark:hover:bg-white/8 transition cursor-pointer"
+                        >
+                          <Copy className="h-3.5 w-3.5 text-indigo-400" /> 复制 Client ID
+                        </button>
+                      )}
+                    {ctxMenu.account.provider === "custom" &&
+                      !isICloudHmeAccount(ctxMenu.account) && (
+                        <button
+                          onClick={() => {
+                            props.onDiscoverServer(ctxMenu.account.accountId!);
+                            setCtxMenu(null);
+                          }}
+                          className="flex w-full items-center gap-2 rounded-lg px-2 py-1.5 hover:bg-slate-100 dark:hover:bg-white/8 transition cursor-pointer"
+                        >
+                          <Radar className="h-3.5 w-3.5 text-cyan-500" /> 自动探测 IMAP 主机
+                        </button>
+                      )}
+                    {!isICloudHmeAccount(ctxMenu.account) && (
                       <button
                         onClick={() => {
-                          copyText(ctxMenu.account.clientId, "Client ID");
+                          props.onSmtpProbe(ctxMenu.account.accountId!);
                           setCtxMenu(null);
                         }}
                         className="flex w-full items-center gap-2 rounded-lg px-2 py-1.5 hover:bg-slate-100 dark:hover:bg-white/8 transition cursor-pointer"
                       >
-                        <Copy className="h-3.5 w-3.5 text-indigo-400" /> 复制 Client ID
+                        <Send className="h-3.5 w-3.5 text-slate-400" /> SMTP 发信权限自检
                       </button>
                     )}
-                    {ctxMenu.account.provider === "custom" && (
-                      <button
-                        onClick={() => {
-                          props.onDiscoverServer(ctxMenu.account.accountId!);
-                          setCtxMenu(null);
-                        }}
-                        className="flex w-full items-center gap-2 rounded-lg px-2 py-1.5 hover:bg-slate-100 dark:hover:bg-white/8 transition cursor-pointer"
-                      >
-                        <Radar className="h-3.5 w-3.5 text-cyan-500" /> 自动探测 IMAP 主机
-                      </button>
-                    )}
-                    <button
-                      onClick={() => {
-                        props.onSmtpProbe(ctxMenu.account.accountId!);
-                        setCtxMenu(null);
-                      }}
-                      className="flex w-full items-center gap-2 rounded-lg px-2 py-1.5 hover:bg-slate-100 dark:hover:bg-white/8 transition cursor-pointer"
-                    >
-                      <Send className="h-3.5 w-3.5 text-slate-400" /> SMTP 发信权限自检
-                    </button>
                     {ctxMenu.account.hasOauth && (
                       <button
                         onClick={() => {
@@ -5208,7 +5472,17 @@ export const WorkspaceTab: React.FC<WorkspaceTabProps> = (props) => {
             className="md-popover-surface fixed z-50 w-[13.75rem] max-h-[calc(100vh-1.25rem)] overflow-y-auto rounded-2xl border border-slate-200/90 dark:border-white/12 p-1.5 text-xs text-slate-700 dark:text-slate-200"
           >
             <div className="md-fs-xs px-2.5 py-1 font-bold text-slate-500 dark:text-slate-400 truncate border-b border-slate-100 dark:border-white/8 mb-1">
-              {groupCtxMenu.label} ({groupCtxMenu.accountIds.length})
+              <span
+                data-no-i18n={
+                  typeof groupCtxMenu.groupId === "number" &&
+                  groupCtxMenu.label !== "iCloud 隐藏别名"
+                    ? "true"
+                    : undefined
+                }
+              >
+                {groupCtxMenu.label}
+              </span>{" "}
+              ({groupCtxMenu.accountIds.length})
             </div>
 
             <button
@@ -5241,21 +5515,30 @@ export const WorkspaceTab: React.FC<WorkspaceTabProps> = (props) => {
               </button>
             )}
 
-            {props.onBatchEditAccounts && (
-              <button
-                type="button"
-                disabled={groupCtxMenu.accountIds.length === 0}
-                onClick={() => {
-                  const ids = groupCtxMenu.accountIds;
-                  setGroupCtxMenu(null);
-                  props.onBatchEditAccounts?.(ids);
-                }}
-                className="flex w-full items-center gap-2 rounded-xl px-2.5 py-1.5 hover:bg-slate-100 dark:hover:bg-white/8 disabled:opacity-35 transition cursor-pointer"
-              >
-                <SlidersHorizontal className="h-3.5 w-3.5 md-text-accent" />
-                <span>批量修改此组配置</span>
-              </button>
-            )}
+            {props.onBatchEditAccounts &&
+              groupCtxMenu.accountIds.some((id) => {
+                const acc = accounts.find((x) => x.accountId === id);
+                return acc && !isICloudHmeAccount(acc);
+              }) && (
+                <button
+                  type="button"
+                  disabled={groupCtxMenu.accountIds.length === 0}
+                  onClick={() => {
+                    const ids = groupCtxMenu.accountIds.filter((id) => {
+                      const acc = accounts.find((x) => x.accountId === id);
+                      return acc && !isICloudHmeAccount(acc);
+                    });
+                    setGroupCtxMenu(null);
+                    if (ids.length > 0) {
+                      props.onBatchEditAccounts?.(ids);
+                    }
+                  }}
+                  className="flex w-full items-center gap-2 rounded-xl px-2.5 py-1.5 hover:bg-slate-100 dark:hover:bg-white/8 disabled:opacity-35 transition cursor-pointer"
+                >
+                  <SlidersHorizontal className="h-3.5 w-3.5 md-text-accent" />
+                  <span>批量修改此组配置</span>
+                </button>
+              )}
 
             {(props.onOpenCredentialExport || props.onExportAccounts) && (
               <button
@@ -5384,7 +5667,10 @@ export const WorkspaceTab: React.FC<WorkspaceTabProps> = (props) => {
             onClick={(e) => e.stopPropagation()}
             className="md-popover-surface fixed z-50 w-[15.5rem] max-h-[calc(100vh-1.25rem)] overflow-y-auto rounded-2xl border border-slate-200/90 dark:border-white/12 p-1.5 text-xs text-slate-700 dark:text-slate-200"
           >
-            <div className="md-fs-xs px-2.5 py-1 font-bold text-slate-400 truncate border-b border-slate-100 dark:border-white/8 mb-1">
+            <div
+              data-no-i18n={mailCtxMenu.mail.subject ? "true" : undefined}
+              className="md-fs-xs px-2.5 py-1 font-bold text-slate-400 truncate border-b border-slate-100 dark:border-white/8 mb-1"
+            >
               {mailCtxMenu.mail.subject || "（无主题）"}
             </div>
 
@@ -5447,7 +5733,10 @@ export const WorkspaceTab: React.FC<WorkspaceTabProps> = (props) => {
             )}
 
             {(() => {
-              const genuineCtxSub = extractGenuineCatchAllSub(mailCtxMenu.mail);
+              const genuineCtxSub = extractGenuineCatchAllSub(
+                mailCtxMenu.mail,
+                activeAccount?.email,
+              );
               if (!genuineCtxSub) return null;
               return (
                 <button

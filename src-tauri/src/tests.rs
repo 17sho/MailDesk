@@ -3077,3 +3077,1649 @@ fn test_icloud_hme_cookie_parser_apple_list_and_alias_mail_integration() {
     assert_eq!(found[0].codes, vec!["739204".to_string()]);
     assert_eq!(found[0].subject, "Your OpenAI verification code");
 }
+
+#[test]
+fn icloud_hme_virtual_alias_cross_account_guards_and_export_sanitization() {
+    use crate::config::AppPaths;
+    use crate::crypto::CredentialCipher;
+    use crate::db::Database;
+    use crate::domain::{
+        AccountStatus, BatchAccountPatchRequest, EmailAccount, ParsedMailMessage, ProtocolType,
+        SecurityMode,
+    };
+    use crate::enterprise::{export_accounts_csv_file, format_account_credential_line};
+    use crate::{format_accounts_export_lines, icloud_hme, plugins};
+    use serde_json::json;
+
+    let tmp = tempfile::tempdir().unwrap();
+    let paths = AppPaths::from_root(
+        tmp.path().to_path_buf(),
+        tmp.path().join("updates"),
+        false,
+    );
+    paths.ensure().unwrap();
+    let db = Database::new(
+        paths.database.clone(),
+        CredentialCipher::from_raw_key([33u8; 32]),
+    );
+    db.initialize().unwrap();
+
+    // 1. 安装官方 HME 插件并注入一个模拟 HME 主账号（转发至 forward_box@qq.com）与两个隐藏别名
+    plugins::install_marketplace_plugin(&db, &paths, "official.icloud-hme-suite").unwrap();
+    db.set_setting(
+        "icloud_hme_state_v1",
+        &json!({
+            "accounts": {
+                "hme_a1b2c3d4": {
+                    "id": "hme_a1b2c3d4",
+                    "name": "主力 iCloud+",
+                    "realEmail": "apple_owner@qq.com",
+                    "icloudEmail": "owner_main@icloud.com",
+                    "forwardToEmail": "forward_box@qq.com",
+                    "host": "icloud.com.cn",
+                    "encryptedCookies": "",
+                    "cookieCount": 3,
+                    "webviewProfileId": "prof_demo",
+                    "status": "active",
+                    "aliasTotal": 2,
+                    "aliasActive": 2,
+                    "createdAt": "2026-12-25T00:00:00Z"
+                }
+            },
+            "aliasesByAccount": {
+                "hme_a1b2c3d4": [
+                    {
+                        "email": "alpha.hide@icloud.com",
+                        "anonymousId": "anon_1",
+                        "label": "Alpha",
+                        "active": true,
+                        "createdAt": "2026-12-25T00:00:00Z"
+                    },
+                    {
+                        "email": "beta.hide@icloud.com",
+                        "anonymousId": "anon_2",
+                        "label": "Beta",
+                        "active": true,
+                        "createdAt": "2026-12-25T00:00:00Z"
+                    }
+                ]
+            }
+        }),
+    )
+    .unwrap();
+
+    // 添加真实的 QQ 转发接收邮箱
+    let real_fwd = EmailAccount {
+        account_id: None,
+        email: "forward_box@qq.com".into(),
+        provider: "qq".into(),
+        protocol: ProtocolType::Imap,
+        host: "imap.qq.com".into(),
+        port: 993,
+        security: SecurityMode::Ssl,
+        username: "forward_box@qq.com".into(),
+        secret: "qq_app_auth_code".into(),
+        refresh_token: String::new(),
+        client_id: String::new(),
+        tenant: "common".into(),
+        oauth_provider: String::new(),
+        smtp_host: "smtp.qq.com".into(),
+        smtp_port: 465,
+        smtp_security: SecurityMode::Ssl,
+        proxy_id: None,
+        web_auth_status: "unknown".into(),
+        totp_secret: String::new(),
+        has_totp: false,
+        has_oauth: false,
+        realtime_idle: false,
+        note: String::new(),
+        group_id: None,
+        tags: vec![],
+        status: AccountStatus::Success,
+        status_label: String::new(),
+        status_detail: String::new(),
+        last_fetch_at: None,
+        token_refreshed_at: None,
+        created_at: None,
+        updated_at: None,
+    };
+    db.add_accounts(&[real_fwd]).unwrap();
+
+    assert!(icloud_hme::reconcile_icloud_hme_to_maildesk_accounts(&db, &paths).unwrap());
+    let all_accs = db.list_accounts().unwrap();
+    let fwd_acc = all_accs
+        .iter()
+        .find(|a| a.email == "forward_box@qq.com")
+        .unwrap()
+        .clone();
+    let alpha_acc = all_accs
+        .iter()
+        .find(|a| a.email == "alpha.hide@icloud.com")
+        .unwrap()
+        .clone();
+    let beta_acc = all_accs
+        .iter()
+        .find(|a| a.email == "beta.hide@icloud.com")
+        .unwrap()
+        .clone();
+    let fwd_aid = fwd_acc.account_id.unwrap();
+    let alpha_aid = alpha_acc.account_id.unwrap();
+    let beta_aid = beta_acc.account_id.unwrap();
+
+    // 2. 验证 resolve_bound_forwarding_account 自动定位真实转发接收邮箱
+    let bound = icloud_hme::resolve_bound_forwarding_account(&db, &alpha_acc).expect("bound fwd");
+    assert_eq!(bound.account_id, Some(fwd_aid));
+    assert_eq!(bound.email, "forward_box@qq.com");
+
+    // 3. 验证禁止对 icloud_hme 开启 IMAP IDLE 及启动脏状态自动清理
+    assert!(db.set_account_realtime_idle(alpha_aid, true).is_err());
+    assert_eq!(
+        db.set_accounts_realtime_idle(&[alpha_aid, fwd_aid], true)
+            .unwrap(),
+        1
+    );
+    let idle_list = db.list_realtime_idle_accounts().unwrap();
+    assert_eq!(idle_list.len(), 1);
+    assert_eq!(idle_list[0].account_id, Some(fwd_aid));
+    // 模拟历史脏状态直写 SQLite 后重新 initialize 自动清零
+    db.write_conn()
+        .unwrap()
+        .execute(
+            "UPDATE accounts SET realtime_idle = 1 WHERE id = ?1",
+            rusqlite::params![alpha_aid],
+        )
+        .unwrap();
+    assert!(db
+        .list_realtime_idle_accounts()
+        .unwrap()
+        .iter()
+        .all(|a| a.account_id != Some(alpha_aid)));
+    db.initialize().unwrap();
+    assert!(!db.get_account(alpha_aid).unwrap().unwrap().realtime_idle);
+
+    // 4. 验证防删号复活忽略集 (suppressed_desk_emails)
+    let rt = icloud_hme::ICloudHmeRuntime::new();
+    db.delete_accounts(&[beta_aid], &paths.eml_dir).unwrap();
+    icloud_hme::suppress_deleted_hme_desk_emails(&db, &rt, &["beta.hide@icloud.com".to_string()]);
+    icloud_hme::reconcile_icloud_hme_to_maildesk_accounts(&db, &paths).unwrap();
+    assert!(db
+        .list_accounts()
+        .unwrap()
+        .iter()
+        .all(|a| a.email != "beta.hide@icloud.com"));
+
+    // 5. 验证 batch_patch_accounts 保护 icloud_hme 核心字段不被篡改或清空，仅允许更新备注
+    let patch_req = BatchAccountPatchRequest {
+        account_ids: vec![alpha_aid],
+        update_imap: true,
+        protocol: Some(ProtocolType::Pop3),
+        host: "evil.example.com".into(),
+        port: 995,
+        security: Some(SecurityMode::Plain),
+        update_smtp: true,
+        smtp_host: "smtp.evil.com".into(),
+        smtp_port: 25,
+        smtp_security: Some(SecurityMode::Plain),
+        update_secret: true,
+        secret: "hacked_secret".into(),
+        update_note: true,
+        note: "安全备注更新".into(),
+        clear_oauth_tokens: true,
+        clear_totp: true,
+    };
+    db.batch_patch_accounts(&patch_req).unwrap();
+    let alpha_after_patch = db.get_account(alpha_aid).unwrap().unwrap();
+    assert_eq!(alpha_after_patch.protocol, ProtocolType::Imap);
+    assert_eq!(alpha_after_patch.host, "icloud.com.cn");
+    assert_eq!(alpha_after_patch.port, 443);
+    assert_eq!(alpha_after_patch.secret, "");
+    assert_eq!(alpha_after_patch.oauth_provider, "icloud_hme");
+    assert_eq!(alpha_after_patch.client_id, "hme_a1b2c3d4");
+    assert_eq!(alpha_after_patch.note, "安全备注更新");
+
+    // 6. 验证导出净化：屏蔽内部 hme_xxxx client_id，无空尾部分隔符
+    assert_eq!(
+        format_account_credential_line(&alpha_after_patch),
+        "alpha.hide@icloud.com"
+    );
+    assert_eq!(
+        format_accounts_export_lines(std::slice::from_ref(&alpha_after_patch), "default", None),
+        "alpha.hide@icloud.com"
+    );
+    assert_eq!(
+        format_accounts_export_lines(
+            std::slice::from_ref(&alpha_after_patch),
+            "email_secret_colon",
+            None
+        ),
+        "alpha.hide@icloud.com"
+    );
+    assert_eq!(
+        format_accounts_export_lines(std::slice::from_ref(&alpha_after_patch), "oauth_only", None),
+        "alpha.hide@icloud.com"
+    );
+    let tsv_out =
+        format_accounts_export_lines(std::slice::from_ref(&alpha_after_patch), "tsv_excel", None);
+    assert!(!tsv_out.contains("hme_a1b2c3d4"));
+    let csv_path = tmp.path().join("exported_accounts.csv");
+    export_accounts_csv_file(&csv_path, std::slice::from_ref(&alpha_after_patch)).unwrap();
+    let csv_text = std::fs::read_to_string(&csv_path).unwrap();
+    assert!(!csv_text.contains("hme_a1b2c3d4"));
+
+    // 7. 验证跨账号虚拟别名数据库操作：iter_messages_for_filter / mark_all_messages_read / clear_junk_messages / clear_account_messages
+    let inbox_eml = paths.eml_dir.join("fwd_alpha_inbox.eml");
+    let junk_eml = paths.eml_dir.join("fwd_alpha_junk.eml");
+    std::fs::write(&inbox_eml, b"Subject: Alpha Code\r\n\r\nCode 881920").unwrap();
+    std::fs::write(&junk_eml, b"Subject: Alpha Junk\r\n\r\nSpam").unwrap();
+
+    let msg_inbox = ParsedMailMessage {
+        provider_message_id: "<cross-alpha-inbox@qq.com>".into(),
+        transport_id: "uid_9001".into(),
+        folder: "INBOX".into(),
+        subject: "Your Claude code is 881920".into(),
+        sender: "noreply@anthropic.com".into(),
+        sender_name: "Anthropic".into(),
+        recipients: vec!["<alpha.hide@icloud.com>".into()],
+        catch_all_recipient: "alpha.hide@icloud.com".into(),
+        received_at: Some("2026-12-25T05:00:00Z".into()),
+        text_body: "Verification code: 881920".into(),
+        html_body: String::new(),
+        web_html_body: String::new(),
+        matched_values: vec!["881920".into()],
+        action_links: vec![],
+        attachments: vec![],
+        eml_path: inbox_eml.to_string_lossy().into_owned(),
+        raw_eml: Vec::new(),
+    };
+    let msg_junk = ParsedMailMessage {
+        provider_message_id: "<cross-alpha-junk@qq.com>".into(),
+        transport_id: "uid_9002".into(),
+        folder: "Junk".into(),
+        subject: "Junk promo to alias".into(),
+        sender: "promo@ads.example".into(),
+        sender_name: "Promo".into(),
+        recipients: vec!["alpha.hide@icloud.com".into()],
+        catch_all_recipient: String::new(),
+        received_at: Some("2026-12-25T05:01:00Z".into()),
+        text_body: "Promo text".into(),
+        html_body: String::new(),
+        web_html_body: String::new(),
+        matched_values: vec![],
+        action_links: vec![],
+        attachments: vec![],
+        eml_path: junk_eml.to_string_lossy().into_owned(),
+        raw_eml: Vec::new(),
+    };
+    // 邮件真实存储在转发收件箱 fwd_aid 下
+    db.save_messages(fwd_aid, &[msg_inbox, msg_junk]).unwrap();
+
+    let filtered = db.iter_messages_for_filter(Some(alpha_aid), 50).unwrap();
+    assert_eq!(filtered.len(), 2);
+
+    let marked = db.mark_all_messages_read(Some(alpha_aid)).unwrap();
+    assert_eq!(marked, 2);
+    assert!(db
+        .list_messages(Some(alpha_aid), 10)
+        .unwrap()
+        .iter()
+        .all(|m| m.is_read));
+
+    let cleared_junk = db.clear_junk_messages(Some(alpha_aid)).unwrap();
+    assert_eq!(cleared_junk, 1);
+    assert!(!junk_eml.exists());
+    assert_eq!(db.list_messages(Some(alpha_aid), 10).unwrap().len(), 1);
+
+    let cleared_acc = db.clear_account_messages(alpha_aid).unwrap();
+    assert_eq!(cleared_acc, 1);
+    assert!(!inbox_eml.exists());
+    assert!(db.list_messages(Some(alpha_aid), 10).unwrap().is_empty());
+    // 真实转发账号 fwd_aid 的防重拉墓碑必须已记录 uid_9001 与 uid_9002（known_transport_ids 将 folder 统一转为小写）
+    let known_on_fwd = db.known_transport_ids(fwd_aid).unwrap();
+    assert!(known_on_fwd.contains(&("inbox".to_string(), "uid_9001".to_string())));
+    assert!(known_on_fwd.contains(&("junk".to_string(), "uid_9002".to_string())));
+}
+
+#[test]
+fn plugin_security_zip_bomb_official_prefix_encrypted_settings_and_paged_rescan() {
+    use crate::config::AppPaths;
+    use crate::crypto::CredentialCipher;
+    use crate::db::Database;
+    use crate::domain::{
+        AccountStatus, EmailAccount, ParsedMailMessage, ProtocolType, SecurityMode,
+    };
+    use crate::plugins;
+    use serde_json::{json, Value};
+    use std::collections::HashMap;
+    use std::io::Write;
+
+    let tmp = tempfile::tempdir().unwrap();
+    let paths = AppPaths::from_root(
+        tmp.path().to_path_buf(),
+        tmp.path().join("updates"),
+        false,
+    );
+    paths.ensure().unwrap();
+    let db = Database::new(
+        paths.database.clone(),
+        CredentialCipher::from_raw_key([44u8; 32]),
+    );
+    db.initialize().unwrap();
+
+    // 1. 禁止本地导入插件冒用 official. 前缀 ID
+    let fake_official_json = tmp.path().join("fake_official.json");
+    std::fs::write(
+        &fake_official_json,
+        serde_json::to_vec(&json!({
+            "id": "official.fake-hijack",
+            "name": "伪造官方插件",
+            "version": "1.0.0",
+            "category": "reader_action"
+        }))
+        .unwrap(),
+    )
+    .unwrap();
+    let hijack_err = plugins::import_local_plugin(&db, &paths, &fake_official_json).unwrap_err();
+    assert!(hijack_err.contains("official."));
+
+    // 2. 防御 Zip Bomb：两个各 1.2MB 的高压缩比条目（单文件 <= 2MB，但整包实际解压 2.4MB > 2MB）必须被流式拦截
+    let bomb_zip_path = tmp.path().join("zip_bomb.zip");
+    {
+        let f = std::fs::File::create(&bomb_zip_path).unwrap();
+        let mut zw = zip::ZipWriter::new(f);
+        let opts = zip::write::SimpleFileOptions::default()
+            .compression_method(zip::CompressionMethod::Deflated);
+        zw.start_file("manifest.json", opts).unwrap();
+        zw.write_all(
+            serde_json::to_vec(&json!({
+                "id": "custom.bomb-test",
+                "name": "Bomb",
+                "version": "1.0.0",
+                "category": "reader_action"
+            }))
+            .unwrap()
+            .as_slice(),
+        )
+        .unwrap();
+        let chunk = vec![b'A'; 1_250_000];
+        zw.start_file("main.js", opts).unwrap();
+        zw.write_all(&chunk).unwrap();
+        zw.start_file("extra.js", opts).unwrap();
+        zw.write_all(&chunk).unwrap();
+        zw.finish().unwrap();
+    }
+    let bomb_err = plugins::import_local_plugin(&db, &paths, &bomb_zip_path).unwrap_err();
+    assert!(bomb_err.contains("2 MiB") || bomb_err.contains("Zip Bomb"));
+
+    // 3. 插件敏感 settings（password 类型 / token / webhook / secret）使用 enc:v1: 落盘加密与透明解密
+    plugins::install_marketplace_plugin(&db, &paths, "official.telegram-otp-pusher").unwrap();
+    let mut tg_settings = HashMap::new();
+    tg_settings.insert(
+        "botToken".to_string(),
+        Value::String("123456789:AAHSecretTelegramBotTokenValue99".to_string()),
+    );
+    tg_settings.insert(
+        "chatId".to_string(),
+        Value::String("-100987654321".to_string()),
+    );
+    let snap = plugins::save_installed_plugin_settings(
+        &db,
+        &paths,
+        "official.telegram-otp-pusher",
+        tg_settings,
+    )
+    .unwrap();
+    // 运行时快照应透明解密回明文
+    let tg_view = snap
+        .installed
+        .iter()
+        .find(|p| p.manifest.id == "official.telegram-otp-pusher")
+        .unwrap();
+    assert_eq!(
+        tg_view.settings.get("botToken").and_then(|v| v.as_str()),
+        Some("123456789:AAHSecretTelegramBotTokenValue99")
+    );
+    // 数据库底层 JSON 必须已加密为 enc:v1: 前缀，绝不出现明文 Token
+    let raw_persisted: Value = db
+        .get_setting("plugin_manager_state_v1")
+        .unwrap()
+        .expect("persisted plugin state");
+    let raw_persisted_str = serde_json::to_string(&raw_persisted).unwrap();
+    assert!(!raw_persisted_str.contains("AAHSecretTelegramBotTokenValue99"));
+    assert!(raw_persisted_str.contains("enc:v1:"));
+
+    // 4. 分页重扫 (>400 封，验证跨页游标) 并同步刷新 messages_fts 全文检索索引
+    let custom_extractor_json = tmp.path().join("ord_extractor.json");
+    std::fs::write(
+        &custom_extractor_json,
+        serde_json::to_vec(&json!({
+            "id": "custom.ticket-code-extractor",
+            "name": "工单号提取器",
+            "version": "1.0.0",
+            "category": "extractor",
+            "extractorRules": [
+                {
+                    "codePatterns": ["TKT-([A-Z0-9]{6})"]
+                }
+            ]
+        }))
+        .unwrap(),
+    )
+    .unwrap();
+    let acc = EmailAccount {
+        account_id: None,
+        email: "rescan_box@example.com".into(),
+        provider: "custom".into(),
+        protocol: ProtocolType::Imap,
+        host: "imap.example.com".into(),
+        port: 993,
+        security: SecurityMode::Ssl,
+        username: "rescan_box@example.com".into(),
+        secret: "pass123".into(),
+        refresh_token: String::new(),
+        client_id: String::new(),
+        tenant: "common".into(),
+        oauth_provider: String::new(),
+        smtp_host: "smtp.example.com".into(),
+        smtp_port: 465,
+        smtp_security: SecurityMode::Ssl,
+        proxy_id: None,
+        web_auth_status: "unknown".into(),
+        totp_secret: String::new(),
+        has_totp: false,
+        has_oauth: false,
+        realtime_idle: false,
+        note: String::new(),
+        group_id: None,
+        tags: vec![],
+        status: AccountStatus::Success,
+        status_label: String::new(),
+        status_detail: String::new(),
+        last_fetch_at: None,
+        token_refreshed_at: None,
+        created_at: None,
+        updated_at: None,
+    };
+    db.add_accounts(&[acc]).unwrap();
+    let aid = db.list_accounts().unwrap()[0].account_id.unwrap();
+
+    // 先写入 415 封历史邮件（第 410 封含 TKT-ZX98K1，跨越第一页 400 封边界）
+    let mut batch_msgs = Vec::with_capacity(415);
+    for idx in 0..415 {
+        let body = if idx == 410 {
+            "请查收您的专属工单凭证 TKT-ZX98K1".to_string()
+        } else {
+            format!("普通通知邮件 #{idx}")
+        };
+        batch_msgs.push(ParsedMailMessage {
+            provider_message_id: format!("<paged-{idx}@example.com>"),
+            transport_id: format!("u_{idx}"),
+            folder: "INBOX".into(),
+            subject: format!("系统通知 #{idx}"),
+            sender: "bot@example.com".into(),
+            sender_name: "Bot".into(),
+            recipients: vec!["rescan_box@example.com".into()],
+            catch_all_recipient: String::new(),
+            received_at: Some("2026-12-25T06:00:00Z".into()),
+            text_body: body,
+            html_body: String::new(),
+            web_html_body: String::new(),
+            matched_values: vec![],
+            action_links: vec![],
+            attachments: vec![],
+            eml_path: String::new(),
+            raw_eml: Vec::new(),
+        });
+    }
+    db.save_messages(aid, &batch_msgs).unwrap();
+
+    // 导入提取器插件并执行分页重扫
+    plugins::import_local_plugin(&db, &paths, &custom_extractor_json).unwrap();
+    let updated = plugins::rescan_stored_messages_with_plugins(&db, &paths).unwrap();
+    assert!(updated >= 1);
+
+    // FTS5 的 recipients_text 包含 matched_values_json（提取值为 ZX98K1，与正文 TKT-ZX98K1 不同词元），搜索 ZX98K1 必须立即命中！
+    let fts_hits = db
+        .search_messages_fulltext("ZX98K1", Some(aid), 10)
+        .unwrap();
+    assert_eq!(fts_hits.len(), 1);
+    assert!(fts_hits[0]
+        .matched_values
+        .contains(&"ZX98K1".to_string()));
+}
+
+#[test]
+fn security_redaction_ssrf_rebinding_domains_purge_expired_eml_and_oauth_imap_preserve() {
+    use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine as _};
+    use crate::config::redact_text;
+    use crate::crypto::CredentialCipher;
+    use crate::db::Database;
+    use crate::domain::{
+        AccountStatus, EmailAccount, ParsedMailMessage, ProtocolType, SecurityMode,
+    };
+    use crate::enterprise::{is_allowed_resolved_outbound_ip, verify_host_safe_for_outbound};
+    use std::net::IpAddr;
+
+    // 1. 日志脱敏：Telegram /bot<token>、mdk_* 本地 API Token 与 X-APPLE-WEBAUTH-*
+    let raw_log = "POST https://api.telegram.org/bot765432109:AAH_superSecretTgBotToken_123456/sendMessage token=mdk_9f8e7d6c5b4a392817263544ab cookie: X-APPLE-WEBAUTH-USER=v=1:s=1:d=secretAppleSessionValue999; X-APPLE-WEBAUTH-TOKEN=appleTok888";
+    let clean_log = redact_text(raw_log);
+    assert!(!clean_log.contains("AAH_superSecretTgBotToken_123456"));
+    assert!(clean_log.contains("/bot<redacted>/sendMessage"));
+    assert!(!clean_log.contains("mdk_9f8e7d6c5b4a392817263544ab"));
+    assert!(clean_log.contains("mdk_<redacted>"));
+    assert!(!clean_log.contains("secretAppleSessionValue999"));
+    assert!(!clean_log.contains("appleTok888"));
+
+    // 2. SSRF 防护补充拦截 .nip.io / .sslip.io / localtest.me / lvh.me 及解析结果校验
+    for blocked_host in [
+        "127.0.0.1.nip.io",
+        "nip.io",
+        "10-0-0-1.sslip.io",
+        "localtest.me",
+        "sub.localtest.me",
+        "lvh.me",
+        "admin.lvh.me",
+    ] {
+        assert!(
+            verify_host_safe_for_outbound(blocked_host, 443, true).is_err(),
+            "应当拦截反射重绑定域名: {blocked_host}"
+        );
+        assert!(
+            verify_host_safe_for_outbound(blocked_host, 443, false).is_err(),
+            "直连模式应当拦截反射重绑定域名: {blocked_host}"
+        );
+    }
+    assert!(is_allowed_resolved_outbound_ip(
+        &"198.18.0.15".parse::<IpAddr>().unwrap()
+    ));
+    assert!(is_allowed_resolved_outbound_ip(
+        &"1.1.1.1".parse::<IpAddr>().unwrap()
+    ));
+    assert!(!is_allowed_resolved_outbound_ip(
+        &"127.0.0.1".parse::<IpAddr>().unwrap()
+    ));
+    assert!(!is_allowed_resolved_outbound_ip(
+        &"192.168.1.5".parse::<IpAddr>().unwrap()
+    ));
+    assert!(!is_allowed_resolved_outbound_ip(
+        &"169.254.169.254".parse::<IpAddr>().unwrap()
+    ));
+
+    // 3. db.purge_expired_messages 清理过期邮件前先查出 eml_path 并删除磁盘 .eml 文件
+    let tmp = tempfile::tempdir().unwrap();
+    let db = Database::new(
+        tmp.path().join("purge_and_oauth.db"),
+        CredentialCipher::from_raw_key([55u8; 32]),
+    );
+    db.initialize().unwrap();
+
+    let imap_oauth_acc = EmailAccount {
+        account_id: None,
+        email: "imap_keep@outlook.com".into(),
+        provider: "outlook".into(),
+        protocol: ProtocolType::Imap,
+        host: "outlook.office365.com".into(),
+        port: 993,
+        security: SecurityMode::Ssl,
+        username: "imap_keep@outlook.com".into(),
+        secret: String::new(),
+        refresh_token: "old_rt_value".into(),
+        client_id: "9e5f94bc-e8a4-4e73-b8be-63364c29d753".into(),
+        tenant: "common".into(),
+        oauth_provider: "microsoft".into(),
+        smtp_host: "smtp.office365.com".into(),
+        smtp_port: 587,
+        smtp_security: SecurityMode::Starttls,
+        proxy_id: None,
+        web_auth_status: "authorized".into(),
+        totp_secret: String::new(),
+        has_totp: false,
+        has_oauth: true,
+        realtime_idle: false,
+        note: String::new(),
+        group_id: None,
+        tags: vec![],
+        status: AccountStatus::Success,
+        status_label: String::new(),
+        status_detail: String::new(),
+        last_fetch_at: None,
+        token_refreshed_at: None,
+        created_at: None,
+        updated_at: None,
+    };
+    db.add_accounts(&[imap_oauth_acc]).unwrap();
+    let aid = db.list_accounts().unwrap()[0].account_id.unwrap();
+
+    let old_eml = tmp.path().join("expired_30d.eml");
+    let fresh_eml = tmp.path().join("fresh_today.eml");
+    std::fs::write(&old_eml, b"Old mail").unwrap();
+    std::fs::write(&fresh_eml, b"Fresh mail").unwrap();
+
+    let old_ts = (chrono::Utc::now() - chrono::Duration::days(45)).to_rfc3339();
+    let fresh_ts = chrono::Utc::now().to_rfc3339();
+    let msgs = vec![
+        ParsedMailMessage {
+            provider_message_id: "<old-exp@outlook.com>".into(),
+            transport_id: "1".into(),
+            folder: "INBOX".into(),
+            subject: "Expired Mail".into(),
+            sender: "a@example.com".into(),
+            sender_name: "A".into(),
+            recipients: vec!["imap_keep@outlook.com".into()],
+            catch_all_recipient: String::new(),
+            received_at: Some(old_ts),
+            text_body: "old".into(),
+            html_body: String::new(),
+            web_html_body: String::new(),
+            matched_values: vec![],
+            action_links: vec![],
+            attachments: vec![],
+            eml_path: old_eml.to_string_lossy().into_owned(),
+            raw_eml: Vec::new(),
+        },
+        ParsedMailMessage {
+            provider_message_id: "<fresh-keep@outlook.com>".into(),
+            transport_id: "2".into(),
+            folder: "INBOX".into(),
+            subject: "Fresh Mail".into(),
+            sender: "b@example.com".into(),
+            sender_name: "B".into(),
+            recipients: vec!["imap_keep@outlook.com".into()],
+            catch_all_recipient: String::new(),
+            received_at: Some(fresh_ts),
+            text_body: "fresh".into(),
+            html_body: String::new(),
+            web_html_body: String::new(),
+            matched_values: vec![],
+            action_links: vec![],
+            attachments: vec![],
+            eml_path: fresh_eml.to_string_lossy().into_owned(),
+            raw_eml: Vec::new(),
+        },
+    ];
+    db.save_messages(aid, &msgs).unwrap();
+
+    let purged = db.purge_expired_messages(30).unwrap();
+    assert_eq!(purged, 1);
+    assert!(!old_eml.exists(), "过期邮件的磁盘 .eml 原件应当一并清理");
+    assert!(fresh_eml.exists(), "未过期邮件的 .eml 原件必须保留");
+    assert_eq!(db.list_messages(Some(aid), 10).unwrap().len(), 1);
+
+    // 4. 原 Imap OAuth 账号或 IMAP-only 受众令牌抓回新令牌时不强行篡改为 Graph
+    let updated_keep = db
+        .update_account_oauth_bundle_with_hint(
+            aid,
+            "9e5f94bc-e8a4-4e73-b8be-63364c29d753",
+            "common",
+            "new_rotated_rt_keep_imap",
+            "microsoft",
+            None,
+        )
+        .unwrap();
+    assert_eq!(updated_keep.protocol, ProtocolType::Imap);
+
+    // 即使针对未开启 OAuth 的纯密码 IMAP 号，若抓回的 Access Token 受众为 Exchange IMAP，也保留 Imap 协议
+    let header_b64 = URL_SAFE_NO_PAD.encode(r#"{"alg":"RS256","typ":"JWT"}"#);
+    let payload_b64 = URL_SAFE_NO_PAD.encode(
+        r#"{"aud":"https://outlook.office.com","scp":"IMAP.AccessAsUser.All SMTP.Send"}"#,
+    );
+    let imap_only_jwt = format!("{header_b64}.{payload_b64}.sig");
+    let plain_ms = EmailAccount {
+        account_id: None,
+        email: "plain_imap@outlook.com".into(),
+        provider: "outlook".into(),
+        protocol: ProtocolType::Imap,
+        host: "outlook.office365.com".into(),
+        port: 993,
+        security: SecurityMode::Ssl,
+        username: "plain_imap@outlook.com".into(),
+        secret: "PlainPass123!".into(),
+        refresh_token: String::new(),
+        client_id: String::new(),
+        tenant: "common".into(),
+        oauth_provider: String::new(),
+        smtp_host: "smtp.office365.com".into(),
+        smtp_port: 587,
+        smtp_security: SecurityMode::Starttls,
+        proxy_id: None,
+        web_auth_status: "unknown".into(),
+        totp_secret: String::new(),
+        has_totp: false,
+        has_oauth: false,
+        realtime_idle: false,
+        note: String::new(),
+        group_id: None,
+        tags: vec![],
+        status: AccountStatus::Disconnected,
+        status_label: String::new(),
+        status_detail: String::new(),
+        last_fetch_at: None,
+        token_refreshed_at: None,
+        created_at: None,
+        updated_at: None,
+    };
+    db.add_accounts(&[plain_ms]).unwrap();
+    let plain_aid = db
+        .list_accounts()
+        .unwrap()
+        .into_iter()
+        .find(|a| a.email == "plain_imap@outlook.com")
+        .unwrap()
+        .account_id
+        .unwrap();
+    let after_imap_jwt = db
+        .update_account_oauth_bundle_with_hint(
+            plain_aid,
+            "9e5f94bc-e8a4-4e73-b8be-63364c29d753",
+            "common",
+            "rt_for_imap_only_aud",
+            "microsoft",
+            Some(&imap_only_jwt),
+        )
+        .unwrap();
+    assert_eq!(after_imap_jwt.protocol, ProtocolType::Imap);
+}
+
+#[tokio::test]
+async fn round2_hme_plugin_disable_preserves_history_and_filters_overview_lists() {
+    use crate::config::AppPaths;
+    use crate::crypto::CredentialCipher;
+    use crate::db::Database;
+    use crate::domain::{
+        AccountStatus, EmailAccount, ParsedMailMessage, ProtocolType, SecurityMode,
+    };
+    use crate::protocols_mail::classify_protocol_error;
+    use crate::{icloud_hme, plugins};
+    use serde_json::json;
+
+    let tmp = tempfile::tempdir().unwrap();
+    let paths = AppPaths::from_root(
+        tmp.path().to_path_buf(),
+        tmp.path().join("updates"),
+        false,
+    );
+    paths.ensure().unwrap();
+    let db = Database::new(
+        paths.database.clone(),
+        CredentialCipher::from_raw_key([0x61; 32]),
+    );
+    db.initialize().unwrap();
+
+    // 1. 安装并启用官方 iCloud HME 插件，注入母号（含一个启用别名与一个云端已停用别名）
+    plugins::install_marketplace_plugin(&db, &paths, "official.icloud-hme-suite").unwrap();
+    assert!(plugins::is_icloud_hme_plugin_active(&db, &paths));
+
+    let enc_cookies = db
+        .cipher()
+        .encrypt_text(r#"{"X-APPLE-WEBAUTH-USER":"u_demo","X-APPLE-WEBAUTH-TOKEN":"tok_demo"}"#)
+        .unwrap();
+    db.set_setting(
+        "icloud_hme_state_v1",
+        &json!({
+            "accounts": {
+                "hme_keep0001": {
+                    "id": "hme_keep0001",
+                    "name": "测试母号",
+                    "realEmail": "owner@qq.com",
+                    "icloudEmail": "",
+                    "forwardToEmail": "real_inbox@qq.com",
+                    "host": "icloud.com",
+                    "encryptedCookies": enc_cookies,
+                    "cookieCount": 2,
+                    "webviewProfileId": "prof_keep1",
+                    "status": "active",
+                    "aliasTotal": 2,
+                    "aliasActive": 1,
+                    "createdAt": "2026-12-25T00:00:00Z"
+                }
+            },
+            "aliasesByAccount": {
+                "hme_keep0001": [
+                    {
+                        "email": "active.keep@icloud.com",
+                        "anonymousId": "anon_k1",
+                        "label": "启用别名",
+                        "active": true,
+                        "createdAt": "2026-12-25T00:00:00Z"
+                    },
+                    {
+                        "email": "paused.keep@icloud.com",
+                        "anonymousId": "anon_k2",
+                        "label": "停用别名",
+                        "active": false,
+                        "createdAt": "2026-12-25T00:00:00Z"
+                    }
+                ]
+            }
+        }),
+    )
+    .unwrap();
+
+    let real_acc = EmailAccount {
+        account_id: None,
+        email: "real_inbox@qq.com".into(),
+        provider: "qq".into(),
+        protocol: ProtocolType::Imap,
+        host: "imap.qq.com".into(),
+        port: 993,
+        security: SecurityMode::Ssl,
+        username: "real_inbox@qq.com".into(),
+        secret: "qq_secret".into(),
+        refresh_token: String::new(),
+        client_id: String::new(),
+        tenant: "common".into(),
+        oauth_provider: String::new(),
+        smtp_host: "smtp.qq.com".into(),
+        smtp_port: 465,
+        smtp_security: SecurityMode::Ssl,
+        proxy_id: None,
+        web_auth_status: "unknown".into(),
+        totp_secret: String::new(),
+        has_totp: false,
+        has_oauth: false,
+        realtime_idle: false,
+        note: String::new(),
+        group_id: None,
+        tags: vec![],
+        status: AccountStatus::Success,
+        status_label: String::new(),
+        status_detail: String::new(),
+        last_fetch_at: None,
+        token_refreshed_at: None,
+        created_at: None,
+        updated_at: None,
+    };
+    db.add_accounts(&[real_acc]).unwrap();
+    icloud_hme::reconcile_icloud_hme_to_maildesk_accounts(&db, &paths).unwrap();
+
+    let all_accs = db.list_accounts().unwrap();
+    assert_eq!(all_accs.len(), 3);
+    let real_aid = all_accs
+        .iter()
+        .find(|a| a.email == "real_inbox@qq.com")
+        .unwrap()
+        .account_id
+        .unwrap();
+    let active_alias_acc = all_accs
+        .iter()
+        .find(|a| a.email == "active.keep@icloud.com")
+        .unwrap()
+        .clone();
+    let paused_alias_acc = all_accs
+        .iter()
+        .find(|a| a.email == "paused.keep@icloud.com")
+        .unwrap()
+        .clone();
+    let alias_aid = active_alias_acc.account_id.unwrap();
+
+    // 2. 云端已停用转发的别名测活必须直接报错，且 Cookie 过期/续期分类为 AuthFailed
+    let paused_probe = icloud_hme::probe_hme_alias_alive(&db, &paused_alias_acc, None).await;
+    assert_eq!(
+        paused_probe.unwrap_err(),
+        "该 iCloud 隐藏别名已在云端停用转发"
+    );
+    assert_eq!(
+        classify_protocol_error("iCloud 会话 Cookie 已过期，请点击一键续期").0,
+        AccountStatus::AuthFailed
+    );
+
+    // 3. 测活归档分组必须排除 icloud_hme 虚拟账号
+    let (_gid, _gname, moved) = db
+        .archive_accounts_to_named_group("异常归档测试", &[real_aid, alias_aid])
+        .unwrap();
+    assert_eq!(moved, 1);
+
+    // 4. 分别在 HME 虚拟账号与真实转发邮箱下写入邮件、备注与 .eml 原件
+    let alias_eml_dir = paths.eml_dir.join(alias_aid.to_string());
+    std::fs::create_dir_all(&alias_eml_dir).unwrap();
+    let alias_eml_file = alias_eml_dir.join("hme_direct.eml");
+    std::fs::write(&alias_eml_file, b"Subject: HME Direct\r\n\r\nOTP 918273").unwrap();
+
+    let hme_direct_msg = ParsedMailMessage {
+        provider_message_id: "<hme-direct-1@icloud.com>".into(),
+        transport_id: "guid_1".into(),
+        folder: "INBOX".into(),
+        subject: "HME Direct Mail 918273".into(),
+        sender: "noreply@service.io".into(),
+        sender_name: "Service".into(),
+        recipients: vec!["active.keep@icloud.com".into()],
+        catch_all_recipient: "active.keep@icloud.com".into(),
+        received_at: Some("2026-12-25T08:30:00Z".into()),
+        text_body: "Direct HME message with keyword HMEONLYTOKEN and code 918273".into(),
+        html_body: String::new(),
+        web_html_body: String::new(),
+        matched_values: vec!["918273".into()],
+        action_links: vec![],
+        attachments: vec![],
+        eml_path: alias_eml_file.to_string_lossy().into_owned(),
+        raw_eml: Vec::new(),
+    };
+    db.save_messages(alias_aid, &[hme_direct_msg]).unwrap();
+    let hme_mid = db.list_messages(Some(alias_aid), 10).unwrap()[0].message_id;
+    db.update_message_note(hme_mid, "珍贵历史备注不可删").unwrap();
+
+    let real_fwd_msg = ParsedMailMessage {
+        provider_message_id: "<real-fwd-1@qq.com>".into(),
+        transport_id: "501".into(),
+        folder: "INBOX".into(),
+        subject: "Forwarded Mail 445566".into(),
+        sender: "noreply@openai.com".into(),
+        sender_name: "OpenAI".into(),
+        recipients: vec!["active.keep@icloud.com".into()],
+        catch_all_recipient: "active.keep@icloud.com".into(),
+        received_at: Some("2026-12-25T07:15:00Z".into()),
+        text_body: "Forwarded to real QQ inbox SHAREDTOKEN code 445566".into(),
+        html_body: String::new(),
+        web_html_body: String::new(),
+        matched_values: vec!["445566".into()],
+        action_links: vec![],
+        attachments: vec![],
+        eml_path: String::new(),
+        raw_eml: Vec::new(),
+    };
+    db.save_messages(real_aid, &[real_fwd_msg]).unwrap();
+
+    let ov_active = db.dashboard_overview_with_hme(true).unwrap();
+    assert_eq!(ov_active.total_accounts, 3);
+    assert_eq!(ov_active.total_messages, 2);
+
+    // 5. 停用 official.icloud-hme-suite 插件并对账：绝不物理删除虚拟账号、历史邮件、备注或 .eml！
+    plugins::toggle_installed_plugin(&db, &paths, "official.icloud-hme-suite", false).unwrap();
+    assert!(!plugins::is_icloud_hme_plugin_active(&db, &paths));
+    assert!(!icloud_hme::reconcile_icloud_hme_to_maildesk_accounts(&db, &paths).unwrap());
+
+    assert_eq!(
+        db.list_accounts().unwrap().len(),
+        3,
+        "停用插件绝不能物理删除 icloud_hme 账号"
+    );
+    assert!(alias_eml_file.is_file(), "停用插件绝不能误删磁盘 .eml 原件");
+    let preserved_detail = db
+        .get_message_detail(hme_mid, &std::collections::HashMap::new())
+        .unwrap()
+        .expect("停用插件后历史邮件记录必须完好保留");
+    assert_eq!(preserved_detail.summary.note, "珍贵历史备注不可删");
+
+    // 6. 当 !hme_active 时，概览、全局邮件列表、全局全文搜索与最新验证码均自动过滤独立虚拟账号行，仅保留真实邮箱数据
+    let ov_hidden = db.dashboard_overview_with_hme(false).unwrap();
+    assert_eq!(ov_hidden.total_accounts, 1);
+    assert_eq!(ov_hidden.total_messages, 1);
+    assert_eq!(ov_hidden.unread_messages, 1);
+    assert_eq!(ov_hidden.recent_messages.len(), 1);
+    assert_eq!(ov_hidden.recent_messages[0].account_id, real_aid);
+
+    let global_list_hidden = db.list_messages_with_hme(None, 50, false).unwrap();
+    assert_eq!(global_list_hidden.len(), 1);
+    assert_eq!(global_list_hidden[0].account_id, real_aid);
+
+    assert!(db
+        .search_messages_fulltext_with_hme("HMEONLYTOKEN", None, 20, false)
+        .unwrap()
+        .is_empty());
+    assert_eq!(
+        db.search_messages_fulltext_with_hme("SHAREDTOKEN", None, 20, false)
+            .unwrap()
+            .len(),
+        1
+    );
+    assert_eq!(
+        db.latest_verification_code_with_hme(false)
+            .map(|(code, _, _)| code),
+        Some("445566".to_string())
+    );
+}
+
+#[test]
+fn round2_mdbak_backup_cross_cipher_restores_hme_and_plugins_plus_passphrase_rules() {
+    use crate::config::AppPaths;
+    use crate::crypto::{decrypt_portable_backup, encrypt_portable_backup, CredentialCipher};
+    use crate::db::Database;
+    use crate::enterprise::{
+        export_encrypted_backup_file_with_paths, import_encrypted_backup_file_with_paths,
+    };
+    use crate::{icloud_hme, plugins};
+    use serde_json::{json, Value};
+    use std::collections::HashMap;
+
+    // 1. 主密码长度校验与 PBKDF2 原始字节输入一致性
+    assert!(encrypt_portable_backup(b"hello", "     ").is_err());
+    assert!(encrypt_portable_backup(b"hello", "        ").is_err());
+    assert!(encrypt_portable_backup(b"hello", "12345").is_err());
+    let spaced_pw = "  ab12  ";
+    let blob = encrypt_portable_backup(b"portable-secret", spaced_pw).expect("valid >=6 non-blank");
+    assert!(decrypt_portable_backup(&blob, "ab12").is_err());
+    assert_eq!(
+        decrypt_portable_backup(&blob, spaced_pw).unwrap(),
+        b"portable-secret"
+    );
+
+    // 2. 源设备 A (密钥 0xA1) 安装官方插件 + 自定义脚本插件 + 加密配置 + iCloud HME 加密母号状态
+    let tmp = tempfile::tempdir().unwrap();
+    let paths_a = AppPaths::from_root(
+        tmp.path().join("device_a"),
+        tmp.path().join("device_a/updates"),
+        false,
+    );
+    paths_a.ensure().unwrap();
+    let db_a = Database::new(
+        paths_a.database.clone(),
+        CredentialCipher::from_raw_key([0xA1; 32]),
+    );
+    db_a.initialize().unwrap();
+
+    plugins::install_marketplace_plugin(&db_a, &paths_a, "official.icloud-hme-suite").unwrap();
+    plugins::install_marketplace_plugin(&db_a, &paths_a, "official.telegram-otp-pusher").unwrap();
+    let mut tg_cfg = HashMap::new();
+    tg_cfg.insert(
+        "botToken".to_string(),
+        Value::String("998877:AAH_CrossMachineBackupBotToken".to_string()),
+    );
+    plugins::save_installed_plugin_settings(
+        &db_a,
+        &paths_a,
+        "official.telegram-otp-pusher",
+        tg_cfg,
+    )
+    .unwrap();
+
+    let custom_js = tmp.path().join("round2-custom.js");
+    std::fs::write(
+        &custom_js,
+        r#"/* @maildesk-plugin
+        {
+          "id": "custom.round2-migrated",
+          "name": "跨机迁移脚本插件",
+          "version": "1.2.0",
+          "category": "reader_action"
+        }
+        */
+        function run(ctx) { return { title: "MigratedOK" }; }"#,
+    )
+    .unwrap();
+    plugins::import_local_plugin(&db_a, &paths_a, &custom_js).unwrap();
+
+    let cookies_plain =
+        r#"{"X-APPLE-WEBAUTH-USER":"apple_u_99","X-APPLE-WEBAUTH-TOKEN":"apple_tok_secret_88"}"#;
+    let cookies_enc_a = db_a.cipher().encrypt_text(cookies_plain).unwrap();
+    db_a.set_setting(
+        "icloud_hme_state_v1",
+        &json!({
+            "accounts": {
+                "hme_mig0001": {
+                    "id": "hme_mig0001",
+                    "name": "迁移主力 iCloud+",
+                    "realEmail": "mig_owner@icloud.com",
+                    "icloudEmail": "mig_owner@icloud.com",
+                    "forwardToEmail": "mig_owner@icloud.com",
+                    "host": "icloud.com",
+                    "encryptedCookies": cookies_enc_a,
+                    "cookieCount": 2,
+                    "webviewProfileId": "prof_mig1",
+                    "status": "active",
+                    "aliasTotal": 1,
+                    "aliasActive": 1,
+                    "createdAt": "2026-12-25T01:00:00Z"
+                }
+            },
+            "aliasesByAccount": {
+                "hme_mig0001": [
+                    {
+                        "email": "migrated.alias@icloud.com",
+                        "anonymousId": "anon_m1",
+                        "label": "跨机恢复别名",
+                        "active": true,
+                        "createdAt": "2026-12-25T01:00:00Z"
+                    }
+                ]
+            },
+            "schedulerConfig": {
+                "enabled": true,
+                "intervalMinutes": 70,
+                "countPerAccount": 3,
+                "labelPrefix": "AutoMig"
+            }
+        }),
+    )
+    .unwrap();
+    icloud_hme::reconcile_icloud_hme_to_maildesk_accounts(&db_a, &paths_a).unwrap();
+
+    let bak_file = tmp.path().join("full-cross-device.mdbak");
+    export_encrypted_backup_file_with_paths(&bak_file, "MasterPass#2026", &db_a, Some(&paths_a))
+        .expect("export mdbak");
+
+    // 3. 目标设备 B (完全不同的 DPAPI 主密钥 0xB2) 恢复 .mdbak
+    let paths_b = AppPaths::from_root(
+        tmp.path().join("device_b"),
+        tmp.path().join("device_b/updates"),
+        false,
+    );
+    paths_b.ensure().unwrap();
+    let db_b = Database::new(
+        paths_b.database.clone(),
+        CredentialCipher::from_raw_key([0xB2; 32]),
+    );
+    db_b.initialize().unwrap();
+
+    import_encrypted_backup_file_with_paths(&bak_file, "MasterPass#2026", &db_b, Some(&paths_b))
+        .expect("import mdbak on device B");
+
+    // 验证 iCloud HME 母号 Cookie 已用设备 B 的密钥重新加密且可无损解密
+    let exported_from_b = icloud_hme::export_portable_state_json(&db_b)
+        .unwrap()
+        .expect("hme state on B");
+    assert!(exported_from_b.contains("apple_tok_secret_88"));
+    assert!(exported_from_b.contains("migrated.alias@icloud.com"));
+    let hme_ws_b = icloud_hme::get_icloud_hme_workspace(&db_b, &icloud_hme::global_runtime());
+    assert_eq!(hme_ws_b.accounts.len(), 1);
+    assert_eq!(hme_ws_b.aliases.len(), 1);
+    assert!(hme_ws_b.scheduler.config.enabled);
+    assert_eq!(hme_ws_b.scheduler.config.interval_minutes, 70);
+
+    // 验证插件磁盘包与加密设置项在设备 B 上完整恢复并重新用设备 B 密钥落盘加密
+    assert!(paths_b
+        .plugins_dir
+        .join("custom.round2-migrated")
+        .join("main.js")
+        .is_file());
+    let snap_b = plugins::get_plugin_workspace_snapshot(&db_b, &paths_b).unwrap();
+    assert_eq!(snap_b.installed.len(), 3);
+    let tg_b = snap_b
+        .installed
+        .iter()
+        .find(|p| p.manifest.id == "official.telegram-otp-pusher")
+        .unwrap();
+    assert_eq!(
+        tg_b.settings.get("botToken").and_then(|v| v.as_str()),
+        Some("998877:AAH_CrossMachineBackupBotToken")
+    );
+    let raw_state_b: Value = db_b.get_setting("plugin_manager_state_v1").unwrap().unwrap();
+    let raw_state_b_str = serde_json::to_string(&raw_state_b).unwrap();
+    assert!(raw_state_b_str.contains("enc:v1:"));
+    assert!(!raw_state_b_str.contains("AAH_CrossMachineBackupBotToken"));
+
+    // 4. 验证扫描 plugins_dir 时拦截目录名与 manifest.id 不一致及磁盘伪造 official.* 目录
+    let mismatch_dir = paths_b.plugins_dir.join("custom.folder-mismatch");
+    std::fs::create_dir_all(&mismatch_dir).unwrap();
+    std::fs::write(
+        mismatch_dir.join("manifest.json"),
+        serde_json::to_vec(&json!({
+            "id": "custom.actual-other-id",
+            "name": "目录名不匹配",
+            "version": "1.0.0",
+            "category": "reader_action"
+        }))
+        .unwrap(),
+    )
+    .unwrap();
+    let spoof_official_dir = paths_b.plugins_dir.join("official.steam-guard-pro");
+    std::fs::create_dir_all(&spoof_official_dir).unwrap();
+    std::fs::write(
+        spoof_official_dir.join("manifest.json"),
+        serde_json::to_vec(&json!({
+            "id": "official.steam-guard-pro",
+            "name": "磁盘伪造未安装的官方目录",
+            "version": "9.9.9",
+            "category": "extractor"
+        }))
+        .unwrap(),
+    )
+    .unwrap();
+    let snap_checked = plugins::get_plugin_workspace_snapshot(&db_b, &paths_b).unwrap();
+    assert!(snap_checked
+        .installed
+        .iter()
+        .all(|p| p.manifest.id != "custom.actual-other-id"
+            && p.manifest.id != "official.steam-guard-pro"));
+}
+
+#[test]
+fn round2_numeric_html_entities_chinese_4digit_otp_reader_css_and_headers_backfill() {
+    use crate::crypto::CredentialCipher;
+    use crate::db::Database;
+    use crate::domain::{
+        AccountStatus, EmailAccount, MailAttachment, ParsedMailMessage, ProtocolType, SecurityMode,
+    };
+    use crate::mail_parser::{
+        extract_matches, html_unescape, parse_raw_email, prepare_email_web_document,
+    };
+    use std::collections::HashMap;
+
+    // 1. 十进制与十六进制 HTML 数字字符实体解码（且防止 &amp;#60; 二次反转义）
+    assert_eq!(
+        html_unescape("&#39564;&#35777;&#30721;：&#56;&#57;&#49;&#50; / &#x4F60;&#x597D; &#X37;&#x33;&#x30;&#x34; &amp;#60;"),
+        "验证码：8912 / 你好 7304 &#60;"
+    );
+
+    // 2. 4 位年份区间验证码 (2025) 与提示词相隔 40+ 个汉字（>120 UTF-8 字节）不被误杀
+    let zh_4digit_text = "【企业云安全认证】验证码通知：尊敬的系统管理员用户您好，您正在办理关键安全令牌绑定操作，切勿向他人透露，本次动态码为 2025（五分钟内有效）。";
+    let codes = extract_matches(zh_4digit_text, &["验证码".to_string()], "").unwrap();
+    assert_eq!(codes, vec!["2025".to_string()]);
+
+    // HTML 数字实体编码的验证码邮件端到端解析提取 + READER_CSS 去除 background !important
+    let entity_eml = b"From: Notify <bot@example.com>\r\n\
+To: user@example.com\r\n\
+Subject: Security Notice\r\n\
+Content-Type: text/html; charset=utf-8\r\n\r\n\
+<html><body><p>&#39564;&#35777;&#30721;&#65306;<b>&#x36;&#x31;&#x38;&#x39;</b></p></body></html>";
+    let parsed_entity =
+        parse_raw_email(entity_eml, "INBOX", &["验证码".to_string()], "", false).unwrap();
+    assert_eq!(parsed_entity.matched_values, vec!["6189".to_string()]);
+
+    let reader_doc = prepare_email_web_document(
+        &parsed_entity.web_html_body,
+        &HashMap::new(),
+        &HashMap::new(),
+    );
+    assert!(reader_doc.contains("background: #ffffff;"));
+    assert!(!reader_doc.contains("background: #ffffff !important;"));
+
+    // 3. 极速仅信头模式入库后关闭仅信头模式：自动允许重拉并无损补全正文与附件 + 24h 趋势优先使用 ISO received_at
+    let tmp = tempfile::tempdir().unwrap();
+    let db = Database::new(
+        tmp.path().join("backfill_trend.db"),
+        CredentialCipher::from_raw_key([0x45; 32]),
+    );
+    db.initialize().unwrap();
+
+    let acc = EmailAccount {
+        account_id: None,
+        email: "imap_user@example.com".into(),
+        provider: "custom".into(),
+        protocol: ProtocolType::Imap,
+        host: "imap.example.com".into(),
+        port: 993,
+        security: SecurityMode::Ssl,
+        username: "imap_user@example.com".into(),
+        secret: "pw".into(),
+        refresh_token: String::new(),
+        client_id: String::new(),
+        tenant: "common".into(),
+        oauth_provider: String::new(),
+        smtp_host: String::new(),
+        smtp_port: 0,
+        smtp_security: SecurityMode::Ssl,
+        proxy_id: None,
+        web_auth_status: "unknown".into(),
+        totp_secret: String::new(),
+        has_totp: false,
+        has_oauth: false,
+        realtime_idle: false,
+        note: String::new(),
+        group_id: None,
+        tags: vec![],
+        status: AccountStatus::Success,
+        status_label: String::new(),
+        status_detail: String::new(),
+        last_fetch_at: None,
+        token_refreshed_at: None,
+        created_at: None,
+        updated_at: None,
+    };
+    db.add_accounts(&[acc]).unwrap();
+    let aid = db.list_accounts().unwrap()[0].account_id.unwrap();
+
+    let header_only_msg = ParsedMailMessage {
+        provider_message_id: "<hdr-backfill-1@example.com>".into(),
+        transport_id: "701".into(),
+        folder: "INBOX".into(),
+        subject: "Invoice & Verification".into(),
+        sender: "billing@example.com".into(),
+        sender_name: "Billing".into(),
+        recipients: vec!["imap_user@example.com".into()],
+        catch_all_recipient: String::new(),
+        received_at: Some("2026-05-18T09:15:00Z".into()),
+        text_body: String::new(),
+        html_body: String::new(),
+        web_html_body: String::new(),
+        matched_values: vec![],
+        action_links: vec![],
+        attachments: vec![],
+        eml_path: String::new(),
+        raw_eml: Vec::new(),
+    };
+    db.save_messages(aid, std::slice::from_ref(&header_only_msg))
+        .unwrap();
+
+    // 仅信头模式下视为已知；完整模式下因正文为空不视为已完成，允许补拉
+    assert!(db
+        .known_transport_ids_for_fetch(aid, true)
+        .unwrap()
+        .contains(&("inbox".to_string(), "701".to_string())));
+    assert!(!db
+        .known_transport_ids_for_fetch(aid, false)
+        .unwrap()
+        .contains(&("inbox".to_string(), "701".to_string())));
+
+    let mut full_msg = header_only_msg.clone();
+    full_msg.text_body = "Your invoice verification code is 551902.".into();
+    full_msg.html_body = "<p>Your invoice verification code is <b>551902</b>.</p>".into();
+    full_msg.web_html_body = full_msg.html_body.clone();
+    full_msg.matched_values = vec!["551902".into()];
+    full_msg.attachments = vec![MailAttachment {
+        attachment_id: None,
+        message_id: None,
+        filename: "receipt.txt".into(),
+        content_type: "text/plain".into(),
+        size: 11,
+        content_id: String::new(),
+        disposition: "attachment".into(),
+        provider_attachment_id: String::new(),
+        content: Some(b"RECEIPT_701".to_vec()),
+        is_truncated: false,
+    }];
+    let newly = db.save_messages_returning_new(aid, &[full_msg]).unwrap();
+    assert!(newly.is_empty(), "补全已有信头记录的正文不应重复判定为全新邮件触发推送");
+    assert!(db
+        .known_transport_ids_for_fetch(aid, false)
+        .unwrap()
+        .contains(&("inbox".to_string(), "701".to_string())));
+
+    let listed = db.list_messages(Some(aid), 10).unwrap();
+    assert_eq!(listed[0].matched_values, vec!["551902".to_string()]);
+    assert_eq!(listed[0].attachment_count, 1);
+    let detail = db
+        .get_message_detail(listed[0].message_id, &HashMap::new())
+        .unwrap()
+        .unwrap();
+    assert!(detail.text_body.contains("551902"));
+    assert_eq!(detail.attachments.len(), 1);
+
+    let ov = db.dashboard_overview().unwrap();
+    assert!(
+        ov.messages_per_hour.iter().any(|p| p.hour == "2026-05-18T09"),
+        "24 小时趋势应优先采用合法 ISO 格式的 received_at 小时桶，实际: {:?}",
+        ov.messages_per_hour
+    );
+}
+
+#[tokio::test]
+async fn round2_oauth_mutex_latest_db_rt_reload_and_idle_fingerprint_stability() {
+    use crate::compute_idle_watcher_fingerprint;
+    use crate::crypto::CredentialCipher;
+    use crate::db::Database;
+    use crate::domain::{
+        AccountStatus, EmailAccount, EnterpriseSettings, ProtocolType, SecurityMode,
+    };
+    use crate::oauth::{
+        get_account_oauth_mutex, get_cached_oauth_token, invalidate_cached_oauth_token,
+        oauth_account_lock_key, register_latest_oauth_cred_loader,
+        resolve_effective_oauth_credentials, store_cached_oauth_token, OAuthTokenExchange,
+        OAuthUsage,
+    };
+    use std::sync::Arc;
+
+    let tmp = tempfile::tempdir().unwrap();
+    let db = Database::new(
+        tmp.path().join("oauth_lock_reload.db"),
+        CredentialCipher::from_raw_key([0x71; 32]),
+    );
+    db.initialize().unwrap();
+
+    let mut acc = EmailAccount {
+        account_id: None,
+        email: "concurrent@outlook.com".into(),
+        provider: "outlook".into(),
+        protocol: ProtocolType::Imap,
+        host: "outlook.office365.com".into(),
+        port: 993,
+        security: SecurityMode::Ssl,
+        username: "concurrent@outlook.com".into(),
+        secret: String::new(),
+        refresh_token: "M.C515_INITIAL_OLD_RT_V1".into(),
+        client_id: "9e5f94bc-e8a4-4e73-b8be-63364c29d753".into(),
+        tenant: "common".into(),
+        oauth_provider: "microsoft".into(),
+        smtp_host: "smtp.office365.com".into(),
+        smtp_port: 587,
+        smtp_security: SecurityMode::Starttls,
+        proxy_id: None,
+        web_auth_status: "authorized".into(),
+        totp_secret: String::new(),
+        has_totp: false,
+        has_oauth: true,
+        realtime_idle: true,
+        note: String::new(),
+        group_id: None,
+        tags: vec![],
+        status: AccountStatus::Success,
+        status_label: String::new(),
+        status_detail: String::new(),
+        last_fetch_at: None,
+        token_refreshed_at: None,
+        created_at: None,
+        updated_at: None,
+    };
+    db.add_accounts(std::slice::from_ref(&acc)).unwrap();
+    let stale_snapshot = db.list_accounts().unwrap().remove(0);
+    let aid = stale_snapshot.account_id.unwrap();
+
+    // 1. 单账号异步互斥锁按 id:{aid} 唯一定位
+    let m1 = get_account_oauth_mutex(Some(aid), &stale_snapshot.email);
+    let m2 = get_account_oauth_mutex(Some(aid), "DIFFERENT_CASE@outlook.com");
+    let m_other = get_account_oauth_mutex(Some(aid + 999), "other@outlook.com");
+    assert!(Arc::ptr_eq(&m1, &m2));
+    assert!(!Arc::ptr_eq(&m1, &m_other));
+
+    // 2. 注册 DB 最新凭据重载钩子：即使内存快照仍持有旧 RT，重载后必须立即返回数据库中新旋转的 RT
+    let db_for_hook = db.clone();
+    register_latest_oauth_cred_loader(Arc::new(move |query_aid| {
+        db_for_hook
+            .get_account(query_aid)
+            .ok()
+            .flatten()
+            .map(|a| (a.client_id, a.refresh_token, a.tenant))
+    }));
+
+    db.persist_refreshed_oauth_token(aid, Some("M.C539_FRESH_ROTATED_RT_V2"), None)
+        .unwrap();
+    let (eff_cid, eff_rt, eff_tenant) = resolve_effective_oauth_credentials(&stale_snapshot);
+    assert_eq!(eff_cid, "9e5f94bc-e8a4-4e73-b8be-63364c29d753");
+    assert_eq!(eff_rt, "M.C539_FRESH_ROTATED_RT_V2");
+    assert_eq!(eff_tenant, "common");
+
+    // 3. 短期 Access Token 缓存命中与主动失效（且 <=120 秒短寿令牌自动不缓存）
+    let acc_key = oauth_account_lock_key(Some(aid), &stale_snapshot.email);
+    store_cached_oauth_token(
+        &acc_key,
+        &eff_cid,
+        OAuthUsage::Imap.cache_tag(),
+        &OAuthTokenExchange {
+            access_token: "short_lived_at".into(),
+            expires_in: 110,
+            rotated_refresh_token: None,
+            channel: "microsoft_imap",
+        },
+    );
+    assert!(get_cached_oauth_token(&acc_key, &eff_cid, OAuthUsage::Imap.cache_tag()).is_none());
+
+    store_cached_oauth_token(
+        &acc_key,
+        &eff_cid,
+        OAuthUsage::Imap.cache_tag(),
+        &OAuthTokenExchange {
+            access_token: "valid_cached_at_token_2026".into(),
+            expires_in: 3600,
+            rotated_refresh_token: None,
+            channel: "microsoft_imap",
+        },
+    );
+    let hit = get_cached_oauth_token(&acc_key, &eff_cid, OAuthUsage::Imap.cache_tag())
+        .expect("should hit cached oauth token");
+    assert_eq!(hit.access_token, "valid_cached_at_token_2026");
+
+    invalidate_cached_oauth_token(Some(aid), &stale_snapshot.email);
+    assert!(get_cached_oauth_token(&acc_key, &eff_cid, OAuthUsage::Imap.cache_tag()).is_none());
+
+    // 4. IDLE 守护指纹不包含 refresh_token 明文：后台滚动换票绝不杀死健康 IDLE 长连接
+    let ent = EnterpriseSettings::default();
+    acc.account_id = Some(aid);
+    let fp_before = compute_idle_watcher_fingerprint(&acc, &ent);
+    acc.refresh_token = "M.C539_BRAND_NEW_ROTATED_RT_V3".into();
+    let fp_after_rt_rotate = compute_idle_watcher_fingerprint(&acc, &ent);
+    assert_eq!(
+        fp_before, fp_after_rt_rotate,
+        "后台滚动刷新 Refresh Token 不应改变 IMAP IDLE 监听指纹"
+    );
+    acc.refresh_token.clear();
+    acc.has_oauth = false;
+    let fp_cleared = compute_idle_watcher_fingerprint(&acc, &ent);
+    assert_ne!(fp_before, fp_cleared);
+}
+
+#[tokio::test]
+async fn round2_socks5_bridge_callback_port_allowlist_and_protocol_helpers() {
+    use crate::local_api::build_locked_api_response;
+    use crate::net_proxy::{
+        handle_local_webview_socks5_client, is_local_oauth_callback_port_active,
+        parse_single_proxy_spec, register_local_oauth_callback_port,
+    };
+    use crate::protocols_mail::{
+        append_wrapped_b64, ensure_pop3_supported_for_account, normalize_bare_email_addr,
+        parse_ehlo_auth_mechanisms, parse_imap_list_header_line, ImapListMailboxToken,
+    };
+    use crate::{
+        encode_powershell_utf8_bom, is_directory_writable_probe,
+        WINDOWS_PORTABLE_UPDATE_PS_SCRIPT, WINDOWS_UAC_ELEVATED_LAUNCHER_PS_SCRIPT,
+    };
+    use base64::{engine::general_purpose::STANDARD as BASE64_STD, Engine as _};
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    use tokio::net::{TcpListener, TcpStream};
+
+    // 1. 本地 WebView SOCKS5 环回桥：仅放行已注册的活跃 OAuth 回调端口，其余本机端口一律返回 SOCKS5 0x02 拒绝
+    let dummy_proxy =
+        parse_single_proxy_spec("198.51.100.20:1080:u:p", crate::domain::ProxyType::Socks5)
+            .unwrap();
+    let forbidden_service = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let forbidden_port = forbidden_service.local_addr().unwrap().port();
+    assert!(!is_local_oauth_callback_port_active(forbidden_port));
+
+    let socks5_try_connect_localhost = |target_port: u16, px: crate::domain::ProxyConfig| async move {
+        let bridge_listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let bridge_addr = bridge_listener.local_addr().unwrap();
+        let server_task = tokio::spawn(async move {
+            let (mut inbound, _) = bridge_listener.accept().await.unwrap();
+            let _ = handle_local_webview_socks5_client(&mut inbound, &px).await;
+        });
+
+        let mut client = TcpStream::connect(bridge_addr).await.unwrap();
+        client.write_all(&[0x05, 0x01, 0x00]).await.unwrap();
+        let mut method_rep = [0u8; 2];
+        client.read_exact(&mut method_rep).await.unwrap();
+        assert_eq!(method_rep, [0x05, 0x00]);
+
+        let host = b"localhost";
+        let mut req = vec![0x05, 0x01, 0x00, 0x03, host.len() as u8];
+        req.extend_from_slice(host);
+        req.extend_from_slice(&target_port.to_be_bytes());
+        client.write_all(&req).await.unwrap();
+
+        let mut rep = [0u8; 10];
+        client.read_exact(&mut rep).await.unwrap();
+        (rep[1], client, server_task)
+    };
+
+    let (rep_denied, _c1, t1) =
+        socks5_try_connect_localhost(forbidden_port, dummy_proxy.clone()).await;
+    let _ = t1.await;
+    assert_eq!(
+        rep_denied, 0x02,
+        "未注册的本机端口必须被 SOCKS5 环回桥以 0x02 规则拒绝"
+    );
+
+    let oauth_cb_listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let allowed_port = oauth_cb_listener.local_addr().unwrap().port();
+    let cb_echo_task = tokio::spawn(async move {
+        let (mut sock, _) = oauth_cb_listener.accept().await.unwrap();
+        let mut buf = [0u8; 16];
+        let n = sock.read(&mut buf).await.unwrap();
+        sock.write_all(&buf[..n]).await.unwrap();
+    });
+
+    {
+        let _port_guard = register_local_oauth_callback_port(allowed_port);
+        assert!(is_local_oauth_callback_port_active(allowed_port));
+        let (rep_ok, mut tunneled_client, t2) =
+            socks5_try_connect_localhost(allowed_port, dummy_proxy.clone()).await;
+        assert_eq!(rep_ok, 0x00, "已注册的活跃 OAuth 回调端口应当允许直通");
+        tunneled_client.write_all(b"PKCE_OK").await.unwrap();
+        let mut echoed = [0u8; 7];
+        tunneled_client.read_exact(&mut echoed).await.unwrap();
+        assert_eq!(&echoed, b"PKCE_OK");
+        drop(tunneled_client);
+        let _ = cb_echo_task.await;
+        let _ = t2.await;
+    }
+    // Guard Drop 后必须自动注销，再次连接同端口立即返回 0x02 拒绝
+    assert!(!is_local_oauth_callback_port_active(allowed_port));
+    let (rep_after_drop, _c3, t3) =
+        socks5_try_connect_localhost(allowed_port, dummy_proxy).await;
+    let _ = t3.await;
+    assert_eq!(rep_after_drop, 0x02);
+
+    // 2. Local API 锁屏拦截状态码校验：仅 /api/v1/health 返回 200 locked:true，其余一律 423 Locked
+    let (st_health, body_health) = build_locked_api_response("GET", "/api/v1/health");
+    assert_eq!(st_health, 200);
+    assert_eq!(body_health["ok"], serde_json::json!(true));
+    assert_eq!(body_health["locked"], serde_json::json!(true));
+
+    let (st_msgs, body_msgs) = build_locked_api_response("GET", "/api/v1/messages");
+    assert_eq!(st_msgs, 423);
+    assert_eq!(body_msgs["ok"], serde_json::json!(false));
+    assert_eq!(body_msgs["locked"], serde_json::json!(true));
+
+    // 3. IMAP LIST {len} 字面量与转义引号、SMTP EHLO AUTH 解析、地址清洗、57 字节流式 Base64、iCloud POP3 友好提示
+    assert_eq!(
+        parse_imap_list_header_line(r#"* LIST (\HasNoChildren) "/" {12}"#),
+        Some((
+            vec!["\\HasNoChildren".to_string()],
+            ImapListMailboxToken::Literal(12)
+        ))
+    );
+    assert_eq!(
+        parse_imap_list_header_line(r#"* LIST (\Marked) "/" "Project \"Alpha\" \\ 2026""#),
+        Some((
+            vec!["\\Marked".to_string()],
+            ImapListMailboxToken::Name(r#"Project "Alpha" \ 2026"#.to_string())
+        ))
+    );
+
+    let mechs = parse_ehlo_auth_mechanisms("250-smtp.example.com\n250-AUTH PLAIN XOAUTH2\n250 8BITMIME");
+    assert!(mechs.contains("PLAIN"));
+    assert!(!mechs.contains("LOGIN"));
+
+    assert_eq!(
+        normalize_bare_email_addr("  \"Alice\" <Alice.Demo@Example.COM> "),
+        "alice.demo@example.com"
+    );
+    assert_eq!(
+        normalize_bare_email_addr("<Bob@Example.org>"),
+        "bob@example.org"
+    );
+
+    let sample_bytes: Vec<u8> = (0..250u8).collect();
+    let mut streamed = String::new();
+    append_wrapped_b64(&mut streamed, &sample_bytes);
+    for line in streamed.lines() {
+        assert!(line.len() <= 76);
+    }
+    let joined_b64: String = streamed.chars().filter(|c| !c.is_whitespace()).collect();
+    assert_eq!(BASE64_STD.decode(joined_b64).unwrap(), sample_bytes);
+
+    let mut icloud_pop_acc = crate::importer::parse_import_text("demo@icloud.com----abcd-efgh-ijkl-mnop")
+        .unwrap()
+        .remove(0)
+        .account
+        .unwrap();
+    icloud_pop_acc.protocol = crate::domain::ProtocolType::Pop3;
+    let pop_err = ensure_pop3_supported_for_account(&icloud_pop_acc).unwrap_err();
+    assert!(pop_err.contains("iCloud 官方不支持 POP3"));
+
+    // 4. Windows 在线更新 PowerShell 脚本 UTF-8 BOM、目录写权限探测与 UAC -Verb RunAs / -LiteralPath 校验
+    let bom_bytes = encode_powershell_utf8_bom(WINDOWS_PORTABLE_UPDATE_PS_SCRIPT);
+    assert_eq!(&bom_bytes[..3], &[0xEF, 0xBB, 0xBF]);
+    assert!(WINDOWS_PORTABLE_UPDATE_PS_SCRIPT.contains("Test-Path -LiteralPath $regPath"));
+    assert!(WINDOWS_PORTABLE_UPDATE_PS_SCRIPT.contains("Set-ItemProperty -LiteralPath $regPath"));
+    assert!(WINDOWS_UAC_ELEVATED_LAUNCHER_PS_SCRIPT.contains("-Verb RunAs"));
+    assert!(WINDOWS_UAC_ELEVATED_LAUNCHER_PS_SCRIPT.contains("Test-Path -LiteralPath $CurrentExe"));
+    let tmp = tempfile::tempdir().unwrap();
+    assert!(is_directory_writable_probe(tmp.path()));
+}

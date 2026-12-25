@@ -10246,11 +10246,11 @@ export const EXACT_DICT: Record<string, LocaleTuple7> = {
     "Liste des comptes"
   ],
   "邮箱地址": [
-    "電子郵件地址",
+    "信箱位址",
     "Email Address",
     "メールアドレス",
     "이메일 주소",
-    "Адрес почты",
+    "Email-адрес",
     "Dirección de correo",
     "Adresse e-mail"
   ],
@@ -13531,18 +13531,18 @@ export const EXACT_DICT: Record<string, LocaleTuple7> = {
     "Erreur du bac à sable du plugin"
   ],
   "官方精选市场": [
-    "官方精選市場",
+    "官方精選市集",
     "Official Marketplace",
-    "公式マーケット",
+    "公式厳選マーケット",
     "공식 추천 마켓",
-    "Официальный магазин",
+    "Официальный каталог",
     "Mercado oficial",
-    "Marché officiel"
+    "Catalogue officiel"
   ],
   "本地导入": [
     "本機匯入",
     "Local Import",
-    "ローカル導入",
+    "ローカルインポート",
     "로컬 가져오기",
     "Локальный импорт",
     "Importación local",
@@ -13550,7 +13550,7 @@ export const EXACT_DICT: Record<string, LocaleTuple7> = {
   ],
   "本地目录发现": [
     "本機目錄發現",
-    "Local Folder",
+    "Local Plugins Folder",
     "ローカルフォルダ検出",
     "로컬 폴더 감지",
     "Локальная папка",
@@ -14880,6 +14880,2481 @@ export const EXACT_DICT: Record<string, LocaleTuple7> = {
     "Sincronización iCloud correcta",
     "Synchronisation iCloud OK"
   ],
+  "插件执行已取消": [
+    "外掛執行已取消",
+    "Plugin execution cancelled",
+    "プラグインの実行がキャンセルされました",
+    "플러그인 실행이 취소되었습니다",
+    "Выполнение плагина отменено",
+    "Ejecución del complemento cancelada",
+    "Exécution de l'extension annulée"
+  ],
+  "当前插件未声明 network:webhook 网络访问权限": [
+    "目前外掛未宣告 network:webhook 網路存取權限",
+    "Plugin has not declared 'network:webhook' network permission",
+    "このプラグインは network:webhook ネットワーク権限を宣言していません",
+    "이 플러그인은 network:webhook 네트워크 권한을 선언하지 않았습니다",
+    "Плагин не запросил разрешение network:webhook для доступа к сети",
+    "El complemento no ha declarado el permiso de red network:webhook",
+    "L'extension n'a pas déclaré la permission réseau network:webhook"
+  ],
+  "插件脚本未定义 function run(ctx) 入口函数": [
+    "外掛腳本未定義 function run(ctx) 入口函式",
+    "Plugin script does not define a 'function run(ctx)' entry point",
+    "プラグインスクリプトに function run(ctx) エントリ関数が定義されていません",
+    "플러그인 스크립트에 function run(ctx) 진입 함수가 정의되지 않았습니다",
+    "В скрипте плагина не определена входная функция function run(ctx)",
+    "El script del complemento no define la función de entrada function run(ctx)",
+    "Le script de l'extension ne définit pas la fonction d'entrée function run(ctx)"
+  ],
+  "插件执行完成": [
+    "外掛執行完成",
+    "Plugin Execution Completed",
+    "プラグイン実行完了",
+    "플러그인 실행 완료",
+    "Выполнение плагина завершено",
+    "Ejecución del complemento completada",
+    "Exécution de l'extension terminée"
+  ],
+  "结果": [
+    "結果",
+    "Result",
+    "結果",
+    "결과",
+    "Результат",
+    "Resultado",
+    "Résultat"
+  ],
+  "插件沙箱消息反序列化失败": [
+    "外掛沙箱訊息反序列化失敗",
+    "Failed to deserialize plugin sandbox message",
+    "プラグインサンドボックスメッセージの復元に失敗しました",
+    "플러그인 샌드박스 메시지 역직렬화에 실패했습니다",
+    "Ошибка десериализации сообщения песочницы плагина",
+    "Error al deserializar el mensaje del entorno aislado del complemento",
+    "Échec de la désérialisation du message du bac à sable de l'extension"
+  ],
+  "已被新的登录请求替换": [
+    "已被新的登入請求取代",
+    "Superseded by a newer sign-in request",
+    "新しいログインリクエストに置き換えられました",
+    "새로운 로그인 요청으로 대체되었습니다",
+    "Заменено новым запросом на вход",
+    "Reemplazado por una nueva solicitud de inicio de sesión",
+    "Remplacé par une nouvelle demande de connexion"
+  ],
+  "移除 iCloud+ 账号": [
+    "移除 iCloud+ 帳號",
+    "Remove iCloud+ Account",
+    "iCloud+ アカウントを削除",
+    "iCloud+ 계정 제거",
+    "Удалить аккаунт iCloud+",
+    "Quitar cuenta de iCloud+",
+    "Retirer le compte iCloud+"
+  ],
+  "确认移除": [
+    "確認移除",
+    "Remove",
+    "削除する",
+    "제거 확인",
+    "Удалить",
+    "Quitar",
+    "Retirer"
+  ],
+  "永久删除云端隐藏别名": [
+    "永久刪除雲端隱藏別名",
+    "Permanently Delete Hide My Email Alias",
+    "クラウドの非公開エイリアスを完全削除",
+    "클라우드 숨김 별칭 영구 삭제",
+    "Удалить скрытый псевдоним навсегда",
+    "Eliminar permanentemente el alias oculto",
+    "Supprimer définitivement l'alias masqué"
+  ],
+  "永久删除": [
+    "永久刪除",
+    "Delete Permanently",
+    "完全に削除",
+    "영구 삭제",
+    "Удалить навсегда",
+    "Eliminar definitivamente",
+    "Supprimer définitivement"
+  ],
+  "当前筛选条件下没有可导出的隐藏邮件别名": [
+    "目前篩選條件下沒有可匯出的隱藏郵件別名",
+    "No Hide My Email aliases match the current filter to export",
+    "現在のフィルター条件に一致するエクスポート可能なエイリアスがありません",
+    "현재 필터 조건에서 내보낼 수 있는 숨김 이메일 별칭이 없습니다",
+    "Нет скрытых псевдонимов для экспорта по текущему фильтру",
+    "No hay alias ocultos para exportar con el filtro actual",
+    "Aucun alias masqué à exporter selon les filtres actuels"
+  ],
+  "隐藏别名邮箱": [
+    "隱藏別名信箱",
+    "Hide My Email Alias",
+    "非公開エイリアスメール",
+    "숨김 별칭 이메일",
+    "Скрытый псевдоним",
+    "Alias de correo oculto",
+    "Alias d'e-mail masqué"
+  ],
+  "备注标签": [
+    "備註標籤",
+    "Label",
+    "ラベル",
+    "메모 라벨",
+    "Метка",
+    "Etiqueta",
+    "Libellé"
+  ],
+  "所属iCloud账号": [
+    "所屬 iCloud 帳號",
+    "iCloud Account",
+    "所属 iCloud アカウント",
+    "소속 iCloud 계정",
+    "Аккаунт iCloud",
+    "Cuenta de iCloud",
+    "Compte iCloud"
+  ],
+  "创建时间": [
+    "建立時間",
+    "Created At",
+    "作成日時",
+    "생성 시간",
+    "Создан",
+    "Fecha de creación",
+    "Date de création"
+  ],
+  "收件总数": [
+    "收件總數",
+    "Total Messages",
+    "受信総数",
+    "총 수신 수",
+    "Всего писем",
+    "Total recibidos",
+    "Total reçus"
+  ],
+  "活跃": [
+    "活躍",
+    "Active",
+    "有効",
+    "활성",
+    "Активен",
+    "Activo",
+    "Actif"
+  ],
+  "主号：": [
+    "主號：",
+    "Account: ",
+    "メイン：",
+    "계정: ",
+    "Аккаунт: ",
+    "Cuenta: ",
+    "Compte : "
+  ],
+  "最新邮件：": [
+    "最新郵件：",
+    "Latest: ",
+    "最新メール：",
+    "최신 메일: ",
+    "Последнее: ",
+    "Último: ",
+    "Dernier : "
+  ],
+  "精准提取 Steam Guard 5 位字母数字混合登录令牌（如 R7K9M，常规纯数字提取容易漏抓）以及市场交易、改密与手机令牌解绑确认链接。": [
+    "精準提取 Steam Guard 5 位字母數字混合登入權杖（如 R7K9M，一般純數字提取容易漏抓）以及市集交易、改密與手機權杖解綁確認連結。",
+    "Accurately extracts 5-character alphanumeric Steam Guard login tokens (e.g. R7K9M) as well as Community Market trade, password reset, and authenticator removal confirmation links.",
+    "Steam Guard の5桁英数字ログイントークン（例：R7K9M）や、マーケット取引・パスワード変更・モバイル認証解除の確認リンクを高精度に抽出します。",
+    "Steam Guard 5자리 영숫자 혼합 로그인 토큰(예: R7K9M)과 장터 거래, 비밀번호 변경 및 모바일 인증기 해제 확인 링크를 정확하게 추출합니다.",
+    "Точное извлечение 5-значных буквенно-цифровых кодов Steam Guard (например, R7K9M), а также ссылок подтверждения обменов, смены пароля и отвязки аутентификатора.",
+    "Extrae con precisión códigos alfanuméricos de 5 caracteres de Steam Guard (ej. R7K9M) y enlaces de confirmación de intercambios, cambio de contraseña y desvinculación móvil.",
+    "Extrait avec précision les codes alphanumériques Steam Guard à 5 caractères (ex. R7K9M) ainsi que les liens de confirmation d'échange, de mot de passe et d'authentificateur."
+  ],
+  "5位混合码": [
+    "5位混合碼",
+    "5-Char Token",
+    "5桁英数字コード",
+    "5자리 혼합코드",
+    "5-значный код",
+    "Código 5 caract.",
+    "Code 5 caract."
+  ],
+  "游戏接码": [
+    "遊戲接碼",
+    "Gaming OTP",
+    "ゲーム認証",
+    "게임 인증코드",
+    "Игровые коды",
+    "Códigos gaming",
+    "Codes gaming"
+  ],
+  "同时提取交易与改密确认链接": [
+    "同時提取交易與改密確認連結",
+    "Also extract trade & password confirmation links",
+    "取引・パスワード変更の確認リンクも同時に抽出",
+    "거래 및 비밀번호 변경 확인 링크 함께 추출",
+    "Также извлекать ссылки подтверждения обмена и смены пароля",
+    "Extraer también enlaces de confirmación de intercambio y contraseña",
+    "Extraire aussi les liens de confirmation d'échange et de mot de passe"
+  ],
+  "自动识别 store.steampowered.com / steamcommunity.com 的确认动作链接": [
+    "自動識別 store.steampowered.com / steamcommunity.com 的確認動作連結",
+    "Automatically detect action links from store.steampowered.com & steamcommunity.com",
+    "store.steampowered.com / steamcommunity.com の確認アクションリンクを自動認識",
+    "store.steampowered.com / steamcommunity.com 확인 작업 링크 자동 인식",
+    "Автоматически распознавать ссылки подтверждения store.steampowered.com и steamcommunity.com",
+    "Detectar automáticamente enlaces de confirmación de store.steampowered.com y steamcommunity.com",
+    "Détecter automatiquement les liens de confirmation store.steampowered.com et steamcommunity.com"
+  ],
+  "访问码": [
+    "存取碼",
+    "Access Code",
+    "アクセスコード",
+    "액세스 코드",
+    "Код доступа",
+    "Código de acceso",
+    "Code d'accès"
+  ],
+  "针对 ChatGPT / OpenAI、Anthropic Claude 魔法登录链接、Cursor、Perplexity、Midjourney 与 HuggingFace 的验证码和一键登录链接深度定制。": [
+    "針對 ChatGPT / OpenAI、Anthropic Claude 魔法登入連結、Cursor、Perplexity、Midjourney 與 HuggingFace 的驗證碼和一鍵登入連結深度客製化。",
+    "Tailored extraction of verification codes and magic sign-in links for ChatGPT / OpenAI, Anthropic Claude, Cursor, Perplexity, Midjourney, and HuggingFace.",
+    "ChatGPT / OpenAI、Anthropic Claude マジックログインリンク、Cursor、Perplexity、Midjourney、HuggingFace の認証コードとワンクリックログインリンクに最適化。",
+    "ChatGPT / OpenAI, Anthropic Claude 매직 로그인 링크, Cursor, Perplexity, Midjourney, HuggingFace의 인증코드 및 원클릭 로그인 링크 맞춤 추출.",
+    "Специализированное извлечение кодов и magic-ссылок входа для ChatGPT / OpenAI, Anthropic Claude, Cursor, Perplexity, Midjourney и HuggingFace.",
+    "Extracción optimizada de códigos y enlaces mágicos de acceso para ChatGPT / OpenAI, Anthropic Claude, Cursor, Perplexity, Midjourney y HuggingFace.",
+    "Extraction sur mesure des codes et liens magiques de connexion pour ChatGPT / OpenAI, Anthropic Claude, Cursor, Perplexity, Midjourney et HuggingFace."
+  ],
+  "魔法链接": [
+    "魔法連結",
+    "Magic Links",
+    "マジックリンク",
+    "매직 링크",
+    "Magic-ссылки",
+    "Enlaces mágicos",
+    "Liens magiques"
+  ],
+  "支持 GitHub 8 位设备授权码 (XXXX-XXXX) 与 Sudo 验证码、GitLab、Cloudflare 令牌、Vercel 登录链接及 AWS 根账号验证码提取。": [
+    "支援 GitHub 8 位裝置授權碼 (XXXX-XXXX) 與 Sudo 驗證碼、GitLab、Cloudflare 權杖、Vercel 登入連結及 AWS 根帳號驗證碼提取。",
+    "Extracts GitHub 8-character device codes (XXXX-XXXX) & Sudo OTPs, GitLab, Cloudflare tokens, Vercel sign-in links, and AWS root verification codes.",
+    "GitHub 8桁デバイス認証コード (XXXX-XXXX) や Sudo コード、GitLab、Cloudflare トークン、Vercel ログインリンク、AWS ルート認証コードの抽出に対応。",
+    "GitHub 8자리 기기 인증 코드(XXXX-XXXX) 및 Sudo 코드, GitLab, Cloudflare 토큰, Vercel 로그인 링크, AWS 루트 계정 인증코드 추출을 지원합니다.",
+    "Извлечение 8-значных кодов устройств GitHub (XXXX-XXXX) и кодов Sudo, токенов GitLab и Cloudflare, ссылок входа Vercel и кодов AWS.",
+    "Compatible con códigos de dispositivo de GitHub (XXXX-XXXX) y Sudo, tokens de GitLab y Cloudflare, enlaces de Vercel y códigos raíz de AWS.",
+    "Prend en charge les codes d'appareil GitHub (XXXX-XXXX) et Sudo, les jetons GitLab et Cloudflare, les liens Vercel et les codes racine AWS."
+  ],
+  "针对 Discord 邮箱确认与异地登录链接、TikTok / X (Twitter) 登录验证码、Apple ID 双重认证码及 Epic Games 激活码专项调优。": [
+    "針對 Discord 信箱確認與異地登入連結、TikTok / X (Twitter) 登入驗證碼、Apple ID 雙重認證碼及 Epic Games 啟用碼專項調校。",
+    "Specially tuned for Discord email & new-location confirmation links, TikTok / X (Twitter) login codes, Apple ID 2FA codes, and Epic Games verification codes.",
+    "Discord のメール確認・新規場所ログインリンク、TikTok / X (Twitter) ログイン認証コード、Apple ID 二要素認証コード、Epic Games コード向けに最適化。",
+    "Discord 이메일 확인 및 새 위치 로그인 링크, TikTok / X(Twitter) 로그인 코드, Apple ID 이중 인증 코드 및 Epic Games 인증코드에 최적화되었습니다.",
+    "Оптимизировано для ссылок подтверждения входа Discord, кодов входа TikTok / X (Twitter), двухфакторных кодов Apple ID и кодов Epic Games.",
+    "Optimizado para enlaces de confirmación de Discord, códigos de acceso de TikTok / X (Twitter), códigos 2FA de Apple ID y Epic Games.",
+    "Optimisé pour les liens de confirmation Discord, les codes de connexion TikTok / X (Twitter), les codes 2FA Apple ID et Epic Games."
+  ],
+  "自动识别 PayPal、Stripe、Amazon 卖家中心、Shopify 的一次性安全码、争议案件编号 (PP-R- / CASE-) 与风控申诉处理直达链接。": [
+    "自動識別 PayPal、Stripe、Amazon 賣家中心、Shopify 的一次性安全碼、爭議案件編號 (PP-R- / CASE-) 與風控申訴處理直達連結。",
+    "Automatically detects one-time security codes, dispute case IDs (PP-R- / CASE-), and risk appeal links from PayPal, Stripe, Amazon Seller Central, and Shopify.",
+    "PayPal、Stripe、Amazon セラーセントラル、Shopify のワンタイムセキュリティコード、異議申立ケース番号 (PP-R- / CASE-)、審査対応リンクを自動抽出。",
+    "PayPal, Stripe, Amazon 셀러 센트럴, Shopify의 일회용 보안 코드, 분쟁 케이스 번호(PP-R- / CASE-) 및 리스크 소명 바로가기 링크를 자동 인식합니다.",
+    "Автоматическое распознавание одноразовых кодов безопасности, номеров споров (PP-R- / CASE-) и ссылок апелляции PayPal, Stripe, Amazon и Shopify.",
+    "Detecta automáticamente códigos de seguridad, números de disputa (PP-R- / CASE-) y enlaces de apelación de PayPal, Stripe, Amazon y Shopify.",
+    "Détecte automatiquement les codes de sécurité, numéros de litige (PP-R- / CASE-) et liens de résolution PayPal, Stripe, Amazon et Shopify."
+  ],
+  "跨境风控": [
+    "跨境風控",
+    "Risk & Disputes",
+    "越境ECリスク管理",
+    "글로벌 셀러 리스크",
+    "Риск-контроль",
+    "Control de riesgos",
+    "Gestion des risques"
+  ],
+  "后台取件或 IMAP IDLE 收到新验证码时，自动向指定的 Telegram 机器人与会话推送排版清晰的接码提醒（支持手机端单击复制验证码）。": [
+    "背景取件或 IMAP IDLE 收到新驗證碼時，自動向指定的 Telegram 機器人與會話推送排版清晰的接碼提醒（支援手機端單擊複製驗證碼）。",
+    "Automatically pushes clean OTP alert cards to your Telegram Bot & chat whenever background fetch or IMAP IDLE receives a new code (1-tap copy on mobile).",
+    "バックグラウンド受信や IMAP IDLE で新しい認証コードを受信した際、指定の Telegram ボットへ見やすい通知カードを即時プッシュ（スマホでワンタップコピー対応）。",
+    "백그라운드 수신이나 IMAP IDLE로 새 인증코드 수신 시 지정된 Telegram 봇과 채팅방으로 깔끔한 알림 카드를 자동 푸시합니다(모바일 원탭 복사 지원).",
+    "При получении нового кода в фоне или через IMAP IDLE автоматически отправляет карточку с кодом в Telegram-бота (копирование в одно касание на телефоне).",
+    "Envía automáticamente tarjetas de alerta de códigos a tu bot de Telegram al recibir nuevos códigos en segundo plano o por IMAP IDLE (copia en un toque).",
+    "Envoie automatiquement une carte d'alerte claire vers votre bot Telegram dès la réception d'un nouveau code en arrière-plan ou via IMAP IDLE."
+  ],
+  "实时推送": [
+    "即時推送",
+    "Instant Push",
+    "即時プッシュ",
+    "실시간 푸시",
+    "Мгновенный пуш",
+    "Push instantáneo",
+    "Push instantané"
+  ],
+  "无人值守": [
+    "無人值守",
+    "Unattended",
+    "無人運用",
+    "무인 자동화",
+    "Автономный режим",
+    "Desatendido",
+    "Sans surveillance"
+  ],
+  "从 @BotFather 获取的机器人令牌（例如 123456789:ABCdef...）": [
+    "從 @BotFather 取得的機器人權杖（例如 123456789:ABCdef...）",
+    "Bot API token obtained from @BotFather (e.g. 123456789:ABCdef...)",
+    "@BotFather から取得したボットトークン（例：123456789:ABCdef...）",
+    "@BotFather에서 발급받은 봇 토큰(예: 123456789:ABCdef...)",
+    "Токен бота, полученный от @BotFather (например, 123456789:ABCdef...)",
+    "Token del bot obtenido de @BotFather (ej. 123456789:ABCdef...)",
+    "Jeton du bot obtenu auprès de @BotFather (ex. 123456789:ABCdef...)"
+  ],
+  "接收消息的 Chat ID": [
+    "接收訊息的 Chat ID",
+    "Recipient Chat ID",
+    "受信先 Chat ID",
+    "메시지 수신 Chat ID",
+    "Chat ID получателя",
+    "Chat ID de destino",
+    "Chat ID destinataire"
+  ],
+  "个人或群组 ID（例如 987654321 或 -100123456789）": [
+    "個人或群組 ID（例如 987654321 或 -100123456789）",
+    "User or group chat ID (e.g. 987654321 or -100123456789)",
+    "個人またはグループの ID（例：987654321 または -100123456789）",
+    "개인 또는 그룹 ID(예: 987654321 또는 -100123456789)",
+    "ID пользователя или группы (например, 987654321 или -100123456789)",
+    "ID personal o de grupo (ej. 987654321 o -100123456789)",
+    "ID personnel ou de groupe (ex. 987654321 ou -100123456789)"
+  ],
+  "请输入 Chat ID…": [
+    "請輸入 Chat ID…",
+    "Enter Chat ID…",
+    "Chat ID を入力…",
+    "Chat ID 입력…",
+    "Введите Chat ID…",
+    "Introduce el Chat ID…",
+    "Saisissez le Chat ID…"
+  ],
+  "仅推送提取到验证码或链接的邮件": [
+    "僅推送提取到驗證碼或連結的郵件",
+    "Only push emails with extracted codes or links",
+    "認証コードまたは確認リンクが抽出されたメールのみ通知",
+    "인증코드 또는 확인 링크가 추출된 메일만 푸시",
+    "Отправлять только письма с извлечёнными кодами или ссылками",
+    "Enviar solo correos con códigos o enlaces extraídos",
+    "Envoyer uniquement les e-mails contenant un code ou un lien extrait"
+  ],
+  "开启后自动过滤普通营销邮件，避免手机频繁震动": [
+    "開啟後自動過濾一般行銷郵件，避免手機頻繁震動",
+    "Filters out newsletters and marketing emails to avoid unnecessary notifications",
+    "通常の宣伝メールを自動除外し、不要なスマホ通知を防ぎます",
+    "일반 마케팅 메일을 자동으로 걸러내어 불필요한 알림을 방지합니다",
+    "Фильтрует рекламные рассылки, чтобы избежать лишних уведомлений",
+    "Filtra correos promocionales para evitar notificaciones innecesarias",
+    "Filtre les e-mails promotionnels pour éviter les notifications inutiles"
+  ],
+  "发件人 / 主题过滤关键词（可选）": [
+    "寄件者 / 主旨過濾關鍵字（可選）",
+    "Sender / Subject Keyword Filter (Optional)",
+    "差出人 / 件名フィルターキーワード（任意）",
+    "보낸 사람 / 제목 필터 키워드(선택)",
+    "Фильтр по ключевому слову отправителя / темы (необяз.)",
+    "Filtro de palabra clave de remitente / asunto (opcional)",
+    "Filtre par mot-clé d'expéditeur / objet (facultatif)"
+  ],
+  "留空代表全部推送；填写后仅当发件人或主题包含该词时推送": [
+    "留空代表全部推送；填寫後僅當寄件者或主旨包含該詞時推送",
+    "Leave empty to push all; if set, only pushes when sender or subject matches",
+    "空欄ですべて通知。入力時は差出人または件名に含まれる場合のみ通知します",
+    "비워두면 전체 푸시하며, 입력 시 보낸 사람이나 제목에 해당 단어가 포함된 경우에만 푸시합니다",
+    "Оставьте пустым для всех; иначе пуш только при совпадении в отправителе или теме",
+    "Déjalo vacío para todos; si se indica, solo envía cuando coincida remitente o asunto",
+    "Laisser vide pour tout envoyer ; sinon n'envoie que si l'expéditeur ou l'objet correspond"
+  ],
+  "例如：OpenAI 或留空": [
+    "例如：OpenAI 或留空",
+    "e.g. OpenAI or leave blank",
+    "例：OpenAI または空欄",
+    "예: OpenAI 또는 비워두기",
+    "Например: OpenAI или оставьте пустым",
+    "Ej.: OpenAI o dejar vacío",
+    "Ex. : OpenAI ou laisser vide"
+  ],
+  "面向团队协作共享接码池，收到新邮件或验证码后自动按飞书、钉钉、企业微信官方机器人格式推送到办公群。": [
+    "面向團隊協作共享接碼池，收到新郵件或驗證碼後自動按飛書、釘釘、企業微信官方機器人格式推送到辦公群。",
+    "Designed for shared team OTP pools: automatically forwards incoming codes to Lark/Feishu, DingTalk, or WeCom group bots in native card formats.",
+    "チーム共有の認証プール向けに、新着コードやメールを Lark/Feishu・DingTalk・WeCom の公式ボット形式でグループへ自動転送します。",
+    "팀 협업 공유 인증코드 풀을 위해 새 메일이나 인증코드 수신 시 Lark/Feishu, DingTalk, WeCom 공식 봇 형식으로 그룹방에 자동 전송합니다.",
+    "Для командных пулов: автоматически пересылает новые коды в групповые боты Lark/Feishu, DingTalk и WeCom в нативном формате карточек.",
+    "Para equipos: reenvía automáticamente nuevos códigos a bots grupales de Lark/Feishu, DingTalk o WeCom en su formato nativo.",
+    "Pour le travail d'équipe : transfère automatiquement les nouveaux codes vers les bots de groupe Lark/Feishu, DingTalk ou WeCom."
+  ],
+  "团队共享": [
+    "團隊共享",
+    "Team Sharing",
+    "チーム共有",
+    "팀 공유",
+    "Для команд",
+    "Uso en equipo",
+    "Partage d'équipe"
+  ],
+  "目标群机器人平台": [
+    "目標群機器人平台",
+    "Target Group Bot Platform",
+    "対象グループボットプラットフォーム",
+    "대상 그룹 봇 플랫폼",
+    "Платформа группового бота",
+    "Plataforma de bot de grupo",
+    "Plateforme de bot de groupe"
+  ],
+  "自动生成对应平台协议的卡片消息体": [
+    "自動產生對應平台協定的卡片訊息體",
+    "Automatically formats message payload for the selected bot protocol",
+    "選択したプラットフォーム仕様に合わせたカードメッセージを自動生成します",
+    "선택한 플랫폼 프로토콜에 맞는 카드 메시지 페이로드를 자동 생성합니다",
+    "Автоматически формирует карточку сообщения по протоколу выбранной платформы",
+    "Genera automáticamente el mensaje en tarjeta según el protocolo de la plataforma",
+    "Génère automatiquement le message au format de carte de la plateforme choisie"
+  ],
+  "飞书 / Lark 群机器人": [
+    "飛書 / Lark 群機器人",
+    "Lark / Feishu Group Bot",
+    "Lark / Feishu グループボット",
+    "Lark / Feishu 그룹 봇",
+    "Групповой бот Lark / Feishu",
+    "Bot de grupo Lark / Feishu",
+    "Bot de groupe Lark / Feishu"
+  ],
+  "钉钉自定义群机器人": [
+    "釘釘自訂群機器人",
+    "DingTalk Custom Group Bot",
+    "DingTalk カスタムグループボット",
+    "DingTalk 커스텀 그룹 봇",
+    "Групповой бот DingTalk",
+    "Bot personalizado de DingTalk",
+    "Bot personnalisé DingTalk"
+  ],
+  "企业微信群机器人": [
+    "企業微信群機器人",
+    "WeCom Group Bot",
+    "WeCom グループボット",
+    "WeCom 그룹 봇",
+    "Групповой бот WeCom",
+    "Bot de grupo WeCom",
+    "Bot de groupe WeCom"
+  ],
+  "机器人 HTTPS Webhook 地址": [
+    "機器人 HTTPS Webhook 位址",
+    "Bot HTTPS Webhook URL",
+    "ボット HTTPS Webhook URL",
+    "봇 HTTPS Webhook URL",
+    "HTTPS Webhook URL бота",
+    "URL de Webhook HTTPS del bot",
+    "URL Webhook HTTPS du bot"
+  ],
+  "粘贴群机器人设置页提供的完整 https:// 地址": [
+    "貼上群機器人設定頁提供的完整 https:// 位址",
+    "Paste the full https:// webhook URL from your group bot settings",
+    "グループボット設定画面で発行された完全な https:// URL を貼り付け",
+    "그룹 봇 설정 페이지에서 제공하는 전체 https:// 주소를 붙여넣으세요",
+    "Вставьте полный адрес https:// из настроек группового бота",
+    "Pega la dirección https:// completa proporcionada en los ajustes del bot",
+    "Collez l'adresse https:// complète fournie dans les paramètres du bot"
+  ],
+  "仅流转含验证码/验证链接的邮件": [
+    "僅流轉含驗證碼/驗證連結的郵件",
+    "Only forward emails with codes or action links",
+    "認証コード／確認リンクを含むメールのみ転送",
+    "인증코드/확인 링크가 포함된 메일만 전달",
+    "Пересылать только письма с кодами или ссылками подтверждения",
+    "Reenviar solo correos con códigos o enlaces de verificación",
+    "Transférer uniquement les e-mails contenant un code ou un lien"
+  ],
+  "忽略无验证码的普通通知信": [
+    "忽略無驗證碼的一般通知信",
+    "Ignore regular notification emails without verification codes",
+    "認証コードを含まない一般的な通知メールを無視します",
+    "인증코드가 없는 일반 알림 메일은 무시합니다",
+    "Игнорировать обычные уведомления без кодов подтверждения",
+    "Ignorar notificaciones habituales sin códigos de verificación",
+    "Ignorer les notifications ordinaires sans code de vérification"
+  ],
+  "每当提取到新验证码或验证链接时，自动追加写入 plugin_exports 目录下的 CSV 表格或 JSONL 流水文件，方便本地脚本、RPA 或 Excel 实时监听读取。": [
+    "每當提取到新驗證碼或驗證連結時，自動附加寫入 plugin_exports 目錄下的 CSV 表格或 JSONL 流水檔案，方便本機腳本、RPA 或 Excel 即時監聽讀取。",
+    "Automatically appends newly extracted codes and verification links to a CSV or JSONL ledger in plugin_exports for real-time local scripts, RPA, or Excel.",
+    "新しい認証コードや確認リンクを抽出するたび、plugin_exports 内の CSV または JSONL ファイルへ自動追記し、ローカルスクリプト・RPA・Excel 連携を容易にします。",
+    "새 인증코드나 확인 링크가 추출될 때마다 plugin_exports 폴더의 CSV 또는 JSONL 파일에 자동으로 추가 기록하여 로컬 스크립트, RPA, Excel 연동을 지원합니다.",
+    "Автоматически дописывает новые коды и ссылки в CSV или JSONL журнал в папке plugin_exports для чтения локальными скриптами, RPA или Excel.",
+    "Añade automáticamente cada nuevo código o enlace extraído a un archivo CSV o JSONL en plugin_exports para scripts locales, RPA o Excel.",
+    "Ajoute automatiquement chaque nouveau code ou lien extrait dans un fichier CSV ou JSONL sous plugin_exports pour vos scripts locaux, RPA ou Excel."
+  ],
+  "本地落盘": [
+    "本機落盤",
+    "Local File",
+    "ローカル保存",
+    "로컬 파일 저장",
+    "Локальный файл",
+    "Archivo local",
+    "Fichier local"
+  ],
+  "RPA联动": [
+    "RPA聯動",
+    "RPA Ready",
+    "RPA連携",
+    "RPA 연동",
+    "Интеграция RPA",
+    "Integración RPA",
+    "Intégration RPA"
+  ],
+  "CSV流水": [
+    "CSV流水",
+    "CSV Ledger",
+    "CSVログ",
+    "CSV 로그",
+    "CSV-журнал",
+    "Registro CSV",
+    "Journal CSV"
+  ],
+  "归档文件格式": [
+    "歸檔檔案格式",
+    "Ledger File Format",
+    "アーカイブファイル形式",
+    "아카이브 파일 형식",
+    "Формат файла журнала",
+    "Formato de archivo de registro",
+    "Format du fichier d'archive"
+  ],
+  "CSV 适合 Excel 直接打开，JSONL 适合 Python/Node 脚本逐行流式读取": [
+    "CSV 適合 Excel 直接開啟，JSONL 適合 Python/Node 腳本逐行串流讀取",
+    "CSV opens directly in Excel; JSONL is ideal for line-by-line streaming in Python/Node",
+    "CSV は Excel で直接開く用途に最適、JSONL は Python/Node でのストリーム読取に最適です",
+    "CSV는 Excel에서 바로 열기에 적합하며, JSONL은 Python/Node 스크립트의 줄 단위 스트리밍 읽기에 적합합니다",
+    "CSV удобен для открытия в Excel, а JSONL — для построчного чтения в Python/Node",
+    "CSV es ideal para abrir en Excel; JSONL para lectura línea por línea en Python/Node",
+    "CSV s'ouvre directement dans Excel ; JSONL est idéal pour la lecture flux en Python/Node"
+  ],
+  "CSV 表格 (UTF-8 BOM)": [
+    "CSV 表格 (UTF-8 BOM)",
+    "CSV Spreadsheet (UTF-8 BOM)",
+    "CSV スプレッドシート (UTF-8 BOM)",
+    "CSV 스프레드시트 (UTF-8 BOM)",
+    "Таблица CSV (UTF-8 BOM)",
+    "Tabla CSV (UTF-8 BOM)",
+    "Tableau CSV (UTF-8 BOM)"
+  ],
+  "输出文件名": [
+    "輸出檔案名稱",
+    "Output Filename",
+    "出力ファイル名",
+    "출력 파일 이름",
+    "Имя выходного файла",
+    "Nombre del archivo de salida",
+    "Nom du fichier de sortie"
+  ],
+  "保存在数据目录的 plugin_exports 文件夹下": [
+    "儲存在資料目錄的 plugin_exports 資料夾下",
+    "Saved inside the 'plugin_exports' folder of your data directory",
+    "データディレクトリ内の plugin_exports フォルダに保存されます",
+    "데이터 디렉터리의 plugin_exports 폴더 아래에 저장됩니다",
+    "Сохраняется в папке plugin_exports каталога данных",
+    "Se guarda en la carpeta plugin_exports del directorio de datos",
+    "Enregistré dans le dossier plugin_exports du répertoire de données"
+  ],
+  "在邮件阅读器工具栏添加「安全鉴定」按钮，一键检测发件人显示名冒充、超链接与锚文本域名背离、Punycode 同形异义域名、明文 HTTP 表单与诱导话术。": [
+    "在郵件閱讀器工具列新增「安全鑑定」按鈕，一鍵檢測寄件者顯示名稱冒充、超連結與錨點文字網域背離、Punycode 同形異義網域、明文 HTTP 表單與誘導話術。",
+    "Adds a Security Audit button to the mail reader to detect display-name spoofing, mismatched link domains, Punycode homograph URLs, plaintext HTTP forms, and phishing lures.",
+    "メールリーダーに「セキュリティ鑑定」ボタンを追加し、表示名のなりすまし、リンク先不一致、Punycode 同形ドメイン、平文 HTTP フォーム、フィッシング誘導をワンクリック検出。",
+    "메일 리더 툴바에 '보안 감정' 버튼을 추가하여 발신자 표시 이름 사칭, 링크 도메인 불일치, Punycode 동형 도메인, 평문 HTTP 양식 및 피싱 문구를 원클릭 탐지합니다.",
+    "Добавляет кнопку проверки безопасности в ридер писем: выявляет подмену имени отправителя, Punycode-домены, HTTP-формы и фишинговые уловки.",
+    "Añade un botón de auditoría en el lector para detectar suplantación de remitente, dominios Punycode engañosos, formularios HTTP sin cifrar y phishing.",
+    "Ajoute un bouton d'audit de sécurité au lecteur pour détecter l'usurpation d'expéditeur, les domaines Punycode trompeurs, les formulaires HTTP et l'hameçonnage."
+  ],
+  "安全审计": [
+    "安全稽核",
+    "Security Audit",
+    "セキュリティ監査",
+    "보안 감사",
+    "Аудит безопасности",
+    "Auditoría de seguridad",
+    "Audit de sécurité"
+  ],
+  "反钓鱼": [
+    "反釣魚",
+    "Anti-Phishing",
+    "フィッシング対策",
+    "피싱 방지",
+    "Антифишинг",
+    "Antiphishing",
+    "Anti-hameçonnage"
+  ],
+  "阅读器增强": [
+    "閱讀器增強",
+    "Reader Add-on",
+    "リーダー拡張",
+    "리더 확장",
+    "Для ридера",
+    "Mejora del lector",
+    "Extension lecteur"
+  ],
+  "将短网址跳转标记为风险项": [
+    "將短網址跳轉標記為風險項",
+    "Flag shortened URL redirects as risk warnings",
+    "短縮URLリダイレクトをリスク項目として警告",
+    "단축 URL 리디렉션을 위험 항목으로 표시",
+    "Помечать короткие ссылки-редиректы как фактор риска",
+    "Marcar redirecciones de URL acortadas como riesgo",
+    "Signaler les liens raccourcis comme élément à risque"
+  ],
+  "对 bit.ly / t.co / tinyurl.com 等隐藏真实落地页的短链发出提示": [
+    "對 bit.ly / t.co / tinyurl.com 等隱藏真實落地頁的短鏈發出提示",
+    "Warns when links use shorteners like bit.ly, t.co, or tinyurl.com that obscure destination domains",
+    "bit.ly / t.co / tinyurl.com など実際の遷移先を隠す短縮リンクを警告します",
+    "bit.ly / t.co / tinyurl.com 등 실제 도착 페이지를 숨기는 단축 링크에 대해 경고를 표시합니다",
+    "Предупреждает о коротких ссылках (bit.ly, t.co, tinyurl.com), скрывающих конечный домен",
+    "Advierte sobre enlaces cortos como bit.ly, t.co o tinyurl.com que ocultan el destino real",
+    "Avertit en présence de liens raccourcis (bit.ly, t.co, tinyurl.com) masquant la destination réelle"
+  ],
+  "在邮件阅读器内一键提取当前邮件包含的全部网址链接、邮箱地址、兑换码/序列号 (XXXX-XXXX-XXXX) 与 IPv4 地址，支持去跟踪参数与一键复制。": [
+    "在郵件閱讀器內一鍵提取目前郵件包含的全部網址連結、信箱位址、兌換碼/序號 (XXXX-XXXX-XXXX) 與 IPv4 位址，支援去追蹤參數與一鍵複製。",
+    "Extracts all URLs, email addresses, license keys / redeem codes (XXXX-XXXX-XXXX), and IPv4 addresses from the current email with UTM stripping and 1-click copy.",
+    "閲覧中のメールから全URLリンク、メールアドレス、シリアル番号／引換コード (XXXX-XXXX-XXXX) を一括抽出し、追跡パラメータ除去とワンクリックコピーに対応。",
+    "현재 메일에 포함된 모든 URL 링크, 이메일 주소, 리딤 코드/시리얼 번호(XXXX-XXXX-XXXX)를 원클릭으로 추출하며 추적 파라미터 제거 및 복사를 지원합니다.",
+    "Извлекает в один клик все URL-ссылки, email-адреса, серийные ключи/промокоды (XXXX-XXXX-XXXX) из открытого письма с очисткой UTM-меток.",
+    "Extrae con un clic todos los enlaces URL, correos, claves/códigos de canje (XXXX-XXXX-XXXX) del mensaje actual con limpieza UTM y copia rápida.",
+    "Extrait en un clic tous les liens URL, adresses e-mail et clés/codes (XXXX-XXXX-XXXX) de l'e-mail ouvert, avec nettoyage UTM et copie rapide."
+  ],
+  "提取网址": [
+    "提取網址",
+    "URL Extractor",
+    "URL抽出",
+    "URL 추출",
+    "Сбор ссылок",
+    "Extraer URL",
+    "Extraction d'URL"
+  ],
+  "提取卡密": [
+    "提取卡密",
+    "Key Harvester",
+    "シリアル抽出",
+    "코드/키 추출",
+    "Сбор ключей",
+    "Extraer claves",
+    "Extraction de clés"
+  ],
+  "自动剥离网址中的 UTM 跟踪参数": [
+    "自動剝離網址中的 UTM 追蹤參數",
+    "Automatically strip UTM tracking query parameters",
+    "URLから UTM 追跡パラメータを自動除去",
+    "URL에서 UTM 추적 파라미터 자동 제거",
+    "Автоматически удалять UTM-метки отслеживания из ссылок",
+    "Eliminar automáticamente parámetros de rastreo UTM en las URL",
+    "Supprimer automatiquement les paramètres de suivi UTM des URL"
+  ],
+  "清理 utm_source / utm_medium / fbclid / gclid 等冗余营销尾巴": [
+    "清理 utm_source / utm_medium / fbclid / gclid 等冗餘行銷尾巴",
+    "Removes redundant marketing parameters such as utm_source, utm_medium, fbclid, and gclid",
+    "utm_source / utm_medium / fbclid / gclid などの不要な追跡パラメータを削除します",
+    "utm_source / utm_medium / fbclid / gclid 등 불필요한 마케팅 추적 꼬리를 정리합니다",
+    "Очищает маркетинговые хвосты вроде utm_source, utm_medium, fbclid и gclid",
+    "Limpia parámetros de seguimiento como utm_source, utm_medium, fbclid y gclid",
+    "Nettoie les paramètres marketing superflus tels que utm_source, utm_medium, fbclid et gclid"
+  ],
+  "剥离 HTML 邮件中的隐形追踪像素、冗余嵌套表格与广告样式，将当前邮件整理为带元信息头的干净 Markdown 笔记，方便粘贴至 Notion / Obsidian。": [
+    "剝離 HTML 郵件中的隱形追蹤像素、冗餘巢狀表格與廣告樣式，將目前郵件整理為帶元資訊頭的乾淨 Markdown 筆記，方便貼上至 Notion / Obsidian。",
+    "Strips invisible tracking pixels, nested table bloat, and ad styling from HTML emails to produce clean Markdown notes with YAML frontmatter for Notion / Obsidian.",
+    "HTMLメールの追跡ピクセルや複雑なテーブル装飾を除去し、Notion や Obsidian にそのまま貼り付けられるメタデータ付きの綺麗な Markdown ノートに変換します。",
+    "HTML 메일의 투명 추적 픽셀, 복잡한 중첩 테이블 및 광고 스타일을 제거하고 메타데이터 헤더가 포함된 깔끔한 Markdown 노트로 변환하여 Notion / Obsidian에 붙여넣기 좋게 만듭니다.",
+    "Удаляет скрытые пиксели отслеживания и рекламную вёрстку из HTML-писем, преобразуя письмо в чистую заметку Markdown для Notion / Obsidian.",
+    "Elimina píxeles de rastreo invisibles y tablas redundantes de correos HTML, generando una nota Markdown limpia con metadatos para Notion / Obsidian.",
+    "Supprime les pixels espions et la mise en page superflue des e-mails HTML pour générer une note Markdown propre prête pour Notion / Obsidian."
+  ],
+  "顶部附带 YAML 元信息头": [
+    "頂部附帶 YAML 元資訊頭",
+    "Prepend YAML Frontmatter Header",
+    "先頭に YAML フロントマターを付与",
+    "상단에 YAML 메타데이터 헤더 포함",
+    "Добавлять заголовок метаданных YAML сверху",
+    "Incluir encabezado de metadatos YAML arriba",
+    "Inclure un en-tête de métadonnées YAML en haut"
+  ],
+  "包含主题、发件人、收件邮箱、时间与提取到的验证码": [
+    "包含主旨、寄件者、收件信箱、時間與提取到的驗證碼",
+    "Includes subject, sender, recipient mailbox, timestamp, and extracted verification codes",
+    "件名、差出人、宛先メール、受信日時、抽出された認証コードを含めます",
+    "제목, 보낸 사람, 수신 메일함, 시간 및 추출된 인증코드를 포함합니다",
+    "Включает тему, отправителя, получателя, дату и извлечённые коды подтверждения",
+    "Incluye asunto, remitente, buzón receptor, fecha y códigos extraídos",
+    "Inclut l'objet, l'expéditeur, le destinataire, la date et les codes extraits"
+  ],
+  "一键盘点工作台全部邮箱账号，按域名后缀、收信协议 (Graph/IMAP/POP3)、OAuth2 覆盖率、健康存活率与收码产出量生成完整分析报表及异常号清单。": [
+    "一鍵盤點工作台全部信箱帳號，按網域後綴、收信協定 (Graph/IMAP/POP3)、OAuth2 覆蓋率、健康存活率與收碼產出量產生完整分析報表及異常號清單。",
+    "Audits all workspace email accounts in one click, generating a full diagnostic report by domain suffix, protocol (Graph/IMAP/POP3), OAuth2 coverage, health rate, and OTP yield.",
+    "ワークスペース内の全メールアカウントを一括集計し、ドメイン別分布、受信プロトコル (Graph/IMAP/POP3)、OAuth2 率、稼働健全性、異常アカウント一覧レポートを生成します。",
+    "워크스페이스의 모든 이메일 계정을 원클릭으로 점검하여 도메인 접미사, 수신 프로토콜(Graph/IMAP/POP3), OAuth2 비율, 정상 작동률 및 오류 계정 목록 보고서를 생성합니다.",
+    "Полная инвентаризация всех почтовых аккаунтов по доменам, протоколам (Graph/IMAP/POP3), покрытию OAuth2, выживаемости и списку проблемных ящиков.",
+    "Audita todas las cuentas de correo con un clic generando un informe por dominio, protocolo (Graph/IMAP/POP3), cobertura OAuth2, salud y cuentas con error.",
+    "Inventorie tous les comptes mail en un clic et génère un rapport complet par domaine, protocole (Graph/IMAP/POP3), couverture OAuth2, santé et comptes en erreur."
+  ],
+  "资产盘点": [
+    "資產盤點",
+    "Asset Inventory",
+    "資産棚卸",
+    "자산 점검",
+    "Инвентаризация",
+    "Inventario",
+    "Inventaire"
+  ],
+  "异常筛查": [
+    "異常篩查",
+    "Issue Triage",
+    "異常スクリーニング",
+    "오류 계정 선별",
+    "Поиск сбоев",
+    "Filtro de errores",
+    "Détection d'erreurs"
+  ],
+  "批处理报表": [
+    "批次報表",
+    "Batch Report",
+    "一括レポート",
+    "일괄 보고서",
+    "Сводный отчёт",
+    "Informe por lotes",
+    "Rapport groupé"
+  ],
+  "一键复制内容偏好": [
+    "一鍵複製內容偏好",
+    "Quick Copy Output Preference",
+    "ワンクリックコピーの対象設定",
+    "원클릭 복사 내용 기본값",
+    "Предпочтение быстрого копирования",
+    "Preferencia de copia rápida",
+    "Préférence de copie rapide"
+  ],
+  "运行结束后点击“复制结果”按钮所导出的快捷列表": [
+    "執行結束後點擊「複製結果」按鈕所匯出的快捷清單",
+    "Determines what is copied to clipboard when clicking 'Copy Result' after running",
+    "実行完了後に「結果をコピー」をクリックした際にコピーされる内容",
+    "실행 완료 후 '결과 복사' 버튼 클릭 시 클립보드로 복사할 목록",
+    "Что копируется в буфер обмена при нажатии «Копировать результат»",
+    "Define qué lista se copia al hacer clic en «Copiar resultado» al finalizar",
+    "Définit le contenu copié lors du clic sur « Copier le résultat »"
+  ],
+  "仅复制异常状态邮箱列表": [
+    "僅複製異常狀態信箱清單",
+    "Copy abnormal email addresses only",
+    "異常状態のメールアドレス一覧のみコピー",
+    "오류 상태인 이메일 주소 목록만 복사",
+    "Копировать только список проблемных адресов",
+    "Copiar solo la lista de correos con errores",
+    "Copier uniquement la liste des adresses en erreur"
+  ],
+  "复制完整 Markdown 诊断报告": [
+    "複製完整 Markdown 診斷報告",
+    "Copy full Markdown diagnostic report",
+    "完全な Markdown 診断レポートをコピー",
+    "전체 Markdown 진단 보고서 복사",
+    "Копировать полный Markdown-отчёт диагностики",
+    "Copiar informe diagnóstico completo en Markdown",
+    "Copier le rapport de diagnostic Markdown complet"
+  ],
+  "复制全部邮箱地址列表": [
+    "複製全部信箱位址清單",
+    "Copy all email addresses",
+    "全メールアドレス一覧をコピー",
+    "전체 이메일 주소 목록 복사",
+    "Копировать список всех email-адресов",
+    "Copiar la lista de todos los correos",
+    "Copier la liste de toutes les adresses e-mail"
+  ],
+  "社区开发者": [
+    "社群開發者",
+    "Community Developer",
+    "コミュニティ開発者",
+    "커뮤니티 개발자",
+    "Разработчик сообщества",
+    "Desarrollador de la comunidad",
+    "Développeur communautaire"
+  ],
+  "社区插件订阅源": [
+    "社群外掛訂閱源",
+    "Community Plugin Feed",
+    "コミュニティプラグイン購読ソース",
+    "커뮤니티 플러그인 피드",
+    "Источник плагинов сообщества",
+    "Fuente de complementos comunitaria",
+    "Source d'extensions communautaire"
+  ],
+  "本地脚本": [
+    "本機腳本",
+    "Local Script",
+    "ローカルスクリプト",
+    "로컬 스크립트",
+    "Локальный скрипт",
+    "Script local",
+    "Script local"
+  ],
+  "我的自定义邮件增强插件": [
+    "我的自訂郵件增強外掛",
+    "My Custom Mail Enhancer Plugin",
+    "マイカスタムメール拡張プラグイン",
+    "내 커스텀 메일 확장 플러그인",
+    "Мой пользовательский плагин почты",
+    "Mi complemento personalizado de correo",
+    "Mon extension mail personnalisée"
+  ],
+  "我的名字": [
+    "我的名字",
+    "My Name",
+    "開発者名",
+    "내 이름",
+    "Моё имя",
+    "Mi nombre",
+    "Mon nom"
+  ],
+  "示例插件：在邮件阅读器中一键统计正文关键词、提取自定义订单号并支持配置前缀。": [
+    "範例外掛：在郵件閱讀器中一鍵統計內文關鍵字、提取自訂訂單號並支援設定前綴。",
+    "Starter plugin example: counts keywords and extracts custom order IDs with a configurable prefix in the mail reader.",
+    "サンプルプラグイン：メールリーダーで本文キーワードの集計や設定可能なプレフィックス付き注文番号を抽出します。",
+    "예제 플러그인: 메일 리더에서 본문 키워드를 집계하고 설정 가능한 접두사로 사용자 지정 주문번호를 추출합니다.",
+    "Пример плагина: подсчёт ключевых слов и извлечение номеров заказов с настраиваемым префиксом в ридере.",
+    "Complemento de ejemplo: cuenta palabras clave y extrae números de pedido con prefijo configurable en el lector.",
+    "Exemple d'extension : compte les mots-clés et extrait les numéros de commande avec préfixe configurable."
+  ],
+  "自定义示例": [
+    "自訂範例",
+    "Custom Starter",
+    "カスタム例",
+    "커스텀 예제",
+    "Пример",
+    "Ejemplo",
+    "Exemple"
+  ],
+  "订单提取": [
+    "訂單提取",
+    "Order Extractor",
+    "注文番号抽出",
+    "주문번호 추출",
+    "Номера заказов",
+    "Extraer pedidos",
+    "Extraction commandes"
+  ],
+  "订单号前缀": [
+    "訂單號前綴",
+    "Order ID Prefix",
+    "注文番号プレフィックス",
+    "주문번호 접두사",
+    "Префикс номера заказа",
+    "Prefijo de número de pedido",
+    "Préfixe du numéro de commande"
+  ],
+  "匹配形如 ORD-2026xxxx 的自定义单号": [
+    "比對形如 ORD-2026xxxx 的自訂編號",
+    "Matches custom order numbers such as ORD-2026xxxx",
+    "ORD-2026xxxx のようなカスタム注文番号に一致します",
+    "ORD-2026xxxx 형태의 사용자 지정 주문번호와 일치합니다",
+    "Ищет номера заказов вида ORD-2026xxxx",
+    "Coincide con números de pedido como ORD-2026xxxx",
+    "Correspond aux numéros de commande de type ORD-2026xxxx"
+  ],
+  "未开通 iCloud+ 订阅": [
+    "未開通 iCloud+ 訂閱",
+    "iCloud+ subscription is not active on this Apple ID",
+    "iCloud+ サブスクリプションが有効ではありません",
+    "iCloud+ 구독이 활성화되어 있지 않습니다",
+    "Подписка iCloud+ не подключена на этом аккаунте",
+    "La suscripción a iCloud+ no está activa en esta cuenta",
+    "L'abonnement iCloud+ n'est pas actif sur ce compte"
+  ],
+  "Cookie 已过期，请点击「一键续期」重新登录": [
+    "Cookie 已過期，請點擊「一鍵續期」重新登入",
+    "Session cookie expired — click '1-Click Renew' to sign in again",
+    "Cookie の有効期限が切れました。「ワンクリック更新」から再ログインしてください",
+    "Cookie가 만료되었습니다. '원클릭 갱신'을 클릭하여 다시 로그인하세요",
+    "Сессия Cookie истекла — нажмите «Продлить в 1 клик» для повторного входа",
+    "La cookie de sesión caducó — haz clic en «Renovar en 1 clic» para volver a entrar",
+    "Session Cookie expirée — cliquez sur « Renouveler en 1 clic » pour vous reconnecter"
+  ],
+  "当前小时创建配额已满，请稍后再试": [
+    "目前小時建立配額已滿，請稍後再試",
+    "Hourly Apple alias creation quota reached — please try again later",
+    "この時間の作成上限に達しました。しばらくしてから再試行してください",
+    "현재 시간당 생성 한도에 도달했습니다. 잠시 후 다시 시도해 주세요",
+    "Достигнут часовой лимит создания псевдонимов Apple — повторите позже",
+    "Se alcanzó el límite por hora de creación de alias de Apple — inténtalo más tarde",
+    "Quota horaire de création d'alias Apple atteint — veuillez réessayer plus tard"
+  ],
+  "Punycode 同形域名": [
+    "Punycode 同形網域",
+    "Punycode Homograph Domain",
+    "Punycode 同形ドメイン",
+    "Punycode 동형 도메인",
+    "Punycode-домен (омограф)",
+    "Dominio homógrafo Punycode",
+    "Domaine homographe Punycode"
+  ],
+  "裸 IP 直连链接": [
+    "裸 IP 直連連結",
+    "Raw IP Link",
+    "生IPアドレス直リンク",
+    "순수 IP 직접 링크",
+    "Прямая ссылка по IP",
+    "Enlace directo por IP",
+    "Lien IP direct"
+  ],
+  "短网址跳转": [
+    "短網址跳轉",
+    "Shortened URL",
+    "短縮URL転送",
+    "단축 URL 이동",
+    "Короткая ссылка",
+    "URL acortada",
+    "URL raccourcie"
+  ],
+  "高危": [
+    "高危",
+    "High Risk",
+    "高リスク",
+    "고위험",
+    "Опасно",
+    "Alto riesgo",
+    "Haut risque"
+  ],
+  "注意": [
+    "注意",
+    "Caution",
+    "注意",
+    "주의",
+    "Внимание",
+    "Precaución",
+    "Attention"
+  ],
+  "卡密 / 令牌": [
+    "卡密 / 權杖",
+    "Key / Token",
+    "シリアル / トークン",
+    "키 / 토큰",
+    "Ключ / Токен",
+    "Clave / Token",
+    "Clé / Jeton"
+  ],
+  "网页链接": [
+    "網頁連結",
+    "Web URL",
+    "Webリンク",
+    "웹 링크",
+    "Веб-ссылка",
+    "Enlace web",
+    "Lien web"
+  ],
+  "安全可信": [
+    "安全可信",
+    "Safe & Trusted",
+    "安全・信頼",
+    "안전함",
+    "Безопасно",
+    "Seguro",
+    "Fiable"
+  ],
+  "存在疑点": [
+    "存在疑點",
+    "Suspicious",
+    "要注意",
+    "의심스러움",
+    "Подозрительно",
+    "Sospechoso",
+    "Suspect"
+  ],
+  "高危预警": [
+    "高危預警",
+    "High-Risk Alert",
+    "高リスク警告",
+    "고위험 경고",
+    "Высокий риск",
+    "Alerta de alto riesgo",
+    "Alerte haut risque"
+  ],
+  "当前仅包含只收隐私别名，请先添加支持发信的常规邮箱账号": [
+    "目前僅包含只收隱私別名，請先新增支援發信的一般信箱帳號",
+    "Only receive-only privacy aliases exist; please add a regular send-capable mailbox first",
+    "現在は受信専用プライバシーエイリアスのみです。送信可能な通常のメールアカウントを追加してください",
+    "현재 수신 전용 개인정보 별칭만 있습니다. 먼저 발신 가능한 일반 메일 계정을 추가하세요",
+    "Сейчас добавлены только псевдонимы для приёма; сначала добавьте обычный почтовый аккаунт с отправкой",
+    "Actualmente solo hay alias de privacidad de solo recepción; añade primero una cuenta de correo normal para enviar",
+    "Seuls des alias de confidentialité en réception existent ; ajoutez d'abord un compte e-mail standard capable d'envoyer"
+  ],
+  "iCloud 隐藏别名为只收隐私地址，请选择常规邮箱账号发信": [
+    "iCloud 隱藏別名為只收隱私位址，請選擇一般信箱帳號發信",
+    "iCloud Hide My Email aliases are receive-only; please select a regular mailbox to send",
+    "iCloud 非公開エイリアスは受信専用です。送信には通常のメールアカウントを選択してください",
+    "iCloud 나의 이메일 가리기는 수신 전용입니다. 발신할 일반 메일 계정을 선택하세요",
+    "Псевдонимы iCloud работают только на приём; выберите обычный почтовый аккаунт для отправки",
+    "Los alias de Ocultar mi correo de iCloud son de solo recepción; selecciona una cuenta normal para enviar",
+    "Les alias Masquer mon adresse e-mail iCloud sont en réception uniquement ; choisissez un compte standard pour envoyer"
+  ],
+  "通过 iCloud Web 会话 Cookie 免密直连拉取邮件": [
+    "透過 iCloud Web 工作階段 Cookie 免密直連拉取郵件",
+    "Fetch mail directly via passwordless iCloud Web session cookie",
+    "iCloud Web セッション Cookie でパスワード不要の直接メール取得",
+    "iCloud 웹 세션 쿠키로 비밀번호 없이 직접 메일 가져오기",
+    "Прямое получение писем без пароля через сессионные Cookie iCloud Web",
+    "Obtener correos directamente sin contraseña mediante cookie de sesión web de iCloud",
+    "Récupération directe des e-mails sans mot de passe via le cookie de session Web iCloud"
+  ],
+  "复制隐私别名邮箱地址": [
+    "複製隱私別名信箱位址",
+    "Copy privacy alias email address",
+    "プライバシーエイリアスのメールアドレスをコピー",
+    "개인정보 별칭 이메일 주소 복사",
+    "Копировать адрес псевдонима конфиденциальности",
+    "Copiar dirección del alias de privacidad",
+    "Copier l'adresse e-mail de l'alias de confidentialité"
+  ],
+  "iCloud 隐藏别名为只收隐私地址，不支持直接发信": [
+    "iCloud 隱藏別名為只收隱私位址，不支援直接發信",
+    "iCloud Hide My Email aliases are receive-only and cannot send mail directly",
+    "iCloud 非公開エイリアスは受信専用のため直接送信できません",
+    "iCloud 나의 이메일 가리기 별칭은 수신 전용으로 직접 발신할 수 없습니다",
+    "Псевдонимы iCloud предназначены только для приёма и не поддерживают прямую отправку",
+    "Los alias de Ocultar mi correo de iCloud son de solo recepción y no permiten enviar directamente",
+    "Les alias Masquer mon adresse e-mail iCloud sont en réception uniquement et ne permettent pas d'envoyer directement"
+  ],
+  "管理 iCloud 隐藏别名": [
+    "管理 iCloud 隱藏別名",
+    "Manage iCloud Hide My Email",
+    "iCloud 非公開エイリアスを管理",
+    "iCloud 나의 이메일 가리기 관리",
+    "Управление псевдонимами iCloud",
+    "Gestionar alias de iCloud",
+    "Gérer les alias iCloud"
+  ],
+  "⚡ 实时接码": [
+    "⚡ 即時接碼",
+    "⚡ Live IDLE",
+    "⚡ リアルタイム受信",
+    "⚡ 실시간 수신",
+    "⚡ IDLE онлайн",
+    "⚡ IDLE en vivo",
+    "⚡ IDLE en direct"
+  ],
+  "实时接码": [
+    "即時接碼",
+    "Live IDLE",
+    "リアルタイム受信",
+    "실시간 수신",
+    "IDLE онлайн",
+    "IDLE en vivo",
+    "IDLE en direct"
+  ],
+  "内容": [
+    "內容",
+    "Content",
+    "テキスト",
+    "내용",
+    "Текст",
+    "Contenido",
+    "Contenu"
+  ],
+  "点击插入变量宏到「主题」：": [
+    "點擊插入變數巨集到「主旨」：",
+    "Click to insert macro into Subject:",
+    "クリックして「件名」に変数マクロを挿入：",
+    "클릭하여 '제목'에 변수 매크로 삽입:",
+    "Нажмите, чтобы вставить макрос в «Тему»:",
+    "Haz clic para insertar macro en «Asunto»:",
+    "Cliquez pour insérer une macro dans « Objet » :"
+  ],
+  "点击插入变量宏到「正文」：": [
+    "點擊插入變數巨集到「內文」：",
+    "Click to insert macro into Body:",
+    "クリックして「本文」に変数マクロを挿入：",
+    "클릭하여 '본문'에 변수 매크로 삽입:",
+    "Нажмите, чтобы вставить макрос в «Текст»:",
+    "Haz clic para insertar macro en «Cuerpo»:",
+    "Cliquez pour insérer une macro dans « Corps » :"
+  ],
+  "Outlook 收件规则只读安全检查": [
+    "Outlook 收件規則唯讀安全檢查",
+    "Outlook Inbox Rules Read-Only Security Audit",
+    "Outlook 受信ルール読み取り専用セキュリティ診断",
+    "Outlook 수신 규칙 읽기 전용 보안 점검",
+    "Аудит безопасности правил входящих Outlook (только чтение)",
+    "Auditoría de seguridad de reglas de entrada de Outlook (solo lectura)",
+    "Audit de sécurité en lecture seule des règles Outlook"
+  ],
+  "文件：": [
+    "檔案：",
+    "File: ",
+    "ファイル：",
+    "파일: ",
+    "Файл: ",
+    "Archivo: ",
+    "Fichier : "
+  ],
+  "动作：": [
+    "動作：",
+    "Action: ",
+    "アクション：",
+    "동작: ",
+    "Действие: ",
+    "Acción: ",
+    "Action : "
+  ],
+  "每行一条，支持格式：": [
+    "每行一條，支援格式：",
+    "One per line, supported formats:",
+    "1行に1件、対応形式：",
+    "한 줄에 하나씩, 지원 형식:",
+    "По одному на строку, поддерживаемые форматы:",
+    "Uno por línea, formatos admitidos:",
+    "Un par ligne, formats pris en charge :"
+  ],
+  "移至：": [
+    "移至：",
+    "Move to: ",
+    "移動先：",
+    "이동: ",
+    "В группу: ",
+    "Mover a: ",
+    "Déplacer vers : "
+  ],
+  "打上：": [
+    "打上：",
+    "Add tag: ",
+    "タグ付与：",
+    "태그 추가: ",
+    "Добавить тег: ",
+    "Añadir etiqueta: ",
+    "Ajouter : "
+  ],
+  "移除：": [
+    "移除：",
+    "Remove tag: ",
+    "タグ解除：",
+    "태그 제거: ",
+    "Снять тег: ",
+    "Quitar etiqueta: ",
+    "Retirer : "
+  ],
+  "绑定：": [
+    "綁定：",
+    "Bind: ",
+    "バインド：",
+    "바인딩: ",
+    "Привязать: ",
+    "Vincular: ",
+    "Lier : "
+  ],
+  "发往：": [
+    "發往：",
+    "To: ",
+    "宛先：",
+    "받는 사람: ",
+    "Кому: ",
+    "Para: ",
+    "À : "
+  ],
+  "投递目标": [
+    "投遞目標",
+    "Delivered to",
+    "配信先",
+    "수신 대상",
+    "Доставлено на",
+    "Entregado a",
+    "Remis à"
+  ],
+  "接码提取": [
+    "接碼擷取",
+    "Extractors",
+    "コード抽出",
+    "코드 추출",
+    "Извлечение",
+    "Extracción",
+    "Extraction"
+  ],
+  "自动流转": [
+    "自動流轉",
+    "Automation",
+    "自動連携",
+    "자동 연동",
+    "Автоматизация",
+    "Automatización",
+    "Automatisation"
+  ],
+  "阅读增强": [
+    "閱讀增強",
+    "Reader Tools",
+    "リーダー拡張",
+    "리더 도구",
+    "Инструменты чтения",
+    "Lectura",
+    "Outils lecture"
+  ],
+  "批处理工具": [
+    "批次工具",
+    "Batch Tools",
+    "バッチツール",
+    "일괄 도구",
+    "Пакетные утилиты",
+    "Herramientas lote",
+    "Outils par lot"
+  ],
+  "当前已启用": [
+    "目前已啟用",
+    "Currently Enabled",
+    "現在有効",
+    "현재 활성화됨",
+    "Сейчас включён",
+    "Actualmente activado",
+    "Actuellement activée"
+  ],
+  "当前已停用": [
+    "目前已停用",
+    "Currently Disabled",
+    "現在無効",
+    "현재 비활성화됨",
+    "Сейчас отключён",
+    "Actualmente desactivado",
+    "Actuellement désactivée"
+  ],
+  "功能介绍": [
+    "功能介紹",
+    "Overview",
+    "機能紹介",
+    "기능 소개",
+    "Описание",
+    "Descripción",
+    "Présentation"
+  ],
+  "适用标签": [
+    "適用標籤",
+    "Tags",
+    "対応タグ",
+    "관련 태그",
+    "Теги",
+    "Etiquetas",
+    "Étiquettes"
+  ],
+  "安全权限声明": [
+    "安全權限宣告",
+    "Permissions",
+    "権限の宣言",
+    "보안 권한 선언",
+    "Разрешения",
+    "Permisos",
+    "Permissions"
+  ],
+  "零外部权限 · 纯本地隔离沙箱运行": [
+    "零外部權限 · 純本機隔離沙箱執行",
+    "Zero external permissions · Runs in isolated local sandbox",
+    "外部権限なし · ローカル隔離サンドボックスで実行",
+    "외부 권한 없음 · 로컬 격리 샌드박스에서 실행",
+    "Без внешних прав · Работает в локальной изолированной песочнице",
+    "Sin permisos externos · Ejecución en entorno local aislado",
+    "Aucune permission externe · Exécution en bac à sable local isolé"
+  ],
+  "访问项目主页": [
+    "造訪專案主頁",
+    "Visit Project Homepage",
+    "プロジェクトページを開く",
+    "프로젝트 홈페이지 방문",
+    "Открыть страницу проекта",
+    "Visitar página del proyecto",
+    "Visiter la page du projet"
+  ],
+  "完成": [
+    "完成",
+    "Done",
+    "完了",
+    "완료",
+    "Готово",
+    "Listo",
+    "Terminé"
+  ],
+  "插件中心": [
+    "外掛中心",
+    "Plugins",
+    "プラグイン",
+    "플러그인 센터",
+    "Плагины",
+    "Complementos",
+    "Extensions"
+  ],
+  "搜索插件…": [
+    "搜尋外掛…",
+    "Search plugins…",
+    "プラグインを検索…",
+    "플러그인 검색…",
+    "Поиск плагинов…",
+    "Buscar complementos…",
+    "Rechercher…"
+  ],
+  "导入插件": [
+    "匯入外掛",
+    "Import",
+    "インポート",
+    "플러그인 가져오기",
+    "Импорт",
+    "Importar",
+    "Importer"
+  ],
+  "导入插件包 (.zip / .js)": [
+    "匯入外掛包 (.zip / .js)",
+    "Import Package (.zip / .js)",
+    "パッケージ読込 (.zip / .js)",
+    "패키지 가져오기 (.zip / .js)",
+    "Импорт пакета (.zip / .js)",
+    "Importar paquete (.zip / .js)",
+    "Importer un paquet (.zip / .js)"
+  ],
+  "导入本地插件文件夹": [
+    "匯入本機外掛資料夾",
+    "Import Plugin Folder",
+    "プラグインフォルダを読込",
+    "로컬 플러그인 폴더 가져오기",
+    "Импорт папки плагина",
+    "Importar carpeta local",
+    "Importer un dossier local"
+  ],
+  "订阅源与开发者工具": [
+    "訂閱源與開發者工具",
+    "Registries & Developer Tools",
+    "購読ソースと開発ツール",
+    "구독 소스 및 개발자 도구",
+    "Источники и инструменты разработчика",
+    "Fuentes y herramientas de desarrollo",
+    "Sources et outils développeur"
+  ],
+  "导出开发模板 (.zip)": [
+    "匯出開發範本 (.zip)",
+    "Export Starter Template (.zip)",
+    "開発テンプレートを出力 (.zip)",
+    "개발 템플릿 내보내기 (.zip)",
+    "Экспорт шаблона (.zip)",
+    "Exportar plantilla (.zip)",
+    "Exporter le modèle (.zip)"
+  ],
+  "点击卡片查看详情介绍": [
+    "點擊卡片檢視詳情介紹",
+    "Click any card for details",
+    "カードをクリックして詳細を表示",
+    "카드를 클릭하여 상세 정보 보기",
+    "Нажмите на карточку для подробностей",
+    "Haz clic en una tarjeta para ver detalles",
+    "Cliquez sur une carte pour voir les détails"
+  ],
+  "官方精选": [
+    "官方精選",
+    "Featured",
+    "公式おすすめ",
+    "공식 추천",
+    "Рекомендуемое",
+    "Destacado",
+    "Sélection officielle"
+  ],
+  "打开": [
+    "開啟",
+    "Open",
+    "開く",
+    "열기",
+    "Открыть",
+    "Abrir",
+    "Ouvrir"
+  ],
+  "已装": [
+    "已裝",
+    "Installed",
+    "導入済",
+    "설치됨",
+    "Устан.",
+    "Instalado",
+    "Installé"
+  ],
+  "更新": [
+    "更新",
+    "Update",
+    "更新",
+    "업데이트",
+    "Обновить",
+    "Actualizar",
+    "Mettre à jour"
+  ],
+  "安装": [
+    "安裝",
+    "Install",
+    "入手",
+    "설치",
+    "Установить",
+    "Instalar",
+    "Installer"
+  ],
+  "没有符合筛选条件的已安装插件": [
+    "沒有符合篩選條件的已安裝外掛",
+    "No installed plugins match the current filter",
+    "条件に一致するインストール済みプラグインはありません",
+    "필터 조건에 맞는 설치된 플러그인이 없습니다",
+    "Нет установленных плагинов по выбранному фильтру",
+    "Ningún complemento instalado coincide con el filtro",
+    "Aucune extension installée ne correspond au filtre"
+  ],
+  "浏览插件市场": [
+    "瀏覽外掛市場",
+    "Browse Marketplace",
+    "マーケットを見る",
+    "마켓플레이스 둘러보기",
+    "Открыть магазин",
+    "Explorar mercado",
+    "Parcourir le marché"
+  ],
+  "重扫": [
+    "重掃",
+    "Rescan",
+    "再スキャン",
+    "재스캔",
+    "Перескан.",
+    "Reescanear",
+    "Rescanner"
+  ],
+  "查看功能介绍与权限": [
+    "檢視功能介紹與權限",
+    "View overview and permissions",
+    "機能紹介と権限を表示",
+    "기능 소개 및 권한 보기",
+    "Описание и разрешения",
+    "Ver descripción y permisos",
+    "Voir la présentation et les permissions"
+  ],
+  "详情": [
+    "詳情",
+    "Details",
+    "詳細",
+    "상세",
+    "Подробнее",
+    "Detalles",
+    "Détails"
+  ],
+  "卸载此插件": [
+    "解除安裝此外掛",
+    "Uninstall plugin",
+    "このプラグインを削除",
+    "이 플러그인 제거",
+    "Удалить плагин",
+    "Desinstalar complemento",
+    "Désinstaller l'extension"
+  ],
+  "查看 MailDesk 使用说明与操作指南": [
+    "檢視 MailDesk 使用說明與操作指南",
+    "Open MailDesk User Guide & Handbook",
+    "MailDesk 使い方ガイドを開く",
+    "MailDesk 사용 설명서 및 가이드 보기",
+    "Открыть руководство пользователя MailDesk",
+    "Ver guía de uso de MailDesk",
+    "Ouvrir le guide d'utilisation MailDesk"
+  ],
+  "邮箱接入授权方式、高频接码技巧、Outlook 养护与全套快捷键速查": [
+    "信箱接入授權方式、高頻接碼技巧、Outlook 養護與全套快速鍵速查",
+    "Mailbox auth setup, instant OTP tips, Outlook care, and keyboard shortcuts",
+    "メール認証設定、高速コード受信のコツ、Outlook管理、ショートカット一覧",
+    "메일함 인증 방식, 실시간 인증코드 팁, Outlook 관리 및 단축키 모음",
+    "Настройка почты, мгновенный приём кодов, уход за Outlook и горячие клавиши",
+    "Configuración de cuentas, recepción rápida de códigos, Outlook y atajos",
+    "Configuration des boîtes, réception de codes, maintenance Outlook et raccourcis"
+  ],
+  "guide help manual docs tutorial 使用说明 帮助 教程 指南 快捷键": [
+    "guide help manual docs tutorial 使用說明 說明 教學 指南 快速鍵",
+    "guide help manual docs tutorial shortcuts handbook",
+    "guide help manual docs tutorial 使い方 ヘルプ ガイド ショートカット",
+    "guide help manual docs tutorial 사용법 도움말 가이드 단축키",
+    "guide help manual docs tutorial руководство справка инструкция горячие клавиши",
+    "guide help manual docs tutorial guía ayuda manual atajos",
+    "guide help manual docs tutorial guide aide manuel raccourcis"
+  ],
+  "快速上手": [
+    "快速上手",
+    "Quick Start",
+    "クイックスタート",
+    "빠른 시작",
+    "Быстрый старт",
+    "Inicio rápido",
+    "Démarrage rapide"
+  ],
+  "三步极速上手 MailDesk": [
+    "三步極速上手 MailDesk",
+    "Get Started with MailDesk in 3 Steps",
+    "3ステップで始める MailDesk",
+    "3단계로 시작하는 MailDesk",
+    "Начните работу с MailDesk за 3 шага",
+    "Empieza con MailDesk en 3 pasos",
+    "Démarrez avec MailDesk en 3 étapes"
+  ],
+  "从导入邮箱到毫秒级自动接码，零复杂配置开箱即用": [
+    "從匯入信箱到毫秒級自動接碼，零複雜設定開箱即用",
+    "From importing accounts to millisecond auto-code capture, ready out of the box",
+    "アカウント登録からミリ秒単位の自動コード取得まで、複雑な設定なしですぐ使えます",
+    "계정 가져오기부터 밀리초 단위 자동 인증코드 수신까지 복잡한 설정 없이 바로 사용",
+    "От импорта почты до мгновенного перехвата кодов без сложной настройки",
+    "Desde importar cuentas hasta capturar códigos al instante sin configuración compleja",
+    "De l'importation des comptes à la capture instantanée de codes, prêt à l'emploi"
+  ],
+  "第 1 步": [
+    "第 1 步",
+    "Step 1",
+    "ステップ 1",
+    "1단계",
+    "Шаг 1",
+    "Paso 1",
+    "Étape 1"
+  ],
+  "添加或批量导入邮箱账号": [
+    "新增或批次匯入信箱帳號",
+    "Add or Batch-Import Email Accounts",
+    "メールアカウントの追加・一括インポート",
+    "메일 계정 추가 또는 일괄 가져오기",
+    "Добавление или массовый импорт аккаунтов",
+    "Añadir o importar cuentas en lote",
+    "Ajouter ou importer des comptes en lot"
+  ],
+  "单号可直接点击「添加邮箱」免填服务器一键登录；多号可在主界面直接按 Ctrl+V 自动识别剪贴板账号串，或直接把 .txt / .csv 文件拖进窗口。": [
+    "單號可直接點擊「新增信箱」免填伺服器一鍵登入；多號可在主畫面直接按 Ctrl+V 自動識別剪貼簿帳號串，或直接把 .txt / .csv 檔案拖進視窗。",
+    "Click 'Add Account' for one-click OAuth sign-in, press Ctrl+V directly on the main screen to auto-parse clipboard credentials, or drag .txt / .csv files into the window.",
+    "単一アカウントは「メール追加」からワンクリックログイン、複数アカウントはメイン画面で Ctrl+V を押してクリップボードから自動認識、または .txt / .csv をウィンドウへドラッグ＆ドロップできます。",
+    "단일 계정은 '메일 추가'로 원클릭 로그인하고, 다수 계정은 메인 화면에서 Ctrl+V로 클립보드를 자동 인식하거나 .txt / .csv 파일을 창으로 끌어다 놓으세요.",
+    "Для одного аккаунта нажмите «Добавить почту» (вход в 1 клик), для списка нажмите Ctrl+V в главном окне или перетащите файл .txt / .csv в программу.",
+    "Haz clic en «Añadir cuenta» para iniciar sesión en un clic, pulsa Ctrl+V en la ventana principal para detectar credenciales del portapapeles o arrastra archivos .txt / .csv.",
+    "Cliquez sur « Ajouter un compte » pour une connexion en un clic, appuyez sur Ctrl+V sur l'écran principal pour analyser le presse-papiers, ou glissez un fichier .txt / .csv."
+  ],
+  "立即添加邮箱": [
+    "立即新增信箱",
+    "Add Account Now",
+    "メールを追加",
+    "지금 메일 추가",
+    "Добавить почту",
+    "Añadir cuenta",
+    "Ajouter un compte"
+  ],
+  "第 2 步": [
+    "第 2 步",
+    "Step 2",
+    "ステップ 2",
+    "2단계",
+    "Шаг 2",
+    "Paso 2",
+    "Étape 2"
+  ],
+  "并发取件与秒级实时接码": [
+    "並行取件與秒級即時接碼",
+    "Concurrent Fetch & Instant IDLE Code Capture",
+    "並列メール取得とリアルタイムコード受信",
+    "동시 메일 수신 및 실시간 코드 캡처",
+    "Параллельное получение и мгновенный приём кодов",
+    "Recepción concurrente y códigos en tiempo real",
+    "Récupération parallèle et capture instantanée"
+  ],
+  "点击顶栏「并发取件」可多线程批量拉取全部账号新信；选中单个邮箱按 F5 可原地极速单刷；对主力接码号右键开启「秒级接码监听 (IDLE)」后，新验证码到达即自动复制。": [
+    "點擊頂欄「並行取件」可多執行緒批次拉取全部帳號新信；選取單個信箱按 F5 可原地極速單刷；對主力接碼號右鍵開啟「秒級接碼監聽 (IDLE)」後，新驗證碼到達即自動複製。",
+    "Click 'Fetch All' in the top bar for multi-threaded sync, press F5 to quick-refresh a selected mailbox, or enable 'Live IDLE' via right-click to auto-copy new verification codes on arrival.",
+    "上部の「並列取得」で全アカウントを一括受信、F5キーで選択中のアカウントを即座に更新、右クリックから「IDLEリアルタイム監視」を有効にすると新着認証コードを自動コピーします。",
+    "상단 '동시 수신'으로 전체 계정을 멀티스레드로 가져오고, F5로 선택한 메일함만 즉시 새로고침하며, 우클릭하여 'IDLE 실시간 감지'를 켜면 새 인증코드 도착 즉시 자동 복사됩니다.",
+    "Нажмите «Получить» сверху для многопоточной загрузки, F5 для быстрого обновления выбранного ящика или включите «IDLE мониторинг» в контекстном меню для автокопирования новых кодов.",
+    "Usa «Obtener todo» arriba para descarga multihilo, F5 para actualizar la cuenta actual o activa «IDLE en vivo» con clic derecho para copiar automáticamente cada nuevo código.",
+    "Cliquez sur « Récupérer » en haut pour une synchronisation multithread, F5 pour actualiser le compte sélectionné, ou activez l'écoute « IDLE » au clic droit pour copier automatiquement les nouveaux codes."
+  ],
+  "批量粘贴导入": [
+    "批次貼上匯入",
+    "Batch Paste Import",
+    "貼り付けて一括読込",
+    "붙여넣기로 일괄 가져오기",
+    "Массовая вставка",
+    "Importar pegando",
+    "Importation par collage"
+  ],
+  "第 3 步": [
+    "第 3 步",
+    "Step 3",
+    "ステップ 3",
+    "3단계",
+    "Шаг 3",
+    "Paso 3",
+    "Étape 3"
+  ],
+  "阅读、提取验证码与无损翻译": [
+    "閱讀、擷取驗證碼與無損翻譯",
+    "Reading, Code Chips & Layout-Preserving Translation",
+    "メール閲覧・コード抽出・レイアウト保持翻訳",
+    "메일 읽기, 코드 추출 및 서식 유지 번역",
+    "Чтение, извлечение кодов и перевод без потери вёрстки",
+    "Lectura, extracción de códigos y traducción fiel",
+    "Lecture, extraction de codes et traduction fidèle"
+  ],
+  "邮件列表自动提炼验证码与激活链接胶囊，单击即可复制；阅读器顶栏支持「保持原排版翻译」「智能护眼暗色切换」与「打印 / 导出 PDF」。": [
+    "郵件列表自動提煉驗證碼與啟用連結膠囊，單擊即可複製；閱讀器頂欄支援「保持原排版翻譯」「智慧護眼暗色切換」與「列印 / 匯出 PDF」。",
+    "Verification codes and activation links appear as one-click copy chips in the mail list; the reader toolbar offers layout-preserving translation, smart dark mode toggle, and Print / Export PDF.",
+    "メール一覧に認証コードや有効化リンクのカプセルが自動抽出されワンクリックでコピー可能。リーダー上部ではレイアウト保持翻訳、ダーク表示切替、印刷/PDF保存が使えます。",
+    "메일 목록에서 인증코드와 활성화 링크 칩을 클릭 한 번으로 복사할 수 있으며, 리더 상단에서 원본 서식 유지 번역, 다크 모드 전환, 인쇄/PDF 내보내기를 지원합니다.",
+    "Коды и ссылки активации выводятся в списке писем для копирования в один клик; панель чтения поддерживает перевод с сохранением дизайна, тёмный режим и печать в PDF.",
+    "Los códigos y enlaces aparecen como cápsulas copiables con un clic; el lector incluye traducción conservando el diseño, modo oscuro inteligente e impresión a PDF.",
+    "Les codes et liens d'activation s'affichent en capsules copiables en un clic ; le lecteur propose la traduction fidèle, l'adaptation sombre et l'export PDF."
+  ],
+  "邮箱接入": [
+    "信箱接入",
+    "Mail Providers",
+    "メール接続",
+    "메일 연동",
+    "Подключение почты",
+    "Proveedores",
+    "Fournisseurs"
+  ],
+  "主流邮箱接入方式说明": [
+    "主流信箱接入方式說明",
+    "Connection Guide for Popular Email Providers",
+    "主要メールサービスの接続方法",
+    "주요 이메일 서비스 연동 안내",
+    "Способы подключения популярных почтовых сервисов",
+    "Guía de conexión para proveedores principales",
+    "Guide de connexion des principaux fournisseurs"
+  ],
+  "自动适配全球常见邮箱后缀与企业自定义域名服务器": [
+    "自動適配全球常見信箱後綴與企業自訂網域伺服器",
+    "Auto-discovers global regional domains and custom enterprise mail servers",
+    "世界中の主要ドメインや独自ドメインのサーバー設定を自動認識",
+    "전 세계 주요 도메인 및 기업용 커스텀 도메인 서버 자동 인식",
+    "Автоопределение мировых почтовых доменов и корпоративных серверов",
+    "Detección automática de dominios globales y servidores corporativos",
+    "Détection automatique des domaines mondiaux et serveurs d'entreprise"
+  ],
+  "推荐 OAuth2": [
+    "推薦 OAuth2",
+    "OAuth2 Recommended",
+    "OAuth2 推奨",
+    "OAuth2 권장",
+    "Рекомендуется OAuth2",
+    "OAuth2 recomendado",
+    "OAuth2 recommandé"
+  ],
+  "微软已全面停用传统密码直连，推荐使用添加弹窗内的「浏览器登录一键添加」，或直接导入带 ClientID 与 RefreshToken 的四件套格式，高并发稳定免密收发。": [
+    "微軟已全面停用傳統密碼直連，推薦使用新增彈窗內的「瀏覽器登入一鍵新增」，或直接匯入帶 ClientID 與 RefreshToken 的四件套格式，高並行穩定免密收發。",
+    "Microsoft has retired basic password auth. Use 'One-Click Browser Sign-In' in Add Account or import 4-part lines with ClientID & RefreshToken for fast, passwordless Graph/OAuth2 sync.",
+    "Microsoftは従来のパスワード認証を廃止しました。「ブラウザでワンクリック追加」を使うか、ClientIDとRefreshTokenを含む4要素形式をインポートすると高速かつ安定して送受信できます。",
+    "Microsoft는 기본 비밀번호 인증을 종료했습니다. 추가 창의 '브라우저 원클릭 로그인'을 사용하거나 ClientID 및 RefreshToken이 포함된 4요소 형식을 가져오면 안정적인 고속 수발신이 가능합니다.",
+    "Microsoft отключила вход по обычному паролю. Используйте вход через браузер в окне добавления или импортируйте строки с ClientID и RefreshToken для стабильной работы через OAuth2.",
+    "Microsoft desactivó la autenticación básica por contraseña. Usa el inicio de sesión por navegador o importa el formato con ClientID y RefreshToken para recepción rápida por OAuth2.",
+    "Microsoft a désactivé l'authentification basique. Utilisez la connexion navigateur en un clic ou importez le format avec ClientID et RefreshToken pour une synchronisation OAuth2 fiable."
+  ],
+  "专用密码": [
+    "專用密碼",
+    "App Password",
+    "アプリパスワード",
+    "앱 비밀번호",
+    "Пароль приложения",
+    "Contraseña de app",
+    "Mot de passe d'app"
+  ],
+  "需在网页端开启两步验证并生成 16 位「应用专用密码 (App Password)」。添加弹窗在输入邮箱后会出现官方直达按钮，网页复制授权码切回窗口即可自动填入。": [
+    "需在網頁端開啟兩步驟驗證並產生 16 位「應用程式專用密碼 (App Password)」。新增彈窗在輸入信箱後會出現官方直達按鈕，網頁複製授權碼切回視窗即可自動填入。",
+    "Enable 2-Step Verification on the provider's website and generate a 16-character App Password. Add Account provides a direct official link and auto-fills the copied code when you switch back.",
+    "Web側で2段階認証を有効にし、16桁の「アプリパスワード」を発行してください。追加画面の公式リンクから発行してコピーし、ウィンドウに戻ると自動入力されます。",
+    "웹에서 2단계 인증을 켜고 16자리 '앱 비밀번호'를 생성하세요. 메일 추가 창의 공식 바로가기 버튼으로 생성 후 복사해 돌아오면 자동으로 입력됩니다.",
+    "Включите двухэтапную проверку на сайте почты и создайте 16-значный пароль приложения. После копирования пароля в браузере и возврата в окно он подставится автоматически.",
+    "Activa la verificación en dos pasos en la web y genera una contraseña de aplicación de 16 caracteres. Al copiarla en el navegador y volver a la ventana se rellenará sola.",
+    "Activez la validation en deux étapes sur le site et générez un mot de passe d'application de 16 caractères ; copiez-le puis revenez dans la fenêtre pour le remplir automatiquement."
+  ],
+  "授权码": [
+    "授權碼",
+    "Auth Code",
+    "認証コード",
+    "인증 코드",
+    "Код авторизации",
+    "Código de acceso",
+    "Code d'autorisation"
+  ],
+  "QQ 邮箱 / 163 / 126 / 阿里邮箱 / Mail.ru / Yandex": [
+    "QQ 信箱 / 163 / 126 / 阿里信箱 / Mail.ru / Yandex",
+    "QQ Mail / 163 / 126 / Aliyun / Mail.ru / Yandex",
+    "QQメール / 163 / 126 / Aliyun / Mail.ru / Yandex",
+    "QQ 메일 / 163 / 126 / Aliyun / Mail.ru / Yandex",
+    "QQ Mail / 163 / 126 / Aliyun / Mail.ru / Yandex",
+    "QQ Mail / 163 / 126 / Aliyun / Mail.ru / Yandex",
+    "QQ Mail / 163 / 126 / Aliyun / Mail.ru / Yandex"
+  ],
+  "前往对应网页邮箱「设置 → 账号安全 / POP3/IMAP」开启 IMAP/SMTP 服务，使用生成的客户端授权码代替登录密码填入即可。": [
+    "前往對應網頁信箱「設定 → 帳號安全 / POP3/IMAP」開啟 IMAP/SMTP 服務，使用產生的用戶端授權碼代替登入密碼填入即可。",
+    "Enable IMAP/SMTP in your webmail's Settings → Security / POP3/IMAP page, and enter the generated client authorization password instead of your web login password.",
+    "Webメールの「設定 → セキュリティ / POP3・IMAP」でIMAP/SMTPを有効にし、発行されたクライアント認証パスワードを入力してください。",
+    "웹메일의 '설정 → 계정 보안 / POP3/IMAP'에서 IMAP/SMTP를 활성화한 뒤 발급된 클라이언트 전용 인증 암호를 입력하세요.",
+    "Включите IMAP/SMTP в настройках безопасности веб-почты и используйте сгенерированный пароль для внешних приложений вместо обычного пароля.",
+    "Activa IMAP/SMTP en Configuración → Seguridad de tu correo web e introduce la clave de autorización de cliente generada.",
+    "Activez IMAP/SMTP dans les paramètres de sécurité de votre webmail et saisissez le mot de passe d'application généré."
+  ],
+  "自动探测": [
+    "自動探測",
+    "Auto-Discovery",
+    "自動検出",
+    "자동 감지",
+    "Автопоиск",
+    "Autodetección",
+    "Auto-détection"
+  ],
+  "企业域名邮箱与泛解析 (Catch-All *@domain.com)": [
+    "企業網域信箱與泛解析 (Catch-All *@domain.com)",
+    "Custom Domain Mail & Catch-All (*@domain.com)",
+    "独自ドメインメールとキャッチオール (*@domain.com)",
+    "기업 도메인 메일 및 포괄 수신 (Catch-All *@domain.com)",
+    "Корпоративные домены и Catch-All (*@domain.com)",
+    "Dominios propios y Catch-All (*@domain.com)",
+    "Domaines personnalisés et Catch-All (*@domain.com)"
+  ],
+  "输入任意自定义域名邮箱时自动通过 DNS MX 记录识别底层服务商；开启域名泛解析转发后，邮件列表顶部会自动出现「泛解析子号归集下拉框」按子邮箱独立筛信。": [
+    "輸入任意自訂網域信箱時自動透過 DNS MX 記錄識別底層服務商；開啟網域泛解析轉寄後，郵件列表頂部會自動出現「泛解析子號歸集下拉框」按子信箱獨立篩信。",
+    "DNS MX lookup automatically detects the underlying host for custom domains; for Catch-All domains, a sub-address selector automatically appears above the mail list to filter by recipient alias.",
+    "独自ドメイン入力時はDNS MXレコードからサーバーを自動判別します。キャッチオール転送利用時はメール一覧上部にサブアドレス絞り込みメニューが自動表示されます。",
+    "커스텀 도메인 입력 시 DNS MX 레코드로 서버를 자동 식별하며, 포괄 수신(Catch-All) 사용 시 메일 목록 상단에 하위 주소별 필터 드롭다운이 자동으로 나타납니다.",
+    "По DNS MX автоматически определяется сервер корпоративного домена; при использовании Catch-All над списком писем появляется фильтр по конкретным под-адресам.",
+    "Identifica automáticamente el servidor mediante registros DNS MX; con Catch-All activo aparece un selector superior para filtrar correos por cada subdirección.",
+    "Détecte automatiquement l'hébergeur via DNS MX ; avec un domaine Catch-All, un sélecteur de sous-adresses apparaît au-dessus des messages pour filtrer par destinataire."
+  ],
+  "接码与测活": [
+    "接碼與測活",
+    "OTP & Triage",
+    "コード受信・死活監視",
+    "코드 수신 · 생존 검사",
+    "Коды и проверка",
+    "Códigos y chequeo",
+    "Codes et vérification"
+  ],
+  "高频接码、批量测活与内容提取": [
+    "高頻接碼、批次測活與內容擷取",
+    "High-Frequency OTP Capture, Batch Alive Check & Extraction",
+    "高速コード受信・一括死活チェック・コンテンツ抽出",
+    "고빈도 코드 수신, 일괄 생존 검사 및 데이터 추출",
+    "Мгновенный приём кодов, массовая проверка аккаунтов и извлечение данных",
+    "Captura rápida de códigos, verificación masiva y extracción",
+    "Capture rapide de codes, test de validité en lot et extraction"
+  ],
+  "专为多账号批量验活、提取卡密与自动激活场景打造": [
+    "專為多帳號批次驗活、擷取卡密與自動啟用場景打造",
+    "Built for multi-account health triage, voucher extraction, and silent link activation",
+    "大量アカウントの死活判定、コード一括抽出、自動リンク有効化に最適",
+    "다계정 생존 분류, 코드/핀 추출 및 자동 링크 인증 작업에 최적화",
+    "Создано для массовой отбраковки аккаунтов, выгрузки кодов и тихой активации ссылок",
+    "Diseñado para validar cuentas en lote, extraer códigos y activar enlaces en segundo plano",
+    "Conçu pour le tri massif de comptes, l'extraction de codes et l'activation silencieuse de liens"
+  ],
+  "秒级推送": [
+    "秒級推送",
+    "Instant Push",
+    "即時プッシュ",
+    "실시간 푸시",
+    "Мгновенный пуш",
+    "Push instantáneo",
+    "Push instantané"
+  ],
+  "IMAP IDLE 实时监听与全局热键盲复": [
+    "IMAP IDLE 即時監聽與全域熱鍵盲複",
+    "Live IMAP IDLE Watcher & Global Hotkey Copy",
+    "IMAP IDLE リアルタイム監視とグローバルホットキー",
+    "IMAP IDLE 실시간 감지 및 전역 단축키 복사",
+    "Мониторинг IMAP IDLE и глобальное копирование кода",
+    "Escucha IMAP IDLE en vivo y copia con atajo global",
+    "Écoute IMAP IDLE en direct et copie par raccourci global"
+  ],
+  "支持在账号右键菜单或批量操作栏开启实时 IDLE 长连接守护。最小化到系统托盘后，随时按全局快捷键 Ctrl+Alt+C 即可直接粘贴刚刚收到的最新验证码。": [
+    "支援在帳號右鍵選單或批次操作欄開啟即時 IDLE 長連線守護。最小化到系統匣後，隨時按全域快速鍵 Ctrl+Alt+C 即可直接貼上剛剛收到的最新驗證碼。",
+    "Enable persistent IDLE push from the account context menu or batch bar. Even when minimized to tray, press Ctrl+Alt+C anytime to copy the latest verification code instantly.",
+    "右クリックメニューや一括バーから常時IDLE接続を有効化できます。トレイ格納中でも Ctrl+Alt+C を押すだけで最新の認証コードを即座にコピーできます。",
+    "계정 우클릭 메뉴나 일괄 작업 바에서 실시간 IDLE 연결을 켤 수 있습니다. 트레이로 최소화한 상태에서도 언제든 Ctrl+Alt+C를 눌러 최신 인증코드를 바로 복사하세요.",
+    "Включите постоянное соединение IDLE через контекстное меню аккаунта. Даже когда программа свёрнута в трей, нажатие Ctrl+Alt+C мгновенно копирует последний полученный код.",
+    "Activa la conexión continua IDLE desde el menú contextual o barra por lotes. Incluso minimizado en la bandeja, pulsa Ctrl+Alt+C para copiar al instante el último código.",
+    "Activez la veille persistante IDLE via le clic droit ou la barre de lot. Même réduit dans la barre système, appuyez sur Ctrl+Alt+C pour copier le dernier code reçu."
+  ],
+  "极速筛号": [
+    "極速篩號",
+    "Fast Triage",
+    "高速選別",
+    "초고속 선별",
+    "Быстрый отсев",
+    "Triaje rápido",
+    "Tri rapide"
+  ],
+  "批量测活筛号工作台": [
+    "批次測活篩號工作台",
+    "Batch Account Alive-Check Workbench",
+    "一括アカウント死活チェック画面",
+    "일괄 계정 생존 검사 워크벤치",
+    "Панель массовой проверки доступности аккаунтов",
+    "Panel de verificación masiva de cuentas",
+    "Atelier de vérification en lot des comptes"
+  ],
+  "仅做轻量级 TLS + 协议鉴权握手，不下载邮件正文，秒级批量区分「正常存活」「密码/令牌失效」与「风控封禁」，支持一键归档异常号或单独导出健康号。": [
+    "僅做輕量級 TLS + 協定鑑權握手，不下載郵件內文，秒級批次區分「正常存活」「密碼/權杖失效」與「風控封鎖」，支援一鍵歸檔異常號或單獨匯出健康號。",
+    "Performs lightweight TLS + auth handshakes without downloading bodies to classify Healthy, Auth Failed, and Blocked accounts in seconds, with one-click archiving or healthy export.",
+    "本文をダウンロードせず軽量なTLS＋認証ハンドシェイクのみで「正常」「認証切れ」「凍結/制限」を数秒で判別し、異常アカウントの整理や正常分の出力がワンクリックで行えます。",
+    "메일 본문을 내려받지 않고 가벼운 TLS 및 인증 핸드셰이크만으로 몇 초 안에 정상, 인증 만료, 차단 계정을 분류하고 원클릭 분류 및 정상 계정 내보내기를 지원합니다.",
+    "Выполняет только лёгкое TLS-рукопожатие и проверку авторизации без скачивания писем, за секунды разделяя рабочие, невалидные и заблокированные аккаунты.",
+    "Realiza solo el saludo TLS y autenticación sin descargar mensajes para clasificar en segundos cuentas activas, caducadas o bloqueadas, permitiendo archivar o exportar las sanas.",
+    "Effectue uniquement une authentification légère TLS sans télécharger les messages afin de trier en quelques secondes les comptes valides, expirés ou bloqués."
+  ],
+  "打开批量测活": [
+    "開啟批次測活",
+    "Open Alive Check",
+    "一括死活チェックを開く",
+    "일괄 생존 검사 열기",
+    "Открыть проверку",
+    "Abrir verificación",
+    "Ouvrir le test de validité"
+  ],
+  "零正则截取": [
+    "零正規擷取",
+    "No-Regex Extract",
+    "正規表現不要の抽出",
+    "무정규식 추출",
+    "Извлечение без Regex",
+    "Extracción sin Regex",
+    "Extraction sans Regex"
+  ],
+  "多条件筛选、前后词截取与静默激活链接": [
+    "多條件篩選、前後詞擷取與靜默啟用連結",
+    "Multi-Condition Filter, Before/After Extraction & Silent Link Visit",
+    "複合条件フィルター・前後語抽出・リンク一括サイレント有効化",
+    "다중 조건 필터, 앞뒤 단어 추출 및 백그라운드 링크 인증",
+    "Многоусловный фильтр, вырезка по маркерам и тихая активация ссылок",
+    "Filtro multicondición, recorte por delimitadores y activación silenciosa",
+    "Filtre multicritère, découpe avant/après et activation silencieuse"
+  ],
+  "点击左侧「筛选」可按「前特征词 / 后特征词」零正则批量截取订单号、兑换码或激活链接，并支持通过代理池后台静默请求激活验证链接。": [
+    "點擊左側「篩選」可按「前特徵詞 / 後特徵詞」零正規批次擷取訂單號、兌換碼或啟用連結，並支援透過代理池背景靜默請求啟用驗證連結。",
+    "Open 'Filter' on the left rail to extract order IDs, gift codes, or links using simple Before/After markers without regex, and silently visit activation URLs through your proxy pool.",
+    "左メニューの「抽出」から前後の目印文字列を指定するだけで注文番号や引き換えコードを一括抽出でき、プロキシ経由での確認リンク自動アクセスにも対応します。",
+    "왼쪽 '필터'에서 정규식 없이 앞/뒤 특징 단어만으로 주문번호, 교환권, 링크를 일괄 추출하고 프록시 풀을 통해 인증 링크를 백그라운드에서 자동 활성화할 수 있습니다.",
+    "Раздел «Фильтр» слева позволяет без регулярных выражений вырезать номера заказов и коды по тексту «до/после», а также тихо переходить по ссылкам активации через пул прокси.",
+    "Desde «Filtrar» a la izquierda puedes extraer pedidos o códigos indicando texto anterior/posterior sin usar regex, y activar enlaces de verificación silenciosamente vía proxy.",
+    "Cliquez sur « Filtrer » dans la barre latérale pour extraire numéros de commande ou codes via des marqueurs avant/après sans regex, et activer les liens en arrière-plan via proxy."
+  ],
+  "Outlook 养护": [
+    "Outlook 養護",
+    "Outlook Care",
+    "Outlook 管理",
+    "Outlook 관리",
+    "Уход за Outlook",
+    "Cuidado Outlook",
+    "Maintenance Outlook"
+  ],
+  "Outlook 专属养护与防封工具箱": [
+    "Outlook 專屬養護與防封工具箱",
+    "Outlook Dedicated Maintenance & Anti-Ban Toolkit",
+    "Outlook 専用メンテナンス＆凍結防止ツールキット",
+    "Outlook 전용 관리 및 차단 방지 툴킷",
+    "Специальный центр обслуживания и защиты аккаунтов Outlook",
+    "Centro dedicado de mantenimiento y protección para Outlook",
+    "Boîte à outils dédiée de maintenance et protection Outlook"
+  ],
+  "在「邮箱」页顶部或右键点击微软账号即可打开专属养护中心": [
+    "在「信箱」頁頂部或右鍵點擊微軟帳號即可開啟專屬養護中心",
+    "Open from the top toolbar in Mailboxes or right-click any Microsoft account",
+    "「メール」画面上部またはMicrosoftアカウントの右クリックから開けます",
+    "'메일함' 상단 바 또는 Microsoft 계정 우클릭으로 전용 관리 센터를 열 수 있습니다",
+    "Открывается с верхней панели вкладки «Почта» или правым кликом по аккаунту Microsoft",
+    "Ábrelo desde la barra superior de Correo o haciendo clic derecho en una cuenta Microsoft",
+    "Accessible depuis la barre supérieure de l'onglet Boîtes ou via un clic droit sur un compte Microsoft"
+  ],
+  "防关联沙箱": [
+    "防關聯沙箱",
+    "Isolated Sandbox",
+    "隔離サンドボックス",
+    "격리 샌드박스",
+    "Изолированная среда",
+    "Sandbox aislado",
+    "Bac à sable isolé"
+  ],
+  "独立代理隔离登录转 OAuth2 Token": [
+    "獨立代理隔離登入轉 OAuth2 Token",
+    "Proxy-Isolated WebView Sign-In to OAuth2 Token",
+    "個別プロキシ隔離ログインによる OAuth2 トークン変換",
+    "개별 프록시 격리 로그인을 통한 OAuth2 토큰 전환",
+    "Изолированный вход через свой прокси с получением OAuth2-токена",
+    "Inicio de sesión aislado por proxy para obtener token OAuth2",
+    "Connexion isolée par proxy pour conversion en jeton OAuth2"
+  ],
+  "每个账号启动完全独立的内存 Cookie 窗口并严格走其绑定的代理 IP 出口，批量排队将普通账密号安全升级为持久化 Graph / IMAP 双通 Token。": [
+    "每個帳號啟動完全獨立的記憶體 Cookie 視窗並嚴格走其綁定的代理 IP 出口，批次排隊將普通帳密號安全升級為持久化 Graph / IMAP 雙通 Token。",
+    "Launches a clean in-memory Cookie WebView per account routed strictly through its bound proxy IP, upgrading password accounts into persistent dual Graph/IMAP OAuth2 tokens.",
+    "アカウントごとに完全分離されたメモリCookieウィンドウをバインド済みプロキシIP経由で起動し、通常のパスワードアカウントを永続的なGraph/IMAPトークンへ安全に変換します。",
+    "계정마다 완전히 분리된 인메모리 쿠키 창을 바인딩된 프록시 IP로 실행하여 일반 비밀번호 계정을 영구 Graph/IMAP OAuth2 토큰으로 안전하게 업그레이드합니다.",
+    "Для каждого аккаунта запускается отдельное окно с изолированными Cookie в памяти строго через привязанный прокси IP, переводя парольные аккаунты на долговечные токены Graph/IMAP.",
+    "Abre una ventana con cookies en memoria aisladas por cuenta saliendo por su IP proxy asignada, convirtiendo cuentas con contraseña en tokens OAuth2 persistentes.",
+    "Ouvre une fenêtre WebView à cookies mémoire isolés routée via le proxy lié au compte, convertissant en toute sécurité les comptes classiques en jetons OAuth2 Graph/IMAP."
+  ],
+  "防漏接码": [
+    "防漏接碼",
+    "Zero Missed OTP",
+    "取りこぼし防止",
+    "누락 방지",
+    "Без потери кодов",
+    "Sin códigos perdidos",
+    "Zéro code manqué"
+  ],
+  "垃圾箱自动捞信 (Junk → Inbox)": [
+    "垃圾信匣自動撈信 (Junk → Inbox)",
+    "Auto-Rescue Junk Mail (Junk → Inbox)",
+    "迷惑メール自動救出 (Junk → Inbox)",
+    "스팸함 자동 복구 (Junk → Inbox)",
+    "Автовозврат писем из спама (Junk → Inbox)",
+    "Rescate automático de spam (Junk → Inbox)",
+    "Récupération auto des indésirables (Junk → Inbox)"
+  ],
+  "支持一键或每次收信时自动把微软误判进「垃圾邮件」的验证码邮件移回收件箱，彻底解决垃圾箱无法触发实时推送的问题。": [
+    "支援一鍵或每次收信時自動把微軟誤判進「垃圾郵件」的驗證碼郵件移回收件匣，徹底解決垃圾信匣無法觸發即時推送的問題。",
+    "Automatically moves misclassified verification emails from Junk back to Inbox on demand or during every sync so real-time notifications never miss codes.",
+    "Microsoft側で迷惑メールに誤判定された認証メールをワンクリックまたは受信時に自動で受信トレイへ戻し、プッシュ通知が届かない問題を解消します。",
+    "스팸함으로 오분류된 인증코드 메일을 원클릭 또는 매 수신 시 자동으로 받은편지함으로 옮겨 실시간 알림이 누락되는 문제를 해결합니다.",
+    "В один клик или автоматически при каждой проверке переносит ошибочно попавшие в «Нежелательную почту» письма с кодами обратно во «Входящие».",
+    "Mueve automáticamente al buzón de entrada los correos de verificación enviados por error a Correo no deseado para no perder notificaciones.",
+    "Déplace automatiquement ou en un clic les e-mails de vérification classés à tort dans les indésirables vers la boîte de réception."
+  ],
+  "防盗信审计": [
+    "防盜信稽核",
+    "Rule Security Audit",
+    "不正ルール監査",
+    "보안 규칙 감사",
+    "Аудит правил",
+    "Auditoría de reglas",
+    "Audit de sécurité"
+  ],
+  "云端规则安全检查与 24h 云端自动转发": [
+    "雲端規則安全檢查與 24h 雲端自動轉寄",
+    "Cloud Inbox Rule Security Audit & 24/7 Cloud Auto-Forwarding",
+    "クラウドルール安全監査＆24時間クラウド自動転送",
+    "클라우드 규칙 보안 점검 및 24시간 자동 전달",
+    "Проверка безопасности облачных правил и автопересылка 24/7",
+    "Auditoría de reglas en la nube y reenvío automático 24/7",
+    "Audit des règles cloud et transfert automatique 24h/24"
+  ],
+  "一键扫描并清除黑客留下的静默删信/外发盗信规则；也可向选中的多个 Outlook 账号批量下发微软云端自动汇总转发规则，关机也能自动流转。": [
+    "一鍵掃描並清除駭客留下的靜默刪信/外發盜信規則；也可向選取的多個 Outlook 帳號批次下發微軟雲端自動彙總轉寄規則，關機也能自動流轉。",
+    "Scan and purge malicious silent-delete or unauthorized forwarding rules in one click, or batch-deploy Microsoft cloud forwarding rules that run 24/7 even when your PC is off.",
+    "不正な自動削除・外部転送ルールをワンクリックで検出・除去できるほか、PC電源オフ時も24時間動作するMicrosoftクラウド自動転送ルールを一括設定できます。",
+    "해커가 심어둔 몰래 삭제/외부 전달 규칙을 원클릭으로 탐지해 제거하거나, PC가 꺼져 있어도 24시간 작동하는 Microsoft 클라우드 자동 전달 규칙을 일괄 배포할 수 있습니다.",
+    "Сканируйте и удаляйте вредоносные правила скрытого удаления или кражи писем в один клик, либо массово задавайте облачную пересылку Microsoft, работающую 24/7 даже при выключенном ПК.",
+    "Detecta y elimina en un clic reglas maliciosas de borrado o reenvío oculto, o despliega en lote reglas de reenvío en la nube de Microsoft activas 24/7.",
+    "Détectez et supprimez en un clic les règles suspectes de suppression/transfert, ou déployez en lot des règles cloud Microsoft actives 24h/24 même PC éteint."
+  ],
+  "自动回写": [
+    "自動回寫",
+    "Auto Write-Back",
+    "自動書き戻し",
+    "자동 저장",
+    "Автосохранение",
+    "Autoguardado",
+    "Sauvegarde auto"
+  ],
+  "新增别名、批量改密与 2FA 密钥自动入库": [
+    "新增別名、批次改密與 2FA 金鑰自動入庫",
+    "Alias Management, Sequential Password Change & Auto 2FA Save",
+    "エイリアス追加・連続パスワード変更・2FA秘密鍵の自動保存",
+    "별칭 추가, 순차 비밀번호 변경 및 2FA 키 자동 저장",
+    "Управление псевдонимами, смена паролей и автосохранение ключей 2FA",
+    "Gestión de alias, cambio de contraseña y guardado automático de 2FA",
+    "Gestion d'alias, changement de mot de passe et sauvegarde auto 2FA"
+  ],
+  "在隔离养护窗口内修改微软密码或绑定两步验证 (2FA) 时，新密码与 TOTP 密钥会自动加密回写到本地账号库，无需手工复制粘贴。": [
+    "在隔離養護視窗內修改微軟密碼或綁定兩步驟驗證 (2FA) 時，新密碼與 TOTP 金鑰會自動加密回寫到本機帳號庫，無需手工複製貼上。",
+    "When changing passwords or binding 2FA inside the isolated assistant window, the new password and TOTP secret are automatically encrypted and saved back to your local database.",
+    "隔離ウィンドウ内でMicrosoftパスワードの変更や2段階認証(2FA)を設定すると、新しいパスワードやTOTPシークレットが自動的に暗号化されてローカルDBへ反映されます。",
+    "격리 관리 창에서 비밀번호를 변경하거나 2단계 인증(2FA)을 등록하면 새 비밀번호와 TOTP 시크릿이 로컬 데이터베이스에 자동으로 암호화되어 저장됩니다.",
+    "При смене пароля Microsoft или привязке 2FA в изолированном окне новый пароль и секрет TOTP автоматически шифруются и сохраняются в локальную базу без ручного копирования.",
+    "Al cambiar la contraseña o activar 2FA en la ventana aislada, la nueva clave y el secreto TOTP se cifran y guardan automáticamente en la base de datos local.",
+    "Lors d'un changement de mot de passe ou de l'ajout de la 2FA dans la fenêtre isolée, le nouveau mot de passe et la clé TOTP sont automatiquement chiffrés et enregistrés localement."
+  ],
+  "插件与别名": [
+    "外掛與別名",
+    "Plugins & HME",
+    "プラグイン・エイリアス",
+    "플러그인 · 별칭",
+    "Плагины и iCloud",
+    "Plugins y alias",
+    "Extensions et alias"
+  ],
+  "扩展插件市场与 iCloud 隐藏别名": [
+    "擴充外掛市場與 iCloud 隱藏別名",
+    "Plugin Marketplace & iCloud Hide My Email Suite",
+    "拡張プラグインマーケットと iCloud 非公開エイリアス",
+    "확장 플러그인 마켓 및 iCloud 나의 이메일 가리기",
+    "Магазин расширений и скрытые псевдонимы iCloud",
+    "Mercado de complementos y alias ocultos de iCloud",
+    "Marché d'extensions et alias Masquer mon e-mail iCloud"
+  ],
+  "按需选装轻量沙箱插件，不用不占界面": [
+    "按需選裝輕量沙箱外掛，不用不佔介面",
+    "Install lightweight sandboxed extensions on demand; keeps the UI clean when unused",
+    "必要な機能だけを軽量サンドボックスで追加でき、未導入時は画面を占有しません",
+    "필요한 기능만 가벼운 샌드박스 플러그인으로 설치하고 사용하지 않을 때는 화면을 깔끔하게 유지",
+    "Устанавливайте лёгкие песочницы-плагины по мере необходимости без перегрузки интерфейса",
+    "Instala complementos ligeros bajo demanda sin recargar la interfaz cuando no los usas",
+    "Installez à la demande des extensions légères en bac à sable sans encombrer l'interface"
+  ],
+  "按需扩展": [
+    "按需擴充",
+    "Modular",
+    "オンデマンド拡張",
+    "맞춤 확장",
+    "Модульность",
+    "Modular",
+    "Modulaire"
+  ],
+  "精选插件市场与本地自定义插件导入": [
+    "精選外掛市場與本機自訂外掛匯入",
+    "Curated Marketplace & Local Custom Plugin Import",
+    "厳選マーケットプレイスとローカルプラグイン読込",
+    "엄선된 플러그인 마켓 및 로컬 커스텀 플러그인 가져오기",
+    "Магазин плагинов и импорт собственных локальных скриптов",
+    "Mercado seleccionado e importación de complementos locales",
+    "Marché sélectionné et importation d'extensions locales"
+  ],
+  "在左侧「插件」页可一键安装平台专属提取器、Webhook 流转脚本与阅读器增强工具；单击任意插件卡片可查看功能详情与权限，也支持直接导入本地 .zip / .js 插件。": [
+    "在左側「外掛」頁可一鍵安裝平台專屬擷取器、Webhook 流轉腳本與閱讀器增強工具；單擊任意外掛卡片可檢視功能詳情與權限，也支援直接匯入本機 .zip / .js 外掛。",
+    "Visit 'Plugins' on the left rail to one-click install platform extractors, webhook bots, and reader tools; click any tile to view details/permissions, or import local .zip / .js packages.",
+    "左側の「プラグイン」から専用コード抽出器やWebhook連携、リーダー拡張をワンクリック導入できます。カードをクリックすると詳細と権限を確認でき、ローカルの .zip / .js も読み込めます。",
+    "왼쪽 '플러그인' 탭에서 플랫폼별 추출기, 웹훅 연동, 리더 도구를 원클릭 설치하세요. 카드를 클릭하면 상세 소개와 권한을 볼 수 있으며 로컬 .zip / .js 가져오기도 지원합니다.",
+    "Во вкладке «Плагины» слева в один клик устанавливаются экстракторы кодов, боты и инструменты чтения; клик по карточке открывает описание и права, также поддерживается импорт .zip / .js.",
+    "En «Complementos» puedes instalar en un clic extractores, bots Webhook y mejoras del lector; haz clic en cualquier tarjeta para ver sus detalles o importa paquetes .zip / .js locales.",
+    "Dans l'onglet « Extensions », installez en un clic des extracteurs, webhooks et outils de lecture ; cliquez sur une carte pour voir sa fiche ou importez vos fichiers .zip / .js."
+  ],
+  "前往插件中心": [
+    "前往外掛中心",
+    "Go to Plugins",
+    "プラグインへ移動",
+    "플러그인 센터로 이동",
+    "Открыть плагины",
+    "Ir a complementos",
+    "Aller aux extensions"
+  ],
+  "官方套件": [
+    "官方套件",
+    "Official Suite",
+    "公式スイート",
+    "공식 스위트",
+    "Официальный пакет",
+    "Suite oficial",
+    "Suite officielle"
+  ],
+  "在插件市场安装「iCloud 隐藏邮件别名套件」后自动在邮箱页解锁入口：内置弹窗登录一次 iCloud+ 即可免密直连同步云端全部隐私别名与历史来信，支持一键续期、跨号批量产号及后台定时自动补充别名。": [
+    "在外掛市場安裝「iCloud 隱藏郵件別名套件」後自動在信箱頁解鎖入口：內建彈窗登入一次 iCloud+ 即可免密直連同步雲端全部隱私別名與歷史來信，支援一鍵續期、跨號批次產號及背景定時自動補充別名。",
+    "Install 'iCloud Hide My Email Suite' from Plugins to unlock its workspace button: sign in to iCloud+ once via the built-in popup to sync all cloud aliases & historical emails passwordlessly, renew sessions, batch-create @icloud.com aliases, and run scheduled auto-generation.",
+    "マーケットで「iCloud 非公開メールエイリアススイート」を導入するとメール画面に専用ボタンが解放されます。内蔵ポップアップで一度iCloud+にログインするだけで全エイリアスと過去メールを同期し、ワンクリック更新・一括作成・定期自動生成が使えます。",
+    "마켓에서 'iCloud 나의 이메일 가리기 스위트'를 설치하면 메일함 화면에 전용 버튼이 열립니다. 내장 팝업으로 iCloud+에 한 번 로그인하면 모든 별칭과 이전 메일을 비밀번호 없이 동기화하고 원클릭 갱신, 일괄 생성, 예약 자동 생성을 사용할 수 있습니다.",
+    "Установите пакет «iCloud Hide My Email» в магазине плагинов: один вход в iCloud+ через встроенное окно синхронизирует все скрытые псевдонимы и историю писем без пароля, поддерживая продление сессии, массовое создание и автогенерацию по расписанию.",
+    "Instala la suite «Ocultar mi correo de iCloud» desde Complementos: inicia sesión una vez en iCloud+ para sincronizar todos tus alias e historial de correos sin contraseña, renovar sesión y crear alias en lote o por horario.",
+    "Installez la suite « Masquer mon adresse e-mail iCloud » : connectez-vous une fois à iCloud+ via la fenêtre intégrée pour synchroniser tous vos alias et anciens messages sans mot de passe, renouveler la session et générer des alias en lot."
+  ],
+  "代理 · API · 备份": [
+    "代理 · API · 備份",
+    "Proxy · API · Backup",
+    "プロキシ・API・バックアップ",
+    "프록시 · API · 백업",
+    "Прокси · API · Бэкап",
+    "Proxy · API · Copia",
+    "Proxy · API · Sauvegarde"
+  ],
+  "代理池防关联、本地取码 API 与安全迁移": [
+    "代理池防關聯、本機取碼 API 與安全遷移",
+    "Anti-Correlation Proxy Pool, Local OTP API & Encrypted Migration",
+    "プロキシプール分離・ローカルコード取得API・暗号化移行",
+    "프록시 풀 분리, 로컬 인증코드 API 및 암호화 마이그레이션",
+    "Пул прокси, локальный HTTP API для кодов и шифрованный перенос",
+    "Pool de proxies, API local de códigos y migración cifrada",
+    "Pool de proxys, API locale de codes et migration chiffrée"
+  ],
+  "满足自动化脚本对接与跨电脑全量无损迁移需求": [
+    "滿足自動化腳本對接與跨電腦全量無損遷移需求",
+    "Ready for automation script integration and lossless cross-PC migration",
+    "自動化スクリプト連携や別PCへの完全データ移行に標準対応",
+    "자동화 스크립트 연동 및 PC 간 무손실 전체 데이터 이전 완벽 지원",
+    "Готовая интеграция со скриптами автоматизации и полный перенос между ПК",
+    "Listo para integración con scripts de automatización y migración completa entre equipos",
+    "Prêt pour l'intégration de scripts d'automatisation et la migration complète entre ordinateurs"
+  ],
+  "防风控": [
+    "防風控",
+    "Anti-Rate-Limit",
+    "制限対策",
+    "차단 방지",
+    "Защита от банов",
+    "Antirriesgo",
+    "Anti-blocage"
+  ],
+  "SOCKS5 / HTTP 代理池与单 IP 并发限额": [
+    "SOCKS5 / HTTP 代理池與單 IP 並行限額",
+    "SOCKS5 / HTTP Proxy Pool & Per-IP Account Cap",
+    "SOCKS5 / HTTP プロキシプールと単一IP上限管理",
+    "SOCKS5 / HTTP 프록시 풀 및 단일 IP 계정 한도",
+    "Пул прокси SOCKS5 / HTTP и лимит аккаунтов на один IP",
+    "Pool de proxies SOCKS5 / HTTP y límite por IP",
+    "Pool de proxys SOCKS5 / HTTP et quota par IP"
+  ],
+  "在「设置 → 代理池管理」支持批量粘贴导入代理、配置远程 API 提取、一键并发测速，并可设置「单代理 IP 最大绑定账号数」防止同 IP 登录过多账号触发风控。": [
+    "在「設定 → 代理池管理」支援批次貼上匯入代理、設定遠端 API 擷取、一鍵並行測速，並可設定「單代理 IP 最大綁定帳號數」防止同 IP 登入過多帳號觸發風控。",
+    "In Settings → Proxy Pool, batch-paste proxies, pull from a remote API, run concurrent latency tests, and cap max accounts per IP to prevent rate-limiting or correlation.",
+    "「設定 → プロキシ管理」でプロキシの一括貼付、外部API取得、一括速度テストが可能。「1つのプロキシIPあたりの最大アカウント数」を制限して同一IP集中による凍結を防げます。",
+    "'설정 → 프록시 풀 관리'에서 프록시 일괄 붙여넣기, 원격 API 추출, 동시 속도 측정을 지원하며, 동일 IP 과다 접속 차단을 막기 위해 'IP당 최대 계정 수'를 제한할 수 있습니다.",
+    "В «Настройки → Пул прокси» доступны массовая вставка, загрузка по API, замер пинга и лимит числа аккаунтов на один IP для защиты от блокировок.",
+    "En «Configuración → Pool de proxies» puedes importar proxies en lote, extraer por API, medir latencia y limitar cuántas cuentas comparten una misma IP.",
+    "Dans « Paramètres → Pool de proxys », importez des proxys en lot, récupérez via API, testez la latence et limitez le nombre de comptes par IP."
+  ],
+  "自动化对接": [
+    "自動化對接",
+    "Automation API",
+    "自動化API連携",
+    "자동화 연동",
+    "Интеграция API",
+    "API local",
+    "API locale"
+  ],
+  "本地 HTTP 极速取码 API 服务": [
+    "本機 HTTP 極速取碼 API 服務",
+    "Local HTTP Instant Verification Code API",
+    "ローカル HTTP 高速コード取得 API サーバー",
+    "로컬 HTTP 초고속 인증코드 API 서버",
+    "Локальный HTTP API-сервер для получения кодов",
+    "Servidor API HTTP local para obtener códigos",
+    "Serveur API HTTP local de récupération de codes"
+  ],
+  "在「设置 → 本地 API」开启后（仅监听本机 127.0.0.1 并受 Bearer Token 与锁屏保护），在任意账号或泛解析子号右键即可「复制专属取码 API 直链」供 Python / 自动化脚本调用。": [
+    "在「設定 → 本機 API」開啟後（僅監聽本機 127.0.0.1 並受 Bearer Token 與鎖屏保護），在任意帳號或泛解析子號右鍵即可「複製專屬取碼 API 直鏈」供 Python / 自動化腳本呼叫。",
+    "Enable in Settings → Local API (bound strictly to 127.0.0.1 with Bearer Token & lock-screen protection), then right-click any mailbox or Catch-All alias to copy its direct code-fetching URL for Python or browser scripts.",
+    "「設定 → ローカルAPI」で有効化後（127.0.0.1限定・トークン＆画面ロック保護付き）、任意のアカウントやサブアドレスを右クリックして専用コード取得API URLをコピーし、Python等のスクリプトから呼び出せます。",
+    "'설정 → 로컬 API'에서 활성화하면(127.0.0.1 전용, 토큰 및 화면 잠금 보호 적용) 계정이나 하위 주소를 우클릭해 Python 및 자동화 스크립트용 전용 코드 조회 URL을 바로 복사할 수 있습니다.",
+    "Включите в «Настройки → Локальный API» (слушает только 127.0.0.1, защищён токеном и блокировкой экрана), затем кликните правой кнопкой по аккаунту, чтобы скопировать прямую ссылку API для Python-скриптов.",
+    "Actívalo en «Configuración → API local» (solo 127.0.0.1 con token y bloqueo) y haz clic derecho en cualquier cuenta o subdirección para copiar su enlace directo de consulta para scripts.",
+    "Activez dans « Paramètres → API locale » (limité à 127.0.0.1 avec jeton et verrouillage), puis faites un clic droit sur un compte pour copier son lien direct utilisable dans vos scripts Python."
+  ],
+  "硬件级加密": [
+    "硬體級加密",
+    "Hardware-Backed Crypto",
+    "ハードウェア暗号化",
+    "하드웨어급 암호화",
+    "Шифрование DPAPI",
+    "Cifrado local",
+    "Chiffrement matériel"
+  ],
+  "本机 DPAPI 加密与 .mdbak 跨设备迁移包": [
+    "本機 DPAPI 加密與 .mdbak 跨裝置遷移包",
+    "Local DPAPI Encryption & .mdbak Cross-Device Backup",
+    "ローカル DPAPI 暗号化と .mdbak 機種変更バックアップ",
+    "로컬 DPAPI 암호화 및 .mdbak 기기 이전 백업",
+    "Локальное шифрование DPAPI и архив переноса .mdbak",
+    "Cifrado local DPAPI y paquete de migración .mdbak",
+    "Chiffrement local DPAPI et archive de migration .mdbak"
+  ],
+  "所有密码、Refresh Token、iCloud 会话 Cookie 与 2FA 密钥在本机均由 Windows DPAPI + AES-256-GCM 加密保护。换电脑时通过左侧「导出 → 导出加密迁移包 (.mdbak)」设置主密码即可完整迁移账号、分组、代理与插件状态。": [
+    "所有密碼、Refresh Token、iCloud 工作階段 Cookie 與 2FA 金鑰在本機均由 Windows DPAPI + AES-256-GCM 加密保護。換電腦時透過左側「匯出 → 匯出加密遷移包 (.mdbak)」設定主密碼即可完整遷移帳號、分組、代理與外掛狀態。",
+    "All passwords, Refresh Tokens, iCloud cookies, and 2FA secrets are encrypted locally via Windows DPAPI + AES-256-GCM. When switching PCs, use Left Rail → Export → Encrypted Backup (.mdbak) with a master password to migrate all accounts, groups, proxies, and plugins.",
+    "パスワード、Refresh Token、iCloud Cookie、2FA鍵はすべてWindows DPAPI + AES-256-GCMで暗号化保存されます。PC移行時は左メニュー「出力 → 暗号化移行パック(.mdbak)」にマスターパスワードを設定するだけでアカウント・プロキシ・プラグイン状態を丸ごと移行できます。",
+    "모든 비밀번호, Refresh Token, iCloud 쿠키, 2FA 시크릿은 Windows DPAPI + AES-256-GCM으로 안전하게 암호화됩니다. PC를 옮길 때는 왼쪽 '내보내기 → 암호화 백업(.mdbak)'으로 마스터 비밀번호를 설정해 계정, 그룹, 프록시, 플러그인을 한 번에 이전하세요.",
+    "Все пароли, Refresh Token, Cookie iCloud и ключи 2FA защищены локально через Windows DPAPI + AES-256-GCM. Для переноса на другой ПК используйте «Экспорт → Зашифрованный бэкап (.mdbak)» с мастер-паролем.",
+    "Todas las contraseñas, Refresh Tokens, cookies de iCloud y claves 2FA se cifran con Windows DPAPI + AES-256-GCM. Para cambiar de PC, exporta un paquete cifrado (.mdbak) con contraseña maestra.",
+    "Tous les mots de passe, Refresh Tokens, cookies iCloud et clés 2FA sont chiffrés via Windows DPAPI + AES-256-GCM. Pour changer de PC, exportez une archive chiffrée (.mdbak) protégée par mot de passe maître."
+  ],
+  "快捷键与排查": [
+    "快速鍵與排查",
+    "Shortcuts & FAQ",
+    "ショートカット・FAQ",
+    "단축키 · 문제 해결",
+    "Клавиши и FAQ",
+    "Atajos y dudas",
+    "Raccourcis et FAQ"
+  ],
+  "全局效率快捷键与常见问题速查": [
+    "全域效率快速鍵與常見問題速查",
+    "Keyboard Shortcuts & Troubleshooting FAQ",
+    "ショートカット一覧とよくある質問",
+    "전역 단축키 및 자주 묻는 질문",
+    "Горячие клавиши и ответы на частые вопросы",
+    "Atajos de teclado y solución de problemas frecuentes",
+    "Raccourcis clavier et dépannage rapide"
+  ],
+  "全键盘极速刷信流与高频疑问解答": [
+    "全鍵盤極速刷信流與高頻疑問解答",
+    "Full-keyboard mail navigation and quick answers to common questions",
+    "キーボード完結の高速メール操作とトラブル解決ガイド",
+    "키보드 중심의 초고속 메일 탐색 및 자주 겪는 문제 해결",
+    "Быстрая навигация с клавиатуры и решение типичных ситуаций",
+    "Navegación ultrarrápida con teclado y respuestas rápidas",
+    "Navigation rapide au clavier et réponses aux questions fréquentes"
+  ],
+  "常见排查 1": [
+    "常見排查 1",
+    "FAQ 1",
+    "よくある質問 1",
+    "FAQ 1",
+    "Вопрос 1",
+    "Duda 1",
+    "FAQ 1"
+  ],
+  "为什么单号能正常收邮件，批量测活或批量取件却提示超时/失败？": [
+    "為什麼單號能正常收郵件，批次測活或批次取件卻提示逾時/失敗？",
+    "Why does single-account sync work while batch fetch or alive-check times out?",
+    "単体では受信できるのに、一括チェックや一括受信でタイムアウトになるのはなぜですか？",
+    "단일 계정은 수신되는데 일괄 생존 검사나 일괄 수신 시 시간 초과/실패가 뜨는 이유는?",
+    "Почему один ящик проверяется нормально, а при массовой проверке возникают таймауты?",
+    "¿Por qué una cuenta individual funciona pero la recepción o verificación por lotes da tiempo agotado?",
+    "Pourquoi un compte seul fonctionne-t-il alors que la vérification en lot échoue ou expire ?"
+  ],
+  "通常是因为同一本机 IP 短时间内并发连接过多邮箱触发了微软或服务商的瞬时连接频率限制。建议将顶栏「线程」调低至 3~5，或在设置中开启 SOCKS5/HTTP 代理池轮询。": [
+    "通常是因為同一本機 IP 短時間內並行連線過多信箱觸發了微軟或服務商的瞬時連線頻率限制。建議將頂欄「執行緒」調低至 3~5，或在設定中開啟 SOCKS5/HTTP 代理池輪詢。",
+    "Connecting to too many mailboxes simultaneously from a single local IP often triggers provider rate limits. Lower 'Threads' in the top bar to 3–5, or enable SOCKS5/HTTP proxy rotation in Settings.",
+    "同一IPから短時間に多数のメールボックスへ同時接続するとプロバイダ側の接続頻度制限にかかります。上部の「スレッド数」を3〜5に下げるか、設定でSOCKS5/HTTPプロキシローテーションを有効にしてください。",
+    "동일한 로컬 IP에서 짧은 시간에 너무 많은 메일함에 동시 접속하면 서비스 제공자의 속도 제한이 걸릴 수 있습니다. 상단 '스레드'를 3~5로 낮추거나 설정에서 SOCKS5/HTTP 프록시 풀 순환을 켜세요.",
+    "Слишком много одновременных подключений с одного IP вызывает временное ограничение со стороны почтового сервиса. Снизьте число потоков сверху до 3–5 или включите ротацию пула прокси SOCKS5/HTTP.",
+    "Conectar demasiadas cuentas a la vez desde una misma IP suele activar límites de frecuencia del proveedor. Baja los «Hilos» superiores a 3–5 o activa la rotación de proxies SOCKS5/HTTP.",
+    "Trop de connexions simultanées depuis une même IP déclenche souvent une limitation chez le fournisseur. Réduisez les « Threads » à 3–5 ou activez la rotation de proxys SOCKS5/HTTP."
+  ],
+  "常见排查 2": [
+    "常見排查 2",
+    "FAQ 2",
+    "よくある質問 2",
+    "FAQ 2",
+    "Вопрос 2",
+    "Duda 2",
+    "FAQ 2"
+  ],
+  "如何把本地某封或全部邮件重新从服务器拉取一遍？": [
+    "如何把本機某封或全部郵件重新從伺服器拉取一遍？",
+    "How can I re-fetch deleted or historical emails from the server again?",
+    "削除したメールや過去のメールをサーバーから再取得するには？",
+    "로컬에서 지운 메일이나 전체 메일을 서버에서 다시 받아오려면?",
+    "Как повторно загрузить удалённое письмо или всю историю с сервера?",
+    "¿Cómo volver a descargar del servidor un correo borrado localmente o todo el buzón?",
+    "Comment retélécharger depuis le serveur un e-mail supprimé localement ou tout l'historique ?"
+  ],
+  "在邮件上点击删除时勾选高级选项「不写入防重拉墓碑（下次取件允许重新拉回）」，或右键点击该邮箱账号选择「更多诊断与维护 → 清空本地邮件缓存」即可重置同步游标。": [
+    "在郵件上點擊刪除時勾選進階選項「不寫入防重拉墓碑（下次取件允許重新拉回）」，或右鍵點擊該信箱帳號選擇「更多診斷與維護 → 清空本機郵件快取」即可重設同步游標。",
+    "Check 'Allow re-fetching on next sync (skip tombstone)' when deleting a message, or right-click the account → 'More Diagnostics → Clear Local Mail Cache' to reset its sync cursor.",
+    "メール削除時に「次回受信での再取得を許可（トゥームストーンを記録しない）」を選ぶか、アカウント右クリック →「詳細診断と保守 → ローカルメールキャッシュを消去」で同期カーソルをリセットできます。",
+    "메일 삭제 시 '다음 수신 시 재수신 허용' 옵션을 체크하거나, 계정 우클릭 → '추가 진단 및 유지보수 → 로컬 메일 캐시 비우기'를 선택하면 동기화 커서가 초기화됩니다.",
+    "При удалении письма отметьте опцию повторной загрузки без метки удаления либо кликните правой кнопкой по аккаунту → «Диагностика → Очистить локальный кэш писем» для сброса курсора синхронизации.",
+    "Al borrar un correo marca la opción de permitir re-descarga, o haz clic derecho en la cuenta → «Más diagnóstico → Vaciar caché local de correos» para reiniciar el cursor.",
+    "Lors de la suppression, cochez l'option autorisant la re-récupération, ou faites un clic droit sur le compte → « Plus de diagnostics → Vider le cache local » pour réinitialiser le curseur."
+  ],
+  "常见排查 3": [
+    "常見排查 3",
+    "FAQ 3",
+    "よくある質問 3",
+    "FAQ 3",
+    "Вопрос 3",
+    "Duda 3",
+    "FAQ 3"
+  ],
+  "暗色主题下部分 HTML 营销邮件排版发暗或想看原色白底怎么办？": [
+    "暗色主題下部分 HTML 行銷郵件排版發暗或想看原色白底怎麼辦？",
+    "How do I view an HTML email on its original white paper background in dark themes?",
+    "ダークテーマで一部のHTMLメールを元の白背景で表示したい場合は？",
+    "다크 테마에서 특정 HTML 메일을 원본 흰색 배경으로 보고 싶다면?",
+    "Как переключить HTML-письмо на оригинальный белый фон в тёмной теме?",
+    "¿Cómo ver un correo HTML con su fondo blanco original estando en un tema oscuro?",
+    "Comment afficher un e-mail HTML sur son fond blanc d'origine en thème sombre ?"
+  ],
+  "阅读器右上角工具槽内置了「月亮 / 太阳」一键切换按钮，点击即可在「智能护眼暗色适配」与「原色白底纸张」之间即时切换。": [
+    "閱讀器右上角工具槽內建了「月亮 / 太陽」一鍵切換按鈕，點擊即可在「智慧護眼暗色適配」與「原色白底紙張」之間即時切換。",
+    "Click the Moon / Sun toggle button in the top-right reader toolbar to switch instantly between Smart Dark Adaptation and Original White Paper.",
+    "リーダー右上のツールバーにある「月 / 太陽」アイコンをクリックすると、「スマートダーク適応」と「オリジナル白背景」を即座に切り替えられます。",
+    "리더 우측 상단 도구 모음의 '달 / 해' 아이콘을 클릭하면 '스마트 다크 적응'과 '원본 흰색 배경' 사이를 즉시 전환할 수 있습니다.",
+    "Нажмите кнопку с иконкой Луны / Солнца в правом верхнем углу панели чтения для мгновенного переключения между умной тёмной адаптацией и исходным белым листом.",
+    "Haz clic en el icono de Luna / Sol en la esquina superior derecha del lector para alternar al instante entre adaptación oscura inteligente y papel blanco original.",
+    "Cliquez sur l'icône Lune / Soleil en haut à droite du lecteur pour basculer instantanément entre l'adaptation sombre intelligente et le fond blanc d'origine."
+  ],
+  "全局命令面板 / 全库邮件正文秒搜": [
+    "全域命令面板 / 全庫郵件內文秒搜",
+    "Command Palette & Full-Text Mail Search",
+    "コマンドパレット / 全メール本文検索",
+    "전역 명령 팔레트 / 전체 메일 본문 검색",
+    "Палитра команд и полнотекстовый поиск писем",
+    "Paleta de comandos y búsqueda de texto completo",
+    "Palette de commandes et recherche plein texte"
+  ],
+  "主界面直接粘贴剪贴板自动识别批量导号": [
+    "主畫面直接貼上剪貼簿自動識別批次導號",
+    "Smart paste credentials directly on main screen to batch-import",
+    "メイン画面で直接貼り付けてアカウントを一括認識インポート",
+    "메인 화면에서 바로 붙여넣어 클립보드 계정 일괄 가져오기",
+    "Умная вставка аккаунтов прямо в главном окне",
+    "Pegado directo en pantalla principal para importar cuentas",
+    "Collage direct sur l'écran principal pour importer des comptes"
+  ],
+  "打开添加邮箱弹窗": [
+    "開啟新增信箱彈窗",
+    "Open Add Account dialog",
+    "メール追加ダイアログを開く",
+    "메일 계정 추가 창 열기",
+    "Открыть окно добавления почты",
+    "Abrir ventana para añadir cuenta",
+    "Ouvrir la fenêtre d'ajout de compte"
+  ],
+  "立即开始全量并发取件": [
+    "立即開始全量並行取件",
+    "Start concurrent fetch for all accounts",
+    "全アカウントの一括並列受信を開始",
+    "전체 계정 동시 메일 수신 시작",
+    "Запустить параллельную проверку всех ящиков",
+    "Iniciar recepción concurrente de todas las cuentas",
+    "Lancer la récupération parallèle de tous les comptes"
+  ],
+  "原地极速刷新当前选中邮箱新邮件": [
+    "原地極速重新整理目前選取信箱新郵件",
+    "Quick-refresh new mail for selected account",
+    "選択中アカウントの新着メールを即座に更新",
+    "선택한 메일함의 새 메일 즉시 새로고침",
+    "Быстро обновить выбранный почтовый ящик",
+    "Actualizar al instante la cuenta seleccionada",
+    "Actualiser immédiatement le compte sélectionné"
+  ],
+  "在邮件列表中极速上下切换阅读信件": [
+    "在郵件列表中極速上下切換閱讀信件",
+    "Rapidly navigate next / previous message",
+    "メール一覧で前後のメールへ高速移動",
+    "메일 목록에서 위아래로 빠르게 편지 이동",
+    "Быстрый переход к следующему / предыдущему письму",
+    "Navegar rápido al correo siguiente / anterior",
+    "Passer rapidement au message suivant / précédent"
+  ],
+  "一键复制当前阅读邮件的验证码或激活链接": [
+    "一鍵複製目前閱讀郵件的驗證碼或啟用連結",
+    "Copy verification code or activation link of open email",
+    "表示中メールの認証コードまたは有効化リンクをコピー",
+    "현재 열람 중인 메일의 인증코드 또는 링크 복사",
+    "Скопировать код или ссылку из открытого письма",
+    "Copiar código o enlace del correo actual",
+    "Copier le code ou le lien de l'e-mail affiché"
+  ],
+  "切换当前邮件「星标收藏」/「已读未读」": [
+    "切換目前郵件「星號收藏」/「已讀未讀」",
+    "Toggle Starred / Read-Unread on open email",
+    "表示中メールのスター / 既読・未読を切替",
+    "현재 메일의 별표 / 읽음·안읽음 전환",
+    "Переключить звезду / прочитано для текущего письма",
+    "Alternar destacado / leído en el correo actual",
+    "Basculer étoile / lu-non lu sur le message actif"
+  ],
+  "快捷回复 / 转发当前阅读邮件": [
+    "快捷回覆 / 轉寄目前閱讀郵件",
+    "Reply / Forward open email",
+    "表示中メールに返信 / 転送",
+    "현재 메일 답장 / 전달",
+    "Ответить / переслать открытое письмо",
+    "Responder / reenviar el correo actual",
+    "Répondre / transférer le message actif"
+  ],
+  "删除选中或批量勾选的邮件（可选同步删远端）": [
+    "刪除選取或批次勾選的郵件（可選同步刪遠端）",
+    "Delete selected or checked emails (with optional server delete)",
+    "選択/チェックしたメールを削除（サーバー同期削除も選択可）",
+    "선택하거나 체크한 메일 삭제 (원격 서버 동시 삭제 선택 가능)",
+    "Удалить выбранные письма (с опцией удаления на сервере)",
+    "Eliminar correos seleccionados (opcionalmente también del servidor)",
+    "Supprimer les messages sélectionnés (suppression serveur en option)"
+  ],
+  "全局老板键：一键呼出或隐藏主窗口至托盘": [
+    "全域老闆鍵：一鍵呼出或隱藏主視窗至系統匣",
+    "Global Boss Key: summon or hide main window to tray",
+    "グローバルボスキー：メイン画面の表示/トレイ格納を切替",
+    "전역 보스 키: 메인 창 호출 또는 트레이로 즉시 숨기기",
+    "Глобальная клавиша: показать или скрыть окно в трей",
+    "Tecla rápida global: mostrar u ocultar ventana en la bandeja",
+    "Touche patron globale : afficher ou masquer la fenêtre dans la barre système"
+  ],
+  "全局盲复热键：后台直接复制最新收到的验证码": [
+    "全域盲複熱鍵：背景直接複製最新收到的驗證碼",
+    "Global Hotkey: copy latest verification code in background",
+    "グローバルホットキー：バックグラウンドで最新認証コードをコピー",
+    "전역 단축키: 백그라운드에서 최신 인증코드 즉시 복사",
+    "Глобальная клавиша: скопировать последний полученный код в фоне",
+    "Atajo global: copiar en segundo plano el último código recibido",
+    "Raccourci global : copier en arrière-plan le dernier code reçu"
+  ],
+  "立即锁定隐私屏幕（未设 PIN 时切换运行日志）": [
+    "立即鎖定隱私螢幕（未設 PIN 時切換執行日誌）",
+    "Lock privacy screen immediately (toggles logs if no PIN is set)",
+    "プライバシー画面を即時ロック（PIN未設定時はログ開閉）",
+    "개인정보 화면 즉시 잠금 (PIN 미설정 시 실행 로그 토글)",
+    "Мгновенно заблокировать экран (или открыть логи, если PIN не задан)",
+    "Bloquear pantalla al instante (o alternar registros si no hay PIN)",
+    "Verrouiller l'écran immédiatement (ou afficher les journaux sans PIN)"
+  ],
+  "MailDesk 使用说明与操作指南": [
+    "MailDesk 使用說明與操作指南",
+    "MailDesk User Guide & Handbook",
+    "MailDesk 使い方ガイド",
+    "MailDesk 사용 설명서 및 가이드",
+    "Руководство пользователя MailDesk",
+    "Guía de uso de MailDesk",
+    "Guide d'utilisation MailDesk"
+  ],
+  "核心工作流 · 邮箱授权说明 · 效率快捷键速查": [
+    "核心工作流 · 信箱授權說明 · 效率快速鍵速查",
+    "Core Workflows · Mailbox Auth Setup · Keyboard Shortcuts",
+    "基本ワークフロー・メール認証手順・ショートカット一覧",
+    "핵심 워크플로 · 메일 인증 안내 · 단축키 모음",
+    "Основные сценарии · Настройка почты · Горячие клавиши",
+    "Flujos clave · Autenticación de correo · Atajos de teclado",
+    "Flux essentiels · Authentification mail · Raccourcis clavier"
+  ],
+  "搜索功能或快捷键…": [
+    "搜尋功能或快速鍵…",
+    "Search guide or shortcuts…",
+    "機能やショートカットを検索…",
+    "기능 또는 단축키 검색…",
+    "Поиск по функциям и клавишам…",
+    "Buscar función o atajo…",
+    "Rechercher une fonction ou un raccourci…"
+  ],
+  "未找到匹配的说明条目": [
+    "未找到匹配的說明條目",
+    "No matching guide entries found",
+    "一致するガイド項目が見つかりません",
+    "일치하는 설명 항목이 없습니다",
+    "Подходящие разделы не найдены",
+    "No se encontraron entradas coincidentes",
+    "Aucune rubrique correspondante trouvée"
+  ],
+  "匹配的快捷键": [
+    "匹配的快速鍵",
+    "Matching Shortcuts",
+    "一致したショートカット",
+    "일치하는 단축키",
+    "Подходящие горячие клавиши",
+    "Atajos coincidentes",
+    "Raccourcis correspondants"
+  ],
+  "高频键盘快捷键速查": [
+    "高頻鍵盤快速鍵速查",
+    "Essential Keyboard Shortcuts",
+    "よく使うキーボードショートカット",
+    "자주 쓰는 키보드 단축키",
+    "Основные горячие клавиши",
+    "Atajos de teclado esenciales",
+    "Raccourcis clavier essentiels"
+  ],
+  "常见问题快速排查": [
+    "常見問題快速排查",
+    "Frequently Asked Questions",
+    "よくある質問とトラブル解決",
+    "자주 묻는 질문 및 해결 방법",
+    "Частые вопросы и диагностика",
+    "Preguntas frecuentes y solución rápida",
+    "Questions fréquentes et dépannage"
+  ],
+  "使用说明与快捷键指南": [
+    "使用說明與快速鍵指南",
+    "User Guide & Keyboard Shortcuts",
+    "使い方ガイドとショートカット",
+    "사용 설명서 및 단축키 가이드",
+    "Руководство и горячие клавиши",
+    "Guía de uso y atajos",
+    "Guide d'utilisation et raccourcis"
+  ],
+  "说明": [
+    "說明",
+    "Guide",
+    "ガイド",
+    "가이드",
+    "Гайд",
+    "Guía",
+    "Guide"
+  ],
   "最大登录间隔不能小于最小登录间隔": [
     "最大登入間隔不能小於最小登入間隔",
     "Max login delay cannot be less than min login delay",
@@ -15414,15 +17889,6 @@ export const TEMPLATE_DICT: Record<string, LocaleTuple7> = {
     "Push {0}",
     "Push {0}"
   ],
-  "{0}{1}内容{2}": [
-    "{0}{1}內容{2}",
-    "{0} {1} content {2}",
-    "{0}{1}内容{2}",
-    "{0} {1} 내용 {2}",
-    "{0} {1} содержимое {2}",
-    "{0} {1} contenido {2}",
-    "{0} {1} contenu {2}"
-  ],
   "{0}分": [
     "{0}分",
     "{0}m",
@@ -15495,15 +17961,6 @@ export const TEMPLATE_DICT: Record<string, LocaleTuple7> = {
     "· Código {0}",
     "· Code {0}"
   ],
-  "● 正在监听剪贴板：请在浏览器复制新生成的{0}{1}授权码，切回本窗口即可自动填入…": [
-    "● 正在監聽剪貼簿：請於瀏覽器複製新產生的{0}{1}授權碼，切回本視窗即可自動填入…",
-    "● Watching clipboard: copy the newly generated {0}{1} app password in your browser and switch back to autofill…",
-    "● クリップボード監視中：ブラウザで発行した{0}{1}アプリパスワードをコピーして戻ると自動入力されます…",
-    "● 클립보드 감지 중: 브라우저에서 새로 발급한 {0}{1} 앱 비밀번호를 복사한 뒤 이 창으로 돌아오면 자동 입력됩니다…",
-    "● Ожидание буфера обмена: скопируйте пароль приложения {0}{1} в браузере и вернитесь в окно для автоподстановки…",
-    "● Escuchando portapapeles: copia la clave de aplicación {0}{1} en el navegador y vuelve a esta ventana para autocompletar…",
-    "● Écoute du presse-papiers : copiez le mot de passe d'application {0}{1} dans le navigateur puis revenez ici pour remplir…"
-  ],
   "⚡ {0} 新收 {1} 封邮件{2}": [
     "⚡ {0} 新收 {1} 封郵件{2}",
     "⚡ {0} received {1} new mail(s){2}",
@@ -15548,15 +18005,6 @@ export const TEMPLATE_DICT: Record<string, LocaleTuple7> = {
     "⚡ Код {0} скопирован",
     "⚡ Código {0} copiado",
     "⚡ Code {0} copié"
-  ],
-  "⚡ 批量静默激活完成：成功 {0} / {1}{2}": [
-    "⚡ 批次背景啟用完成：成功 {0} / {1}{2}",
-    "⚡ Batch silent activation done: {0} / {1} succeeded{2}",
-    "⚡ 一括サイレント有効化完了：成功 {0} / {1}{2}",
-    "⚡ 일괄 백그라운드 활성화 완료: 성공 {0} / {1}{2}",
-    "⚡ Пакетная активация завершена: {0} / {1}{2}",
-    "⚡ Activación silenciosa por lotes: {0} / {1} con éxito{2}",
-    "⚡ Activation silencieuse groupée : {0} / {1} réussis{2}"
   ],
   "⚡ 秒级接码 [{0}]{1}": [
     "⚡ 秒級接碼 [{0}]{1}",
@@ -15810,15 +18258,6 @@ export const TEMPLATE_DICT: Record<string, LocaleTuple7> = {
     "Grupo «{0}»",
     "Groupe « {0} »"
   ],
-  "切换主题：{0}{1}": [
-    "切換主題：{0}{1}",
-    "Switch Theme: {0}{1}",
-    "テーマ切替：{0}{1}",
-    "테마 전환: {0}{1}",
-    "Сменить тему: {0}{1}",
-    "Cambiar tema: {0}{1}",
-    "Changer de thème : {0}{1}"
-  ],
   "切换外观模式：跟随系统明暗自动切换{0}": [
     "切換外觀模式：跟隨系統明暗自動切換{0}",
     "Appearance Mode: Sync with System Light/Dark{0}",
@@ -15827,24 +18266,6 @@ export const TEMPLATE_DICT: Record<string, LocaleTuple7> = {
     "Режим оформления: автопереключение с системой{0}",
     "Modo de apariencia: sincronizar con el sistema{0}",
     "Mode d'apparence : suivre le mode clair/sombre système{0}"
-  ],
-  "切换至配对浅色主题：{0}{1}": [
-    "切換至配對淺色主題：{0}{1}",
-    "Switch to Paired Light Theme: {0}{1}",
-    "ペアのライトテーマへ切替：{0}{1}",
-    "페어링된 라이트 테마로 전환: {0}{1}",
-    "Переключить на парную светлую тему: {0}{1}",
-    "Cambiar al tema claro emparejado: {0}{1}",
-    "Passer au thème clair associé : {0}{1}"
-  ],
-  "切换至配对深色主题：{0}{1}": [
-    "切換至配對深色主題：{0}{1}",
-    "Switch to Paired Dark Theme: {0}{1}",
-    "ペアのダークテーマへ切替：{0}{1}",
-    "페어링된 다크 테마로 전환: {0}{1}",
-    "Переключить на парную тёмную тему: {0}{1}",
-    "Cambiar al tema oscuro emparejado: {0}{1}",
-    "Passer au thème sombre associé : {0}{1}"
   ],
   "删除命中邮件失败：{0}": [
     "刪除符合郵件失敗：{0}",
@@ -16025,24 +18446,6 @@ export const TEMPLATE_DICT: Record<string, LocaleTuple7> = {
     "От: {0} · Файл: {1}",
     "De: {0} · Archivo: {1}",
     "De : {0} · Fichier : {1}"
-  ],
-  "发件人：{0}·{1}{2}": [
-    "寄件者：{0}·{1}{2}",
-    "From: {0} · {1}{2}",
-    "差出人：{0} · {1}{2}",
-    "보낸 사람: {0} · {1}{2}",
-    "От: {0} · {1}{2}",
-    "De: {0} · {1}{2}",
-    "De : {0} · {1}{2}"
-  ],
-  "发件完成：成功 {0} / {1}{2}": [
-    "寄件完成：成功 {0} / {1}{2}",
-    "Sending complete: {0} / {1} succeeded{2}",
-    "送信完了：成功 {0} / {1}{2}",
-    "발송 완료: 성공 {0} / {1}{2}",
-    "Отправка завершена: {0} / {1}{2}",
-    "Envío completado: {0} / {1} con éxito{2}",
-    "Envoi terminé : {0} / {1} réussis{2}"
   ],
   "发件异常：{0}": [
     "寄件異常：{0}",
@@ -16917,15 +19320,6 @@ export const TEMPLATE_DICT: Record<string, LocaleTuple7> = {
     "Confirmo enviar este correo por separado desde las {0} cuentas seleccionadas",
     "Je confirme l'envoi séparé de cet e-mail depuis les {0} comptes sélectionnés"
   ],
-  "截取: {0}…{1}{2}": [
-    "擷取: {0}…{1}{2}",
-    "Extract: {0}…{1}{2}",
-    "抽出: {0}…{1}{2}",
-    "추출: {0}…{1}{2}",
-    "Извлечь: {0}…{1}{2}",
-    "Extraer: {0}…{1}{2}",
-    "Extraire : {0}…{1}{2}"
-  ],
   "打上：{0}": [
     "標上：{0}",
     "Tag: {0}",
@@ -17024,15 +19418,6 @@ export const TEMPLATE_DICT: Record<string, LocaleTuple7> = {
     "Приём {0}/{1}",
     "Recibiendo {0}/{1}",
     "Réception {0}/{1}"
-  ],
-  "收件人：{0}{1}": [
-    "收件人：{0}{1}",
-    "To: {0}{1}",
-    "宛先: {0}{1}",
-    "받는 사람: {0}{1}",
-    "Кому: {0}{1}",
-    "Para: {0}{1}",
-    "À : {0}{1}"
   ],
   "收取完成：新增 {0} 封邮件": [
     "收取完成：新增 {0} 封郵件",
@@ -17186,15 +19571,6 @@ export const TEMPLATE_DICT: Record<string, LocaleTuple7> = {
     "Фоновая загрузка версии v{0}…",
     "Descargando versión v{0} en segundo plano…",
     "Téléchargement de la v{0} en arrière-plan…"
-  ],
-  "正在轮换投递 ({0}/{1}) ·{2}{3}→ {4}": [
-    "正在輪替投遞 ({0}/{1}) ·{2}{3}→ {4}",
-    "Rotating delivery ({0}/{1}) ·{2}{3}→ {4}",
-    "ローテーション送信中 ({0}/{1}) ·{2}{3}→ {4}",
-    "순환 발송 중 ({0}/{1}) ·{2}{3}→ {4}",
-    "Отправка по кругу ({0}/{1}) ·{2}{3}→ {4}",
-    "Envío rotativo ({0}/{1}) ·{2}{3}→ {4}",
-    "Envoi rotatif ({0}/{1}) ·{2}{3}→ {4}"
   ],
   "泛解析子号：全部 ({0} 个子号)": [
     "Catch-All 子帳號：全部 ({0} 個子帳號)",
@@ -17682,15 +20058,6 @@ export const TEMPLATE_DICT: Record<string, LocaleTuple7> = {
     "Enviando ({0}/{1})…",
     "Envoi rotatif ({0}/{1})…"
   ],
-  "轮换变量群发完成：成功 {0} / {1}{2}": [
-    "輪替變數群發完成：成功 {0} / {1}{2}",
-    "Rotating merge send complete: {0}/{1} sent{2}",
-    "差し込みローテーション配信完了: 成功 {0} / {1}{2}",
-    "순환 변수 발송 완료: 성공 {0} / {1}{2}",
-    "Рассылка завершена: успешно {0} / {1}{2}",
-    "Envío masivo completado: éxito {0} / {1}{2}",
-    "Envoi groupé terminé : {0} / {1} réussis{2}"
-  ],
   "轮换群发异常：{0}": [
     "輪替群發異常：{0}",
     "Rotating send error: {0}",
@@ -17987,15 +20354,6 @@ export const TEMPLATE_DICT: Record<string, LocaleTuple7> = {
     "{0}Проверка отправки SMTP",
     "{0}Prueba de envío SMTP",
     "{0}Test d'envoi SMTP"
-  ],
-  "{0}{1}个账号需关注": [
-    "{0}{1} 個帳號需關注",
-    "{0}{1} accounts need attention",
-    "{0}{1} 件のアカウントに要確認",
-    "{0}계정 {1}개 확인 필요",
-    "{0}Требуют внимания: {1}",
-    "{0}{1} cuentas requieren atención",
-    "{0}{1} comptes à vérifier"
   ],
   "{0}一键微软登录拿 Token": [
     "{0}一鍵微軟登入取得 Token",
@@ -18636,24 +20994,6 @@ export const TEMPLATE_DICT: Record<string, LocaleTuple7> = {
     "{0}Ocultar",
     "{0}Masquer"
   ],
-  "主题{0}{1}{2}·{3}{4}": [
-    "主旨{0}{1}{2}·{3}{4}",
-    "Subject{0}{1}{2}·{3}{4}",
-    "件名{0}{1}{2}·{3}{4}",
-    "제목{0}{1}{2}·{3}{4}",
-    "Тема{0}{1}{2}·{3}{4}",
-    "Asunto{0}{1}{2}·{3}{4}",
-    "Objet{0}{1}{2}·{3}{4}"
-  ],
-  "共 {0}条结果（涉及{1}{2}封邮件）": [
-    "共 {0} 筆結果（涉及{1}{2}封郵件）",
-    "{0} results (across {1}{2} emails)",
-    "計 {0} 件の結果（{1}{2}通のメール）",
-    "총 {0}건의 결과 (메일 {1}{2}통 관련)",
-    "Результатов: {0} (писем: {1}{2})",
-    "{0} resultados (en {1}{2} correos)",
-    "{0} résultats (sur {1}{2} e-mails)"
-  ],
   "垃圾箱 {0}": [
     "垃圾桶 {0}",
     "Trash {0}",
@@ -18662,42 +21002,6 @@ export const TEMPLATE_DICT: Record<string, LocaleTuple7> = {
     "Корзина {0}",
     "Papelera {0}",
     "Corbeille {0}"
-  ],
-  "失败{0}{1}": [
-    "失敗{0}{1}",
-    "Failed{0}{1}",
-    "失敗{0}{1}",
-    "실패{0}{1}",
-    "Ошибок{0}{1}",
-    "Fallos{0}{1}",
-    "Échecs{0}{1}"
-  ],
-  "实时 IDLE{0}{1}": [
-    "即時 IDLE{0}{1}",
-    "Live IDLE{0}{1}",
-    "リアルタイム IDLE{0}{1}",
-    "실시간 IDLE{0}{1}",
-    "Live IDLE{0}{1}",
-    "IDLE en vivo{0}{1}",
-    "IDLE temps réel{0}{1}"
-  ],
-  "密码{0}{1}": [
-    "密碼{0}{1}",
-    "Password{0}{1}",
-    "パスワード{0}{1}",
-    "비밀번호{0}{1}",
-    "Пароль{0}{1}",
-    "Contraseña{0}{1}",
-    "Mot de passe{0}{1}"
-  ],
-  "当前 v{0}→ 最新{1}{2}": [
-    "目前 v{0} → 最新{1}{2}",
-    "Current v{0} → Latest{1}{2}",
-    "現在 v{0} → 最新{1}{2}",
-    "현재 v{0} → 최신{1}{2}",
-    "Текущая v{0} → Новая{1}{2}",
-    "Actual v{0} → Última{1}{2}",
-    "Actuelle v{0} → Dernière{1}{2}"
   ],
   "支持 {0}、{1}、{2}或任意空格/逗号分隔自由文本：": [
     "支援 {0}、{1}、{2} 或任意空格/逗號分隔自由文字：",
@@ -18708,15 +21012,6 @@ export const TEMPLATE_DICT: Record<string, LocaleTuple7> = {
     "Admite {0}, {1}, {2} o texto separado por espacios/comas:",
     "Prend en charge {0}, {1}, {2} ou texte séparé par espaces/virgules :"
   ],
-  "支持 {0}批量账号清单、{1}邮件原件阅读，或拖入{2}{3}全量加密迁移包一键解密恢复": [
-    "支援 {0} 批次帳號清單、{1} 郵件原件閱讀，或拖入 {2}{3} 全量加密遷移包一鍵解密還原",
-    "Drop {0} account lists, {1} email files to read, or {2}{3} encrypted backups to restore",
-    "{0} アカウント一覧、{1} メール閲覧、または {2}{3} 暗号化バックアップをドロップして復元",
-    "{0} 계정 목록, {1} 원본 메일 열람 또는 {2}{3} 암호화 백업 패키지를 드롭하여 즉시 복원",
-    "Поддержка списков аккаунтов {0}, чтения писем {1} или восстановления из архивов {2}{3}",
-    "Admite listas de cuentas {0}, lectura de correos {1} o copias cifradas {2}{3} para restaurar",
-    "Prend en charge les listes {0}, la lecture d'e-mails {1} ou les sauvegardes chiffrées {2}{3}"
-  ],
   "未读 {0}": [
     "未讀 {0}",
     "Unread {0}",
@@ -18725,24 +21020,6 @@ export const TEMPLATE_DICT: Record<string, LocaleTuple7> = {
     "Непрочит. {0}",
     "No leídos {0}",
     "Non lus {0}"
-  ],
-  "本机成功{0}{1}": [
-    "本機成功{0}{1}",
-    "Local OK{0}{1}",
-    "ローカル成功{0}{1}",
-    "로컬 성공{0}{1}",
-    "Локально ОК{0}{1}",
-    "Local OK{0}{1}",
-    "Local OK{0}{1}"
-  ],
-  "每行一条：支持{0}{1}或{2}{3}": [
-    "每行一條：支援{0}{1}或{2}{3}",
-    "One per line: supports {0}{1} or {2}{3}",
-    "1行に1件: {0}{1} または {2}{3} に対応",
-    "한 줄에 하나씩: {0}{1} 또는 {2}{3} 지원",
-    "По одному в строке: {0}{1} или {2}{3}",
-    "Uno por línea: admite {0}{1} o {2}{3}",
-    "Un par ligne : accepte {0}{1} ou {2}{3}"
   ],
   "确认删除 {0}吗？": [
     "確認刪除 {0} 嗎？",
@@ -18770,33 +21047,6 @@ export const TEMPLATE_DICT: Record<string, LocaleTuple7> = {
     "Откройте {0} в браузере и введите указанный выше код.",
     "Abra {0} en su navegador e introduzca el código anterior.",
     "Ouvrez {0} dans votre navigateur et saisissez le code ci-dessus."
-  ],
-  "账号{0}{1}": [
-    "帳號{0}{1}",
-    "Accounts{0}{1}",
-    "アカウント{0}{1}",
-    "계정{0}{1}",
-    "Аккаунты{0}{1}",
-    "Cuentas{0}{1}",
-    "Comptes{0}{1}"
-  ],
-  "邮件{0}{1}{2}": [
-    "郵件{0}{1}{2}",
-    "Emails{0}{1}{2}",
-    "メール{0}{1}{2}",
-    "메일{0}{1}{2}",
-    "Письма{0}{1}{2}",
-    "Correos{0}{1}{2}",
-    "E-mails{0}{1}{2}"
-  ],
-  "（未读{0}{1}）": [
-    "（未讀{0}{1}）",
-    "(Unread{0}{1})",
-    "（未読{0}{1}）",
-    "(안 읽음{0}{1})",
-    "(Непрочит.{0}{1})",
-    "(No leídos{0}{1})",
-    "(Non lus{0}{1})"
   ],
   "保存邮件备注失败：{0}": [
     "儲存郵件備註失敗：{0}",
@@ -18833,15 +21083,6 @@ export const TEMPLATE_DICT: Record<string, LocaleTuple7> = {
     "Удалено локально {0} писем, курсор сброшен (будут получены заново)",
     "Se quitaron {0} correos localmente y se reinició el cursor para re-recibir",
     "{0} e-mails retirés localement et curseur réinitialisé pour re-réception"
-  ],
-  "导入成功：新增 {0}，更新 {1}，重复跳过 {2}{3}": [
-    "匯入成功：新增 {0}，更新 {1}，重複跳過 {2}{3}",
-    "Import complete: {0} added, {1} updated, {2} duplicates skipped{3}",
-    "インポート完了：新規 {0}、更新 {1}、重複スキップ {2}{3}",
-    "가져오기 완료: 추가 {0}, 업데이트 {1}, 중복 건너뜀 {2}{3}",
-    "Импорт завершён: добавлено {0}, обновлено {1}, пропущено {2}{3}",
-    "Importación exitosa: {0} nuevos, {1} actualizados, {2} omitidos{3}",
-    "Import réussi : {0} ajoutés, {1} mis à jour, {2} doublons ignorés{3}"
   ],
   "（自动绑定专属代理 {0} 个）": [
     "（自動綁定專屬代理 {0} 個）",
@@ -19203,15 +21444,6 @@ export const TEMPLATE_DICT: Record<string, LocaleTuple7> = {
     "¿Implementar la regla \"{1}\" en {0} cuentas Outlook seleccionadas? Se ejecutará 24/7 en los servidores de Microsoft.",
     "Déployer la règle cloud « {1} » sur {0} comptes Outlook sélectionnés ? Elle s'exécutera 24h/24 sur les serveurs Microsoft."
   ],
-  "☁️ 批量下发完成：成功 {0}/{1}{2}": [
-    "☁️ 批次下發完成：成功 {0}/{1}{2}",
-    "☁️ Batch deploy complete: {0}/{1} succeeded{2}",
-    "☁️ 一括配信完了：成功 {0}/{1}{2}",
-    "☁️ 일괄 배포 완료: 성공 {0}/{1}{2}",
-    "☁️ Пакетная установка завершена: успешно {0}/{1}{2}",
-    "☁️ Implementación por lotes completada: {0}/{1} exitosas{2}",
-    "☁️ Déploiement par lot terminé : {0}/{1} réussis{2}"
-  ],
   "☁️ 云端规则「{0}」已写入微软服务器": [
     "☁️ 雲端規則「{0}」已寫入微軟伺服器",
     "☁️ Cloud rule \"{0}\" saved to Microsoft server",
@@ -19346,15 +21578,6 @@ export const TEMPLATE_DICT: Record<string, LocaleTuple7> = {
     "{0}Открыть окно смены пароля",
     "{0}Abrir ventana aislada de contraseña",
     "{0}Ouvrir la fenêtre isolée de mot de passe"
-  ],
-  "批量顺序排队改密进度：第{0}{1}/{2}{3}个（{4}）": [
-    "批次順序排隊改密進度：第{0}{1}/{2}{3}個（{4}）",
-    "Batch password queue:{0}{1}/{2}{3}({4})",
-    "一括パスワード変更順：{0}{1}/{2}{3}件目（{4}）",
-    "일괄 비밀번호 변경 순서:{0}{1}/{2}{3}번째 ({4})",
-    "Очередь смены пароля:{0}{1}/{2}{3}({4})",
-    "Cola de cambio de contraseña:{0}{1}/{2}{3}({4})",
-    "File de changement de mot de passe :{0}{1}/{2}{3}({4})"
   ],
   "{0}打开辅助邮箱 & 2FA 隔离配置窗口": [
     "{0}開啟輔助信箱 & 2FA 隔離設定視窗",
@@ -20112,6 +22335,267 @@ export const TEMPLATE_DICT: Record<string, LocaleTuple7> = {
     "{0}Alias iCloud",
     "{0}Alias iCloud"
   ],
+  "向插件沙箱传递上下文失败：{0}": [
+    "向外掛沙箱傳遞上下文失敗：{0}",
+    "Failed to pass context to plugin sandbox: {0}",
+    "プラグインサンドボックスへのコンテキスト送信に失敗しました：{0}",
+    "플러그인 샌드박스에 컨텍스트 전달 실패: {0}",
+    "Не удалось передать контекст в песочницу плагина: {0}",
+    "Error al enviar el contexto al entorno aislado del complemento: {0}",
+    "Échec de l'envoi du contexte au bac à sable de l'extension : {0}"
+  ],
+  "确认从工作台移除账号「{0}」({1}) 吗？此操作仅清理本地会话缓存，不会删除云端已有隐藏别名。": [
+    "確認從工作台移除帳號「{0}」({1}) 嗎？此操作僅清理本機工作階段快取，不會刪除雲端已有隱藏別名。",
+    "Remove account \"{0}\" ({1}) from workspace? This only clears the local session cache and will not delete existing Hide My Email aliases in iCloud.",
+    "ワークスペースからアカウント「{0}」({1}) を削除しますか？ローカルのセッションキャッシュのみ削除され、クラウド上の非公開エイリアスは削除されません。",
+    "워크스페이스에서 계정 \"{0}\" ({1})을(를) 제거하시겠습니까? 로컬 세션 캐시만 정리되며 클라우드의 기존 나의 이메일 가리기 별칭은 삭제되지 않습니다.",
+    "Удалить аккаунт «{0}» ({1}) из рабочей области? Это очистит только локальную сессию и не удалит существующие псевдонимы в облаке iCloud.",
+    "¿Quitar la cuenta «{0}» ({1}) del espacio de trabajo? Esto solo borra la sesión local y no eliminará los alias existentes en iCloud.",
+    "Retirer le compte « {0} » ({1}) de l'espace de travail ? Cela efface uniquement la session locale sans supprimer les alias existants sur iCloud."
+  ],
+  "确认从 Apple iCloud 云端永久删除隐藏邮件别名「{0}」吗？删除后该邮箱将彻底停止收信且不可恢复。": [
+    "確認從 Apple iCloud 雲端永久刪除隱藏郵件別名「{0}」嗎？刪除後該信箱將徹底停止收信且無法復原。",
+    "Permanently delete Hide My Email alias \"{0}\" from Apple iCloud? Once deleted, this address will stop receiving mail permanently and cannot be recovered.",
+    "Apple iCloud から非公開メールエイリアス「{0}」を完全に削除しますか？削除するとこのアドレスは受信を停止し、復元できません。",
+    "Apple iCloud 클라우드에서 나의 이메일 가리기 별칭 \"{0}\"을(를) 영구 삭제하시겠습니까? 삭제 후에는 메일 수신이 완전히 중단되며 복구할 수 없습니다.",
+    "Навсегда удалить скрытый псевдоним «{0}» из облака Apple iCloud? После удаления адрес перестанет принимать почту без возможности восстановления.",
+    "¿Eliminar permanentemente el alias «{0}» de Apple iCloud? Una vez eliminado, dejará de recibir correos de forma definitiva y no podrá recuperarse.",
+    "Supprimer définitivement l'alias « {0} » d'Apple iCloud ? Une fois supprimée, cette adresse ne recevra plus d'e-mails et ne pourra pas être restaurée."
+  ],
+  "{0}管理 iCloud 隐藏别名": [
+    "{0}管理 iCloud 隱藏別名",
+    "{0}Manage iCloud Hide My Email",
+    "{0}iCloud 非公開エイリアスを管理",
+    "{0}iCloud 나의 이메일 가리기 관리",
+    "{0}Управление псевдонимами iCloud",
+    "{0}Gestionar alias de iCloud",
+    "{0}Gérer les alias iCloud"
+  ],
+  "当前别名下的 {0} 封垃圾箱邮件": [
+    "目前別名下的 {0} 封垃圾信匣郵件",
+    "{0} junk messages under current alias",
+    "現在のエイリアスの迷惑メール {0} 通",
+    "현재 별칭의 스팸 메일 {0}통",
+    "{0} писем из спама для текущего псевдонима",
+    "{0} correos no deseados bajo el alias actual",
+    "{0} courriers indésirables sous l'alias actuel"
+  ],
+  "来源接收邮箱：{0}": [
+    "來源接收信箱：{0}",
+    "Source receiving inbox: {0}",
+    "受信元メールボックス：{0}",
+    "수신 원본 메일함: {0}",
+    "Входящий ящик-источник: {0}",
+    "Buzón receptor de origen: {0}",
+    "Boîte de réception source : {0}"
+  ],
+  "已自动跳过 {0} 个只收 Cookie 虚拟别名，请在其专属工作台校验会话": [
+    "已自動略過 {0} 個只收 Cookie 虛擬別名，請在其專屬工作台校驗工作階段",
+    "Skipped {0} receive-only Cookie virtual aliases; verify sessions in their dedicated workspace",
+    "受信専用 Cookie 仮想エイリアス {0} 件を自動スキップしました（専用ワークスペースでセッションを確認してください）",
+    "수신 전용 쿠키 가상 별칭 {0}개를 자동으로 건너뛰었습니다. 전용 워크스페이스에서 세션을 확인하세요",
+    "Пропущено {0} виртуальных Cookie-псевдонимов (проверяйте сессию в их рабочей области)",
+    "Se omitieron {0} alias virtuales de Cookie de solo recepción; verifica la sesión en su panel dedicado",
+    "{0} alias virtuels Cookie en réception seule ignorés ; vérifiez la session dans leur espace dédié"
+  ],
+  "归入「异常待处理」({0})": [
+    "歸入「異常待處理」({0})",
+    "Archive to Abnormal ({0})",
+    "「異常・要対応」へ移動 ({0})",
+    "'비정상 대기'로 분류 ({0})",
+    "В группу «Проблемные» ({0})",
+    "Mover a «Anomalías» ({0})",
+    "Classer dans « Anomalies » ({0})"
+  ],
+  "导出健康号 ({0})": [
+    "匯出健康號 ({0})",
+    "Export Healthy ({0})",
+    "正常アカウントを出力 ({0})",
+    "정상 계정 내보내기 ({0})",
+    "Экспорт рабочих ({0})",
+    "Exportar sanas ({0})",
+    "Exporter valides ({0})"
+  ],
+  "清理失效号 ({0})": [
+    "清理失效號 ({0})",
+    "Clean Invalid ({0})",
+    "無効アカウントを削除 ({0})",
+    "실패 계정 정리 ({0})",
+    "Удалить невалидные ({0})",
+    "Limpiar inválidas ({0})",
+    "Supprimer invalides ({0})"
+  ],
+  "● 正在监听剪贴板：请在浏览器复制新生成的 {0} 授权码，切回本窗口即可自动填入…": [
+    "● 正在監聽剪貼簿：請在瀏覽器複製新產生的 {0} 授權碼，切回本視窗即可自動填入…",
+    "● Watching clipboard: copy the newly generated {0} app password in your browser and switch back to auto-fill…",
+    "● クリップボード監視中：ブラウザで発行した {0} アプリパスワードをコピーしてこの画面に戻ると自動入力されます…",
+    "● 클립보드 감지 중: 브라우저에서 새로 생성한 {0} 앱 비밀번호를 복사한 뒤 이 창으로 돌아오면 자동 입력됩니다…",
+    "● Мониторинг буфера обмена: скопируйте созданный пароль приложения {0} в браузере и вернитесь в окно для автозаполнения…",
+    "● Escuchando portapapeles: copia la nueva contraseña de aplicación de {0} en el navegador y vuelve a esta ventana para autocompletar…",
+    "● Surveillance du presse-papiers : copiez le mot de passe d'application {0} généré dans le navigateur et revenez ici pour remplir automatiquement…"
+  ],
+  "正在监听剪贴板：请在浏览器复制新生成的 {0} 授权码，切回本窗口即可自动填入…": [
+    "正在監聽剪貼簿：請在瀏覽器複製新產生的 {0} 授權碼，切回本視窗即可自動填入…",
+    "Watching clipboard: copy the newly generated {0} app password in your browser and switch back to auto-fill…",
+    "クリップボード監視中：ブラウザで発行した {0} アプリパスワードをコピーしてこの画面に戻ると自動入力されます…",
+    "클립보드 감지 중: 브라우저에서 새로 생성한 {0} 앱 비밀번호를 복사한 뒤 이 창으로 돌아오면 자동 입력됩니다…",
+    "Мониторинг буфера обмена: скопируйте созданный пароль приложения {0} в браузере и вернитесь в окно для автозаполнения…",
+    "Escuchando portapapeles: copia la nueva contraseña de aplicación de {0} en el navegador y vuelve a esta ventana para autocompletar…",
+    "Surveillance du presse-papiers : copiez le mot de passe d'application {0} généré dans le navigateur et revenez ici pour remplir automatiquement…"
+  ],
+  "批量修改邮箱配置（已选 {0} 个账号）": [
+    "批次修改信箱設定（已選 {0} 個帳號）",
+    "Batch Edit Mailbox Settings ({0} selected)",
+    "メール設定の一括変更（{0} 件選択中）",
+    "메일함 설정 일괄 수정 ({0}개 계정 선택됨)",
+    "Массовое изменение настроек ({0} выбрано)",
+    "Edición por lotes de cuentas ({0} seleccionadas)",
+    "Modification groupée des comptes ({0} sélectionnés)"
+  ],
+  "已识别 {0} 人": [
+    "已識別 {0} 人",
+    "{0} recipients parsed",
+    "{0} 件の宛先を認識",
+    "{0}명 인식됨",
+    "Распознано: {0}",
+    "{0} destinatarios",
+    "{0} destinataires"
+  ],
+  "正在轮换投递 ({0}/{1})": [
+    "正在輪換投遞 ({0}/{1})",
+    "Rotating delivery ({0}/{1})",
+    "ローテーション送信中 ({0}/{1})",
+    "순환 발송 중 ({0}/{1})",
+    "Ротация отправки ({0}/{1})",
+    "Envío rotativo ({0}/{1})",
+    "Envoi par rotation ({0}/{1})"
+  ],
+  "成功 {0} · 失败 {1}": [
+    "成功 {0} · 失敗 {1}",
+    "Succeeded {0} · Failed {1}",
+    "成功 {0} · 失敗 {1}",
+    "성공 {0} · 실패 {1}",
+    "Успешно {0} · Ошибок {1}",
+    "Éxito {0} · Fallos {1}",
+    "Réussis {0} · Échecs {1}"
+  ],
+  "我确认使用所选 {0} 个邮箱分别发送这封邮件": [
+    "我確認使用所選 {0} 個信箱分別發送這封郵件",
+    "I confirm sending this email separately from each of the {0} selected accounts",
+    "選択した {0} 個のメールアカウントからそれぞれこのメールを送信することを確認します",
+    "선택한 {0}개 메일 계정으로 각각 이 메일을 발송함을 확인합니다",
+    "Подтверждаю отправку этого письма отдельно с каждого из {0} выбранных аккаунтов",
+    "Confirmo el envío de este correo por separado desde las {0} cuentas seleccionadas",
+    "Je confirme l'envoi séparé de cet e-mail depuis chacun des {0} comptes sélectionnés"
+  ],
+  "共 {0} 条结果（涉及 {1} 封邮件）": [
+    "共 {0} 條結果（涉及 {1} 封郵件）",
+    "{0} matches across {1} messages",
+    "合計 {0} 件の結果（{1} 通のメール）",
+    "총 {0}개 결과 ({1}통 메일 포함)",
+    "Всего {0} совпадений (в {1} письмах)",
+    "{0} resultados (en {1} correos)",
+    "{0} résultats (sur {1} e-mails)"
+  ],
+  "含 {0} 个附件": [
+    "含 {0} 個附件",
+    "{0} attachments",
+    "添付ファイル {0} 件",
+    "첨부파일 {0}개 포함",
+    "Вложений: {0}",
+    "Con {0} adjuntos",
+    "Avec {0} pièces jointes"
+  ],
+  "含 {0} 条激活链接": [
+    "含 {0} 條啟用連結",
+    "{0} activation links",
+    "有効化リンク {0} 件",
+    "인증 링크 {0}개 포함",
+    "Ссылок активации: {0}",
+    "Con {0} enlaces de activación",
+    "Avec {0} liens d'activation"
+  ],
+  "当前 v{0} → 最新 v{1}": [
+    "目前 v{0} → 最新 v{1}",
+    "Current v{0} → Latest v{1}",
+    "現在 v{0} → 最新 v{1}",
+    "현재 v{0} → 최신 v{1}",
+    "Текущая v{0} → Новая v{1}",
+    "Actual v{0} → Última v{1}",
+    "Actuelle v{0} → Dernière v{1}"
+  ],
+  "批量捞回已选 {0} 个账号的垃圾箱邮件": [
+    "批次撈回已選 {0} 個帳號的垃圾信匣郵件",
+    "Batch Rescue Junk Mail for {0} Selected Accounts",
+    "選択した {0} 件のアカウントの迷惑メールを一括救出",
+    "선택한 {0}개 계정의 스팸함 메일 일괄 복구",
+    "Вернуть письма из спама для {0} выбранных аккаунтов",
+    "Rescatar correo no deseado de {0} cuentas seleccionadas",
+    "Récupérer les indésirables pour {0} comptes sélectionnés"
+  ],
+  "发现 {0} 条高危规则": [
+    "發現 {0} 條高危規則",
+    "{0} high-risk rules detected",
+    "高リスクなルールを {0} 件検出",
+    "고위험 규칙 {0}개 발견",
+    "Обнаружено опасных правил: {0}",
+    "Se detectaron {0} reglas de alto riesgo",
+    "{0} règles à haut risque détectées"
+  ],
+  "批量下发到已选 {0} 个账号": [
+    "批次下發到已選 {0} 個帳號",
+    "Deploy to {0} Selected Accounts",
+    "選択した {0} 件のアカウントに一括適用",
+    "선택한 {0}개 계정에 일괄 배포",
+    "Применить к {0} выбранным аккаунтам",
+    "Aplicar en lote a {0} cuentas seleccionadas",
+    "Déployer sur {0} comptes sélectionnés"
+  ],
+  "批量顺序排队改密进度：第 {0} / {1} 个（{2}）": [
+    "批次順序排隊改密進度：第 {0} / {1} 個（{2}）",
+    "Sequential password change progress: {0} / {1} ({2})",
+    "順次パスワード変更の進行状況：{0} / {1} 件目（{2}）",
+    "순차 비밀번호 변경 진행률: {0} / {1}번째 ({2})",
+    "Смена паролей по очереди: {0} из {1} ({2})",
+    "Progreso de cambio secuencial de contraseña: {0} / {1} ({2})",
+    "Progression du changement séquentiel de mot de passe : {0} / {1} ({2})"
+  ],
+  "当前范围：{0}（共 {1} 个账号，包含已自动刷新的最新 Refresh Token）": [
+    "目前範圍：{0}（共 {1} 個帳號，包含已自動重新整理的最新 Refresh Token）",
+    "Scope: {0} ({1} accounts total, including latest auto-refreshed Refresh Tokens)",
+    "対象範囲：{0}（合計 {1} アカウント、自動更新された最新 Refresh Token を含む）",
+    "현재 범위: {0} (총 {1}개 계정, 자동 갱신된 최신 Refresh Token 포함)",
+    "Диапазон: {0} (всего аккаунтов: {1}, включая обновлённые Refresh Token)",
+    "Alcance: {0} ({1} cuentas en total, incluidos los últimos Refresh Tokens actualizados)",
+    "Portée : {0} ({1} comptes au total, incluant les derniers Refresh Tokens actualisés)"
+  ],
+  "…（其余 {0} 行将在复制或保存时完整输出）": [
+    "…（其餘 {0} 行將在複製或儲存時完整輸出）",
+    "… ({0} remaining lines will be included in full when copied or saved)",
+    "…（残り {0} 行はコピーまたは保存時にすべて出力されます）",
+    "… (나머지 {0}줄은 복사하거나 저장할 때 전체 출력됩니다)",
+    "… (остальные {0} строк будут полностью экспортированы при копировании или сохранении)",
+    "… (las {0} líneas restantes se incluirán completas al copiar o guardar)",
+    "… (les {0} lignes restantes seront incluses intégralement lors de la copie ou de l'enregistrement)"
+  ],
+  "检索结果（匹配 {0} 项）": [
+    "檢索結果（匹配 {0} 項）",
+    "Search Results ({0} matches)",
+    "検索結果（{0} 件一致）",
+    "검색 결과 ({0}개 일치)",
+    "Результаты поиска (найдено: {0})",
+    "Resultados de búsqueda ({0} coincidencias)",
+    "Résultats de recherche ({0} correspondances)"
+  ],
+  "提示：任何时候按 {0} 都可唤醒全局命令面板直接搜索任意功能或历史邮件": [
+    "提示：任何時候按 {0} 都可喚醒全域命令面板直接搜尋任意功能或歷史郵件",
+    "Tip: Press {0} anytime to open the Command Palette and search any feature or email",
+    "ヒント：いつでも {0} を押すとコマンドパレットが開き、全機能や過去メールを即座に検索できます",
+    "팁: 언제든지 {0} 키를 누르면 전역 명령 팔레트가 열려 모든 기능과 이전 메일을 바로 검색할 수 있습니다",
+    "Совет: нажмите {0} в любой момент, чтобы открыть палитру команд для поиска функций и писем",
+    "Consejo: pulsa {0} en cualquier momento para abrir la paleta de comandos y buscar funciones o correos",
+    "Astuce : appuyez sur {0} à tout moment pour ouvrir la palette de commandes et rechercher une fonction ou un e-mail"
+  ],
   "{0} 封": [
     "{0} 封",
     "{0} msgs",
@@ -20120,15 +22604,6 @@ export const TEMPLATE_DICT: Record<string, LocaleTuple7> = {
     "{0} писем",
     "{0} correos",
     "{0} messages"
-  ],
-  "外观主题{0}{1}{2}·{3}{4}": [
-    "外觀主題{0}{1}{2}·{3}{4}",
-    "Theme{0}{1}{2}·{3}{4}",
-    "テーマ{0}{1}{2}·{3}{4}",
-    "테마{0}{1}{2}·{3}{4}",
-    "Тема{0}{1}{2}·{3}{4}",
-    "Tema{0}{1}{2}·{3}{4}",
-    "Thème{0}{1}{2}·{3}{4}"
   ],
   "异常 {0}": [
     "異常 {0}",
@@ -20178,15 +22653,6 @@ export const JSX_COMPOSITE_DICT: Record<string, LocaleTuple7> = {
     "{0}Enlace API",
     "{0}Lien API"
   ],
-  "{0}Ed25519 签名已验证": [
-    "{0}Ed25519 簽章已驗證",
-    "{0}Ed25519 Verified",
-    "{0}Ed25519 署名検証済み",
-    "{0}Ed25519 서명 검증됨",
-    "{0}Подпись Ed25519 проверена",
-    "{0}Firma Ed25519 verificada",
-    "{0}Signature Ed25519 vérifiée"
-  ],
   "{0}Microsoft 设备码": [
     "{0}Microsoft 裝置碼",
     "{0}Microsoft Device Code",
@@ -20231,15 +22697,6 @@ export const JSX_COMPOSITE_DICT: Record<string, LocaleTuple7> = {
     "{0}Получить Token через Microsoft",
     "{0}Obtener Token con Microsoft",
     "{0}Obtenir un Token via Microsoft"
-  ],
-  "{0}一键自动升级并重启": [
-    "{0}一鍵自動升級並重啟",
-    "{0}Update & Restart Now",
-    "{0}今すぐ更新して再起動",
-    "{0}자동 업데이트 및 재시작",
-    "{0}Обновить и перезапустить",
-    "{0}Actualizar y reiniciar",
-    "{0}Mettre à jour et redémarrer"
   ],
   "{0}全部": [
     "{0}全部",
@@ -20385,15 +22842,6 @@ export const JSX_COMPOSITE_DICT: Record<string, LocaleTuple7> = {
     "{0}Guardar como",
     "{0}Enregistrer sous"
   ],
-  "{0}另存为文件": [
-    "{0}另存為檔案",
-    "{0}Save to File",
-    "{0}ファイルに保存",
-    "{0}파일로 저장",
-    "{0}Сохранить в файл",
-    "{0}Guardar en archivo",
-    "{0}Enregistrer dans un fichier"
-  ],
   "{0}回复": [
     "{0}回覆",
     "{0}Reply",
@@ -20520,15 +22968,6 @@ export const JSX_COMPOSITE_DICT: Record<string, LocaleTuple7> = {
     "{0}Importar CSV / TXT",
     "{0}Importer CSV / TXT"
   ],
-  "{0}导出健康号 ({1})": [
-    "{0}匯出健康帳號 ({1})",
-    "{0}Export Healthy ({1})",
-    "{0}正常アカウント出力 ({1})",
-    "{0}정상 계정 내보내기 ({1})",
-    "{0}Экспорт рабочих ({1})",
-    "{0}Exportar sanas ({1})",
-    "{0}Exporter sains ({1})"
-  ],
   "{0}导出凭据": [
     "{0}匯出憑證",
     "{0}Export Credentials",
@@ -20564,15 +23003,6 @@ export const JSX_COMPOSITE_DICT: Record<string, LocaleTuple7> = {
     "{0}Начать проверку",
     "{0}Iniciar verificación rápida",
     "{0}Lancer le test rapide"
-  ],
-  "{0}归入「异常待处理」({1})": [
-    "{0}歸入「異常待處理」({1})",
-    "{0}Move to \"Issues\" ({1})",
-    "{0}「異常・要対応」へ移動 ({1})",
-    "{0}'오류 대기'로 이동 ({1})",
-    "{0}В «Требуют внимания» ({1})",
-    "{0}Mover a «Con errores» ({1})",
-    "{0}Classer « À traiter » ({1})"
   ],
   "{0}打开官方网页邮箱": [
     "{0}開啟官方網頁信箱",
@@ -20655,15 +23085,6 @@ export const JSX_COMPOSITE_DICT: Record<string, LocaleTuple7> = {
     "{0}Notas de versión",
     "{0}Notes de version"
   ],
-  "{0}检查新版本": [
-    "{0}檢查新版本",
-    "{0}Check for Updates",
-    "{0}新しいバージョンを確認",
-    "{0}새 버전 확인",
-    "{0}Проверить обновления",
-    "{0}Buscar nueva versión",
-    "{0}Vérifier les mises à jour"
-  ],
   "{0}检查更新": [
     "{0}檢查更新",
     "{0}Check Updates",
@@ -20708,15 +23129,6 @@ export const JSX_COMPOSITE_DICT: Record<string, LocaleTuple7> = {
     "{0}Прикрепить",
     "{0}Adjuntar",
     "{0}Joindre"
-  ],
-  "{0}清理失效号 ({1})": [
-    "{0}清理失效帳號 ({1})",
-    "{0}Remove Dead ({1})",
-    "{0}無効アカウント削除 ({1})",
-    "{0}만료 계정 정리 ({1})",
-    "{0}Удалить нерабочие ({1})",
-    "{0}Limpiar inválidas ({1})",
-    "{0}Supprimer invalides ({1})"
   ],
   "{0}清理运行日志": [
     "{0}清理執行日誌",
@@ -20862,15 +23274,6 @@ export const JSX_COMPOSITE_DICT: Record<string, LocaleTuple7> = {
     "{0}Ocultar",
     "{0}Masquer"
   ],
-  "共 {0}条结果（涉及{1}{2}封邮件）": [
-    "共 {0} 筆結果（涉及{1}{2}封郵件）",
-    "{0} results (across {1}{2} emails)",
-    "計 {0} 件の結果（{1}{2}通のメール）",
-    "총 {0}건의 결과 (메일 {1}{2}통 관련)",
-    "Результатов: {0} (писем: {1}{2})",
-    "{0} resultados (en {1}{2} correos)",
-    "{0} résultats (sur {1}{2} e-mails)"
-  ],
   "垃圾箱 {0}": [
     "垃圾桶 {0}",
     "Trash {0}",
@@ -20907,15 +23310,6 @@ export const JSX_COMPOSITE_DICT: Record<string, LocaleTuple7> = {
     "Contraseña{0}{1}",
     "Mot de passe{0}{1}"
   ],
-  "当前 v{0}→ 最新{1}{2}": [
-    "目前 v{0} → 最新{1}{2}",
-    "Current v{0} → Latest{1}{2}",
-    "現在 v{0} → 最新{1}{2}",
-    "현재 v{0} → 최신{1}{2}",
-    "Текущая v{0} → Новая{1}{2}",
-    "Actual v{0} → Última{1}{2}",
-    "Actuelle v{0} → Dernière{1}{2}"
-  ],
   "支持 {0}批量账号清单、{1}邮件原件阅读，或拖入{2}{3}全量加密迁移包一键解密恢复": [
     "支援 {0} 批次帳號清單、{1} 郵件原件閱讀，或拖入 {2}{3} 全量加密遷移包一鍵解密還原",
     "Drop {0} account lists, {1} email files to read, or {2}{3} encrypted backups to restore",
@@ -20943,15 +23337,6 @@ export const JSX_COMPOSITE_DICT: Record<string, LocaleTuple7> = {
     "Local OK{0}{1}",
     "Local OK{0}{1}"
   ],
-  "每行一条：支持{0}{1}或{2}{3}": [
-    "每行一條：支援{0}{1}或{2}{3}",
-    "One per line: supports {0}{1} or {2}{3}",
-    "1行に1件: {0}{1} または {2}{3} に対応",
-    "한 줄에 하나씩: {0}{1} 또는 {2}{3} 지원",
-    "По одному в строке: {0}{1} или {2}{3}",
-    "Uno por línea: admite {0}{1} o {2}{3}",
-    "Un par ligne : accepte {0}{1} ou {2}{3}"
-  ],
   "确认删除 {0}吗？": [
     "確認刪除 {0} 嗎？",
     "Delete {0}?",
@@ -20969,15 +23354,6 @@ export const JSX_COMPOSITE_DICT: Record<string, LocaleTuple7> = {
     "Удалить выбранные письма ({0})?",
     "¿Eliminar los {0} correos seleccionados?",
     "Supprimer les {0} e-mails sélectionnés ?"
-  ],
-  "请在浏览器打开 {0}并输入上述验证码。": [
-    "請在瀏覽器開啟 {0} 並輸入上述驗證碼。",
-    "Open {0} in your browser and enter the code above.",
-    "ブラウザで {0} を開き、上記のコードを入力してください。",
-    "브라우저에서 {0} 페이지를 열고 위 인증 코드를 입력하세요.",
-    "Откройте {0} в браузере и введите указанный выше код.",
-    "Abra {0} en su navegador e introduzca el código anterior.",
-    "Ouvrez {0} dans votre navigateur et saisissez le code ci-dessus."
   ],
   "账号{0}{1}": [
     "帳號{0}{1}",
@@ -21105,15 +23481,6 @@ export const JSX_COMPOSITE_DICT: Record<string, LocaleTuple7> = {
     "{0}Rescatar Spam de la cuenta actual a Entrada ahora",
     "{0}Récupérer maintenant les spams du compte vers Réception"
   ],
-  "{0}发现 {1}条高危规则": [
-    "{0}發現 {1} 條高危規則",
-    "{0}{1} risky rules found",
-    "{0}高リスクルール {1} 件検出",
-    "{0}고위험 규칙 {1}개 발견",
-    "{0}Опасных правил: {1}",
-    "{0}{1} reglas peligrosas",
-    "{0}{1} règles à risque"
-  ],
   "{0}刷新规则": [
     "{0}重新整理規則",
     "{0}Refresh Rules",
@@ -21194,5 +23561,23 @@ export const JSX_COMPOSITE_DICT: Record<string, LocaleTuple7> = {
     "{0}iCloud HME",
     "{0}Alias iCloud",
     "{0}Alias iCloud"
+  ],
+  "{0}管理 iCloud 隐藏别名": [
+    "{0}管理 iCloud 隱藏別名",
+    "{0}Manage iCloud Hide My Email",
+    "{0}iCloud 非公開エイリアスを管理",
+    "{0}iCloud 나의 이메일 가리기 관리",
+    "{0}Управление псевдонимами iCloud",
+    "{0}Gestionar alias de iCloud",
+    "{0}Gérer les alias iCloud"
+  ],
+  "请在浏览器打开{0}{1}{2}并输入上述验证码。": [
+    "請在瀏覽器開啟{0}{1}{2}並輸入上述驗證碼。",
+    "Open{0}{1}{2}in your browser and enter the code above.",
+    "ブラウザで{0}{1}{2}を開き、上記のコードを入力してください。",
+    "브라우저에서{0}{1}{2}페이지를 열고 위 코드를 입력하세요.",
+    "Откройте{0}{1}{2}в браузере и введите указанный выше код.",
+    "Abre{0}{1}{2}en tu navegador e introduce el código anterior.",
+    "Ouvrez{0}{1}{2}dans votre navigateur et saisissez le code ci-dessus."
   ]
 };

@@ -36,8 +36,8 @@ pub fn derive_pbkdf2_sha256_key(passphrase: &[u8], salt: &[u8], iterations: u32)
 
 /// 使用用户迁移主密码加密全量备份包（格式：MDBK1\0 + 16B Salt + 12B Nonce + AES-256-GCM 密文）
 pub fn encrypt_portable_backup(plaintext: &[u8], passphrase: &str) -> Result<Vec<u8>, String> {
-    if passphrase.trim().chars().count() < 6 {
-        return Err("加密备份主密码长度至少需要 6 个字符".to_string());
+    if passphrase.chars().count() < 6 || passphrase.trim().is_empty() {
+        return Err("加密备份主密码长度至少需要 6 个字符且不能全为空白".to_string());
     }
     let mut salt = [0u8; 16];
     let mut nonce_bytes = [0u8; 12];
@@ -160,6 +160,12 @@ impl CredentialCipher {
             .decrypt(Nonce::from_slice(nonce_bytes), ciphertext)
             .map_err(|_| "凭据密文解密校验失败或不属于当前系统用户".to_string())?;
         String::from_utf8(plaintext).map_err(|_| "凭据明文 UTF-8 解码失败".to_string())
+    }
+}
+
+impl Drop for CredentialCipher {
+    fn drop(&mut self) {
+        self.raw_key.fill(0);
     }
 }
 

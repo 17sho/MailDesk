@@ -161,9 +161,23 @@ export function notifyLocaleSubscribers(): void {
   localeListeners.forEach((fn) => fn());
 }
 
+/** 空闲阶段预编译非中文词典与参数化模板正则，避免首次打开大型二级弹窗时同步编译阻塞首帧 */
+export function prewarmI18nEngine(): void {
+  if (activeResolvedLocale === "zh-CN") return;
+  if (loadedDicts) {
+    getCompiledTemplates();
+    return;
+  }
+  ensureDictionariesLoaded();
+  loadingDictsPromise?.then(() => {
+    getCompiledTemplates();
+  });
+}
+
 interface CompiledTemplate {
   re: RegExp;
   slots: number[];
+  rawSlots: Set<number>;
   tuple: LocaleTuple7;
 }
 
@@ -172,6 +186,22 @@ let compiledTemplates: CompiledTemplate[] | null = null;
 function escapeRegexLiteral(s: string): string {
   return s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 }
+
+const RAW_USER_VALUE_PREFIXES = [
+  "备注：",
+  "备注:",
+  "邮件备注：",
+  "邮件备注:",
+  "主题：",
+  "主题:",
+  "发件人：",
+  "发件人:",
+  "收件人：",
+  "收件邮箱：",
+  "来源接收邮箱：",
+  "归属收件邮箱：",
+  "未找到包含",
+];
 
 function getCompiledTemplates(): CompiledTemplate[] {
   if (!loadedDicts) return [];
@@ -186,6 +216,19 @@ function getCompiledTemplates(): CompiledTemplate[] {
 
   const list: CompiledTemplate[] = [];
   for (const [skel, tuple] of entries) {
+    // 过滤包含连续无分隔槽位（如 "{0}{1}"）的模板，防止跨行劫持篡改邮件主题或未命中文本
+    if (skel.includes("}{")) continue;
+    const staticClean = skel.replace(/\{\d+\}/g, "").replace(/\s+/g, "");
+    const isShortStatic = staticClean.length <= 2;
+
+    const rawSlots = new Set<number>();
+    const forceAllRaw = RAW_USER_VALUE_PREFIXES.some((pfx) =>
+      skel.startsWith(pfx),
+    );
+    for (const qm of skel.matchAll(/[「『“"\[（(]\{(\d+)\}[」』”"\]）)]/g)) {
+      rawSlots.add(Number(qm[1]));
+    }
+
     const parts = skel.split(/(\{\d+\})/);
     const slots: number[] = [];
     let pattern = "^";
@@ -194,16 +237,30 @@ function getCompiledTemplates(): CompiledTemplate[] {
       if (!p) continue;
       const m = /^\{(\d+)\}$/.exec(p);
       if (m) {
-        slots.push(Number(m[1]));
-        const isLast = i === parts.length - 1 || parts.slice(i + 1).every((x) => !x);
-        pattern += isLast ? "([\\s\\S]+)" : "([\\s\\S]+?)";
+        const slotIdx = Number(m[1]);
+        slots.push(slotIdx);
+        if (forceAllRaw) rawSlots.add(slotIdx);
+        const isLast =
+          i === parts.length - 1 || parts.slice(i + 1).every((x) => !x);
+        if (skel === "移动 {0}") {
+          // 仅匹配拖拽账号徽章（如 "移动 3 个账号" 或 "移动 user@domain.com"），绝不误伤 "移动 10086 账单"
+          pattern += "(\\d+\\s*个[\\s\\S]+|[^\\s@]+@[^\\s@]+\\.[^\\s@]+)";
+        } else if (skel === "子号 {0}") {
+          rawSlots.add(slotIdx);
+          pattern += "([^\\s@]+@[^\\s@]+)";
+        } else if (isShortStatic) {
+          // 静态骨架 <= 2 字的量词短模板（如 "{0}分"、"{0} 个"、"{0} 封"、"收件 {0}"）严格仅匹配数字/计数表达，彻底杜绝篡改 "信用评分" 等用户文本
+          pattern += "(\\d[\\d,./\\s%+−-]*)";
+        } else {
+          pattern += isLast ? "([\\s\\S]+)" : "([\\s\\S]+?)";
+        }
       } else {
         pattern += escapeRegexLiteral(p);
       }
     }
     pattern += "$";
     try {
-      list.push({ re: new RegExp(pattern), slots, tuple });
+      list.push({ re: new RegExp(pattern), slots, rawSlots, tuple });
     } catch {
       // ignore malformed regex
     }
@@ -283,12 +340,13 @@ export function tryTranslateUi(
     if (m) {
       const slotMap = new Map<number, string>();
       for (let i = 0; i < item.slots.length; i++) {
+        const slotIdx = item.slots[i];
         const val = m[i + 1] ?? "";
         const sub =
-          depth < 2 && HAS_CJK_RE.test(val)
+          !item.rawSlots.has(slotIdx) && depth < 2 && HAS_CJK_RE.test(val)
             ? (tryTranslateUi(val, locale, depth + 1) ?? val)
             : val;
-        slotMap.set(item.slots[i], sub);
+        slotMap.set(slotIdx, sub);
       }
       resolved = item.tuple[idx].replace(/\{(\d+)\}/g, (_, d) => {
         const n = Number(d);

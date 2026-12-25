@@ -65,7 +65,7 @@ pub fn acquire_single_instance_or_wake(
 ) -> SingleInstanceAcquire {
     use sha2::{Digest, Sha256};
     use std::ptr::null;
-    use windows_sys::Win32::Foundation::{GetLastError, ERROR_ALREADY_EXISTS};
+    use windows_sys::Win32::Foundation::{CloseHandle, GetLastError, ERROR_ALREADY_EXISTS};
     use windows_sys::Win32::System::Threading::{CreateEventW, CreateMutexW, SetEvent};
 
     let mut hasher = Sha256::new();
@@ -91,6 +91,10 @@ pub fn acquire_single_instance_or_wake(
             }
             if !event_handle.is_null() {
                 let _ = SetEvent(event_handle);
+                let _ = CloseHandle(event_handle);
+            }
+            if !mutex_handle.is_null() {
+                let _ = CloseHandle(mutex_handle);
             }
             return SingleInstanceAcquire::ForwardedToExisting;
         }
@@ -932,6 +936,78 @@ pub fn monitor_work_area_for_point(
     _x: i32,
     _y: i32,
 ) -> Option<((i32, i32, i32, i32), (i32, i32, i32, i32))> {
+    None
+}
+
+/// 动态加载 `Shcore.dll` 的 `GetDpiForMonitor` 获取指定物理坐标所在显示器 (`HMONITOR`) 的精确 DPI 缩放比
+#[cfg(windows)]
+pub fn monitor_dpi_scale_for_point(x: i32, y: i32) -> Option<f64> {
+    use std::sync::OnceLock;
+
+    #[repr(C)]
+    #[derive(Copy, Clone)]
+    struct RawPoint {
+        x: i32,
+        y: i32,
+    }
+
+    type GetDpiForMonitorFn = unsafe extern "system" fn(
+        hmonitor: *mut core::ffi::c_void,
+        dpi_type: i32,
+        dpi_x: *mut u32,
+        dpi_y: *mut u32,
+    ) -> i32;
+
+    #[link(name = "kernel32")]
+    extern "system" {
+        fn LoadLibraryW(lp_lib_file_name: *const u16) -> *mut core::ffi::c_void;
+        fn GetProcAddress(
+            h_module: *mut core::ffi::c_void,
+            lp_proc_name: *const u8,
+        ) -> *mut core::ffi::c_void;
+    }
+    extern "system" {
+        fn MonitorFromPoint(pt: RawPoint, dw_flags: u32) -> *mut core::ffi::c_void;
+    }
+
+    static GET_DPI_FN: OnceLock<Option<GetDpiForMonitorFn>> = OnceLock::new();
+    let func = *GET_DPI_FN.get_or_init(|| unsafe {
+        let dll_name: Vec<u16> = "Shcore.dll\0".encode_utf16().collect();
+        let hmod = LoadLibraryW(dll_name.as_ptr());
+        if hmod.is_null() {
+            return None;
+        }
+        let proc = GetProcAddress(hmod, b"GetDpiForMonitor\0".as_ptr());
+        if proc.is_null() {
+            None
+        } else {
+            Some(std::mem::transmute::<*mut core::ffi::c_void, GetDpiForMonitorFn>(proc))
+        }
+    });
+
+    let get_dpi = func?;
+    const MONITOR_DEFAULTTONEAREST: u32 = 2;
+    const MDT_EFFECTIVE_DPI: i32 = 0;
+
+    unsafe {
+        let hmon = MonitorFromPoint(RawPoint { x, y }, MONITOR_DEFAULTTONEAREST);
+        if hmon.is_null() {
+            return None;
+        }
+        let mut dpi_x: u32 = 0;
+        let mut dpi_y: u32 = 0;
+        if get_dpi(hmon, MDT_EFFECTIVE_DPI, &mut dpi_x, &mut dpi_y) == 0 && dpi_x >= 72 {
+            let scale = (dpi_x as f64) / 96.0;
+            if scale.is_finite() && (0.5..=5.0).contains(&scale) {
+                return Some(scale);
+            }
+        }
+    }
+    None
+}
+
+#[cfg(not(windows))]
+pub fn monitor_dpi_scale_for_point(_x: i32, _y: i32) -> Option<f64> {
     None
 }
 

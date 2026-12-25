@@ -19,6 +19,7 @@ import {
 } from "lucide-react";
 import {
   classifyFolderKind,
+  isICloudHmeAccount,
   QUICK_ACTION_OPTIONS,
   STATUS_COLORS,
   STATUS_LABELS,
@@ -290,11 +291,17 @@ export const DashboardTab: React.FC<DashboardTabProps> = ({
     },
   ];
 
-  // 统计账号鉴权构成与主流服务商分布
+  // 统计账号鉴权构成与主流服务商分布（排除免密 Cookie 虚拟别名，避免误计入密码直连账号）
   const oauthAccountCount = accounts.filter(
-    (a) => Boolean(a.hasOauth) || Boolean(a.refreshToken?.trim()),
+    (a) =>
+      !isICloudHmeAccount(a) &&
+      (Boolean(a.hasOauth) || Boolean(a.refreshToken?.trim())),
   ).length;
-  const passwordAccountCount = Math.max(0, accounts.length - oauthAccountCount);
+  const hmeAliasCount = accounts.filter((a) => isICloudHmeAccount(a)).length;
+  const passwordAccountCount = Math.max(
+    0,
+    accounts.length - oauthAccountCount - hmeAliasCount,
+  );
   const idleWatchCount = accounts.filter((a) => a.realtimeIdle).length;
   const providerTopSummary = (() => {
     const counts = new Map<string, number>();
@@ -694,6 +701,7 @@ export const DashboardTab: React.FC<DashboardTabProps> = ({
                   className="flex items-center justify-between gap-3 rounded-xl px-2.5 py-2 hover:bg-slate-100/80 dark:hover:bg-white/[0.04] cursor-pointer transition"
                 >
                   <AvatarBadge
+                    data-no-i18n="true"
                     seed={msg.sender || msg.accountEmail}
                     label={msg.senderName || msg.sender}
                     sizeClass="h-8 w-8 text-xs"
@@ -703,17 +711,31 @@ export const DashboardTab: React.FC<DashboardTabProps> = ({
                       {!msg.isRead && (
                         <span className="md-dot-accent h-1.5 w-1.5 shrink-0 rounded-full" />
                       )}
-                      <div
-                        className={`truncate text-xs ${
-                          !msg.isRead
-                            ? "font-bold text-slate-950 dark:text-white"
-                            : "font-medium text-slate-700 dark:text-slate-200"
-                        }`}
-                      >
-                        {msg.subject || "（无主题）"}
-                      </div>
+                      {msg.subject ? (
+                        <div
+                          data-no-i18n="true"
+                          className={`truncate text-xs ${
+                            !msg.isRead
+                              ? "font-bold text-slate-950 dark:text-white"
+                              : "font-medium text-slate-700 dark:text-slate-200"
+                          }`}
+                        >
+                          {msg.subject}
+                        </div>
+                      ) : (
+                        <div
+                          className={`truncate text-xs ${
+                            !msg.isRead
+                              ? "font-bold text-slate-950 dark:text-white"
+                              : "font-medium text-slate-700 dark:text-slate-200"
+                          }`}
+                        >
+                          （无主题）
+                        </div>
+                      )}
                     </div>
                     <div
+                      data-no-i18n="true"
                       title={
                         msg.senderDisplay
                           ? `${msg.accountEmail} · ${msg.senderDisplay}`
@@ -721,14 +743,24 @@ export const DashboardTab: React.FC<DashboardTabProps> = ({
                       }
                       className="md-fs-sm truncate text-slate-500 dark:text-slate-400"
                     >
-                      <span className="font-medium text-slate-600 dark:text-slate-300">
+                      <span
+                        data-no-i18n="true"
+                        className="font-medium text-slate-600 dark:text-slate-300"
+                      >
                         {msg.accountEmail}
                       </span>{" "}
                       ·{" "}
                       {msg.senderName?.trim() ||
-                        msg.sender?.trim() ||
-                        msg.senderDisplay ||
-                        "未知发件人"}
+                      msg.sender?.trim() ||
+                      msg.senderDisplay ? (
+                        <span data-no-i18n="true">
+                          {msg.senderName?.trim() ||
+                            msg.sender?.trim() ||
+                            msg.senderDisplay}
+                        </span>
+                      ) : (
+                        <span>{tr("未知发件人")}</span>
+                      )}
                     </div>
                   </div>
                   <div className="flex shrink-0 items-center gap-2 whitespace-nowrap">
@@ -937,7 +969,7 @@ export const DashboardTab: React.FC<DashboardTabProps> = ({
                         <span className="text-slate-300 dark:text-slate-600">
                           ·
                         </span>
-                        <span className="truncate">
+                        <span data-no-i18n="true" className="truncate">
                           {providerTopSummary
                             .map(([name, cnt]) => `${name} ${cnt}`)
                             .join(" / ")}

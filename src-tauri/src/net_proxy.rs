@@ -634,6 +634,15 @@ pub fn build_http_client(
     proxy: Option<&ProxyConfig>,
     timeout_secs: u64,
 ) -> Result<reqwest::Client, String> {
+    build_http_client_pinned(proxy, timeout_secs, None)
+}
+
+/// 构建 HTTP 客户端；在直连模式下支持通过 `resolve_to_addrs` 绑定已通过 SSRF 校验的解析地址以防御 DNS Rebinding
+pub fn build_http_client_pinned(
+    proxy: Option<&ProxyConfig>,
+    timeout_secs: u64,
+    pinned_dns: Option<(&str, &[std::net::SocketAddr])>,
+) -> Result<reqwest::Client, String> {
     let mut builder = reqwest::Client::builder()
         .redirect(reqwest::redirect::Policy::none())
         .timeout(Duration::from_secs(timeout_secs))
@@ -663,6 +672,14 @@ pub fn build_http_client(
         }
         req_proxy = req_proxy.no_proxy(reqwest::NoProxy::from_string("localhost,127.0.0.1,::1"));
         builder = builder.proxy(req_proxy);
+    } else if let Some((domain, addrs)) = pinned_dns {
+        let clean_domain = domain.trim().trim_matches(|c| c == '[' || c == ']');
+        if !clean_domain.is_empty()
+            && !addrs.is_empty()
+            && clean_domain.parse::<std::net::IpAddr>().is_err()
+        {
+            builder = builder.resolve_to_addrs(clean_domain, addrs);
+        }
     }
     builder
         .build()
@@ -782,6 +799,59 @@ pub fn parse_proxy_lines(text: &str, proxy_type: ProxyType) -> Result<Vec<ProxyC
     Ok(out)
 }
 
+const MAX_REMOTE_PROXY_API_BYTES: usize = 2 * 1024 * 1024;
+
+async fn read_response_text_limited(
+    mut resp: reqwest::Response,
+    max_bytes: usize,
+) -> Result<String, String> {
+    if let Some(cl) = resp.content_length() {
+        if cl > max_bytes as u64 {
+            return Err(format!(
+                "代理 API 响应体积过大 ({cl} 字节)，已超过 {} MiB 安全上限",
+                max_bytes / (1024 * 1024)
+            ));
+        }
+    }
+    let mut buf = Vec::new();
+    while let Some(chunk) = resp
+        .chunk()
+        .await
+        .map_err(|e| format!("读取代理 API 响应失败: {e}"))?
+    {
+        if buf.len().saturating_add(chunk.len()) > max_bytes {
+            return Err(format!(
+                "代理 API 响应流超过 {} MiB 安全上限，已中止读取",
+                max_bytes / (1024 * 1024)
+            ));
+        }
+        buf.extend_from_slice(&chunk);
+    }
+    Ok(String::from_utf8_lossy(&buf).into_owned())
+}
+
+fn build_direct_http_client_pinned(
+    timeout_secs: u64,
+    domain: &str,
+    addrs: &[std::net::SocketAddr],
+) -> Result<reqwest::Client, String> {
+    let mut builder = reqwest::Client::builder()
+        .redirect(reqwest::redirect::Policy::none())
+        .timeout(Duration::from_secs(timeout_secs))
+        .connect_timeout(Duration::from_secs(timeout_secs.min(8)))
+        .no_proxy();
+    let clean_domain = domain.trim().trim_matches(|c| c == '[' || c == ']');
+    if !clean_domain.is_empty()
+        && !addrs.is_empty()
+        && clean_domain.parse::<std::net::IpAddr>().is_err()
+    {
+        builder = builder.resolve_to_addrs(clean_domain, addrs);
+    }
+    builder
+        .build()
+        .map_err(|e| format!("构建直连 HTTP 客户端失败: {e}"))
+}
+
 /// 从远程动态代理商 API URL 拉取短效代理列表（兼容纯文本按行 `IP:Port` 及常见代理商 JSON `data` 数组）
 pub async fn fetch_proxies_from_remote_api(
     api_url: &str,
@@ -796,13 +866,26 @@ pub async fn fetch_proxies_from_remote_api(
     if !matches!(parsed_u.scheme(), "http" | "https") {
         return Err("动态代理 API 链接仅支持 http:// 或 https://".to_string());
     }
-    let host = parsed_u
+    let host_owned = parsed_u
         .host_str()
-        .ok_or_else(|| "动态代理 API 缺少域名或主机".to_string())?;
+        .ok_or_else(|| "动态代理 API 缺少域名或主机".to_string())?
+        .to_string();
     let port = parsed_u.port_or_known_default().unwrap_or(80);
-    crate::enterprise::verify_host_resolves_public(host, port)?;
+    let has_upstream = current_upstream_proxy().is_some();
 
-    let client = build_http_client(None, 15)?;
+    let host_for_primary = host_owned.clone();
+    let primary_addrs = tokio::task::spawn_blocking(move || {
+        crate::enterprise::resolve_verified_outbound_addrs(&host_for_primary, port, has_upstream)
+    })
+    .await
+    .map_err(|e| format!("代理 API DNS 校验任务异常: {e}"))??;
+
+    let client = if has_upstream {
+        build_http_client_pinned(None, 15, None)?
+    } else {
+        build_http_client_pinned(None, 15, Some((&host_owned, &primary_addrs)))?
+    };
+
     let primary_attempt: Result<(reqwest::StatusCode, String), String> = async {
         let resp = client
             .get(trimmed_url)
@@ -811,46 +894,60 @@ pub async fn fetch_proxies_from_remote_api(
             .await
             .map_err(|e| format!("请求动态代理 API 失败: {e}"))?;
         let st = resp.status();
-        let text = resp
-            .text()
-            .await
-            .map_err(|e| format!("读取代理 API 响应失败: {e}"))?;
+        let text = read_response_text_limited(resp, MAX_REMOTE_PROXY_API_BYTES).await?;
         Ok((st, text))
     }
     .await;
 
     // 若开启了前置代理（如海外 Clash 节点），部分国内代理商提取 API 会因 IP 白名单拦截海外出口；
-    // 当走前置代理请求失败或返回非 2xx 时，仅针对代理商提取 API 自动回退一次本机直连提取（不影响任何邮箱账号防泄漏路由）
+    // 当走前置代理请求失败或返回非 2xx 时，仅针对代理商提取 API 自动回退一次本机直连提取（同样必须通过公网 DNS 校验并钉死 IP + 禁用重定向）
     let (status, body) = match primary_attempt {
         Ok((st, text)) if st.is_success() => (st, text),
-        other if current_upstream_proxy().is_some() => {
-            if let Ok(direct_client) = reqwest::Client::builder()
-                .timeout(Duration::from_secs(15))
-                .connect_timeout(Duration::from_secs(8))
-                .no_proxy()
-                .build()
-            {
-                if let Ok(resp) = direct_client
-                    .get(trimmed_url)
-                    .header("User-Agent", "MailDesk/1.6")
-                    .send()
-                    .await
-                {
-                    let st = resp.status();
-                    if let Ok(text) = resp.text().await {
-                        if st.is_success() {
-                            (st, text)
+        other if has_upstream => {
+            let host_for_direct = host_owned.clone();
+            let direct_addrs_res = tokio::task::spawn_blocking(move || {
+                crate::enterprise::resolve_verified_outbound_addrs(&host_for_direct, port, false)
+            })
+            .await
+            .map_err(|e| format!("代理 API 直连回退 DNS 校验异常: {e}"))
+            .and_then(|r| r);
+
+            match direct_addrs_res {
+                Ok(direct_addrs) => {
+                    if let Ok(direct_client) =
+                        build_direct_http_client_pinned(15, &host_owned, &direct_addrs)
+                    {
+                        if let Ok(resp) = direct_client
+                            .get(trimmed_url)
+                            .header("User-Agent", "MailDesk/1.6")
+                            .send()
+                            .await
+                        {
+                            let st = resp.status();
+                            if let Ok(text) =
+                                read_response_text_limited(resp, MAX_REMOTE_PROXY_API_BYTES).await
+                            {
+                                if st.is_success() {
+                                    (st, text)
+                                } else {
+                                    other?
+                                }
+                            } else {
+                                other?
+                            }
                         } else {
                             other?
                         }
                     } else {
                         other?
                     }
-                } else {
+                }
+                Err(ssrf_err) => {
+                    if other.is_err() {
+                        return Err(ssrf_err);
+                    }
                     other?
                 }
-            } else {
-                other?
             }
         }
         Ok((st, text)) => (st, text),
@@ -954,6 +1051,77 @@ pub async fn probe_proxy_latency(proxy: &ProxyConfig) -> ProxySpeedOutcome {
 }
 
 static WEBVIEW_SOCKS5_BRIDGES: OnceLock<Mutex<HashMap<String, u16>>> = OnceLock::new();
+static ACTIVE_LOCAL_OAUTH_CALLBACK_PORTS: std::sync::LazyLock<Mutex<HashMap<u16, usize>>> =
+    std::sync::LazyLock::new(|| Mutex::new(HashMap::new()));
+
+/// 活跃本地 OAuth 回调端口守卫：Drop 时自动从本地 WebView SOCKS5 环回桥白名单注销
+pub struct LocalCallbackPortGuard {
+    port: u16,
+}
+
+impl Drop for LocalCallbackPortGuard {
+    fn drop(&mut self) {
+        if let Ok(mut guard) = ACTIVE_LOCAL_OAUTH_CALLBACK_PORTS.lock() {
+            if let Some(cnt) = guard.get_mut(&self.port) {
+                if *cnt <= 1 {
+                    guard.remove(&self.port);
+                } else {
+                    *cnt -= 1;
+                }
+            }
+        }
+    }
+}
+
+pub fn register_local_oauth_callback_port(port: u16) -> LocalCallbackPortGuard {
+    if port > 0 {
+        if let Ok(mut guard) = ACTIVE_LOCAL_OAUTH_CALLBACK_PORTS.lock() {
+            *guard.entry(port).or_insert(0) += 1;
+        }
+    }
+    LocalCallbackPortGuard { port }
+}
+
+pub fn is_local_oauth_callback_port_active(port: u16) -> bool {
+    if port == 0 {
+        return false;
+    }
+    ACTIVE_LOCAL_OAUTH_CALLBACK_PORTS
+        .lock()
+        .map(|g| g.get(&port).copied().unwrap_or(0) > 0)
+        .unwrap_or(false)
+}
+
+fn is_loopback_socks5_target(dest_host: &str) -> bool {
+    let clean = dest_host
+        .trim()
+        .trim_end_matches('.')
+        .trim_matches(|c| c == '[' || c == ']')
+        .to_ascii_lowercase();
+    if clean == "localhost"
+        || clean.ends_with(".localhost")
+        || clean == "127.0.0.1"
+        || clean == "::1"
+        || clean == "0.0.0.0"
+        || clean == "::"
+    {
+        return true;
+    }
+    if let Ok(ip) = clean.parse::<std::net::IpAddr>() {
+        return match ip {
+            std::net::IpAddr::V4(v4) => v4.is_loopback() || v4.is_unspecified(),
+            std::net::IpAddr::V6(v6) => {
+                v6.is_loopback()
+                    || v6.is_unspecified()
+                    || v6
+                        .to_ipv4_mapped()
+                        .map(|v4| v4.is_loopback() || v4.is_unspecified())
+                        .unwrap_or(false)
+            }
+        };
+    }
+    false
+}
 
 /// 为隔离内嵌 WebView2 窗口构建本地免密 SOCKS5 环回桥（兼容带账号密码的 HTTP/SOCKS5 代理及二级链式代理，并对本地 localhost OAuth 回调自动直通）
 pub fn ensure_local_webview_socks5_bridge(
@@ -1050,7 +1218,7 @@ pub fn ensure_local_webview_socks5_bridge(
         .map_err(|e| e.to_string())
 }
 
-async fn handle_local_webview_socks5_client(
+pub(crate) async fn handle_local_webview_socks5_client(
     inbound: &mut TcpStream,
     proxy: &ProxyConfig,
 ) -> Result<(), String> {
@@ -1132,18 +1300,35 @@ async fn handle_local_webview_socks5_client(
         .map_err(|e| e.to_string())?;
     let dest_port = u16::from_be_bytes(port_b);
 
-    let is_local_callback = dest_host.eq_ignore_ascii_case("localhost")
-        || dest_host == "127.0.0.1"
-        || dest_host == "::1";
+    let is_local_target = is_loopback_socks5_target(&dest_host);
 
-    let outbound_res = if is_local_callback {
-        timeout(
-            Duration::from_secs(6),
-            TcpStream::connect(("127.0.0.1", dest_port)),
-        )
-        .await
-        .map_err(|_| "本地回调连接超时".to_string())
-        .and_then(|r| r.map_err(|e| e.to_string()))
+    let outbound_res = if is_local_target {
+        if !is_local_oauth_callback_port_active(dest_port) {
+            let _ = inbound
+                .write_all(&[0x05, 0x02, 0x00, 0x01, 0, 0, 0, 0, 0, 0])
+                .await;
+            return Err(format!(
+                "本地 SOCKS5 代理桥拒绝访问未注册的本机端口 {dest_port}"
+            ));
+        }
+        let prefer_v6 = dest_host.trim().trim_matches(|c| c == '[' || c == ']') == "::1";
+        let connect_fut = async {
+            if prefer_v6 {
+                match TcpStream::connect(("::1", dest_port)).await {
+                    Ok(s) => Ok(s),
+                    Err(_) => TcpStream::connect(("127.0.0.1", dest_port)).await,
+                }
+            } else {
+                match TcpStream::connect(("127.0.0.1", dest_port)).await {
+                    Ok(s) => Ok(s),
+                    Err(_) => TcpStream::connect(("::1", dest_port)).await,
+                }
+            }
+        };
+        timeout(Duration::from_secs(6), connect_fut)
+            .await
+            .map_err(|_| "本地回调连接超时".to_string())
+            .and_then(|r| r.map_err(|e| e.to_string()))
     } else {
         timeout(
             Duration::from_secs(18),

@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from "react";
-import { AnimatePresence, motion } from "framer-motion";
+import { AnimatePresence, LayoutGroup, motion } from "framer-motion";
 import {
   ChevronDown,
   Clock,
@@ -48,6 +48,7 @@ import {
   THEMES,
 } from "../themes";
 import {
+  applyFontPreferencesToDom,
   QUICK_ACTION_OPTIONS,
   TRANSLATION_LANGUAGES,
   type AppLanguage,
@@ -283,6 +284,94 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   const [navDir, setNavDir] = useState<1 | -1>(1);
   const [ent, setEnt] = useState<EnterpriseSettings>(initialEnterprise);
   const [ui, setUi] = useState<UiPreferences>(initialUi);
+  const uiDraftRef = useRef<UiPreferences>(ui);
+  uiDraftRef.current = ui;
+
+  // 编辑期数字字符串草稿：允许退格清空 "" 或逐位敲入中间数字（如 "8" -> "8080"），失焦与保存时统一钳制回合法区间
+  const [numDrafts, setNumDrafts] = useState<Record<string, string>>({});
+
+  const clampInt = (
+    raw: unknown,
+    min: number,
+    max: number,
+    fallback: number,
+  ): number => {
+    if (typeof raw === "string" && raw.trim() === "") return fallback;
+    const n = Number(raw);
+    if (!Number.isFinite(n)) return fallback;
+    return Math.min(max, Math.max(min, Math.round(n)));
+  };
+
+  const readNumDraftOrVal = (
+    key: string,
+    currentVal: number | undefined,
+    min: number,
+    max: number,
+    fallback: number,
+  ): number => {
+    if (Object.prototype.hasOwnProperty.call(numDrafts, key)) {
+      const draft = numDrafts[key];
+      if (draft.trim() === "") return fallback;
+      return clampInt(draft, min, max, fallback);
+    }
+    return clampInt(currentVal, min, max, fallback);
+  };
+
+  const getNumInputDisplay = (key: string, currentVal: number): string =>
+    Object.prototype.hasOwnProperty.call(numDrafts, key)
+      ? numDrafts[key]
+      : String(currentVal);
+
+  const clearNumDraft = (key: string) => {
+    setNumDrafts((prev) => {
+      if (!Object.prototype.hasOwnProperty.call(prev, key)) return prev;
+      const next = { ...prev };
+      delete next[key];
+      return next;
+    });
+  };
+
+  const handleNumDraftChange = (
+    key: string,
+    raw: string,
+    min: number,
+    max: number,
+    commitInBounds?: (n: number) => void,
+  ) => {
+    const cleaned = raw.replace(/[^\d]/g, "");
+    setNumDrafts((prev) => ({ ...prev, [key]: cleaned }));
+    if (cleaned !== "") {
+      const parsed = Number(cleaned);
+      if (Number.isFinite(parsed) && parsed >= min && parsed <= max) {
+        commitInBounds?.(Math.round(parsed));
+      }
+    }
+  };
+
+  const handleNumDraftBlur = (
+    key: string,
+    currentVal: number,
+    min: number,
+    max: number,
+    fallback: number,
+    commit: (n: number) => void,
+  ) => {
+    const resolved = readNumDraftOrVal(key, currentVal, min, max, fallback);
+    clearNumDraft(key);
+    commit(resolved);
+  };
+
+  const reapplyDraftFontPrefs = (targetUi: UiPreferences) => {
+    applyFontPreferencesToDom(targetUi);
+    queueMicrotask(() => {
+      applyFontPreferencesToDom(uiDraftRef.current);
+    });
+    if (typeof requestAnimationFrame === "function") {
+      requestAnimationFrame(() => {
+        applyFontPreferencesToDom(uiDraftRef.current);
+      });
+    }
+  };
 
   const didMountSyncRef = useRef(false);
   const extrasLoadedRef = useRef(false);
@@ -308,6 +397,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
       preferredLightTheme: initialUi.preferredLightTheme,
       preferredDarkTheme: initialUi.preferredDarkTheme,
     }));
+    applyFontPreferencesToDom(uiDraftRef.current);
   }, [
     initialUi.themeId,
     initialUi.darkTheme,
@@ -317,11 +407,9 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   ]);
 
   const updateUiLive = (patch: Partial<UiPreferences>) => {
-    setUi((prev) => {
-      const next = { ...prev, ...patch };
-      onPreviewUiLive?.(next);
-      return next;
-    });
+    const next = { ...ui, ...patch };
+    setUi(next);
+    onPreviewUiLive?.(next);
   };
 
   // 代理管理：三合一分段式导入（避免多表单同时堆叠）
@@ -421,8 +509,10 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
         .getLocalApiStatus()
         .then((st) => {
           setLocalApiStatus(st);
-          if (st.token && !ent.localApiToken) {
-            setEnt((prev) => ({ ...prev, localApiToken: st.token }));
+          if (st.token) {
+            setEnt((prev) =>
+              prev.localApiToken ? prev : { ...prev, localApiToken: st.token },
+            );
           }
         })
         .catch(() => {});
@@ -433,27 +523,106 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
       extrasLoadedRef.current = true;
       reloadExtras().catch(() => {});
     }
-  }, [activeNav, ent.localApiToken]);
+  }, [activeNav]);
 
-  const buildCleanedEnterprise = (): EnterpriseSettings => ({
-    ...ent,
-    folders: foldersInput
-      .split(/[,，\n]+/)
-      .map((s) => s.trim())
-      .filter(Boolean),
-    extractKeywords: keywordsInput
-      .split(/[,，\n]+/)
-      .map((s) => s.trim())
-      .filter(Boolean)
-      .slice(0, 100),
-    webhookHosts: whHostsInput
-      .split(/[,，\n]+/)
-      .map((s) => s.trim().toLowerCase())
-      .filter(Boolean),
-  });
+  const buildCleanedEnterprise = (): EnterpriseSettings => {
+    let minDelay = readNumDraftOrVal(
+      "loginIntervalMin",
+      ent.loginIntervalMin,
+      0,
+      3600,
+      0,
+    );
+    let maxDelay = readNumDraftOrVal(
+      "loginIntervalMax",
+      ent.loginIntervalMax,
+      0,
+      3600,
+      0,
+    );
+    if (minDelay > maxDelay) {
+      [minDelay, maxDelay] = [maxDelay, minDelay];
+    }
+
+    return {
+      ...ent,
+      maxMessages: readNumDraftOrVal(
+        "maxMessages",
+        ent.maxMessages,
+        0,
+        100000,
+        0,
+      ),
+      fetchRecentDays: readNumDraftOrVal(
+        "fetchRecentDays",
+        ent.fetchRecentDays ?? 0,
+        0,
+        3650,
+        0,
+      ),
+      proxyMaxAccountsPerIp: readNumDraftOrVal(
+        "proxyMaxAccountsPerIp",
+        ent.proxyMaxAccountsPerIp ?? 0,
+        0,
+        10000,
+        0,
+      ),
+      scheduleInterval: readNumDraftOrVal(
+        "scheduleInterval",
+        ent.scheduleInterval,
+        1,
+        10080,
+        15,
+      ),
+      outlookTokenRefreshHours: readNumDraftOrVal(
+        "outlookTokenRefreshHours",
+        ent.outlookTokenRefreshHours ?? 24,
+        1,
+        720,
+        24,
+      ),
+      ipConcurrency: readNumDraftOrVal(
+        "ipConcurrency",
+        ent.ipConcurrency,
+        1,
+        50,
+        5,
+      ),
+      loginIntervalMin: minDelay,
+      loginIntervalMax: maxDelay,
+      localApiPort: readNumDraftOrVal(
+        "localApiPort",
+        ent.localApiPort || 17880,
+        1024,
+        65534,
+        17880,
+      ),
+      appLockAutoMinutes: readNumDraftOrVal(
+        "appLockAutoMinutes",
+        ent.appLockAutoMinutes ?? 0,
+        0,
+        1440,
+        0,
+      ),
+      folders: foldersInput
+        .split(/[,，\n]+/)
+        .map((s) => s.trim())
+        .filter(Boolean),
+      extractKeywords: keywordsInput
+        .split(/[,，\n]+/)
+        .map((s) => s.trim())
+        .filter(Boolean)
+        .slice(0, 100),
+      webhookHosts: whHostsInput
+        .split(/[,，\n]+/)
+        .map((s) => s.trim().toLowerCase())
+        .filter(Boolean),
+    };
+  };
 
   const handleToggleLaunchAnim = (on: boolean) => {
-    setUi((prev) => ({ ...prev, launchAnimation: on }));
+    const next = { ...ui, launchAnimation: on };
+    setUi(next);
     onToggleLaunchAnimationLive?.(on);
   };
 
@@ -474,13 +643,22 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   };
 
   const handleAddSingleProxy = async () => {
+    const resolvedPort = readNumDraftOrVal(
+      "newProxyPort",
+      newProxyPort,
+      1,
+      65535,
+      1080,
+    );
+    clearNumDraft("newProxyPort");
+    setNewProxyPort(resolvedPort);
     try {
       await api.addSingleProxy({
         proxyId: null,
         name: newProxyName.trim(),
         proxyType: newProxyType,
         host: newProxyHost.trim(),
-        port: Number(newProxyPort),
+        port: resolvedPort,
         username: newProxyUser.trim(),
         password: newProxyPass,
         hasAuth: Boolean(newProxyUser.trim()),
@@ -588,7 +766,12 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
       .map((s) => s.trim().toLowerCase())
       .filter(Boolean);
     try {
-      await api.saveAllSettings({ ...ent, webhookHosts: hosts }, ui, null);
+      await api.saveAllSettings(
+        { ...initialEnterprise, webhookHosts: hosts },
+        initialUi,
+        null,
+      );
+      setEnt((prev) => ({ ...prev, webhookHosts: hosts }));
       await api.saveWebhook(buildDraftWebhook());
       resetWebhookForm();
       setShowWebhookForm(false);
@@ -672,41 +855,49 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 
       <div className="flex-1 flex min-h-0">
         {/* 左侧分区式导航栏 */}
-        <nav className="w-[11.8rem] shrink-0 border-r border-slate-200/70 dark:border-white/[0.08] px-2.5 py-2.5 space-y-3 bg-slate-50/70 dark:bg-white/[0.018] overflow-y-auto select-none">
-          {NAV_GROUPS.map((grp) => (
-            <div key={grp.group} className="space-y-0.5">
-              <div className="md-fs-2xs px-2.5 pb-1 font-semibold tracking-wider text-slate-400 dark:text-slate-500">
-                {grp.group}
+        <LayoutGroup id="settings-modal-nav">
+          <nav className="w-[11.8rem] shrink-0 border-r border-slate-200/70 dark:border-white/[0.08] px-2.5 py-2.5 space-y-3 bg-slate-50/70 dark:bg-white/[0.018] overflow-y-auto select-none">
+            {NAV_GROUPS.map((grp) => (
+              <div key={grp.group} className="space-y-0.5">
+                <div
+                  title={tr(grp.group)}
+                  className="md-fs-2xs px-2.5 pb-1 font-semibold tracking-wider text-slate-400 dark:text-slate-500 truncate"
+                >
+                  {grp.group}
+                </div>
+                {grp.items.map((t) => {
+                  const Icon = t.icon;
+                  const active = activeNav === t.id;
+                  return (
+                    <button
+                      key={t.id}
+                      type="button"
+                      title={tr(t.label)}
+                      onClick={() => handleSelectNav(t.id)}
+                      className={`relative flex w-full items-center gap-2 rounded-xl px-2.5 py-1.5 text-left text-xs whitespace-nowrap transition-colors cursor-pointer ${
+                        active
+                          ? "md-text-accent font-bold"
+                          : "font-medium text-slate-600 dark:text-slate-300 hover:bg-slate-200/55 dark:hover:bg-white/[0.045]"
+                      }`}
+                    >
+                      {active && (
+                        <motion.div
+                          layoutId="settingsActiveNav"
+                          transition={NAV_INDICATOR_SPRING}
+                          className="md-active-pill absolute inset-0 rounded-xl border"
+                        />
+                      )}
+                      <Icon className="relative z-10 h-3.5 w-3.5 shrink-0" />
+                      <span title={tr(t.label)} className="relative z-10 truncate">
+                        {t.label}
+                      </span>
+                    </button>
+                  );
+                })}
               </div>
-              {grp.items.map((t) => {
-                const Icon = t.icon;
-                const active = activeNav === t.id;
-                return (
-                  <button
-                    key={t.id}
-                    type="button"
-                    onClick={() => handleSelectNav(t.id)}
-                    className={`relative flex w-full items-center gap-2 rounded-xl px-2.5 py-1.5 text-left text-xs whitespace-nowrap transition-colors cursor-pointer ${
-                      active
-                        ? "md-text-accent font-bold"
-                        : "font-medium text-slate-600 dark:text-slate-300 hover:bg-slate-200/55 dark:hover:bg-white/[0.045]"
-                    }`}
-                  >
-                    {active && (
-                      <motion.div
-                        layoutId="settingsActiveNav"
-                        transition={NAV_INDICATOR_SPRING}
-                        className="md-active-pill absolute inset-0 rounded-xl border"
-                      />
-                    )}
-                    <Icon className="relative z-10 h-3.5 w-3.5 shrink-0" />
-                    <span className="relative z-10 truncate">{t.label}</span>
-                  </button>
-                );
-              })}
-            </div>
-          ))}
-        </nav>
+            ))}
+          </nav>
+        </LayoutGroup>
 
         {/* 右侧独立滚动舞台：每个面板独占绝对定位层，零高度跳变、零文字叠影 */}
         <div className="relative flex-1 min-w-0 overflow-hidden">
@@ -814,13 +1005,16 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                                     const rect = (
                                       ev.currentTarget as HTMLElement
                                     ).getBoundingClientRect();
-                                    setUi((prev) =>
-                                      computeUiAfterSettingMode(prev, id),
+                                    const nextUi = computeUiAfterSettingMode(
+                                      ui,
+                                      id,
                                     );
+                                    setUi(nextUi);
                                     onSelectThemeModeLive(id, {
                                       x: rect.left + rect.width / 2,
                                       y: rect.top + rect.height / 2,
                                     });
+                                    reapplyDraftFontPrefs(nextUi);
                                   }}
                                   className={`md-fs-xs inline-flex items-center gap-1 rounded-lg px-2.5 py-1 font-bold transition cursor-pointer whitespace-nowrap ${
                                     modeActive
@@ -859,13 +1053,16 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                                     const rect = (
                                       ev.currentTarget as HTMLElement
                                     ).getBoundingClientRect();
-                                    setUi((prev) =>
-                                      computeUiAfterPickingTheme(prev, t.id),
+                                    const nextUi = computeUiAfterPickingTheme(
+                                      ui,
+                                      t.id,
                                     );
+                                    setUi(nextUi);
                                     onSelectThemeLive(t.id, {
                                       x: rect.left + rect.width / 2,
                                       y: rect.top + rect.height / 2,
                                     });
+                                    reapplyDraftFontPrefs(nextUi);
                                   }}
                                   style={
                                     active
@@ -1676,14 +1873,27 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                       desc="收件箱、垃圾箱与已发送各自独立计算（0 为不限）"
                     >
                       <input
-                        type="number"
-                        min={0}
-                        value={ent.maxMessages}
+                        type="text"
+                        inputMode="numeric"
+                        value={getNumInputDisplay("maxMessages", ent.maxMessages)}
                         onChange={(e) =>
-                          setEnt({
-                            ...ent,
-                            maxMessages: Math.max(0, Number(e.target.value)),
-                          })
+                          handleNumDraftChange(
+                            "maxMessages",
+                            e.target.value,
+                            0,
+                            100000,
+                            (n) => setEnt((prev) => ({ ...prev, maxMessages: n })),
+                          )
+                        }
+                        onBlur={() =>
+                          handleNumDraftBlur(
+                            "maxMessages",
+                            ent.maxMessages,
+                            0,
+                            100000,
+                            0,
+                            (n) => setEnt((prev) => ({ ...prev, maxMessages: n })),
+                          )
                         }
                         className={`${INPUT_CLS} !w-24 text-center tabular-nums`}
                       />
@@ -1920,18 +2130,38 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                       desc="单个节点累计服务达 N 个账号后自动切换下一 IP，池满自动调 API 补池（0 为不限）"
                     >
                       <input
-                        type="number"
-                        min={0}
-                        max={10000}
-                        value={ent.proxyMaxAccountsPerIp ?? 0}
+                        type="text"
+                        inputMode="numeric"
+                        value={getNumInputDisplay(
+                          "proxyMaxAccountsPerIp",
+                          ent.proxyMaxAccountsPerIp ?? 0,
+                        )}
                         onChange={(e) =>
-                          setEnt({
-                            ...ent,
-                            proxyMaxAccountsPerIp: Math.max(
-                              0,
-                              Number(e.target.value) || 0,
-                            ),
-                          })
+                          handleNumDraftChange(
+                            "proxyMaxAccountsPerIp",
+                            e.target.value,
+                            0,
+                            10000,
+                            (n) =>
+                              setEnt((prev) => ({
+                                ...prev,
+                                proxyMaxAccountsPerIp: n,
+                              })),
+                          )
+                        }
+                        onBlur={() =>
+                          handleNumDraftBlur(
+                            "proxyMaxAccountsPerIp",
+                            ent.proxyMaxAccountsPerIp ?? 0,
+                            0,
+                            10000,
+                            0,
+                            (n) =>
+                              setEnt((prev) => ({
+                                ...prev,
+                                proxyMaxAccountsPerIp: n,
+                              })),
+                          )
                         }
                         className={`${INPUT_CLS} !w-24 text-center tabular-nums`}
                       />
@@ -2011,9 +2241,14 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                       <div className="p-3.5 space-y-2.5">
                         <div className="flex items-center justify-between gap-2">
                           <span className="md-fs-xs text-slate-500 dark:text-slate-400">
-                            每行一条：支持{" "}
-                            <code className="font-mono">IP:Port</code> 或{" "}
-                            <code className="font-mono">IP:Port:User:Pass</code>
+                            <span>每行一条，支持格式：</span>
+                            <code data-no-i18n="true" className="font-mono">
+                              IP:Port
+                            </code>
+                            <span>{" / "}</span>
+                            <code data-no-i18n="true" className="font-mono">
+                              IP:Port:User:Pass
+                            </code>
                           </span>
                           <UiSelect
                             size="sm"
@@ -2134,13 +2369,33 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                             className={INPUT_CLS}
                           />
                           <input
-                            type="number"
-                            value={newProxyPort}
+                            type="text"
+                            inputMode="numeric"
+                            value={getNumInputDisplay(
+                              "newProxyPort",
+                              newProxyPort,
+                            )}
                             onChange={(e) =>
-                              setNewProxyPort(Number(e.target.value))
+                              handleNumDraftChange(
+                                "newProxyPort",
+                                e.target.value,
+                                1,
+                                65535,
+                                setNewProxyPort,
+                              )
+                            }
+                            onBlur={() =>
+                              handleNumDraftBlur(
+                                "newProxyPort",
+                                newProxyPort,
+                                1,
+                                65535,
+                                1080,
+                                setNewProxyPort,
+                              )
                             }
                             placeholder="端口"
-                            className={INPUT_CLS}
+                            className={`${INPUT_CLS} tabular-nums`}
                           />
                           <input
                             value={newProxyName}
@@ -2204,12 +2459,17 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                               className="flex items-center justify-between gap-2 px-4 py-2"
                             >
                               <div className="flex items-center gap-2 min-w-0">
-                                <span className="font-semibold truncate text-slate-800 dark:text-slate-100">
+                                <span
+                                  data-no-i18n="true"
+                                  className="font-semibold truncate text-slate-800 dark:text-slate-100"
+                                >
                                   {p.name || `${p.host}:${p.port}`}
                                 </span>
-                                <span className="md-fs-xs text-slate-400 truncate font-mono">
-                                  {p.proxyType.toUpperCase()} · {p.host}:
-                                  {p.port}
+                                <span
+                                  data-no-i18n="true"
+                                  className="md-fs-xs text-slate-400 truncate font-mono"
+                                >
+                                  {`${p.proxyType.toUpperCase()} · ${p.host}:${p.port}`}
                                 </span>
                                 {p.isDefault && (
                                   <span className="md-active-pill md-text-accent md-fs-2xs rounded-md border px-1.5 py-0.2 font-bold shrink-0">
@@ -2323,34 +2583,55 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                                 key={m}
                                 type="button"
                                 disabled={!ent.scheduleEnabled}
-                                onClick={() =>
-                                  setEnt({ ...ent, scheduleInterval: m })
-                                }
+                                onClick={() => {
+                                  clearNumDraft("scheduleInterval");
+                                  setEnt({ ...ent, scheduleInterval: m });
+                                }}
                                 className={`md-fs-2xs rounded-lg px-2 py-1 font-bold transition cursor-pointer ${
                                   active
                                     ? "md-pane-1 md-text-accent shadow-2xs"
                                     : "text-slate-500 dark:text-slate-400 hover:text-slate-800 dark:hover:text-slate-200"
                                 }`}
                               >
-                                {m}分
+                                {`${m}分`}
                               </button>
                             );
                           })}
                         </div>
                         <input
-                          type="number"
-                          min={1}
-                          max={10080}
+                          type="text"
+                          inputMode="numeric"
                           disabled={!ent.scheduleEnabled}
-                          value={ent.scheduleInterval}
+                          value={getNumInputDisplay(
+                            "scheduleInterval",
+                            ent.scheduleInterval,
+                          )}
                           onChange={(e) =>
-                            setEnt({
-                              ...ent,
-                              scheduleInterval: Math.max(
-                                1,
-                                Number(e.target.value),
-                              ),
-                            })
+                            handleNumDraftChange(
+                              "scheduleInterval",
+                              e.target.value,
+                              1,
+                              10080,
+                              (n) =>
+                                setEnt((prev) => ({
+                                  ...prev,
+                                  scheduleInterval: n,
+                                })),
+                            )
+                          }
+                          onBlur={() =>
+                            handleNumDraftBlur(
+                              "scheduleInterval",
+                              ent.scheduleInterval,
+                              1,
+                              10080,
+                              15,
+                              (n) =>
+                                setEnt((prev) => ({
+                                  ...prev,
+                                  scheduleInterval: n,
+                                })),
+                            )
                           }
                           className={`${INPUT_CLS} !w-20 text-center tabular-nums`}
                         />
@@ -2413,18 +2694,32 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                       desc="同一公网 IP 同时建立的最大邮箱连接数（1–50）"
                     >
                       <input
-                        type="number"
-                        min={1}
-                        max={50}
-                        value={ent.ipConcurrency}
+                        type="text"
+                        inputMode="numeric"
+                        value={getNumInputDisplay(
+                          "ipConcurrency",
+                          ent.ipConcurrency,
+                        )}
                         onChange={(e) =>
-                          setEnt({
-                            ...ent,
-                            ipConcurrency: Math.min(
-                              50,
-                              Math.max(1, Number(e.target.value)),
-                            ),
-                          })
+                          handleNumDraftChange(
+                            "ipConcurrency",
+                            e.target.value,
+                            1,
+                            50,
+                            (n) =>
+                              setEnt((prev) => ({ ...prev, ipConcurrency: n })),
+                          )
+                        }
+                        onBlur={() =>
+                          handleNumDraftBlur(
+                            "ipConcurrency",
+                            ent.ipConcurrency,
+                            1,
+                            50,
+                            5,
+                            (n) =>
+                              setEnt((prev) => ({ ...prev, ipConcurrency: n })),
+                          )
                         }
                         className={`${INPUT_CLS} !w-20 text-center tabular-nums`}
                       />
@@ -2436,35 +2731,75 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     >
                       <div className="flex items-center gap-1.5">
                         <input
-                          type="number"
-                          min={0}
-                          max={3600}
-                          value={ent.loginIntervalMin}
+                          type="text"
+                          inputMode="numeric"
+                          value={getNumInputDisplay(
+                            "loginIntervalMin",
+                            ent.loginIntervalMin,
+                          )}
                           onChange={(e) =>
-                            setEnt({
-                              ...ent,
-                              loginIntervalMin: Math.max(
-                                0,
-                                Number(e.target.value),
-                              ),
-                            })
+                            handleNumDraftChange(
+                              "loginIntervalMin",
+                              e.target.value,
+                              0,
+                              3600,
+                              (n) =>
+                                setEnt((prev) => ({
+                                  ...prev,
+                                  loginIntervalMin: n,
+                                })),
+                            )
+                          }
+                          onBlur={() =>
+                            handleNumDraftBlur(
+                              "loginIntervalMin",
+                              ent.loginIntervalMin,
+                              0,
+                              3600,
+                              0,
+                              (n) =>
+                                setEnt((prev) => ({
+                                  ...prev,
+                                  loginIntervalMin: n,
+                                })),
+                            )
                           }
                           className={`${INPUT_CLS} !w-16 text-center tabular-nums`}
                         />
                         <span className="text-slate-400">~</span>
                         <input
-                          type="number"
-                          min={0}
-                          max={3600}
-                          value={ent.loginIntervalMax}
+                          type="text"
+                          inputMode="numeric"
+                          value={getNumInputDisplay(
+                            "loginIntervalMax",
+                            ent.loginIntervalMax,
+                          )}
                           onChange={(e) =>
-                            setEnt({
-                              ...ent,
-                              loginIntervalMax: Math.max(
-                                0,
-                                Number(e.target.value),
-                              ),
-                            })
+                            handleNumDraftChange(
+                              "loginIntervalMax",
+                              e.target.value,
+                              0,
+                              3600,
+                              (n) =>
+                                setEnt((prev) => ({
+                                  ...prev,
+                                  loginIntervalMax: n,
+                                })),
+                            )
+                          }
+                          onBlur={() =>
+                            handleNumDraftBlur(
+                              "loginIntervalMax",
+                              ent.loginIntervalMax,
+                              0,
+                              3600,
+                              0,
+                              (n) =>
+                                setEnt((prev) => ({
+                                  ...prev,
+                                  loginIntervalMax: n,
+                                })),
+                            )
                           }
                           className={`${INPUT_CLS} !w-16 text-center tabular-nums`}
                         />
@@ -2527,7 +2862,10 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                                     <span className="md-active-pill md-text-accent md-fs-2xs rounded-md border px-1.5 py-0.5 font-bold">
                                       {platLabel[plat] || "Webhook"}
                                     </span>
-                                    <span className="font-bold text-slate-800 dark:text-slate-100">
+                                    <span
+                                      data-no-i18n="true"
+                                      className="font-bold text-slate-800 dark:text-slate-100"
+                                    >
                                       {w.name}
                                     </span>
                                     {(w.pushAllCodes ?? true) && (
@@ -2536,12 +2874,18 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                                       </span>
                                     )}
                                     {w.chatId && (
-                                      <span className="md-fs-2xs font-mono text-slate-400">
-                                        ID: {w.chatId}
+                                      <span
+                                        data-no-i18n="true"
+                                        className="md-fs-2xs font-mono text-slate-400"
+                                      >
+                                        {`ID: ${w.chatId}`}
                                       </span>
                                     )}
                                   </div>
-                                  <div className="md-fs-xs text-slate-400 truncate font-mono max-w-[26rem]">
+                                  <div
+                                    data-no-i18n="true"
+                                    className="md-fs-xs text-slate-400 truncate font-mono max-w-[26rem]"
+                                  >
                                     {w.url}
                                   </div>
                                 </div>
@@ -2841,27 +3185,37 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                             >
                               <div className="min-w-0 space-y-0.5">
                                 <div className="flex flex-wrap items-center gap-1.5">
-                                  <span className="font-bold text-slate-800 dark:text-slate-100">
+                                  <span
+                                    data-no-i18n="true"
+                                    className="font-bold text-slate-800 dark:text-slate-100"
+                                  >
                                     {r.name}
                                   </span>
                                   {r.senderFilter && (
                                     <span className="md-fs-2xs rounded bg-sky-500/12 px-1.5 py-0.5 font-semibold text-sky-700 dark:text-sky-300">
-                                      发件人: {r.senderFilter}
+                                      <span>发件人: </span>
+                                      <span data-no-i18n="true">{r.senderFilter}</span>
                                     </span>
                                   )}
                                   {r.subjectFilter && (
                                     <span className="md-fs-2xs rounded bg-indigo-500/12 px-1.5 py-0.5 font-semibold text-indigo-700 dark:text-indigo-300">
-                                      主题: {r.subjectFilter}
+                                      <span>主题: </span>
+                                      <span data-no-i18n="true">{r.subjectFilter}</span>
                                     </span>
                                   )}
                                   {(r.extractBefore || r.extractAfter) && (
                                     <span className="md-fs-2xs rounded bg-amber-500/15 px-1.5 py-0.5 font-mono text-amber-700 dark:text-amber-300">
-                                      截取: {r.extractBefore || "^"} …{" "}
-                                      {r.extractAfter || "$"}
+                                      <span>截取: </span>
+                                      <span data-no-i18n="true">
+                                        {`${r.extractBefore || "^"} … ${r.extractAfter || "$"}`}
+                                      </span>
                                     </span>
                                   )}
                                   {r.pattern && r.pattern !== ".*" && (
-                                    <code className="md-fs-2xs rounded bg-slate-200/70 dark:bg-white/10 px-1.5 py-0.5 font-mono">
+                                    <code
+                                      data-no-i18n="true"
+                                      className="md-fs-2xs rounded bg-slate-200/70 dark:bg-white/10 px-1.5 py-0.5 font-mono"
+                                    >
                                       {r.pattern}
                                     </code>
                                   )}
@@ -2872,12 +3226,16 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                                   )}
                                   {r.setMessageNote && (
                                     <span className="md-fs-2xs rounded bg-amber-500/15 px-1.5 py-0.5 font-semibold text-amber-700 dark:text-amber-300">
-                                      备注: {r.setMessageNote}
+                                      <span>备注: </span>
+                                      <span data-no-i18n="true">{r.setMessageNote}</span>
                                     </span>
                                   )}
                                   {r.forwardTo && (
-                                    <span className="md-fs-xs text-slate-400">
-                                      → {r.forwardTo}
+                                    <span
+                                      data-no-i18n="true"
+                                      className="md-fs-xs text-slate-400"
+                                    >
+                                      {`→ ${r.forwardTo}`}
                                     </span>
                                   )}
                                 </div>
@@ -3150,21 +3508,35 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                           desc="默认 17880（有效范围 1024–65534）"
                         >
                           <input
-                            type="number"
-                            min={1024}
-                            max={65534}
-                            value={portNum}
+                            type="text"
+                            inputMode="numeric"
+                            value={getNumInputDisplay("localApiPort", portNum)}
                             onChange={(e) =>
-                              setEnt({
-                                ...ent,
-                                localApiPort: Math.max(
-                                  1024,
-                                  Math.min(
-                                    65534,
-                                    Number(e.target.value) || 17880,
-                                  ),
-                                ),
-                              })
+                              handleNumDraftChange(
+                                "localApiPort",
+                                e.target.value,
+                                1024,
+                                65534,
+                                (n) =>
+                                  setEnt((prev) => ({
+                                    ...prev,
+                                    localApiPort: n,
+                                  })),
+                              )
+                            }
+                            onBlur={() =>
+                              handleNumDraftBlur(
+                                "localApiPort",
+                                portNum,
+                                1024,
+                                65534,
+                                17880,
+                                (n) =>
+                                  setEnt((prev) => ({
+                                    ...prev,
+                                    localApiPort: n,
+                                  })),
+                              )
                             }
                             className={`${INPUT_CLS} !w-28 text-center font-mono tabular-nums`}
                           />
@@ -3227,6 +3599,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                             </div>
                           </div>
                           <div
+                            data-no-i18n={hasTok ? "true" : undefined}
                             className={`rounded-xl border border-slate-200/80 dark:border-white/10 bg-white/85 dark:bg-black/25 px-3 py-1.5 text-xs break-all ${
                               hasTok
                                 ? "font-mono text-slate-700 dark:text-slate-200 select-all"
@@ -3297,10 +3670,11 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                                   复制直链
                                 </button>
                               </div>
-                              <div className="rounded-xl bg-slate-900/95 text-emerald-300 px-3 py-2.5 font-mono md-fs-2xs break-all">
-                                GET http://127.0.0.1:{portNum}
-                                /api/v1/code?email=example@outlook.com&amp;refresh=1&amp;token=
-                                {shownTokInCode}
+                              <div
+                                data-no-i18n="true"
+                                className="rounded-xl bg-slate-900/95 text-emerald-300 px-3 py-2.5 font-mono md-fs-2xs break-all"
+                              >
+                                {`GET http://127.0.0.1:${portNum}/api/v1/code?email=example@outlook.com&refresh=1&token=${shownTokInCode}`}
                               </div>
                             </>
                           )}
@@ -3324,10 +3698,12 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                                   复制示例
                                 </button>
                               </div>
-                              <div className="rounded-xl bg-slate-900/95 text-sky-300 px-3 py-2.5 font-mono md-fs-2xs break-all space-y-1">
+                              <div
+                                data-no-i18n="true"
+                                className="rounded-xl bg-slate-900/95 text-sky-300 px-3 py-2.5 font-mono md-fs-2xs break-all space-y-1"
+                              >
                                 <div>
-                                  GET
-                                  /api/v1/code?to=sub01@yourdomain.com&amp;format=text
+                                  GET /api/v1/code?to=sub01@yourdomain.com&amp;format=text
                                 </div>
                                 <div>
                                   GET /api/v1/totp?email=example@outlook.com
@@ -3357,7 +3733,10 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                                   复制代码
                                 </button>
                               </div>
-                              <pre className="rounded-xl bg-slate-900/95 text-amber-200 px-3 py-2.5 font-mono md-fs-2xs whitespace-pre-wrap break-all">
+                              <pre
+                                data-no-i18n="true"
+                                className="rounded-xl bg-slate-900/95 text-amber-200 px-3 py-2.5 font-mono md-fs-2xs whitespace-pre-wrap break-all"
+                              >
                                 {`import requests\nr = requests.get("http://127.0.0.1:${portNum}/api/v1/code", params={"email": "example@outlook.com", "refresh": "1"}, headers={"Authorization": "Bearer ${shownTokInCode}"})\nprint(r.json()["code"])`}
                               </pre>
                             </>
@@ -3613,7 +3992,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
       </div>
 
       {/* 底部操作栏 */}
-      <div className="flex items-center justify-end gap-2 border-t border-slate-200/70 dark:border-white/[0.08] px-4 py-2.5 bg-slate-50/60 dark:bg-white/[0.02] text-xs shrink-0">
+      <div className="flex flex-wrap items-center justify-end gap-2 border-t border-slate-200/70 dark:border-white/[0.08] px-4 py-2.5 bg-slate-50/60 dark:bg-white/[0.02] text-xs shrink-0">
         <button
           type="button"
           onClick={onClose}

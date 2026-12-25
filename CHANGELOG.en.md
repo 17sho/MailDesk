@@ -6,6 +6,25 @@ This document tracks all new features, UI/UX refinements, and security fixes acr
 
 ---
 
+## [v1.6.8] - 2026-12-25
+
+### ✨ Built-In Interactive User Guide & Minimalist Plugin Center Redesign
+- **Sidebar Interactive User Guide (`Guide`)**: Added a dedicated **Guide** entry at the bottom of the slim main navigation rail (and inside the `Ctrl+K` command palette), offering a 7-chapter two-column card handbook covering **Quick Start, Supported Providers & Bulk Import, OTP & Local REST API, Outlook Maintenance, Plugins & iCloud Hide My Email, Proxy Anti-Risk & `.mdbak` Backup, and Full Keyboard Shortcuts**, complete with instant keyword filtering and 1-click feature navigation.
+- **Minimalist App-Tile Plugin Center**: Rebuilt the Installed and Marketplace views into clean, zero-paragraph icon tiles (`44×44` brand squircle icon + title + category pill/version + single primary CTA). Full descriptions, tags, and sandbox permission lists now open on demand inside a **Plugin Detail Modal**, while developer and low-frequency maintenance tools live inside a tidy top-right `⋯` menu.
+
+### ⚡ Zero-Stutter First Modal Open & Input Context Menu Fixes
+- **Instant Frame-0 Secondary Modal Opening**: Eliminated full-window `.md-stage-receded` scale/border-radius re-rasterization so D3D11 caches the backdrop blur texture immediately while keeping the GPU shader warmup layer persistently resident. Added a background `requestIdleCallback` offscreen pre-render queue to warm up V8 JIT, React Fiber trees, and i18n text nodes for secondary modals ahead of first click, alongside progressive `24 ➔ 120` alias mounting in `ICloudHmeModal` and lazy search-index construction in `CommandPaletteModal`.
+- **Fixed Missing `Copy / Cut` on Right-Click Selection in Email & Number Inputs**: Captured live `window.getSelection()` before shifting focus so Chromium inputs (`type="email"`, `type="number"`) where `selectionStart` throws `InvalidStateError` properly display **Copy / Cut** and replace selected ranges cleanly on paste.
+- **Reader, Filter & High-DPI Refinements**: Added smart dark-theme contrast adaptation, natural `↑ / ↓` keyboard scrolling, and rapid `J / K` navigation stability in the sandboxed email reader; auto-scrolled FTS5 search jumps into view; added `400%` scrollable pixel zoom for image attachments; allowed free backspace clearing in numeric settings fields; and guarded all user dynamic data (emails, subjects, notes, tags, groups, proxies) with `data-no-i18n`.
+
+### 🛡️ Concurrency Safety, Protocol Resilience & Cross-Device Backup Upgrades
+- **Per-Account `OAuth2` Token Refresh Mutex & Fresh Credential Reload**: Added per-account async refresh locking, post-lock SQLite freshest `Refresh Token` reload hooks, and a 120s-margin `Access Token` memory cache to prevent concurrent mail sync, alive checks, and cloud rule calls from double-spending rolling Microsoft refresh tokens.
+- **Non-Destructive `iCloud HME` Plugin Toggle & Full `.mdbak` Migration**: Disabling or uninstalling the `iCloud Hide My Email` plugin now preserves all locally synced alias messages, notes, and `.eml` archives while cleanly filtering them out of dashboard stats, FTS5 search, tray unread counts, scheduled sync, and local REST APIs until re-enabled. Cross-device encrypted `.mdbak` backups now bundle **iCloud HME sessions, plugin configurations, and custom local plugin packages** (decrypting machine-bound DPAPI secrets into the `AES-256-GCM` archive and re-binding on restore).
+- **Unicode-Safe Windows Self-Updater & Automatic `UAC` Elevation**: Added `UTF-8 BOM` headers and `-LiteralPath` escaping across the updater PowerShell script (supporting Chinese/Unicode usernames and bracketed paths) plus automatic `RunAs` UAC elevation when installed under `Program Files` with safe app relaunch fallback if cancelled.
+- **Protocol Edge-Case & Loopback Proxy Bridge Hardening**: Added 64 KiB chunked draining for `> 26 MiB` IMAP literals, pre-continuation `* EXISTS` capture in `IMAP IDLE`, non-destructive cursor handling in `fetch_headers_only` mode, Unicode character distance counting for 4-digit OTP cues adjacent to CJK characters, single-pass `&#x...;` HTML entity decoding, SMTP `<...>` address stripping with `AUTH PLAIN` fallback, active OAuth callback port whitelisting on the local WebView `SOCKS5` bridge, and strict `HTTP 423 Locked` responses on the local REST API while PIN lock is active.
+
+---
+
 ## [v1.6.7] - 2026-12-25
 
 ### 🧩 Plugin Center & Extension Marketplace

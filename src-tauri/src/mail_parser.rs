@@ -190,6 +190,10 @@ pub fn repair_mojibake(value: &str) -> String {
 }
 
 pub fn html_to_text(html: &str) -> String {
+    html_to_text_inner(html, true)
+}
+
+fn html_to_text_inner(html: &str, run_repair: bool) -> String {
     let re = regexes();
     let mut without_blocks = html.to_string();
     for block_re in &re.text_strip_blocks {
@@ -198,12 +202,20 @@ pub fn html_to_text(html: &str) -> String {
     let with_breaks = re.block_break_tags.replace_all(&without_blocks, "\n");
     let stripped = re.html_tag_any.replace_all(&with_breaks, "");
     let unescaped = html_unescape(&stripped);
-    clean_message_text(&unescaped)
+    clean_message_text_inner(&unescaped, run_repair)
 }
 
 pub fn clean_message_text(text: &str) -> String {
-    let repaired = repair_mojibake(text).replace("\r\n", "\n").replace('\r', "\n");
-    let lines: Vec<&str> = repaired.lines().map(|l| l.trim_end()).collect();
+    clean_message_text_inner(text, true)
+}
+
+fn clean_message_text_inner(text: &str, run_repair: bool) -> String {
+    let normalized = if run_repair {
+        repair_mojibake(text).replace("\r\n", "\n").replace('\r', "\n")
+    } else {
+        text.replace("\r\n", "\n").replace('\r', "\n")
+    };
+    let lines: Vec<&str> = normalized.lines().map(|l| l.trim_end()).collect();
     let joined = lines.join("\n");
     regexes()
         .multi_blank
@@ -211,14 +223,81 @@ pub fn clean_message_text(text: &str) -> String {
         .into_owned()
 }
 
-fn html_unescape(s: &str) -> String {
-    s.replace("&nbsp;", " ")
-        .replace("&amp;", "&")
-        .replace("&lt;", "<")
-        .replace("&gt;", ">")
-        .replace("&quot;", "\"")
-        .replace("&#39;", "'")
-        .replace("&apos;", "'")
+pub fn html_unescape(s: &str) -> String {
+    if !s.contains('&') {
+        return s.to_string();
+    }
+    let mut out = String::with_capacity(s.len());
+    let mut cursor = 0usize;
+    let bytes = s.as_bytes();
+    while cursor < bytes.len() {
+        let Some(rel_amp) = s[cursor..].find('&') else {
+            out.push_str(&s[cursor..]);
+            break;
+        };
+        let amp_pos = cursor + rel_amp;
+        out.push_str(&s[cursor..amp_pos]);
+        let rest = &s[amp_pos + 1..];
+        let search_limit = rest.len().min(14);
+        // 寻找最近的 ';'（限制实体最大搜索窗口，避免全串扫描）
+        if let Some(semi_rel) = rest.as_bytes()[..search_limit]
+            .iter()
+            .position(|&b| b == b';')
+        {
+            let entity = &rest[..semi_rel];
+            let decoded_char = if let Some(hex_digits) = entity
+                .strip_prefix("#x")
+                .or_else(|| entity.strip_prefix("#X"))
+            {
+                if !hex_digits.is_empty()
+                    && hex_digits.len() <= 6
+                    && hex_digits.bytes().all(|b| b.is_ascii_hexdigit())
+                {
+                    u32::from_str_radix(hex_digits, 16)
+                        .ok()
+                        .filter(|&code| code != 0)
+                        .and_then(char::from_u32)
+                } else {
+                    None
+                }
+            } else if let Some(dec_digits) = entity.strip_prefix('#') {
+                if !dec_digits.is_empty()
+                    && dec_digits.len() <= 7
+                    && dec_digits.bytes().all(|b| b.is_ascii_digit())
+                {
+                    dec_digits
+                        .parse::<u32>()
+                        .ok()
+                        .filter(|&code| code != 0)
+                        .and_then(char::from_u32)
+                } else {
+                    None
+                }
+            } else {
+                match entity.to_ascii_lowercase().as_str() {
+                    "nbsp" => Some(' '),
+                    "amp" => Some('&'),
+                    "lt" => Some('<'),
+                    "gt" => Some('>'),
+                    "quot" => Some('"'),
+                    "apos" => Some('\''),
+                    "ndash" => Some('–'),
+                    "mdash" => Some('—'),
+                    "copy" => Some('©'),
+                    "reg" => Some('®'),
+                    _ => None,
+                }
+            };
+            if let Some(ch) = decoded_char {
+                out.push(ch);
+                cursor = amp_pos + 1 + semi_rel + 1;
+                continue;
+            }
+        }
+        out.push('&');
+        cursor = amp_pos + 1;
+    }
+    out
 }
 
 pub fn html_escape(s: &str) -> String {
@@ -373,9 +452,14 @@ pub fn extract_matches(
             }
 
             // 4 位年份段 (1990..=2039) 额外严格校验：若处于英文月份/日期后（如 "Dec 23, 2026"）或离接码关键词过远则剔除
+            // 按 Unicode 字符距离计算，避免 UTF-8 中文（3 字节/字）在 32+ 个汉字提示语后被 96 字节阈值误杀
             let min_cue_dist = cue_positions
                 .iter()
-                .map(|&cp| s.abs_diff(cp))
+                .map(|&cp| {
+                    let lo = s.min(cp);
+                    let hi = s.max(cp);
+                    sample[lo..hi].chars().count()
+                })
                 .min()
                 .unwrap_or(usize::MAX);
 
@@ -699,7 +783,7 @@ pub fn web_remote_image_urls(html: &str) -> Vec<String> {
 const READER_CSS: &str = r#"
 * { box-sizing: border-box; }
 html, body { margin: 0 !important; padding: 0 !important; min-height: 100%;
-  background: #ffffff !important; color: #172033; }
+  background: #ffffff; color: #172033; }
 body { overflow-wrap: anywhere; word-break: normal; }
 .maildesk-email-root { width: 100%; min-height: 100%; padding: 24px 28px 40px;
   font-family: -apple-system, BlinkMacSystemFont, "Microsoft YaHei UI", "Segoe UI", Arial, sans-serif;
@@ -720,8 +804,30 @@ pub fn prepare_email_web_document(
     inline_images: &HashMap<String, (String, Vec<u8>)>,
     remote_images: &HashMap<String, (String, Vec<u8>)>,
 ) -> String {
+    prepare_email_web_document_inner(raw_html, inline_images, remote_images, true)
+}
+
+/// 针对已执行过一次 `repair_mojibake` 的入库/解析 HTML 生成沙箱文档，避免二次重复修复乱码
+pub fn prepare_email_web_document_pre_repaired(
+    raw_html: &str,
+    inline_images: &HashMap<String, (String, Vec<u8>)>,
+    remote_images: &HashMap<String, (String, Vec<u8>)>,
+) -> String {
+    prepare_email_web_document_inner(raw_html, inline_images, remote_images, false)
+}
+
+fn prepare_email_web_document_inner(
+    raw_html: &str,
+    inline_images: &HashMap<String, (String, Vec<u8>)>,
+    remote_images: &HashMap<String, (String, Vec<u8>)>,
+    run_repair: bool,
+) -> String {
     let re = regexes();
-    let mut step1 = repair_mojibake(raw_html);
+    let mut step1 = if run_repair {
+        repair_mojibake(raw_html)
+    } else {
+        raw_html.to_string()
+    };
     for block_re in &re.web_forbidden_blocks {
         step1 = block_re.replace_all(&step1, "").into_owned();
     }
@@ -911,10 +1017,7 @@ pub fn parse_raw_email(
             format!("sha256:{}", hex::encode(&hasher.finalize()[..16]))
         });
 
-    let plain_source = parsed
-        .body_text(0)
-        .map(|c| repair_mojibake(&c))
-        .unwrap_or_default();
+    let plain_source = parsed.body_text(0).unwrap_or_default();
     let html_source = parsed
         .body_html(0)
         .map(|c| repair_mojibake(&c))
@@ -923,7 +1026,7 @@ pub fn parse_raw_email(
     let text_body = if !plain_source.trim().is_empty() {
         clean_message_text(&plain_source)
     } else if !html_source.trim().is_empty() {
-        html_to_text(&html_source)
+        html_to_text_inner(&html_source, false)
     } else {
         String::new()
     };

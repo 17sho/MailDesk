@@ -1,7 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { listen } from "@tauri-apps/api/event";
 import { open as openDialog, save as saveDialog } from "@tauri-apps/plugin-dialog";
-import { AnimatePresence, motion } from "framer-motion";
+import { AnimatePresence, LayoutGroup, motion } from "framer-motion";
 import {
   AlertTriangle,
   Bold,
@@ -53,6 +53,7 @@ import { PLATFORM_CREDENTIAL_PLACEHOLDER } from "../platform";
 import {
   classifyFolderKind,
   formatAccountCredentialLine,
+  isICloudHmeAccount,
   type ComposeInitialSeed,
   type ComposeTemplate,
   ContentFilterHit,
@@ -98,10 +99,24 @@ import {
   UiSelect,
   UiSwitch,
   useDialog,
+  useIsModalWarmup,
 } from "./UiPrimitives";
 
 const INPUT_CLS =
   "md-input w-full rounded-xl border border-slate-200/90 dark:border-white/10 bg-slate-50/90 dark:bg-white/[0.04] px-3 py-1.5 text-slate-900 dark:text-white";
+
+function clampIntOrFallback(
+  raw: string | number | null | undefined,
+  min: number,
+  max: number,
+  fallback: number,
+): number {
+  if (raw === null || raw === undefined) return fallback;
+  if (typeof raw === "string" && raw.trim() === "") return fallback;
+  const n = Number(raw);
+  if (!Number.isFinite(n)) return fallback;
+  return Math.min(max, Math.max(min, Math.round(n)));
+}
 
 function extractCleanAppPasswordFromClipboard(rawText: string): string | null {
   const trimmed = rawText.trim();
@@ -140,6 +155,7 @@ export const AddAccountModal: React.FC<{
   onToast: (msg: string) => void;
 }> = ({ initial, presets, groups, proxies = [], onClose, onSaved, onToast }) => {
   useLocale();
+  const isWarmup = useIsModalWarmup();
   const [email, setEmail] = useState(initial?.email ?? "");
   const [provider, setProvider] = useState(initial?.provider ?? "auto");
   const [authMode, setAuthMode] = useState<"password" | "oauth">(
@@ -150,6 +166,7 @@ export const AddAccountModal: React.FC<{
   );
   const [host, setHost] = useState(initial?.host ?? "");
   const [port, setPort] = useState<number>(initial?.port ?? 993);
+  const [portDraft, setPortDraft] = useState<string | null>(null);
   const [security, setSecurity] = useState<SecurityMode>(
     initial?.security ?? "ssl",
   );
@@ -172,6 +189,7 @@ export const AddAccountModal: React.FC<{
   };
   const [smtpHost, setSmtpHost] = useState(initial?.smtpHost ?? "");
   const [smtpPort, setSmtpPort] = useState<number>(initial?.smtpPort ?? 465);
+  const [smtpPortDraft, setSmtpPortDraft] = useState<string | null>(null);
   const [smtpSecurity, setSmtpSecurity] = useState<SecurityMode>(
     initial?.smtpSecurity ?? "ssl",
   );
@@ -212,6 +230,8 @@ export const AddAccountModal: React.FC<{
     setClientId(res.clientId);
     setRefreshToken(res.refreshToken);
     setTenant(res.tenant || "common");
+    setPortDraft(null);
+    setSmtpPortDraft(null);
     if (prov === "google") {
       setProvider("gmail");
       setProtocol("imap");
@@ -443,6 +463,8 @@ export const AddAccountModal: React.FC<{
 
     const applyPresetToForm = (found: ProviderPreset) => {
       if (initial) return;
+      setPortDraft(null);
+      setSmtpPortDraft(null);
       setProvider(found.key);
       if (authMode === "oauth" && found.key === "outlook") {
         setProtocol("graph");
@@ -473,6 +495,8 @@ export const AddAccountModal: React.FC<{
 
     // 临时占位默认主机，同时后台发起地区后缀家族 + DNS MX 企业邮探测
     if (!initial) {
+      setPortDraft(null);
+      setSmtpPortDraft(null);
       setProvider("custom");
       setHost(`imap.${domain}`);
       setPort(993);
@@ -515,35 +539,60 @@ export const AddAccountModal: React.FC<{
           : "custom"
         : provider;
     const isGraph = protocol === "graph";
+    const isHmeVirtual = isICloudHmeAccount(initial);
+    const resolvedRecvPort = clampIntOrFallback(
+      portDraft ?? port,
+      1,
+      65535,
+      protocol === "pop3" ? 995 : 993,
+    );
+    const resolvedSmtpPort = clampIntOrFallback(
+      smtpPortDraft ?? smtpPort,
+      1,
+      65535,
+      smtpSecurity === "starttls" ? 587 : 465,
+    );
 
     return {
       accountId: initial?.accountId ?? null,
       email: email.trim().toLowerCase(),
-      provider: resolvedProvider,
-      protocol,
-      host: isGraph ? "" : host.trim(),
-      port: isGraph ? 0 : Number(port),
+      provider: isHmeVirtual ? initial?.provider ?? "icloud" : resolvedProvider,
+      protocol: isHmeVirtual ? initial?.protocol ?? protocol : protocol,
+      host: isHmeVirtual
+        ? initial?.host ?? host.trim()
+        : isGraph
+          ? ""
+          : host.trim(),
+      port: isHmeVirtual
+        ? initial?.port ?? resolvedRecvPort
+        : isGraph
+          ? 0
+          : resolvedRecvPort,
       security,
       username: email.trim().toLowerCase(),
       secret: secret.trim(),
       refreshToken: refreshToken.trim(),
-      clientId: clientId.trim(),
+      clientId: isHmeVirtual
+        ? initial?.clientId ?? clientId.trim()
+        : clientId.trim(),
       tenant: tenant.trim() || "common",
-      oauthProvider:
-        authMode === "oauth"
+      oauthProvider: isHmeVirtual
+        ? "icloud_hme"
+        : authMode === "oauth"
           ? resolvedProvider === "gmail"
             ? "google"
             : "microsoft"
           : "",
       smtpHost: smtpHost.trim(),
-      smtpPort: smtpHost.trim() ? Number(smtpPort) : 0,
+      smtpPort: smtpHost.trim() ? resolvedSmtpPort : 0,
       smtpSecurity,
       proxyId,
       webAuthStatus: initial?.webAuthStatus ?? "not_configured",
       totpSecret: totpSecret.trim(),
       hasTotp: Boolean(totpSecret.trim()) || Boolean(initial?.hasTotp),
-      hasOauth: authMode === "oauth",
-      realtimeIdle: protocol === "imap" ? realtimeIdle : false,
+      hasOauth: isHmeVirtual ? false : authMode === "oauth",
+      realtimeIdle:
+        !isHmeVirtual && protocol === "imap" ? realtimeIdle : false,
       note: note.trim(),
       groupId,
       tags: initial?.tags ?? [],
@@ -584,7 +633,7 @@ export const AddAccountModal: React.FC<{
 
   return (
     <ModalShell onClose={onClose} maxWidthClass="max-w-xl">
-      <div className="flex items-center justify-between border-b border-slate-200/70 dark:border-white/[0.08] px-5 py-3.5">
+      <div className="flex items-center justify-between border-b border-slate-200/70 dark:border-white/[0.08] px-5 py-3.5 shrink-0">
         <div className="flex items-center gap-2.5">
           {email.trim() && (
             <AvatarBadge seed={email.trim()} sizeClass="h-7 w-7 md-fs-xs" />
@@ -630,7 +679,7 @@ export const AddAccountModal: React.FC<{
         </div>
       </div>
 
-      <div className="max-h-[75vh] overflow-y-auto p-5 space-y-3.5 text-xs">
+      <div className="flex-1 min-h-0 overflow-y-auto p-5 space-y-3.5 text-xs">
         {/* 顶置一级快捷入口：免手填账密，直接网页登录微软账号自动抓取邮箱 + Refresh Token 并入库 */}
         {!initial && (
           <div className="rounded-2xl border border-sky-500/25 bg-gradient-to-r from-sky-500/[0.08] via-blue-500/[0.06] to-indigo-500/[0.08] p-3.5 space-y-2">
@@ -725,7 +774,7 @@ export const AddAccountModal: React.FC<{
               ) : null}
             </div>
             <input
-              autoFocus={!initial}
+              autoFocus={!initial && !isWarmup}
               value={email}
               onChange={(e) => setEmail(e.target.value)}
               placeholder="支持 @icloud / @yahoo / @mail.ru / @yandex / @outlook.jp / 企业域名…"
@@ -799,6 +848,7 @@ export const AddAccountModal: React.FC<{
               onChange={(val) => {
                 const p = val as ProtocolType;
                 setProtocol(p);
+                setPortDraft(null);
                 if (p === "pop3" && port === 993) setPort(995);
                 if (p === "imap" && port === 995) setPort(993);
               }}
@@ -878,8 +928,7 @@ export const AddAccountModal: React.FC<{
                   <div className="md-fs-xs flex-1 min-w-[13rem] text-slate-600 dark:text-slate-300 leading-relaxed">
                     {waitingClipboardCode ? (
                       <span className="font-semibold text-emerald-700 dark:text-emerald-300">
-                        ● 正在监听剪贴板：请在浏览器复制新生成的{" "}
-                        {resolvedSuggestion.preset.name} 授权码，切回本窗口即可自动填入…
+                        {`● 正在监听剪贴板：请在浏览器复制新生成的 ${resolvedSuggestion.preset.name} 授权码，切回本窗口即可自动填入…`}
                       </span>
                     ) : (
                       resolvedSuggestion.preset.appPasswordHint ||
@@ -1153,10 +1202,29 @@ export const AddAccountModal: React.FC<{
                 <div>
                   <label className="block mb-1 font-semibold">端口</label>
                   <input
-                    type="number"
-                    value={port}
-                    onChange={(e) => setPort(Number(e.target.value))}
-                    className={INPUT_CLS}
+                    type="text"
+                    inputMode="numeric"
+                    value={portDraft ?? String(port)}
+                    onChange={(e) => {
+                      const cleaned = e.target.value.replace(/[^\d]/g, "");
+                      setPortDraft(cleaned);
+                      if (cleaned !== "") {
+                        const n = Number(cleaned);
+                        if (n >= 1 && n <= 65535) setPort(n);
+                      }
+                    }}
+                    onBlur={() => {
+                      const resolved = clampIntOrFallback(
+                        portDraft ?? port,
+                        1,
+                        65535,
+                        protocol === "pop3" ? 995 : 993,
+                      );
+                      setPort(resolved);
+                      setPortDraft(null);
+                    }}
+                    placeholder={protocol === "pop3" ? "995" : "993"}
+                    className={`${INPUT_CLS} tabular-nums`}
                   />
                 </div>
                 <div>
@@ -1190,10 +1258,29 @@ export const AddAccountModal: React.FC<{
           <div>
             <label className="block mb-1 font-semibold">SMTP 端口</label>
             <input
-              type="number"
-              value={smtpPort}
-              onChange={(e) => setSmtpPort(Number(e.target.value))}
-              className={INPUT_CLS}
+              type="text"
+              inputMode="numeric"
+              value={smtpPortDraft ?? String(smtpPort)}
+              onChange={(e) => {
+                const cleaned = e.target.value.replace(/[^\d]/g, "");
+                setSmtpPortDraft(cleaned);
+                if (cleaned !== "") {
+                  const n = Number(cleaned);
+                  if (n >= 1 && n <= 65535) setSmtpPort(n);
+                }
+              }}
+              onBlur={() => {
+                const resolved = clampIntOrFallback(
+                  smtpPortDraft ?? smtpPort,
+                  1,
+                  65535,
+                  smtpSecurity === "starttls" ? 587 : 465,
+                );
+                setSmtpPort(resolved);
+                setSmtpPortDraft(null);
+              }}
+              placeholder={smtpSecurity === "starttls" ? "587" : "465"}
+              className={`${INPUT_CLS} tabular-nums`}
             />
           </div>
           <div>
@@ -1201,7 +1288,16 @@ export const AddAccountModal: React.FC<{
             <UiSelect
               className="w-full"
               value={smtpSecurity}
-              onChange={(val) => setSmtpSecurity(val as SecurityMode)}
+              onChange={(val) => {
+                const nextSec = val as SecurityMode;
+                setSmtpSecurity(nextSec);
+                setSmtpPortDraft(null);
+                if (nextSec === "starttls" && smtpPort === 465) {
+                  setSmtpPort(587);
+                } else if (nextSec === "ssl" && smtpPort === 587) {
+                  setSmtpPort(465);
+                }
+              }}
               options={[
                 { value: "ssl", label: "SSL / TLS (465)" },
                 { value: "starttls", label: "STARTTLS (587)" },
@@ -1278,7 +1374,7 @@ export const AddAccountModal: React.FC<{
         )}
       </div>
 
-      <div className="flex items-center justify-between border-t border-slate-200/70 dark:border-white/[0.08] px-5 py-3 bg-slate-50/60 dark:bg-white/[0.02]">
+      <div className="flex flex-wrap items-center justify-between gap-2 border-t border-slate-200/70 dark:border-white/[0.08] px-5 py-3 bg-slate-50/60 dark:bg-white/[0.02] shrink-0">
         <motion.button
           whileTap={{ scale: 0.96 }}
           disabled={testing || !email.trim()}
@@ -1318,6 +1414,7 @@ export const ImportModal: React.FC<{
   onToast: (msg: string) => void;
 }> = ({ initialRows, groups, onClose, onImported, onToast }) => {
   useLocale();
+  const isWarmup = useIsModalWarmup();
   const [pasteText, setPasteText] = useState("");
   const [rows, setRows] = useState<ImportPreviewRow[] | null>(
     initialRows ?? null,
@@ -1400,7 +1497,7 @@ export const ImportModal: React.FC<{
             <code className="rounded bg-slate-100 dark:bg-white/8 px-1.5 py-0.5">邮箱----密码----代理IP:端口:账号:密码</code>（自动绑定专属代理）或自由文本：
           </p>
           <textarea
-            autoFocus
+            autoFocus={!isWarmup}
             value={pasteText}
             onChange={(e) => setPasteText(e.target.value)}
             rows={12}
@@ -1464,7 +1561,7 @@ export const ImportModal: React.FC<{
                         />
                       </td>
                       <td className="p-2.5 text-slate-400">{r.lineNumber}</td>
-                      <td className="p-2.5 font-medium">
+                      <td data-no-i18n="true" className="p-2.5 font-medium">
                         {acc ? acc.email : r.rawMasked}
                       </td>
                       <td className="p-2.5">
@@ -1472,7 +1569,7 @@ export const ImportModal: React.FC<{
                       </td>
                       <td className="p-2.5">{r.authLabel || "—"}</td>
                       <td className="p-2.5 text-slate-500">
-                        <div>
+                        <div data-no-i18n="true">
                           {acc
                             ? acc.protocol === "graph"
                               ? "Microsoft Graph"
@@ -1480,10 +1577,12 @@ export const ImportModal: React.FC<{
                             : "—"}
                         </div>
                         {r.inlineProxy && (
-                          <span className="md-fs-2xs mt-0.5 inline-flex items-center gap-1 rounded bg-purple-500/15 px-1.5 py-0.5 font-mono font-semibold text-purple-700 dark:text-purple-300">
+                          <span
+                            data-no-i18n="true"
+                            className="md-fs-2xs mt-0.5 inline-flex items-center gap-1 rounded bg-purple-500/15 px-1.5 py-0.5 font-mono font-semibold text-purple-700 dark:text-purple-300"
+                          >
                             <Globe className="h-2.5 w-2.5 shrink-0" />
-                            {r.inlineProxy.proxyType.toUpperCase()}{" "}
-                            {r.inlineProxy.host}:{r.inlineProxy.port}
+                            {`${r.inlineProxy.proxyType.toUpperCase()} ${r.inlineProxy.host}:${r.inlineProxy.port}`}
                           </span>
                         )}
                       </td>
@@ -1597,6 +1696,7 @@ export const BatchEditAccountsModal: React.FC<{
   );
   const [host, setHost] = useState(sample?.host ?? "");
   const [port, setPort] = useState<number>(sample?.port || 993);
+  const [portDraft, setPortDraft] = useState<string | null>(null);
   const [security, setSecurity] = useState<SecurityMode>(
     sample?.security ?? "ssl",
   );
@@ -1604,6 +1704,7 @@ export const BatchEditAccountsModal: React.FC<{
   const [updateSmtp, setUpdateSmtp] = useState(false);
   const [smtpHost, setSmtpHost] = useState(sample?.smtpHost ?? "");
   const [smtpPort, setSmtpPort] = useState<number>(sample?.smtpPort || 465);
+  const [smtpPortDraft, setSmtpPortDraft] = useState<string | null>(null);
   const [smtpSecurity, setSmtpSecurity] = useState<SecurityMode>(
     sample?.smtpSecurity ?? "ssl",
   );
@@ -1636,6 +1737,22 @@ export const BatchEditAccountsModal: React.FC<{
       onToast("修改收件服务器时，请填写收件主机地址");
       return;
     }
+    const resolvedRecvPort = clampIntOrFallback(
+      portDraft ?? port,
+      1,
+      65535,
+      protocol === "pop3" ? 995 : 993,
+    );
+    const resolvedSmtpPort = clampIntOrFallback(
+      smtpPortDraft ?? smtpPort,
+      1,
+      65535,
+      smtpSecurity === "starttls" ? 587 : 465,
+    );
+    setPort(resolvedRecvPort);
+    setSmtpPort(resolvedSmtpPort);
+    setPortDraft(null);
+    setSmtpPortDraft(null);
     setSaving(true);
     try {
       const count = await api.batchPatchAccounts({
@@ -1643,11 +1760,11 @@ export const BatchEditAccountsModal: React.FC<{
         updateImap,
         protocol: updateImap ? protocol : null,
         host: host.trim(),
-        port: Number(port) || 993,
+        port: resolvedRecvPort,
         security: updateImap ? security : null,
         updateSmtp,
         smtpHost: smtpHost.trim(),
-        smtpPort: Number(smtpPort) || 465,
+        smtpPort: resolvedSmtpPort,
         smtpSecurity: updateSmtp ? smtpSecurity : null,
         updateSecret,
         secret,
@@ -1668,14 +1785,14 @@ export const BatchEditAccountsModal: React.FC<{
 
   return (
     <ModalShell onClose={onClose} maxWidthClass="max-w-xl">
-      <div className="flex items-center justify-between border-b border-slate-200/70 dark:border-white/[0.08] px-5 py-3.5">
+      <div className="flex items-center justify-between border-b border-slate-200/70 dark:border-white/[0.08] px-5 py-3.5 shrink-0">
         <div className="flex items-center gap-2.5">
           <span className="md-active-pill md-text-accent flex h-7 w-7 items-center justify-center rounded-xl border">
             <SlidersHorizontal className="h-3.5 w-3.5" />
           </span>
           <div>
             <h3 className="text-sm font-bold text-slate-900 dark:text-white">
-              批量修改邮箱配置（已选 {accountIds.length} 个账号）
+              {`批量修改邮箱配置（已选 ${accountIds.length} 个账号）`}
             </h3>
             <p className="md-fs-2xs text-slate-500 dark:text-slate-400">
               仅开启开关的项目会被批量覆盖，未开启的项目保持各账号原值不变
@@ -1690,7 +1807,7 @@ export const BatchEditAccountsModal: React.FC<{
         </button>
       </div>
 
-      <div className="p-5 space-y-3 text-xs max-h-[72vh] overflow-y-auto">
+      <div className="flex-1 min-h-0 overflow-y-auto p-5 space-y-3 text-xs">
         {/* 1. 收件服务器与协议 */}
         <div className="rounded-2xl border border-slate-200/80 dark:border-white/10 bg-slate-50/70 dark:bg-white/[0.025] p-3.5 space-y-2.5">
           <div
@@ -1715,6 +1832,7 @@ export const BatchEditAccountsModal: React.FC<{
                 onChange={(val) => {
                   const p = val as ProtocolType;
                   setProtocol(p);
+                  setPortDraft(null);
                   if (p === "pop3" && port === 993) setPort(995);
                   if (p === "imap" && port === 995) setPort(993);
                 }}
@@ -1732,11 +1850,29 @@ export const BatchEditAccountsModal: React.FC<{
                 className={`${INPUT_CLS} sm:col-span-1 font-mono`}
               />
               <input
-                type="number"
+                type="text"
+                inputMode="numeric"
                 disabled={protocol === "graph"}
-                value={port}
-                onChange={(e) => setPort(Number(e.target.value))}
-                placeholder="993"
+                value={portDraft ?? String(port)}
+                onChange={(e) => {
+                  const cleaned = e.target.value.replace(/[^\d]/g, "");
+                  setPortDraft(cleaned);
+                  if (cleaned !== "") {
+                    const n = Number(cleaned);
+                    if (n >= 1 && n <= 65535) setPort(n);
+                  }
+                }}
+                onBlur={() => {
+                  const resolved = clampIntOrFallback(
+                    portDraft ?? port,
+                    1,
+                    65535,
+                    protocol === "pop3" ? 995 : 993,
+                  );
+                  setPort(resolved);
+                  setPortDraft(null);
+                }}
+                placeholder={protocol === "pop3" ? "995" : "993"}
                 className={`${INPUT_CLS} text-center tabular-nums`}
               />
               <UiSelect
@@ -1779,16 +1915,43 @@ export const BatchEditAccountsModal: React.FC<{
                 className={`${INPUT_CLS} font-mono`}
               />
               <input
-                type="number"
-                value={smtpPort}
-                onChange={(e) => setSmtpPort(Number(e.target.value))}
-                placeholder="465"
+                type="text"
+                inputMode="numeric"
+                value={smtpPortDraft ?? String(smtpPort)}
+                onChange={(e) => {
+                  const cleaned = e.target.value.replace(/[^\d]/g, "");
+                  setSmtpPortDraft(cleaned);
+                  if (cleaned !== "") {
+                    const n = Number(cleaned);
+                    if (n >= 1 && n <= 65535) setSmtpPort(n);
+                  }
+                }}
+                onBlur={() => {
+                  const resolved = clampIntOrFallback(
+                    smtpPortDraft ?? smtpPort,
+                    1,
+                    65535,
+                    smtpSecurity === "starttls" ? 587 : 465,
+                  );
+                  setSmtpPort(resolved);
+                  setSmtpPortDraft(null);
+                }}
+                placeholder={smtpSecurity === "starttls" ? "587" : "465"}
                 className={`${INPUT_CLS} text-center tabular-nums`}
               />
               <UiSelect
                 size="sm"
                 value={smtpSecurity}
-                onChange={(val) => setSmtpSecurity(val as SecurityMode)}
+                onChange={(val) => {
+                  const nextSec = val as SecurityMode;
+                  setSmtpSecurity(nextSec);
+                  setSmtpPortDraft(null);
+                  if (nextSec === "starttls" && smtpPort === 465) {
+                    setSmtpPort(587);
+                  } else if (nextSec === "ssl" && smtpPort === 587) {
+                    setSmtpPort(465);
+                  }
+                }}
                 options={[
                   { value: "ssl", label: "SSL (465)" },
                   { value: "starttls", label: "STARTTLS (587)" },
@@ -1903,7 +2066,7 @@ export const BatchEditAccountsModal: React.FC<{
         </div>
       </div>
 
-      <div className="flex justify-end gap-2 border-t border-slate-200/70 dark:border-white/[0.08] px-5 py-3 bg-slate-50/60 dark:bg-white/[0.02] text-xs">
+      <div className="flex flex-wrap justify-end gap-2 border-t border-slate-200/70 dark:border-white/[0.08] px-5 py-3 bg-slate-50/60 dark:bg-white/[0.02] text-xs shrink-0">
         <button
           onClick={onClose}
           className="rounded-xl px-3.5 py-1.5 font-medium text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-white/6 transition cursor-pointer"
@@ -2122,9 +2285,10 @@ export const ComposeModal: React.FC<{
 }) => {
   useLocale();
   const dialog = useDialog();
+  const isWarmup = useIsModalWarmup();
   const initialDraft = useMemo(
-    () => (!initialSeed ? loadSavedComposeDraft() : null),
-    [initialSeed],
+    () => (!initialSeed && !isWarmup ? loadSavedComposeDraft() : null),
+    [initialSeed, isWarmup],
   );
   const isSavedMerge = !initialSeed && initialDraft?.composeMode === "merge";
   const [composeMode, setComposeMode] = useState<"standard" | "merge">(
@@ -2138,6 +2302,8 @@ export const ComposeModal: React.FC<{
   );
   const [minDelaySec, setMinDelaySec] = useState(2);
   const [maxDelaySec, setMaxDelaySec] = useState(5);
+  const [minDelayDraft, setMinDelayDraft] = useState<string | null>(null);
+  const [maxDelayDraft, setMaxDelayDraft] = useState<string | null>(null);
   const [mergeProgress, setMergeProgress] =
     useState<MailMergeProgressEvent | null>(null);
   const [lastFocusedField, setLastFocusedField] = useState<"subject" | "body">(
@@ -2186,26 +2352,31 @@ export const ComposeModal: React.FC<{
       allAccounts.filter(
         (a) =>
           a.accountId &&
+          !isICloudHmeAccount(a) &&
           (a.status === "success" || a.status === "disconnected"),
       ),
     [allAccounts],
   );
   const allValidAccounts = useMemo(
-    () => allAccounts.filter((a) => Boolean(a.accountId)),
+    () =>
+      allAccounts.filter((a) => Boolean(a.accountId) && !isICloudHmeAccount(a)),
     [allAccounts],
   );
 
   const effectiveStandardSenders = useMemo(() => {
-    if (senderAccounts.length > 1) {
-      return senderAccounts.filter((a) => Boolean(a.accountId));
+    const cleanSenders = senderAccounts.filter(
+      (a) => Boolean(a.accountId) && !isICloudHmeAccount(a),
+    );
+    if (cleanSenders.length > 1) {
+      return cleanSenders;
     }
     if (activeSingleSenderId != null) {
       const picked =
         allValidAccounts.find((a) => a.accountId === activeSingleSenderId) ??
-        senderAccounts.find((a) => a.accountId === activeSingleSenderId);
+        cleanSenders.find((a) => a.accountId === activeSingleSenderId);
       if (picked) return [picked];
     }
-    return senderAccounts.filter((a) => Boolean(a.accountId));
+    return cleanSenders.length > 0 ? cleanSenders : allValidAccounts.slice(0, 1);
   }, [senderAccounts, activeSingleSenderId, allValidAccounts]);
 
   const effectiveMergeSenders = useMemo(() => {
@@ -2215,7 +2386,10 @@ export const ComposeModal: React.FC<{
     if (mergeSenderPool === "all" && allValidAccounts.length > 0) {
       return allValidAccounts;
     }
-    return senderAccounts.filter((a) => Boolean(a.accountId));
+    const cleanSenders = senderAccounts.filter(
+      (a) => Boolean(a.accountId) && !isICloudHmeAccount(a),
+    );
+    return cleanSenders.length > 0 ? cleanSenders : allValidAccounts.slice(0, 1);
   }, [mergeSenderPool, healthyPoolAccounts, allValidAccounts, senderAccounts]);
 
   const parsedMerge = useMemo(
@@ -2225,22 +2399,30 @@ export const ComposeModal: React.FC<{
 
   useEffect(() => {
     if (composeMode !== "merge") return;
+    let disposed = false;
     let unlistenFn: (() => void) | null = null;
     listen<MailMergeProgressEvent>("mail-merge-progress", (ev) => {
-      setMergeProgress(ev.payload);
+      if (!disposed) {
+        setMergeProgress(ev.payload);
+      }
     })
       .then((fn) => {
-        unlistenFn = fn;
+        if (disposed) {
+          fn();
+        } else {
+          unlistenFn = fn;
+        }
       })
       .catch(() => {});
     return () => {
+      disposed = true;
       unlistenFn?.();
     };
   }, [composeMode]);
 
   // 非特定回复/转发种子场景下，自动后台防抖暂存发件草稿，防止误按 ESC 或关闭丢字
   useEffect(() => {
-    if (initialSeed) return;
+    if (isWarmup || initialSeed) return;
     const timer = window.setTimeout(() => {
       try {
         const hasAny =
@@ -2466,7 +2648,7 @@ export const ComposeModal: React.FC<{
 
   const insertHtmlSnippet = (openTag: string, closeTag: string) => {
     setEditorMode("html");
-    setBody((prev) => `${prev}${openTag}内容${closeTag}`);
+    setBody((prev) => `${prev}${openTag}${tr("内容")}${closeTag}`);
   };
 
   const insertMacroToken = (token: string) => {
@@ -2553,8 +2735,14 @@ export const ComposeModal: React.FC<{
       onToast("请输入群发邮件正文模板");
       return;
     }
-    const lowDelay = Math.max(0, Math.min(minDelaySec, maxDelaySec));
-    const highDelay = Math.max(lowDelay, maxDelaySec);
+    const rawMin = clampIntOrFallback(minDelayDraft ?? minDelaySec, 0, 300, 2);
+    const rawMax = clampIntOrFallback(maxDelayDraft ?? maxDelaySec, 0, 300, 5);
+    const lowDelay = Math.max(0, Math.min(rawMin, rawMax));
+    const highDelay = Math.max(lowDelay, rawMax);
+    setMinDelaySec(lowDelay);
+    setMaxDelaySec(highDelay);
+    setMinDelayDraft(null);
+    setMaxDelayDraft(null);
 
     const confirmed = await dialog.confirm({
       title: "确认启动轮换变量群发",
@@ -2726,7 +2914,7 @@ export const ComposeModal: React.FC<{
 
   return (
     <ModalShell onClose={onClose} maxWidthClass="max-w-2xl">
-      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200/70 dark:border-white/[0.08] px-5 py-3.5">
+      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200/70 dark:border-white/[0.08] px-5 py-3.5 shrink-0">
         <div className="flex items-center gap-2.5 min-w-0">
           {composeMode === "standard" &&
             effectiveStandardSenders.length === 1 && (
@@ -2767,13 +2955,25 @@ export const ComposeModal: React.FC<{
             </div>
           ) : (
             <h3 className="text-sm font-bold text-slate-900 dark:text-white">
-              {composeMode === "merge"
-                ? `多发件箱轮换群发 · 变量宏 (${effectiveMergeSenders.length} 发件箱)`
-                : initialSeed?.modeLabel
-                  ? `${initialSeed.modeLabel} · ${effectiveStandardSenders[0]?.email ?? ""}`
-                  : effectiveStandardSenders.length > 1
-                    ? `批量发件（共 ${effectiveStandardSenders.length} 个发件账号）`
-                    : `写邮件 · ${effectiveStandardSenders[0]?.email ?? ""}`}
+              {composeMode === "merge" ? (
+                <span>{`多发件箱轮换群发 · 变量宏 (${effectiveMergeSenders.length} 发件箱)`}</span>
+              ) : initialSeed?.modeLabel ? (
+                <>
+                  <span>{initialSeed.modeLabel}</span>
+                  {effectiveStandardSenders[0]?.email && (
+                    <span data-no-i18n="true">{` · ${effectiveStandardSenders[0].email}`}</span>
+                  )}
+                </>
+              ) : effectiveStandardSenders.length > 1 ? (
+                <span>{`批量发件（共 ${effectiveStandardSenders.length} 个发件账号）`}</span>
+              ) : (
+                <>
+                  <span>写邮件</span>
+                  {effectiveStandardSenders[0]?.email && (
+                    <span data-no-i18n="true">{` · ${effectiveStandardSenders[0].email}`}</span>
+                  )}
+                </>
+              )}
             </h3>
           )}
         </div>
@@ -2818,7 +3018,7 @@ export const ComposeModal: React.FC<{
 
       <div
         onPaste={handleComposePaste}
-        className="relative p-5 space-y-3 text-xs max-h-[75vh] overflow-y-auto"
+        className="relative flex-1 min-h-0 overflow-y-auto p-5 space-y-3 text-xs"
       >
         {dragHovering && (
           <div className="pointer-events-none absolute inset-3 z-20 flex flex-col items-center justify-center gap-2 rounded-2xl border-2 border-dashed border-[var(--md-accent)] bg-white/90 dark:bg-slate-900/90 backdrop-blur-md">
@@ -2906,7 +3106,7 @@ export const ComposeModal: React.FC<{
                       : "border-slate-200/80 dark:border-white/10 bg-white dark:bg-white/[0.04] text-slate-600 dark:text-slate-300"
                   }`}
                 >
-                  当前所选 ({senderAccounts.length})
+                  {`当前所选 (${senderAccounts.length})`}
                 </button>
                 {healthyPoolAccounts.length > 0 && (
                   <button
@@ -2918,7 +3118,7 @@ export const ComposeModal: React.FC<{
                         : "border-slate-200/80 dark:border-white/10 bg-white dark:bg-white/[0.04] text-slate-600 dark:text-slate-300"
                     }`}
                   >
-                    全部健康邮箱 ({healthyPoolAccounts.length})
+                    {`全部健康邮箱 (${healthyPoolAccounts.length})`}
                   </button>
                 )}
                 {allValidAccounts.length > 1 && (
@@ -2931,7 +3131,7 @@ export const ComposeModal: React.FC<{
                         : "border-slate-200/80 dark:border-white/10 bg-white dark:bg-white/[0.04] text-slate-600 dark:text-slate-300"
                     }`}
                   >
-                    全部邮箱 ({allValidAccounts.length})
+                    {`全部邮箱 (${allValidAccounts.length})`}
                   </button>
                 )}
               </div>
@@ -2951,6 +3151,8 @@ export const ComposeModal: React.FC<{
                     key={preset.label}
                     type="button"
                     onClick={() => {
+                      setMinDelayDraft(null);
+                      setMaxDelayDraft(null);
                       setMinDelaySec(preset.min);
                       setMaxDelaySec(preset.max);
                     }}
@@ -2964,24 +3166,52 @@ export const ComposeModal: React.FC<{
                   </button>
                 ))}
                 <input
-                  type="number"
-                  min={0}
-                  max={300}
-                  value={minDelaySec}
-                  onChange={(e) =>
-                    setMinDelaySec(Math.max(0, Number(e.target.value) || 0))
-                  }
+                  type="text"
+                  inputMode="numeric"
+                  value={minDelayDraft ?? String(minDelaySec)}
+                  onChange={(e) => {
+                    const cleaned = e.target.value.replace(/[^\d]/g, "");
+                    setMinDelayDraft(cleaned);
+                    if (cleaned !== "") {
+                      const n = Number(cleaned);
+                      if (n >= 0 && n <= 300) setMinDelaySec(n);
+                    }
+                  }}
+                  onBlur={() => {
+                    const resolved = clampIntOrFallback(
+                      minDelayDraft ?? minDelaySec,
+                      0,
+                      300,
+                      2,
+                    );
+                    setMinDelaySec(resolved);
+                    setMinDelayDraft(null);
+                  }}
                   className="md-input w-14 rounded-lg border border-slate-200 dark:border-white/10 bg-white dark:bg-white/[0.05] px-2 py-0.5 text-center tabular-nums"
                 />
                 <span className="text-slate-400">~</span>
                 <input
-                  type="number"
-                  min={0}
-                  max={300}
-                  value={maxDelaySec}
-                  onChange={(e) =>
-                    setMaxDelaySec(Math.max(0, Number(e.target.value) || 0))
-                  }
+                  type="text"
+                  inputMode="numeric"
+                  value={maxDelayDraft ?? String(maxDelaySec)}
+                  onChange={(e) => {
+                    const cleaned = e.target.value.replace(/[^\d]/g, "");
+                    setMaxDelayDraft(cleaned);
+                    if (cleaned !== "") {
+                      const n = Number(cleaned);
+                      if (n >= 0 && n <= 300) setMaxDelaySec(n);
+                    }
+                  }}
+                  onBlur={() => {
+                    const resolved = clampIntOrFallback(
+                      maxDelayDraft ?? maxDelaySec,
+                      0,
+                      300,
+                      5,
+                    );
+                    setMaxDelaySec(resolved);
+                    setMaxDelayDraft(null);
+                  }}
                   className="md-input w-14 rounded-lg border border-slate-200 dark:border-white/10 bg-white dark:bg-white/[0.05] px-2 py-0.5 text-center tabular-nums"
                 />
                 <span className="md-fs-2xs text-slate-400">秒</span>
@@ -3001,7 +3231,7 @@ export const ComposeModal: React.FC<{
                         : "bg-slate-200/70 dark:bg-white/10 text-slate-500"
                     }`}
                   >
-                    已识别 {parsedMerge.rows.length} 人
+                    {`已识别 ${parsedMerge.rows.length} 人`}
                   </span>
                 </div>
                 <div className="flex items-center gap-1.5">
@@ -3046,7 +3276,9 @@ export const ComposeModal: React.FC<{
               />
               <div className="flex flex-wrap items-center gap-1 pt-0.5">
                 <span className="md-fs-2xs text-slate-400 mr-1">
-                  点击插入变量宏到{lastFocusedField === "subject" ? "「主题」" : "「正文」"}：
+                  {lastFocusedField === "subject"
+                    ? "点击插入变量宏到「主题」："
+                    : "点击插入变量宏到「正文」："}
                 </span>
                 {macroPills.map((m) => (
                   <button
@@ -3063,13 +3295,13 @@ export const ComposeModal: React.FC<{
 
             {sending && mergeProgress && (
               <div className="space-y-1.5 rounded-xl border border-[var(--md-accent)]/35 bg-[var(--md-accent-soft)] p-2.5">
-                <div className="flex items-center justify-between md-fs-xs font-bold">
+                <div className="flex flex-wrap items-center justify-between gap-2 md-fs-xs font-bold">
                   <span className="md-text-accent truncate">
-                    正在轮换投递 ({mergeProgress.completed}/{mergeProgress.total}) ·{" "}
-                    {mergeProgress.senderEmail} → {mergeProgress.currentTo}
+                    <span>{`正在轮换投递 (${mergeProgress.completed}/${mergeProgress.total})`}</span>
+                    <span data-no-i18n="true">{` · ${mergeProgress.senderEmail} → ${mergeProgress.currentTo}`}</span>
                   </span>
                   <span className="tabular-nums shrink-0">
-                    成功 {mergeProgress.succeeded} · 失败 {mergeProgress.failed}
+                    {`成功 ${mergeProgress.succeeded} · 失败 ${mergeProgress.failed}`}
                   </span>
                 </div>
                 <div className="h-1.5 w-full overflow-hidden rounded-full bg-slate-200/80 dark:bg-white/10">
@@ -3097,7 +3329,7 @@ export const ComposeModal: React.FC<{
                 收件人（支持逗号、分号或换行分隔）
               </label>
               <input
-                autoFocus
+                autoFocus={!isWarmup}
                 value={toInput}
                 onChange={(e) => setToInput(e.target.value)}
                 placeholder="recipient@example.com"
@@ -3332,7 +3564,7 @@ export const ComposeModal: React.FC<{
         <div className="space-y-1.5">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="flex items-center gap-2">
-              <span className="font-semibold">附件 ({attachments.length}/20)</span>
+              <span className="font-semibold">{`附件 (${attachments.length}/20)`}</span>
               <span className="md-fs-2xs text-slate-400">
                 支持直接拖入文件或按 Ctrl+V 粘贴剪贴板截图
               </span>
@@ -3358,10 +3590,10 @@ export const ComposeModal: React.FC<{
                   ) : (
                     <Paperclip className="h-3 w-3 text-slate-400" />
                   )}
-                  <span>{a.filename}</span>
+                  <span data-no-i18n="true">{a.filename}</span>
                   {a.size > 0 && (
-                    <span className="md-fs-2xs text-slate-400">
-                      ({Math.max(1, Math.round(a.size / 1024))} KB)
+                    <span data-no-i18n="true" className="md-fs-2xs text-slate-400">
+                      {`(${Math.max(1, Math.round(a.size / 1024))} KB)`}
                     </span>
                   )}
                   <button
@@ -3387,14 +3619,14 @@ export const ComposeModal: React.FC<{
             className="flex items-center justify-between gap-3 rounded-xl border border-amber-500/20 bg-amber-500/10 p-3 text-amber-800 dark:text-amber-300 font-medium cursor-pointer select-none"
           >
             <span>
-              我确认使用所选 {senderAccounts.length} 个邮箱分别发送这封邮件
+              {`我确认使用所选 ${senderAccounts.length} 个邮箱分别发送这封邮件`}
             </span>
             <UiSwitch checked={batchConfirmed} onChange={setBatchConfirmed} />
           </div>
         )}
       </div>
 
-      <div className="flex justify-end gap-2 border-t border-slate-200/70 dark:border-white/[0.08] px-5 py-3 bg-slate-50/60 dark:bg-white/[0.02]">
+      <div className="flex flex-wrap justify-end gap-2 border-t border-slate-200/70 dark:border-white/[0.08] px-5 py-3 bg-slate-50/60 dark:bg-white/[0.02] shrink-0">
         <button
           disabled={sending}
           onClick={onClose}
@@ -3439,6 +3671,7 @@ export const ContentFilterModal: React.FC<{
 }> = ({ currentAccount, onMessagesChanged, onClose, onToast }) => {
   useLocale();
   const dialog = useDialog();
+  const isWarmup = useIsModalWarmup();
   const [query, setQuery] = useState("");
   const [mode, setMode] = useState<"literal" | "wildcard" | "regex">("literal");
   const [scope, setScope] = useState<"all" | "current">(
@@ -3789,7 +4022,7 @@ export const ContentFilterModal: React.FC<{
       <div className="border-b border-slate-200/70 dark:border-white/[0.08] p-3.5 space-y-2.5 text-xs shrink-0">
         <div className="flex flex-wrap items-center gap-2">
           <input
-            autoFocus
+            autoFocus={!isWarmup}
             value={query}
             onChange={(e) => setQuery(e.target.value)}
             onKeyDown={(e) => e.key === "Enter" && canRun && handleRun()}
@@ -4061,10 +4294,13 @@ export const ContentFilterModal: React.FC<{
                     className="hover:bg-slate-50/80 dark:hover:bg-white/[0.03] select-text transition-colors"
                   >
                     <td className="p-2.5 whitespace-nowrap">
-                      <div className="font-medium">{h.accountEmail}</div>
+                      <div data-no-i18n="true" className="font-medium">
+                        {h.accountEmail}
+                      </div>
                       {subAddr && (
-                        <span className="md-fs-2xs mt-0.5 inline-flex items-center rounded bg-violet-500/15 px-1.5 py-0.5 font-mono font-semibold text-violet-700 dark:text-violet-300">
-                          子号 {subAddr}
+                        <span className="md-fs-2xs mt-0.5 inline-flex items-center gap-1 rounded bg-violet-500/15 px-1.5 py-0.5 font-mono font-semibold text-violet-700 dark:text-violet-300">
+                          <span>子号</span>
+                          <span data-no-i18n="true">{subAddr}</span>
                         </span>
                       )}
                     </td>
@@ -4078,14 +4314,22 @@ export const ContentFilterModal: React.FC<{
                           已发送
                         </span>
                       ) : (
-                        <span className="md-fs-sm text-slate-500">
+                        <span
+                          data-no-i18n="true"
+                          className="md-fs-sm text-slate-500"
+                        >
                           {h.folder || "INBOX"}
                         </span>
                       )}
                     </td>
                     <td className="p-2.5 max-w-[14rem]">
                       <div className="flex items-center gap-1.5">
-                        <span className="truncate">{h.subject}</span>
+                        <span
+                          data-no-i18n={h.subject ? "true" : undefined}
+                          className="truncate"
+                        >
+                          {h.subject || "（无主题）"}
+                        </span>
                         {(h.attachmentCount ?? 0) > 0 && (
                           <span className="md-fs-2xs shrink-0 inline-flex items-center gap-0.5 rounded bg-slate-200/80 dark:bg-white/10 px-1.5 py-0.5 font-semibold text-slate-600 dark:text-slate-300">
                             <Paperclip className="h-2.5 w-2.5" />
@@ -4094,7 +4338,12 @@ export const ContentFilterModal: React.FC<{
                         )}
                       </div>
                     </td>
-                    <td className="p-2.5 max-w-[11rem] truncate">{h.sender}</td>
+                    <td
+                      data-no-i18n="true"
+                      className="p-2.5 max-w-[11rem] truncate"
+                    >
+                      {h.sender}
+                    </td>
                     <td className="p-2.5">
                       <div className="flex flex-wrap items-center gap-1.5">
                         {h.captureGroups && h.captureGroups.length > 0 ? (
@@ -4103,8 +4352,11 @@ export const ContentFilterModal: React.FC<{
                               key={`${gIdx}-${grp}`}
                               className="inline-flex items-center gap-1"
                             >
-                              <span className="md-fs-2xs rounded bg-indigo-500/12 px-1 py-0.5 font-mono font-bold text-indigo-600 dark:text-indigo-300">
-                                ${gIdx + 1}
+                              <span
+                                data-no-i18n="true"
+                                className="md-fs-2xs rounded bg-indigo-500/12 px-1 py-0.5 font-mono font-bold text-indigo-600 dark:text-indigo-300"
+                              >
+                                {`$${gIdx + 1}`}
                               </span>
                               <CopyChip
                                 compact
@@ -4123,12 +4375,18 @@ export const ContentFilterModal: React.FC<{
                             onCopied={(val) => onToast(`已复制：${val}`)}
                           />
                         ) : (
-                          <span className="md-text-accent font-mono break-all">
+                          <span
+                            data-no-i18n="true"
+                            className="md-text-accent font-mono break-all"
+                          >
                             {h.matchedContent}
                           </span>
                         )}
                         {h.note && (
-                          <span className="md-fs-2xs inline-flex items-center gap-0.5 rounded bg-amber-500/15 px-1.5 py-0.5 font-semibold text-amber-700 dark:text-amber-300">
+                          <span
+                            data-no-i18n="true"
+                            className="md-fs-2xs inline-flex items-center gap-0.5 rounded bg-amber-500/15 px-1.5 py-0.5 font-semibold text-amber-700 dark:text-amber-300"
+                          >
                             <Bookmark className="h-2.5 w-2.5 fill-current" />
                             {h.note}
                           </span>
@@ -4159,18 +4417,17 @@ export const ContentFilterModal: React.FC<{
 
       <div className="flex flex-wrap items-center justify-between gap-2 border-t border-slate-200/70 dark:border-white/[0.08] px-5 py-3 bg-slate-50/60 dark:bg-white/[0.02] text-xs shrink-0">
         <div className="flex flex-wrap items-center gap-2 text-slate-500">
-          <span>
-            共 <b>{hits.length}</b> 条结果（涉及{" "}
-            <b>{uniqueMatchedMessageIds.length}</b> 封邮件）
+          <span className="font-semibold tabular-nums">
+            {`共 ${hits.length} 条结果（涉及 ${uniqueMatchedMessageIds.length} 封邮件）`}
           </span>
           {totalMatchedAttachments > 0 && (
             <span className="md-fs-2xs rounded-full bg-emerald-500/12 px-2 py-0.5 font-semibold text-emerald-700 dark:text-emerald-300">
-              含 {totalMatchedAttachments} 个附件
+              {`含 ${totalMatchedAttachments} 个附件`}
             </span>
           )}
           {uniqueActionLinks.length > 0 && (
             <span className="md-fs-2xs rounded-full bg-indigo-500/12 px-2 py-0.5 font-semibold text-indigo-700 dark:text-indigo-300">
-              含 {uniqueActionLinks.length} 条激活链接
+              {`含 ${uniqueActionLinks.length} 条激活链接`}
             </span>
           )}
         </div>
@@ -4589,7 +4846,9 @@ export const MailViewerModal: React.FC<{
               </span>
               <ProviderBadge provider={account.provider} />
             </div>
-            <div className="text-xs text-slate-500 truncate">{account.email}</div>
+            <div data-no-i18n="true" className="text-xs text-slate-500 truncate">
+              {account.email}
+            </div>
           </div>
         </div>
         <div className="flex flex-wrap items-center gap-2 text-xs">
@@ -4600,15 +4859,17 @@ export const MailViewerModal: React.FC<{
           >
             <Play className="h-3.5 w-3.5 fill-current" /> 立即取件
           </motion.button>
-          <motion.button
-            whileTap={{ scale: 0.96 }}
-            onClick={() =>
-              account.accountId && onComposeAccount(account.accountId)
-            }
-            className="rounded-xl border border-slate-200 dark:border-white/10 px-3 py-1.5 hover:bg-slate-50 dark:hover:bg-white/6 transition cursor-pointer"
-          >
-            写邮件
-          </motion.button>
+          {!isICloudHmeAccount(account) && (
+            <motion.button
+              whileTap={{ scale: 0.96 }}
+              onClick={() =>
+                account.accountId && onComposeAccount(account.accountId)
+              }
+              className="rounded-xl border border-slate-200 dark:border-white/10 px-3 py-1.5 hover:bg-slate-50 dark:hover:bg-white/6 transition cursor-pointer"
+            >
+              写邮件
+            </motion.button>
+          )}
           <motion.button
             whileTap={{ scale: 0.96 }}
             onClick={() => account.accountId && onOpenFilter(account.accountId)}
@@ -4677,38 +4938,40 @@ export const MailViewerModal: React.FC<{
                 </button>
               )}
             </div>
-            <div className="md-fs-sm relative grid grid-cols-4 gap-0.5 rounded-xl bg-slate-100 dark:bg-white/[0.05] p-1">
-              {(
-                [
-                  { id: "all", label: "全部" },
-                  { id: "inbox", label: "收件箱" },
-                  { id: "junk", label: "垃圾箱" },
-                  { id: "sent", label: "已发送" },
-                ] as const
-              ).map((tab) => {
-                const active = folderTab === tab.id;
-                return (
-                  <button
-                    key={tab.id}
-                    onClick={() => setFolderTab(tab.id)}
-                    className={`relative rounded-lg py-1 font-semibold transition cursor-pointer ${
-                      active
-                        ? "md-text-accent"
-                        : "text-slate-500 hover:text-slate-800 dark:hover:text-slate-200"
-                    }`}
-                  >
-                    {active && (
-                      <motion.div
-                        layoutId="viewerFolderTab"
-                        transition={SPRING_FAST}
-                        className="md-pane-1 absolute inset-0 rounded-lg shadow-2xs"
-                      />
-                    )}
-                    <span className="relative z-10">{tab.label}</span>
-                  </button>
-                );
-              })}
-            </div>
+            <LayoutGroup id="mail-viewer-folder-tabs">
+              <div className="md-fs-sm relative grid grid-cols-4 gap-0.5 rounded-xl bg-slate-100 dark:bg-white/[0.05] p-1">
+                {(
+                  [
+                    { id: "all", label: "全部" },
+                    { id: "inbox", label: "收件箱" },
+                    { id: "junk", label: "垃圾箱" },
+                    { id: "sent", label: "已发送" },
+                  ] as const
+                ).map((tab) => {
+                  const active = folderTab === tab.id;
+                  return (
+                    <button
+                      key={tab.id}
+                      onClick={() => setFolderTab(tab.id)}
+                      className={`relative rounded-lg py-1 font-semibold transition cursor-pointer ${
+                        active
+                          ? "md-text-accent"
+                          : "text-slate-500 hover:text-slate-800 dark:hover:text-slate-200"
+                      }`}
+                    >
+                      {active && (
+                        <motion.div
+                          layoutId="viewerFolderTab"
+                          transition={SPRING_FAST}
+                          className="md-pane-1 absolute inset-0 rounded-lg shadow-2xs"
+                        />
+                      )}
+                      <span className="relative z-10">{tab.label}</span>
+                    </button>
+                  );
+                })}
+              </div>
+            </LayoutGroup>
             {(viewerBatchMode || viewerCheckedVisible.length > 0) &&
               filteredByTab.length > 0 && (
                 <div className="flex items-center justify-between gap-2 rounded-xl border border-slate-200/75 dark:border-white/10 bg-slate-50/80 dark:bg-white/[0.03] px-2.5 py-1.5 text-xs">
@@ -4816,6 +5079,7 @@ export const MailViewerModal: React.FC<{
                           <span className="md-dot-accent h-2 w-2 shrink-0 rounded-full" />
                         )}
                         <div
+                          data-no-i18n={m.subject ? "true" : undefined}
                           className={`truncate text-xs ${
                             !m.isRead
                               ? "font-extrabold text-slate-950 dark:text-white"
@@ -4829,7 +5093,10 @@ export const MailViewerModal: React.FC<{
                         <Star className="h-3 w-3 shrink-0 fill-amber-400 text-amber-400" />
                       )}
                     </div>
-                    <div className="md-fs-xs mt-0.5 truncate text-slate-500">
+                    <div
+                      data-no-i18n="true"
+                      className="md-fs-xs mt-0.5 truncate text-slate-500"
+                    >
                       {m.senderDisplay}
                     </div>
                     <div className="mt-1 flex items-center justify-between gap-1">
@@ -4874,14 +5141,18 @@ export const MailViewerModal: React.FC<{
                 translatedCache.cacheKey === viewerCacheKey
                   ? translatedCache.result
                   : null;
+              const displayedSubject = activeTr
+                ? activeTr.subject
+                : detail.summary.subject;
               return (
             <>
               <div className="border-b border-slate-100 dark:border-white/[0.07] px-5 py-3.5 space-y-2">
                 <div className="flex flex-wrap items-start justify-between gap-2.5">
                   <h4 className="min-w-[12rem] flex-1 text-base font-bold text-slate-900 dark:text-white select-text leading-snug break-words flex items-center gap-2">
-                    <span>
-                      {(activeTr ? activeTr.subject : detail.summary.subject) ||
-                        "（无主题）"}
+                    <span
+                      data-no-i18n={displayedSubject ? "true" : undefined}
+                    >
+                      {displayedSubject || "（无主题）"}
                     </span>
                     {activeTr && (
                       <span className="md-active-pill md-text-accent md-fs-2xs shrink-0 rounded-md border px-1.5 py-0.5 font-bold">
@@ -5088,7 +5359,11 @@ export const MailViewerModal: React.FC<{
                           detail.summary.note ? "fill-current" : ""
                         }`}
                       />
-                      {detail.summary.note || "备注"}
+                      <span
+                        data-no-i18n={detail.summary.note ? "true" : undefined}
+                      >
+                        {detail.summary.note || "备注"}
+                      </span>
                     </motion.button>
                     <motion.button
                       whileTap={{ scale: 0.96 }}
@@ -5120,8 +5395,10 @@ export const MailViewerModal: React.FC<{
                     sizeClass="h-5 w-5 text-[10px]"
                   />
                   <span>
-                    发件人：{detail.summary.senderName || detail.summary.sender} ·{" "}
-                    {detail.summary.sender}
+                    <span>发件人：</span>
+                    <span data-no-i18n="true">
+                      {`${detail.summary.senderName || detail.summary.sender} · ${detail.summary.sender}`}
+                    </span>
                   </span>
                 </div>
                 {detail.attachments.length > 0 && (
@@ -5142,7 +5419,10 @@ export const MailViewerModal: React.FC<{
                           className="inline-flex items-center gap-1 px-2.5 py-1 hover:bg-slate-200/60 dark:hover:bg-white/10 transition cursor-pointer"
                         >
                           <Paperclip className="md-text-accent h-3 w-3 shrink-0" />
-                          <span className="truncate max-w-[14rem]">
+                          <span
+                            data-no-i18n="true"
+                            className="truncate max-w-[14rem]"
+                          >
                             {att.filename}
                           </span>
                         </button>
@@ -5274,16 +5554,17 @@ export const SecurityAuditModal: React.FC<{
   return (
     <ModalShell onClose={onClose} maxWidthClass="max-w-lg">
       <div className="p-5 space-y-4 text-xs">
-        <div className="flex items-center justify-between">
-          <div className="flex items-center gap-2">
-            <ShieldCheck className="h-4.5 w-4.5 text-sky-500" />
-            <h3 className="text-sm font-bold text-slate-900 dark:text-white">
-              Outlook 收件规则只读安全检查 · {account.email}
+        <div className="flex items-center justify-between gap-2">
+          <div className="flex items-center gap-2 min-w-0">
+            <ShieldCheck className="h-4.5 w-4.5 text-sky-500 shrink-0" />
+            <h3 className="text-sm font-bold text-slate-900 dark:text-white truncate">
+              <span>Outlook 收件规则只读安全检查</span>
+              <span data-no-i18n="true">{` · ${account.email}`}</span>
             </h3>
           </div>
           <button
             onClick={onClose}
-            className="rounded-lg p-1 text-slate-400 hover:bg-slate-100 dark:hover:bg-white/8 cursor-pointer"
+            className="rounded-lg p-1 text-slate-400 hover:bg-slate-100 dark:hover:bg-white/8 cursor-pointer shrink-0"
           >
             <X className="h-4 w-4" />
           </button>
@@ -5306,7 +5587,9 @@ export const SecurityAuditModal: React.FC<{
               />
             </div>
             <p className="text-slate-500 dark:text-slate-400 leading-relaxed">
-              请在浏览器打开 <code>{challenge.verificationUri}</code> 并输入上述验证码。
+              请在浏览器打开{" "}
+              <code data-no-i18n="true">{challenge.verificationUri}</code>{" "}
+              并输入上述验证码。
             </p>
             <button
               onClick={() => setChallenge(null)}
@@ -5334,10 +5617,16 @@ export const SecurityAuditModal: React.FC<{
                     key={`${f.ruleId}-${f.findingType}`}
                     className="rounded-xl border border-red-500/25 bg-red-500/8 p-3"
                   >
-                    <div className="font-bold text-red-700 dark:text-red-300">
-                      [{f.findingType.toUpperCase()}] {f.ruleName}
+                    <div
+                      data-no-i18n="true"
+                      className="font-bold text-red-700 dark:text-red-300"
+                    >
+                      {`[${f.findingType.toUpperCase()}] ${f.ruleName}`}
                     </div>
-                    <div className="mt-0.5 text-slate-600 dark:text-slate-300">
+                    <div
+                      data-no-i18n="true"
+                      className="mt-0.5 text-slate-600 dark:text-slate-300"
+                    >
                       {f.detail}
                     </div>
                   </div>
@@ -5490,55 +5779,53 @@ export const UpdateModal: React.FC<{
 
   return (
     <ModalShell onClose={onClose} maxWidthPx={560}>
-      <div className="p-5 space-y-3.5 text-xs">
-        <div className="flex items-start justify-between gap-3">
-          <div className="flex items-center gap-3 min-w-0">
-            <BrandLogoMark themeId={themeId} className="h-10 w-10 shrink-0" />
-            <div className="min-w-0 space-y-1">
-              <div className="flex flex-wrap items-center gap-2">
-                <h3 className="text-sm font-extrabold text-slate-900 dark:text-white">
-                  发现新版本 v{info.latestVersion}
-                </h3>
-                <span className="md-fs-2xs inline-flex items-center gap-1 rounded-full border border-emerald-500/30 bg-emerald-500/12 px-2 py-0.5 font-bold text-emerald-700 dark:text-emerald-300">
-                  <ShieldCheck className="h-3 w-3 shrink-0" />
-                  Ed25519 签名已验证
-                </span>
-              </div>
-              <div className="md-fs-xs flex flex-wrap items-center gap-2 text-slate-500 dark:text-slate-400">
-                <span className="tabular-nums">
-                  当前 v{info.currentVersion} → 最新{" "}
-                  <strong className="md-text-accent font-bold">
-                    v{info.latestVersion}
-                  </strong>
-                </span>
-                {sizeMb && (
-                  <>
-                    <span>·</span>
-                    <span className="tabular-nums">增量包 {sizeMb}</span>
-                  </>
-                )}
-              </div>
+      {/* 顶栏 */}
+      <div className="flex items-start justify-between gap-3 border-b border-slate-200/70 dark:border-white/[0.08] px-5 py-3.5 text-xs shrink-0">
+        <div className="flex items-center gap-3 min-w-0">
+          <BrandLogoMark themeId={themeId} className="h-10 w-10 shrink-0" />
+          <div className="min-w-0 space-y-1">
+            <div className="flex flex-wrap items-center gap-2">
+              <h3 className="text-sm font-extrabold text-slate-900 dark:text-white">
+                {`发现新版本 v${info.latestVersion}`}
+              </h3>
+              <span className="md-fs-2xs inline-flex items-center gap-1 rounded-full border border-emerald-500/30 bg-emerald-500/12 px-2 py-0.5 font-bold text-emerald-700 dark:text-emerald-300">
+                <ShieldCheck className="h-3 w-3 shrink-0" />
+                <span>Ed25519 签名已验证</span>
+              </span>
+            </div>
+            <div className="md-fs-xs flex flex-wrap items-center gap-2 text-slate-500 dark:text-slate-400">
+              <span className="tabular-nums font-semibold">
+                {`当前 v${info.currentVersion} → 最新 v${info.latestVersion}`}
+              </span>
+              {sizeMb && (
+                <>
+                  <span>·</span>
+                  <span className="tabular-nums">{`增量包 ${sizeMb}`}</span>
+                </>
+              )}
             </div>
           </div>
-          <button
-            onClick={onClose}
-            className="rounded-lg p-1 text-slate-400 hover:bg-slate-100 dark:hover:bg-white/8 cursor-pointer shrink-0"
-          >
-            <X className="h-4 w-4" />
-          </button>
         </div>
+        <button
+          onClick={onClose}
+          className="rounded-lg p-1 text-slate-400 hover:bg-slate-100 dark:hover:bg-white/8 cursor-pointer shrink-0"
+        >
+          <X className="h-4 w-4" />
+        </button>
+      </div>
 
-        {/* 本次更新详情清单 */}
+      {/* 中间弹性滚动区 */}
+      <div className="flex-1 min-h-0 overflow-y-auto px-5 py-3.5 space-y-3.5 text-xs">
         <div className="rounded-2xl border border-slate-200/85 dark:border-white/10 bg-slate-50/85 dark:bg-white/[0.035] overflow-hidden">
-          <div className="flex items-center justify-between border-b border-slate-200/70 dark:border-white/[0.07] px-3.5 py-2 bg-white/60 dark:bg-white/[0.02]">
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200/70 dark:border-white/[0.07] px-3.5 py-2 bg-white/60 dark:bg-white/[0.02]">
             <span className="font-bold text-slate-800 dark:text-slate-100">
-              📝 本次更新内容（v{info.latestVersion}）
+              {`📝 本次更新内容（v${info.latestVersion}）`}
             </span>
             <span className="md-fs-2xs text-emerald-600 dark:text-emerald-400 font-semibold">
               免手动卸载 · 100% 保留本地数据
             </span>
           </div>
-          <div className="max-h-64 overflow-y-auto p-3.5">
+          <div className="p-3.5">
             <ReleaseNotesStructuredList markdown={cleanedNotes} />
           </div>
         </div>
@@ -5551,9 +5838,9 @@ export const UpdateModal: React.FC<{
                 style={{ width: `${progress?.percent ?? 15}%` }}
               />
             </div>
-            <div className="md-fs-xs flex justify-between text-slate-500">
+            <div className="md-fs-xs flex justify-between gap-2 text-slate-500">
               <span>正在下载并校验 Ed25519 / SHA-256，完成后可一键无感重启…</span>
-              <span className="tabular-nums">
+              <span className="tabular-nums shrink-0">
                 {progress ? `${progress.percent}%` : "准备中…"}
               </span>
             </div>
@@ -5572,77 +5859,79 @@ export const UpdateModal: React.FC<{
         {state === "error" && (
           <div className="flex items-center gap-2 rounded-xl border border-red-500/25 bg-red-500/10 p-3 text-red-600 dark:text-red-400">
             <AlertTriangle className="h-4 w-4 shrink-0" />
-            {errorMsg}
+            <span data-no-i18n="true">{errorMsg}</span>
           </div>
         )}
+      </div>
 
-        <div className="flex items-center justify-end gap-2 pt-0.5">
-          {state === "available" && (
-            <>
-              <button
-                onClick={onSkipVersion}
-                className="rounded-xl px-3 py-1.5 text-slate-500 hover:bg-slate-100 dark:hover:bg-white/6 cursor-pointer"
-              >
-                跳过此版本
-              </button>
-              <button
-                onClick={onClose}
-                className="rounded-xl px-3 py-1.5 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-white/6 cursor-pointer"
-              >
-                稍后
-              </button>
-              <motion.button
-                whileTap={{ scale: 0.96 }}
-                onClick={onStartDownload}
-                className="md-accent-gradient inline-flex items-center gap-1.5 rounded-xl px-4 py-1.5 font-semibold text-white shadow-sm cursor-pointer"
-              >
-                <Download className="h-3.5 w-3.5" /> 一键自动升级并重启
-              </motion.button>
-            </>
-          )}
-          {state === "downloading" && (
+      {/* 底栏操作按钮 */}
+      <div className="flex flex-wrap items-center justify-end gap-2 border-t border-slate-200/70 dark:border-white/[0.08] bg-slate-50/60 dark:bg-white/[0.02] px-5 py-3 text-xs shrink-0">
+        {state === "available" && (
+          <>
+            <button
+              onClick={onSkipVersion}
+              className="rounded-xl px-3 py-1.5 text-slate-500 hover:bg-slate-100 dark:hover:bg-white/6 cursor-pointer"
+            >
+              跳过此版本
+            </button>
             <button
               onClick={onClose}
-              className="rounded-xl bg-slate-100 dark:bg-white/10 px-3.5 py-1.5 cursor-pointer"
+              className="rounded-xl px-3 py-1.5 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-white/6 cursor-pointer"
             >
-              后台运行
+              稍后
             </button>
-          )}
-          {state === "ready" && (
-            <>
-              <button
-                onClick={onClose}
-                className="rounded-xl px-3 py-1.5 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-white/6 cursor-pointer"
-              >
-                退出时自动生效
-              </button>
-              <motion.button
-                whileTap={{ scale: 0.96 }}
-                onClick={onInstallRestart}
-                className="rounded-xl bg-emerald-600 px-4 py-1.5 font-semibold text-white hover:bg-emerald-700 shadow-sm cursor-pointer"
-              >
-                立即无感替换并重启
-              </motion.button>
-            </>
-          )}
-          {state === "error" && (
-            <>
-              <button
-                onClick={onClose}
-                className="rounded-xl px-3 py-1.5 text-slate-600 dark:text-slate-300 cursor-pointer"
-              >
-                关闭
-              </button>
-              <motion.button
-                whileTap={{ scale: 0.96 }}
-                onClick={onStartDownload}
-                className="rounded-xl bg-blue-600 px-4 py-1.5 font-semibold text-white cursor-pointer"
-              >
-                重新下载
-              </motion.button>
-            </>
-          )}
-        </div>
+            <motion.button
+              whileTap={{ scale: 0.96 }}
+              onClick={onStartDownload}
+              className="md-accent-gradient inline-flex items-center gap-1.5 rounded-xl px-4 py-1.5 font-semibold text-white shadow-sm cursor-pointer"
+            >
+              <Download className="h-3.5 w-3.5" />
+              <span>一键自动升级并重启</span>
+            </motion.button>
+          </>
+        )}
+        {state === "downloading" && (
+          <button
+            onClick={onClose}
+            className="rounded-xl bg-slate-100 dark:bg-white/10 px-3.5 py-1.5 cursor-pointer"
+          >
+            后台运行
+          </button>
+        )}
+        {state === "ready" && (
+          <>
+            <button
+              onClick={onClose}
+              className="rounded-xl px-3 py-1.5 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-white/6 cursor-pointer"
+            >
+              退出时自动生效
+            </button>
+            <motion.button
+              whileTap={{ scale: 0.96 }}
+              onClick={onInstallRestart}
+              className="rounded-xl bg-emerald-600 px-4 py-1.5 font-semibold text-white hover:bg-emerald-700 shadow-sm cursor-pointer"
+            >
+              立即无感替换并重启
+            </motion.button>
+          </>
+        )}
+        {state === "error" && (
+          <>
+            <button
+              onClick={onClose}
+              className="rounded-xl px-3 py-1.5 text-slate-600 dark:text-slate-300 cursor-pointer"
+            >
+              关闭
+            </button>
+            <motion.button
+              whileTap={{ scale: 0.96 }}
+              onClick={onStartDownload}
+              className="rounded-xl bg-blue-600 px-4 py-1.5 font-semibold text-white cursor-pointer"
+            >
+              重新下载
+            </motion.button>
+          </>
+        )}
       </div>
     </ModalShell>
   );
@@ -5657,93 +5946,100 @@ export const ChangelogModal: React.FC<{
   useLocale();
   return (
     <ModalShell onClose={onClose} maxWidthPx={580} zIndexClass="z-[60]">
-      <div className="p-5 space-y-3.5 text-xs">
-        <div className="flex items-start justify-between gap-3">
-          <div className="flex items-center gap-3 min-w-0">
-            <BrandLogoMark themeId={themeId} className="h-10 w-10 shrink-0" />
-            <div className="space-y-0.5">
-              <div className="flex items-center gap-2">
-                <h3 className="text-sm font-extrabold text-slate-900 dark:text-white">
-                  MailDesk 版本更新说明
-                </h3>
-                <span className="md-active-pill md-text-accent md-fs-2xs rounded-md border px-2 py-0.5 font-bold tabular-nums">
-                  当前运行 v{currentVersion}
-                </span>
-              </div>
-              <p className="md-fs-xs text-slate-500 dark:text-slate-400">
-                记录每一次版本更新的新增功能、流畅度打磨与安全升级详情
-              </p>
+      {/* 顶栏 */}
+      <div className="flex items-start justify-between gap-3 border-b border-slate-200/70 dark:border-white/[0.08] px-5 py-3.5 text-xs shrink-0">
+        <div className="flex items-center gap-3 min-w-0">
+          <BrandLogoMark themeId={themeId} className="h-10 w-10 shrink-0" />
+          <div className="space-y-0.5 min-w-0">
+            <div className="flex flex-wrap items-center gap-2">
+              <h3 className="text-sm font-extrabold text-slate-900 dark:text-white">
+                MailDesk 版本更新说明
+              </h3>
+              <span className="md-active-pill md-text-accent md-fs-2xs rounded-md border px-2 py-0.5 font-bold tabular-nums">
+                {`当前运行 v${currentVersion}`}
+              </span>
             </div>
+            <p className="md-fs-xs text-slate-500 dark:text-slate-400">
+              记录每一次版本更新的新增功能、流畅度打磨与安全升级详情
+            </p>
           </div>
-          <button
-            onClick={onClose}
-            className="rounded-lg p-1 text-slate-400 hover:bg-slate-100 dark:hover:bg-white/8 cursor-pointer shrink-0"
-          >
-            <X className="h-4 w-4" />
-          </button>
         </div>
+        <button
+          onClick={onClose}
+          className="rounded-lg p-1 text-slate-400 hover:bg-slate-100 dark:hover:bg-white/8 cursor-pointer shrink-0"
+        >
+          <X className="h-4 w-4" />
+        </button>
+      </div>
 
-        <div className="max-h-[24rem] overflow-y-auto space-y-3 pr-1">
-          {BUNDLED_CHANGELOG.map((entry, idx) => {
-            const isCurrent = entry.version === currentVersion;
-            return (
-              <div
-                key={entry.version}
-                className={`rounded-2xl border overflow-hidden ${
-                  isCurrent || idx === 0
-                    ? "border-slate-300/90 dark:border-white/15 bg-slate-50/90 dark:bg-white/[0.04]"
-                    : "border-slate-200/75 dark:border-white/8 bg-white/60 dark:bg-white/[0.02]"
-                }`}
-              >
-                <div className="flex items-center justify-between border-b border-slate-200/70 dark:border-white/[0.07] px-3.5 py-2 bg-white/70 dark:bg-white/[0.025]">
-                  <div className="flex items-center gap-2">
-                    <span className="text-xs font-extrabold text-slate-900 dark:text-white tabular-nums">
-                      v{entry.version}
-                    </span>
-                    {isCurrent && (
-                      <span className="md-fs-2xs rounded-full bg-emerald-500/15 px-2 py-0.5 font-bold text-emerald-700 dark:text-emerald-300">
-                        当前版本
-                      </span>
-                    )}
-                  </div>
-                  {entry.date && (
-                    <span className="md-fs-2xs text-slate-400 tabular-nums">
-                      {entry.date}
+      {/* 中间弹性滚动区 */}
+      <div className="flex-1 min-h-0 overflow-y-auto px-5 py-3.5 space-y-3 text-xs">
+        {BUNDLED_CHANGELOG.map((entry, idx) => {
+          const isCurrent = entry.version === currentVersion;
+          return (
+            <div
+              key={entry.version}
+              className={`rounded-2xl border overflow-hidden ${
+                isCurrent || idx === 0
+                  ? "border-slate-300/90 dark:border-white/15 bg-slate-50/90 dark:bg-white/[0.04]"
+                  : "border-slate-200/75 dark:border-white/8 bg-white/60 dark:bg-white/[0.02]"
+              }`}
+            >
+              <div className="flex items-center justify-between border-b border-slate-200/70 dark:border-white/[0.07] px-3.5 py-2 bg-white/70 dark:bg-white/[0.025]">
+                <div className="flex items-center gap-2">
+                  <span
+                    data-no-i18n="true"
+                    className="text-xs font-extrabold text-slate-900 dark:text-white tabular-nums"
+                  >
+                    {`v${entry.version}`}
+                  </span>
+                  {isCurrent && (
+                    <span className="md-fs-2xs rounded-full bg-emerald-500/15 px-2 py-0.5 font-bold text-emerald-700 dark:text-emerald-300">
+                      当前版本
                     </span>
                   )}
                 </div>
-                <div className="p-3.5">
-                  <ReleaseNotesStructuredList markdown={entry.notes} />
-                </div>
+                {entry.date && (
+                  <span
+                    data-no-i18n="true"
+                    className="md-fs-2xs text-slate-400 tabular-nums"
+                  >
+                    {entry.date}
+                  </span>
+                )}
               </div>
-            );
-          })}
-        </div>
+              <div className="p-3.5">
+                <ReleaseNotesStructuredList markdown={entry.notes} />
+              </div>
+            </div>
+          );
+        })}
+      </div>
 
-        <div className="flex items-center justify-between gap-2 pt-0.5">
-          <span className="md-fs-2xs text-slate-400">
-            支持 Ed25519 离线签名验证与免卸载后台原位热升级
-          </span>
-          <div className="flex items-center gap-2">
-            <button
-              type="button"
-              onClick={() => {
-                onClose();
-                onCheckUpdate();
-              }}
-              className="md-active-pill md-text-accent inline-flex items-center gap-1.5 rounded-xl border px-3.5 py-1.5 font-bold hover:opacity-85 transition cursor-pointer"
-            >
-              <RefreshCw className="h-3.5 w-3.5" />
-              检查新版本
-            </button>
-            <button
-              type="button"
-              onClick={onClose}
-              className="md-accent-gradient rounded-xl px-4 py-1.5 font-semibold text-white shadow-sm cursor-pointer"
-            >
-              我知道了
-            </button>
-          </div>
+      {/* 底栏操作按钮 */}
+      <div className="flex flex-wrap items-center justify-between gap-2 border-t border-slate-200/70 dark:border-white/[0.08] bg-slate-50/60 dark:bg-white/[0.02] px-5 py-3 text-xs shrink-0">
+        <span className="md-fs-2xs text-slate-400">
+          支持 Ed25519 离线签名验证与免卸载后台原位热升级
+        </span>
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={() => {
+              onClose();
+              onCheckUpdate();
+            }}
+            className="md-active-pill md-text-accent inline-flex items-center gap-1.5 rounded-xl border px-3.5 py-1.5 font-bold hover:opacity-85 transition cursor-pointer"
+          >
+            <RefreshCw className="h-3.5 w-3.5" />
+            <span>检查新版本</span>
+          </button>
+          <button
+            type="button"
+            onClick={onClose}
+            className="md-accent-gradient rounded-xl px-4 py-1.5 font-semibold text-white shadow-sm cursor-pointer"
+          >
+            我知道了
+          </button>
         </div>
       </div>
     </ModalShell>
@@ -5862,6 +6158,10 @@ export const StandaloneEmlViewerModal: React.FC<{
 
   const adaptDark = isDarkTheme && emailDarkMode === "auto" && !forceLightPaper;
   const activeTr = showingTranslation ? translated : null;
+  const emlDisplayedSubject =
+    activeTr && activeTr.subject ? activeTr.subject : detail.summary.subject;
+  const emlDisplayedSender =
+    detail.summary.senderDisplay || detail.summary.sender || "";
 
   return (
     <ModalShell
@@ -5880,14 +6180,23 @@ export const StandaloneEmlViewerModal: React.FC<{
                 译文
               </span>
             )}
-            <h3 className="text-sm font-bold text-slate-900 dark:text-white truncate">
-              {activeTr && activeTr.subject
-                ? activeTr.subject
-                : detail.summary.subject}
+            <h3
+              data-no-i18n={emlDisplayedSubject ? "true" : undefined}
+              className="text-sm font-bold text-slate-900 dark:text-white truncate"
+            >
+              {emlDisplayedSubject || "（无主题）"}
             </h3>
           </div>
           <div className="md-fs-xs mt-0.5 text-slate-500 dark:text-slate-400 truncate">
-            发件人：{detail.summary.senderDisplay || detail.summary.sender || "未知"} · 文件：{detail.summary.accountEmail}
+            <span>发件人：</span>
+            {emlDisplayedSender ? (
+              <span data-no-i18n="true">{emlDisplayedSender}</span>
+            ) : (
+              <span>未知</span>
+            )}
+            <span>{" · "}</span>
+            <span>文件：</span>
+            <span data-no-i18n="true">{detail.summary.accountEmail}</span>
           </div>
         </div>
 

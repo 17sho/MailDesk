@@ -25,12 +25,17 @@ import { api } from "../api";
 import {
   I18nProvider,
   resolveAppLocale,
+  setCurrentLocale,
   useLocaleSnapshot,
 } from "../i18n/core";
-import { applyThemeToDom, readBootThemeIdFromLocalStorage } from "../themes";
+import {
+  getThemeById,
+  readBootLanguageFromLocalStorage,
+  readBootThemeIdFromLocalStorage,
+} from "../themes";
 import {
   APP_VERSION,
-  applyFontPreferencesToDom,
+  computeFontMetrics,
   type ThemeId,
   type TrayMenuAction,
   type TrayMenuStatePayload,
@@ -38,28 +43,116 @@ import {
 import { BrandLogoMark } from "./BrandLogo";
 import { UiSwitch } from "./UiPrimitives";
 
-const DEFAULT_TRAY_STATE: TrayMenuStatePayload = {
-  version: APP_VERSION,
-  openSeq: 0,
-  themeId: readBootThemeIdFromLocalStorage(),
-  language: "zh-CN",
-  fontSize: 10,
-  fontWeight: 500,
-  fontFamily: "",
-  appLocked: false,
-  hasLockPin: false,
-  fetchRunning: false,
-  totalAccounts: 0,
-  healthyAccounts: 0,
-  abnormalAccounts: 0,
-  unreadMessages: 0,
-  idleActiveCount: 0,
-  proxyEnabled: false,
-  enabledProxies: 0,
-  latestCode: "",
-  latestCodeEmail: "",
-  latestCodeSubject: "",
-};
+const DEFAULT_FONT_STACK =
+  '"Microsoft YaHei UI", "Segoe UI Variable Text", "Segoe UI", -apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", system-ui, sans-serif';
+
+function readLocalTrayPreferences(): Pick<
+  TrayMenuStatePayload,
+  "themeId" | "language" | "fontSize" | "fontWeight" | "fontFamily"
+> {
+  const themeId = readBootThemeIdFromLocalStorage();
+  const language = readBootLanguageFromLocalStorage();
+  let fontSize = 10;
+  let fontWeight = 500;
+  let fontFamily = "";
+  try {
+    const rawSize = Number(localStorage.getItem("md.fontSize"));
+    if (Number.isFinite(rawSize) && rawSize >= 9 && rawSize <= 18) {
+      fontSize = Math.round(rawSize);
+    }
+    const rawWeight = Number(localStorage.getItem("md.fontWeight"));
+    if (Number.isFinite(rawWeight) && rawWeight >= 300 && rawWeight <= 800) {
+      fontWeight = Math.round(rawWeight);
+    }
+    fontFamily = localStorage.getItem("md.fontFamily") || "";
+  } catch {
+    // ignore localStorage access errors
+  }
+  return { themeId, language, fontSize, fontWeight, fontFamily };
+}
+
+/**
+ * 托盘窗口专用的纯 DOM 外观同步：仅更新当前窗口根节点的 data-theme / CSS 变量，
+ * 绝不调用 localStorage.setItem("md.themeId", ...)，防止覆盖污染主窗口“跟随系统”计算出的实时主题。
+ */
+function applyTrayDomPreferencesOnly(
+  prefs: Pick<
+    TrayMenuStatePayload,
+    "themeId" | "fontSize" | "fontWeight" | "fontFamily"
+  >,
+): void {
+  const theme = getThemeById(prefs.themeId);
+  const metrics = computeFontMetrics(prefs.fontSize);
+  const root = document.documentElement;
+  root.setAttribute("data-theme", theme.id);
+  root.classList.toggle("dark", theme.isDark);
+  root.style.colorScheme = theme.isDark ? "dark" : "light";
+  root.style.backgroundColor = theme.canvasSwatch;
+  root.style.setProperty("--md-base-size", `${metrics.basePx}px`);
+  root.style.setProperty("--md-scale", metrics.scale.toFixed(4));
+  root.style.setProperty("--md-font-weight", String(prefs.fontWeight || 500));
+  root.style.setProperty(
+    "--md-font-family",
+    prefs.fontFamily || DEFAULT_FONT_STACK,
+  );
+}
+
+/**
+ * 将后端下发的托盘状态与主窗口写入 localStorage 的最新主题/语言/字号偏好对齐：
+ * 若主窗口已持久化 md.themeMode / md.themeId / md.language / md.fontSize，优先沿用主窗口计算的本地实时状态。
+ */
+function mergeBackendTrayState(
+  snap: TrayMenuStatePayload,
+): TrayMenuStatePayload {
+  try {
+    const hasLocalTheme =
+      localStorage.getItem("md.themeId") !== null ||
+      localStorage.getItem("md.themeMode") !== null;
+    const hasLocalLang = localStorage.getItem("md.language") !== null;
+    const hasLocalFont = localStorage.getItem("md.fontSize") !== null;
+    const localPrefs = readLocalTrayPreferences();
+    return {
+      ...snap,
+      themeId: hasLocalTheme
+        ? localPrefs.themeId
+        : ((snap.themeId as ThemeId) || "snow"),
+      language: hasLocalLang ? localPrefs.language : snap.language || "system",
+      fontSize: hasLocalFont ? localPrefs.fontSize : snap.fontSize || 10,
+      fontWeight: hasLocalFont ? localPrefs.fontWeight : snap.fontWeight || 500,
+      fontFamily: hasLocalFont
+        ? localPrefs.fontFamily
+        : snap.fontFamily || "",
+    };
+  } catch {
+    return snap;
+  }
+}
+
+function createInitialTrayState(): TrayMenuStatePayload {
+  const boot = readLocalTrayPreferences();
+  return {
+    version: APP_VERSION,
+    openSeq: 0,
+    themeId: boot.themeId,
+    language: boot.language,
+    fontSize: boot.fontSize,
+    fontWeight: boot.fontWeight,
+    fontFamily: boot.fontFamily,
+    appLocked: false,
+    hasLockPin: false,
+    fetchRunning: false,
+    totalAccounts: 0,
+    healthyAccounts: 0,
+    abnormalAccounts: 0,
+    unreadMessages: 0,
+    idleActiveCount: 0,
+    proxyEnabled: false,
+    enabledProxies: 0,
+    latestCode: "",
+    latestCodeEmail: "",
+    latestCodeSubject: "",
+  };
+}
 
 const TrayMenuInner: React.FC<{
   state: TrayMenuStatePayload;
@@ -74,8 +167,11 @@ const TrayMenuInner: React.FC<{
   const reportHeight = useCallback(() => {
     const el = cardRef.current;
     if (!el) return;
-    const rawH =
-      el.getBoundingClientRect().height || el.offsetHeight || el.scrollHeight;
+    const rawH = Math.max(
+      el.scrollHeight || 0,
+      el.getBoundingClientRect().height || 0,
+      el.offsetHeight || 0,
+    );
     const h = Math.ceil(rawH);
     if (h >= 180 && Math.abs(h - lastReportedHeightRef.current) >= 2) {
       lastReportedHeightRef.current = h;
@@ -98,13 +194,14 @@ const TrayMenuInner: React.FC<{
   }, [reportHeight]);
 
   const hasCode = !state.appLocked && Boolean(state.latestCode.trim());
+  const proxyDisabled = state.appLocked || busyAction === "toggle_proxy";
 
   return (
     <div
       ref={cardRef}
       onContextMenu={(e) => e.preventDefault()}
       style={{ backgroundColor: "var(--md-canvas)" }}
-      className="relative w-full overflow-hidden rounded-[8px] border border-slate-300/60 dark:border-white/[0.12] select-none text-slate-800 dark:text-slate-100"
+      className="relative w-full max-h-screen overflow-y-auto overflow-x-hidden rounded-[8px] border border-slate-300/60 dark:border-white/[0.12] select-none text-slate-800 dark:text-slate-100"
     >
       {/* 主题流光氛围顶层微光 */}
       <div
@@ -133,10 +230,10 @@ const TrayMenuInner: React.FC<{
               />
             </div>
             <div className="flex items-baseline gap-1.5 min-w-0">
-              <span className="text-[13px] font-extrabold tracking-tight text-slate-900 dark:text-white">
+              <span className="truncate md-fs-base font-extrabold tracking-tight text-slate-900 dark:text-white">
                 MailDesk
               </span>
-              <span className="rounded-md border border-slate-200/80 dark:border-white/10 bg-white/70 dark:bg-white/[0.05] px-1.5 py-0.2 text-[10px] font-semibold text-slate-500 dark:text-slate-400 tabular-nums">
+              <span className="shrink-0 whitespace-nowrap rounded-md border border-slate-200/80 dark:border-white/10 bg-white/70 dark:bg-white/[0.05] px-1.5 py-0.5 md-fs-2xs font-semibold text-slate-500 dark:text-slate-400 tabular-nums">
                 v{state.version}
               </span>
             </div>
@@ -146,7 +243,7 @@ const TrayMenuInner: React.FC<{
             {!state.appLocked && state.idleActiveCount > 0 && (
               <span
                 title="IMAP IDLE 秒级接码监听在线数"
-                className="inline-flex items-center gap-0.5 rounded-full border border-violet-500/25 bg-violet-500/10 px-1.5 py-0.5 text-[10px] font-bold text-violet-700 dark:text-violet-300 tabular-nums"
+                className="inline-flex items-center gap-0.5 rounded-full border border-violet-500/25 bg-violet-500/10 px-1.5 py-0.5 md-fs-2xs font-bold text-violet-700 dark:text-violet-300 tabular-nums"
               >
                 <Zap className="h-2.5 w-2.5 fill-current" />
                 {state.idleActiveCount}
@@ -154,24 +251,24 @@ const TrayMenuInner: React.FC<{
             )}
 
             {state.appLocked ? (
-              <span className="inline-flex items-center gap-1 rounded-full border border-amber-500/30 bg-amber-500/12 px-2 py-0.5 text-[10.5px] font-bold text-amber-700 dark:text-amber-300">
-                <Lock className="h-2.5 w-2.5" />
-                <span>已锁定</span>
+              <span className="inline-flex items-center gap-1 rounded-full border border-amber-500/30 bg-amber-500/12 px-2 py-0.5 md-fs-xs font-bold text-amber-700 dark:text-amber-300">
+                <Lock className="h-2.5 w-2.5 shrink-0" />
+                <span className="whitespace-nowrap">已锁定</span>
               </span>
             ) : state.fetchRunning ? (
-              <span className="md-active-pill md-text-accent inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[10.5px] font-bold">
-                <Loader2 className="h-2.5 w-2.5 animate-spin" />
-                <span>同步中</span>
+              <span className="md-active-pill md-text-accent inline-flex items-center gap-1 rounded-full border px-2 py-0.5 md-fs-xs font-bold">
+                <Loader2 className="h-2.5 w-2.5 shrink-0 animate-spin" />
+                <span className="whitespace-nowrap">同步中</span>
               </span>
             ) : state.abnormalAccounts > 0 ? (
-              <span className="inline-flex items-center gap-1 rounded-full border border-amber-500/30 bg-amber-500/12 px-2 py-0.5 text-[10.5px] font-bold text-amber-700 dark:text-amber-300">
-                <span className="h-1.5 w-1.5 rounded-full bg-amber-500" />
-                <span>{`异常 ${state.abnormalAccounts}`}</span>
+              <span className="inline-flex items-center gap-1 rounded-full border border-amber-500/30 bg-amber-500/12 px-2 py-0.5 md-fs-xs font-bold text-amber-700 dark:text-amber-300">
+                <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-amber-500" />
+                <span className="whitespace-nowrap">{`异常 ${state.abnormalAccounts}`}</span>
               </span>
             ) : (
-              <span className="inline-flex items-center gap-1 rounded-full border border-emerald-500/25 bg-emerald-500/10 px-2 py-0.5 text-[10.5px] font-bold text-emerald-700 dark:text-emerald-300">
-                <span className="h-1.5 w-1.5 rounded-full bg-emerald-500 shadow-[0_0_6px_rgba(16,185,129,0.75)]" />
-                <span>运行正常</span>
+              <span className="inline-flex items-center gap-1 rounded-full border border-emerald-500/25 bg-emerald-500/10 px-2 py-0.5 md-fs-xs font-bold text-emerald-700 dark:text-emerald-300">
+                <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-emerald-500 shadow-[0_0_6px_rgba(16,185,129,0.75)]" />
+                <span className="whitespace-nowrap">运行正常</span>
               </span>
             )}
           </div>
@@ -183,25 +280,25 @@ const TrayMenuInner: React.FC<{
             <button
               type="button"
               onClick={() => onAction("show_main")}
-              className="flex items-center justify-between rounded-xl border border-slate-200/80 dark:border-white/[0.08] bg-white/75 dark:bg-white/[0.035] px-2.5 py-1.5 text-left transition hover:border-[var(--md-accent-border)] hover:bg-white dark:hover:bg-white/[0.06] cursor-pointer"
+              className="flex min-w-0 items-center justify-between gap-1 rounded-xl border border-slate-200/80 dark:border-white/[0.08] bg-white/75 dark:bg-white/[0.035] px-2.5 py-1.5 text-left transition hover:border-[var(--md-accent-border)] hover:bg-white dark:hover:bg-white/[0.06] cursor-pointer"
             >
-              <span className="text-[10.5px] text-slate-500 dark:text-slate-400">
+              <span className="min-w-0 truncate md-fs-xs text-slate-500 dark:text-slate-400">
                 账号
               </span>
-              <span className="text-xs font-extrabold text-slate-900 dark:text-white tabular-nums">
+              <span className="shrink-0 text-xs font-extrabold text-slate-900 dark:text-white tabular-nums">
                 {state.totalAccounts}
               </span>
             </button>
             <button
               type="button"
               onClick={() => onAction("show_main")}
-              className="flex items-center justify-between rounded-xl border border-slate-200/80 dark:border-white/[0.08] bg-white/75 dark:bg-white/[0.035] px-2.5 py-1.5 text-left transition hover:border-[var(--md-accent-border)] hover:bg-white dark:hover:bg-white/[0.06] cursor-pointer"
+              className="flex min-w-0 items-center justify-between gap-1 rounded-xl border border-slate-200/80 dark:border-white/[0.08] bg-white/75 dark:bg-white/[0.035] px-2.5 py-1.5 text-left transition hover:border-[var(--md-accent-border)] hover:bg-white dark:hover:bg-white/[0.06] cursor-pointer"
             >
-              <span className="text-[10.5px] text-slate-500 dark:text-slate-400">
+              <span className="min-w-0 truncate md-fs-xs text-slate-500 dark:text-slate-400">
                 未读
               </span>
               <span
-                className={`text-xs font-extrabold tabular-nums ${
+                className={`shrink-0 text-xs font-extrabold tabular-nums ${
                   state.unreadMessages > 0
                     ? "md-text-accent"
                     : "text-slate-900 dark:text-white"
@@ -213,12 +310,12 @@ const TrayMenuInner: React.FC<{
             <button
               type="button"
               onClick={() => onAction("show_main")}
-              className="flex items-center justify-between rounded-xl border border-slate-200/80 dark:border-white/[0.08] bg-white/75 dark:bg-white/[0.035] px-2.5 py-1.5 text-left transition hover:border-[var(--md-accent-border)] hover:bg-white dark:hover:bg-white/[0.06] cursor-pointer"
+              className="flex min-w-0 items-center justify-between gap-1 rounded-xl border border-slate-200/80 dark:border-white/[0.08] bg-white/75 dark:bg-white/[0.035] px-2.5 py-1.5 text-left transition hover:border-[var(--md-accent-border)] hover:bg-white dark:hover:bg-white/[0.06] cursor-pointer"
             >
-              <span className="text-[10.5px] text-slate-500 dark:text-slate-400">
+              <span className="min-w-0 truncate md-fs-xs text-slate-500 dark:text-slate-400">
                 节点
               </span>
-              <span className="text-xs font-extrabold text-slate-900 dark:text-white tabular-nums">
+              <span className="shrink-0 text-xs font-extrabold text-slate-900 dark:text-white tabular-nums">
                 {state.enabledProxies}
               </span>
             </button>
@@ -240,7 +337,7 @@ const TrayMenuInner: React.FC<{
               <div className="text-xs font-bold text-slate-900 dark:text-white">
                 隐私屏幕已锁定
               </div>
-              <div className="truncate text-[11px] text-slate-500 dark:text-slate-400">
+              <div className="truncate md-fs-xs text-slate-500 dark:text-slate-400">
                 点击唤出主窗口并解锁后可复制验证码
               </div>
             </div>
@@ -261,17 +358,20 @@ const TrayMenuInner: React.FC<{
             className="group relative flex w-full flex-col gap-1.5 rounded-2xl border px-3 py-2.5 text-left shadow-2xs transition cursor-pointer"
           >
             <div className="flex items-center justify-between gap-2">
-              <span className="inline-flex items-center gap-1.5 text-[11px] font-bold text-slate-700 dark:text-slate-200">
-                <KeyRound className="h-3.5 w-3.5 text-[var(--md-accent)]" />
-                <span>最新验证码</span>
+              <span className="inline-flex min-w-0 items-center gap-1.5 md-fs-xs font-bold text-slate-700 dark:text-slate-200">
+                <KeyRound className="h-3.5 w-3.5 shrink-0 text-[var(--md-accent)]" />
+                <span className="truncate">最新验证码</span>
               </span>
-              <kbd className="rounded-md border border-slate-300/70 dark:border-white/12 bg-white/75 dark:bg-black/25 px-1.5 py-0.5 font-mono text-[9.5px] font-semibold text-slate-500 dark:text-slate-400">
+              <kbd className="shrink-0 rounded-md border border-slate-300/70 dark:border-white/12 bg-white/75 dark:bg-black/25 px-1.5 py-0.5 font-mono md-fs-2xs font-semibold text-slate-500 dark:text-slate-400">
                 Ctrl+Alt+C
               </kbd>
             </div>
 
             <div className="flex items-center justify-between gap-2">
-              <span className="truncate font-mono text-[18px] leading-none font-black tracking-wider text-slate-900 dark:text-white tabular-nums">
+              <span
+                data-no-i18n="true"
+                className="truncate font-mono text-[18px] leading-none font-black tracking-wider text-slate-900 dark:text-white tabular-nums"
+              >
                 {state.latestCode}
               </span>
 
@@ -283,7 +383,7 @@ const TrayMenuInner: React.FC<{
                     animate={{ scale: 1, opacity: 1 }}
                     exit={{ scale: 0.85, opacity: 0 }}
                     transition={{ duration: 0.14 }}
-                    className="inline-flex shrink-0 items-center gap-1 rounded-lg bg-emerald-500 px-2 py-1 text-[11px] font-bold text-white shadow-2xs"
+                    className="inline-flex shrink-0 items-center gap-1 rounded-lg bg-emerald-500 px-2 py-1 md-fs-xs font-bold text-white shadow-2xs"
                   >
                     <Check className="h-3 w-3 stroke-[2.75]" />
                     <span>已复制</span>
@@ -295,7 +395,7 @@ const TrayMenuInner: React.FC<{
                     animate={{ scale: 1, opacity: 1 }}
                     exit={{ scale: 0.9, opacity: 0 }}
                     transition={{ duration: 0.12 }}
-                    className="md-accent-gradient inline-flex shrink-0 items-center gap-1 rounded-lg px-2.5 py-1 text-[11px] font-bold text-white shadow-2xs transition group-hover:opacity-92"
+                    className="md-accent-gradient inline-flex shrink-0 items-center gap-1 rounded-lg px-2.5 py-1 md-fs-xs font-bold text-white shadow-2xs transition group-hover:opacity-92"
                   >
                     <Copy className="h-3 w-3" />
                     <span>一键复制</span>
@@ -305,7 +405,10 @@ const TrayMenuInner: React.FC<{
             </div>
 
             {(state.latestCodeEmail || state.latestCodeSubject) && (
-              <div className="truncate text-[10.5px] text-slate-500 dark:text-slate-400">
+              <div
+                data-no-i18n="true"
+                className="truncate md-fs-xs text-slate-500 dark:text-slate-400"
+              >
                 {state.latestCodeEmail}
                 {state.latestCodeSubject ? ` · ${state.latestCodeSubject}` : ""}
               </div>
@@ -320,7 +423,7 @@ const TrayMenuInner: React.FC<{
               <div className="text-xs font-semibold text-slate-700 dark:text-slate-200">
                 暂无最新验证码
               </div>
-              <div className="truncate text-[10.5px] text-slate-400 dark:text-slate-500">
+              <div className="truncate md-fs-xs text-slate-400 dark:text-slate-500">
                 收信提取验证码后可在此一键秒拷
               </div>
             </div>
@@ -334,6 +437,7 @@ const TrayMenuInner: React.FC<{
             type="button"
             disabled={
               busyAction === "fetch_all" ||
+              busyAction === "stop_fetch" ||
               (!state.fetchRunning &&
                 !state.appLocked &&
                 state.totalAccounts === 0)
@@ -361,7 +465,7 @@ const TrayMenuInner: React.FC<{
                 <div className="truncate text-xs font-semibold text-slate-800 dark:text-slate-100">
                   {state.fetchRunning ? "停止后台取件" : "立即后台全部取件"}
                 </div>
-                <div className="truncate text-[10.5px] text-slate-400 dark:text-slate-500">
+                <div className="truncate md-fs-xs text-slate-400 dark:text-slate-500">
                   {state.fetchRunning
                     ? "后台正在并发同步邮件，点击安全停止"
                     : state.appLocked
@@ -372,10 +476,19 @@ const TrayMenuInner: React.FC<{
             </div>
           </button>
 
-          {/* 全局代理轮询（原地弹簧滑动开关，点击不关窗） */}
+          {/* 全局代理轮询（原地弹簧滑动开关，锁屏时禁止盲切换） */}
           <div
-            onClick={() => onAction("toggle_proxy")}
-            className="flex w-full items-center justify-between gap-2.5 rounded-xl px-2.5 py-2 text-left transition hover:bg-slate-100/90 dark:hover:bg-white/[0.065] cursor-pointer"
+            aria-disabled={proxyDisabled}
+            onClick={() => {
+              if (!proxyDisabled) {
+                onAction("toggle_proxy");
+              }
+            }}
+            className={`flex w-full items-center justify-between gap-2.5 rounded-xl px-2.5 py-2 text-left transition ${
+              proxyDisabled
+                ? "opacity-45 cursor-not-allowed"
+                : "hover:bg-slate-100/90 dark:hover:bg-white/[0.065] cursor-pointer"
+            }`}
           >
             <div className="flex items-center gap-2.5 min-w-0">
               <span
@@ -391,7 +504,7 @@ const TrayMenuInner: React.FC<{
                 <div className="truncate text-xs font-semibold text-slate-800 dark:text-slate-100">
                   全局代理轮询
                 </div>
-                <div className="truncate text-[10.5px] text-slate-400 dark:text-slate-500">
+                <div className="truncate md-fs-xs text-slate-400 dark:text-slate-500">
                   {state.proxyEnabled
                     ? state.appLocked
                       ? "已开启代理池路由轮询"
@@ -405,8 +518,12 @@ const TrayMenuInner: React.FC<{
               <UiSwitch
                 size="sm"
                 checked={state.proxyEnabled}
-                disabled={busyAction === "toggle_proxy"}
-                onChange={() => onAction("toggle_proxy")}
+                disabled={proxyDisabled}
+                onChange={() => {
+                  if (!proxyDisabled) {
+                    onAction("toggle_proxy");
+                  }
+                }}
               />
             </div>
           </div>
@@ -426,12 +543,12 @@ const TrayMenuInner: React.FC<{
                   <div className="truncate text-xs font-semibold text-slate-800 dark:text-slate-100">
                     立即锁定隐私屏幕
                   </div>
-                  <div className="truncate text-[10.5px] text-slate-400 dark:text-slate-500">
+                  <div className="truncate md-fs-xs text-slate-400 dark:text-slate-500">
                     隐藏敏感邮件与验证码明文
                   </div>
                 </div>
               </div>
-              <kbd className="shrink-0 rounded-md border border-slate-200 dark:border-white/10 bg-slate-100/80 dark:bg-white/[0.05] px-1.5 py-0.5 font-mono text-[9.5px] text-slate-500 dark:text-slate-400">
+              <kbd className="shrink-0 rounded-md border border-slate-200 dark:border-white/10 bg-slate-100/80 dark:bg-white/[0.05] px-1.5 py-0.5 font-mono md-fs-2xs text-slate-500 dark:text-slate-400">
                 Ctrl+L
               </kbd>
             </button>
@@ -451,7 +568,7 @@ const TrayMenuInner: React.FC<{
                 <div className="truncate text-xs font-semibold text-slate-800 dark:text-slate-100">
                   打开系统设置
                 </div>
-                <div className="truncate text-[10.5px] text-slate-400 dark:text-slate-500">
+                <div className="truncate md-fs-xs text-slate-400 dark:text-slate-500">
                   外观主题、收信策略与自动化规则
                 </div>
               </div>
@@ -465,13 +582,13 @@ const TrayMenuInner: React.FC<{
             type="button"
             whileTap={{ scale: 0.975 }}
             onClick={() => onAction("show_main")}
-            className="flex flex-1 items-center justify-between gap-2 rounded-xl border border-slate-200/85 dark:border-white/[0.09] bg-white/85 dark:bg-white/[0.045] px-3 py-2 text-xs font-bold text-slate-800 dark:text-slate-100 transition hover:border-[var(--md-accent-border)] hover:bg-white dark:hover:bg-white/[0.08] cursor-pointer"
+            className="flex min-w-0 flex-1 items-center justify-between gap-2 rounded-xl border border-slate-200/85 dark:border-white/[0.09] bg-white/85 dark:bg-white/[0.045] px-3 py-2 text-xs font-bold text-slate-800 dark:text-slate-100 transition hover:border-[var(--md-accent-border)] hover:bg-white dark:hover:bg-white/[0.08] cursor-pointer"
           >
-            <span className="inline-flex items-center gap-1.5 truncate">
+            <span className="inline-flex min-w-0 items-center gap-1.5 truncate">
               <AppWindow className="h-3.5 w-3.5 text-[var(--md-accent)] shrink-0" />
               <span className="truncate">显示主窗口</span>
             </span>
-            <kbd className="shrink-0 rounded-md border border-slate-200/90 dark:border-white/10 bg-slate-100/85 dark:bg-white/[0.05] px-1.5 py-0.5 font-mono text-[9.5px] font-semibold text-slate-500 dark:text-slate-400">
+            <kbd className="shrink-0 rounded-md border border-slate-200/90 dark:border-white/10 bg-slate-100/85 dark:bg-white/[0.05] px-1.5 py-0.5 font-mono md-fs-2xs font-semibold text-slate-500 dark:text-slate-400">
               Alt+X
             </kbd>
           </motion.button>
@@ -483,8 +600,8 @@ const TrayMenuInner: React.FC<{
             title="彻底退出 MailDesk"
             className="inline-flex shrink-0 items-center gap-1.5 rounded-xl border border-slate-200/85 dark:border-white/[0.09] bg-white/85 dark:bg-white/[0.045] px-3 py-2 text-xs font-bold text-slate-600 dark:text-slate-300 transition hover:border-rose-500/35 hover:bg-rose-500/12 hover:text-rose-600 dark:hover:text-rose-300 cursor-pointer"
           >
-            <Power className="h-3.5 w-3.5" />
-            <span>退出</span>
+            <Power className="h-3.5 w-3.5 shrink-0" />
+            <span className="whitespace-nowrap">退出</span>
           </motion.button>
         </div>
       </motion.div>
@@ -493,14 +610,17 @@ const TrayMenuInner: React.FC<{
 };
 
 export const TrayMenuApp: React.FC = () => {
-  const [state, setState] = useState<TrayMenuStatePayload>(DEFAULT_TRAY_STATE);
+  const [state, setState] = useState<TrayMenuStatePayload>(
+    createInitialTrayState,
+  );
   const [copiedFlash, setCopiedFlash] = useState(false);
   const [busyAction, setBusyAction] = useState<TrayMenuAction | null>(null);
   const copyHideTimerRef = useRef<number | null>(null);
+  const openSeqRef = useRef<number>(0);
 
   const syncDomPreferences = useCallback((next: TrayMenuStatePayload) => {
-    applyThemeToDom((next.themeId as ThemeId) || "snow");
-    applyFontPreferencesToDom({
+    applyTrayDomPreferencesOnly({
+      themeId: (next.themeId as ThemeId) || "snow",
       fontSize: next.fontSize || 10,
       fontWeight: next.fontWeight || 500,
       fontFamily: next.fontFamily || "",
@@ -511,28 +631,39 @@ export const TrayMenuApp: React.FC = () => {
     document.documentElement.style.overflow = "hidden";
     document.body.style.overflow = "hidden";
 
+    // 首帧立即按 localStorage 应用 DOM 外观与语言
+    const initialPrefs = readLocalTrayPreferences();
+    applyTrayDomPreferencesOnly(initialPrefs);
+    setCurrentLocale(resolveAppLocale(initialPrefs.language), true);
+
+    let disposed = false;
+
     api
       .getTrayMenuState()
-      .then((snap) => {
+      .then((rawSnap) => {
+        if (disposed) return;
+        const snap = mergeBackendTrayState(rawSnap);
+        openSeqRef.current = snap.openSeq;
         syncDomPreferences(snap);
         setState(snap);
       })
       .catch(() => {});
 
-    let disposed = false;
     let unlisten: (() => void) | null = null;
     listen<TrayMenuStatePayload>("tray-state-updated", (ev) => {
       if (disposed) return;
-      syncDomPreferences(ev.payload);
+      const incoming = mergeBackendTrayState(ev.payload);
+      openSeqRef.current = incoming.openSeq;
+      syncDomPreferences(incoming);
       setState((prev) => {
-        if (ev.payload.openSeq !== prev.openSeq) {
+        if (incoming.openSeq !== prev.openSeq) {
           setCopiedFlash(false);
           if (copyHideTimerRef.current !== null) {
             window.clearTimeout(copyHideTimerRef.current);
             copyHideTimerRef.current = null;
           }
         }
-        return ev.payload;
+        return incoming;
       });
     })
       .then((u) => {
@@ -543,6 +674,51 @@ export const TrayMenuApp: React.FC = () => {
         }
       })
       .catch(() => {});
+
+    // 实时监听主窗口在 localStorage 中写入的 md.themeId / md.fontSize / md.language 等变更
+    const syncFromLocalStorage = () => {
+      if (disposed) return;
+      const prefs = readLocalTrayPreferences();
+      applyTrayDomPreferencesOnly(prefs);
+      setCurrentLocale(resolveAppLocale(prefs.language), true);
+      setState((prev) => ({
+        ...prev,
+        themeId: prefs.themeId,
+        language: prefs.language,
+        fontSize: prefs.fontSize,
+        fontWeight: prefs.fontWeight,
+        fontFamily: prefs.fontFamily,
+      }));
+    };
+
+    const onStorage = (e: StorageEvent) => {
+      if (
+        e.key === null ||
+        e.key === "md.themeId" ||
+        e.key === "md.themeMode" ||
+        e.key === "md.preferredLightTheme" ||
+        e.key === "md.preferredDarkTheme" ||
+        e.key === "md.fontSize" ||
+        e.key === "md.fontWeight" ||
+        e.key === "md.fontFamily" ||
+        e.key === "md.language"
+      ) {
+        syncFromLocalStorage();
+      }
+    };
+    window.addEventListener("storage", onStorage);
+
+    const mediaQuery = window.matchMedia?.("(prefers-color-scheme: dark)");
+    const onSystemSchemeChange = () => {
+      try {
+        if (localStorage.getItem("md.themeMode") === "system") {
+          syncFromLocalStorage();
+        }
+      } catch {
+        // ignore
+      }
+    };
+    mediaQuery?.addEventListener?.("change", onSystemSchemeChange);
 
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === "Escape") {
@@ -555,6 +731,8 @@ export const TrayMenuApp: React.FC = () => {
     return () => {
       disposed = true;
       unlisten?.();
+      window.removeEventListener("storage", onStorage);
+      mediaQuery?.removeEventListener?.("change", onSystemSchemeChange);
       window.removeEventListener("keydown", onKeyDown);
       if (copyHideTimerRef.current !== null) {
         window.clearTimeout(copyHideTimerRef.current);
@@ -564,27 +742,45 @@ export const TrayMenuApp: React.FC = () => {
 
   const handleAction = useCallback(
     async (action: TrayMenuAction) => {
+      if (action === "toggle_proxy" && state.appLocked) {
+        return;
+      }
+
       if (action === "copy_code" && !state.appLocked && state.latestCode) {
+        const seqAtClick = openSeqRef.current;
         setCopiedFlash(true);
         try {
-          const next = await api.trayMenuAction("copy_code");
-          setState(next);
+          const rawNext = await api.trayMenuAction("copy_code");
+          const next = mergeBackendTrayState(rawNext);
+          if (openSeqRef.current === seqAtClick) {
+            openSeqRef.current = next.openSeq;
+            setState(next);
+          }
         } catch {
           // ignore
         }
+        if (openSeqRef.current !== seqAtClick) {
+          return;
+        }
+        const expectedSeq = openSeqRef.current;
         if (copyHideTimerRef.current !== null) {
           window.clearTimeout(copyHideTimerRef.current);
         }
         copyHideTimerRef.current = window.setTimeout(() => {
+          copyHideTimerRef.current = null;
           setCopiedFlash(false);
-          api.trayMenuAction("hide").catch(() => {});
+          if (openSeqRef.current === expectedSeq) {
+            api.trayMenuAction("hide").catch(() => {});
+          }
         }, 380);
         return;
       }
 
       setBusyAction(action);
       try {
-        const next = await api.trayMenuAction(action);
+        const rawNext = await api.trayMenuAction(action);
+        const next = mergeBackendTrayState(rawNext);
+        openSeqRef.current = next.openSeq;
         syncDomPreferences(next);
         setState(next);
       } catch {

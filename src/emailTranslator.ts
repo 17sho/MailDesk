@@ -19,15 +19,19 @@ const SKIP_TAGS = new Set([
   "TEXTAREA",
 ]);
 
-function isTranslatableSegment(raw: string): boolean {
+function isTranslatableSegment(
+  raw: string,
+  protectedLower?: ReadonlySet<string>,
+): boolean {
   const s = raw.trim();
   if (!s) return false;
+  if (protectedLower && protectedLower.has(s.toLowerCase())) return false;
   // 必须至少包含一个语言字母或汉字，跳过纯数字验证码、纯符号与纯日期
   if (!/\p{L}/u.test(s)) return false;
   // 保留邮箱地址原样（如 6258589@gmail.com）
   if (/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(s)) return false;
-  // 保留纯链接 URL 原样
-  if (/^(?:https?|mailto):\/\/\S+$/i.test(s)) return false;
+  // 保留纯链接 URL 与 mailto 链接原样
+  if (/^(?:https?:\/\/|mailto:)\S+$/i.test(s)) return false;
   return true;
 }
 
@@ -44,6 +48,41 @@ function hasSkippedAncestor(node: Node, root: HTMLElement): boolean {
 }
 
 /**
+ * 将文本内包含的含字母提取码（如 G-482910）临时替换为纯数字锚点，翻译完成后原样还原
+ */
+function protectExtractedCodesInText(
+  input: string,
+  alphaCodes: readonly string[],
+): { masked: string; restore: (translated: string) => string } {
+  if (!input || alphaCodes.length === 0) {
+    return { masked: input, restore: (s) => s };
+  }
+  let masked = input;
+  const pairs: Array<{ token: string; code: string }> = [];
+  alphaCodes.forEach((code, idx) => {
+    if (!code) return;
+    const token = `9876543${idx}9`;
+    if (!masked.includes(token) && masked.includes(code)) {
+      masked = masked.split(code).join(token);
+      pairs.push({ token, code });
+    }
+  });
+  if (pairs.length === 0) {
+    return { masked: input, restore: (s) => s };
+  }
+  return {
+    masked,
+    restore: (translated: string) => {
+      let out = translated;
+      for (const { token, code } of pairs) {
+        out = out.split(token).join(code);
+      }
+      return out;
+    },
+  };
+}
+
+/**
  * 无损保留 HTML 邮件原始排版、卡片、表格、图片、Logo、按钮与配色的 DOM 文本节点原位翻译器
  */
 export async function translateMailDetailPreservingStyle(
@@ -52,6 +91,18 @@ export async function translateMailDetailPreservingStyle(
 ): Promise<TranslatedMailResult> {
   const origSubject = detail.summary.subject || "";
   const subjTrim = origSubject.trim();
+  // 保护已提取的验证码/激活码（例如 G-482910 等含字母验证码），跳过机器翻译改写
+  const protectedCodes = Array.from(
+    new Set(
+      (detail.summary.matchedValues ?? [])
+        .map((v) => v.trim())
+        .filter(Boolean),
+    ),
+  );
+  const protectedLower = new Set(protectedCodes.map((v) => v.toLowerCase()));
+  const alphaProtectedCodes = protectedCodes
+    .filter((v) => /\p{L}/u.test(v))
+    .sort((a, b) => b.length - a.length);
 
   // HTML 富文本邮件：仅原位替换 DOM 文本节点，100% 保留所有标签、CSS 与内联图片结构
   if (detail.usesHtml && detail.sanitizedWebHtml.trim()) {
@@ -81,7 +132,7 @@ export async function translateMailDetailPreservingStyle(
         }
       };
 
-      if (isTranslatableSegment(subjTrim)) {
+      if (isTranslatableSegment(subjTrim, protectedLower)) {
         pushUnique(subjTrim);
       }
 
@@ -94,7 +145,7 @@ export async function translateMailDetailPreservingStyle(
           const m = val.match(/^(\s*)([\s\S]*?)(\s*)$/);
           if (m) {
             const [, leadingWs, core, trailingWs] = m;
-            if (isTranslatableSegment(core)) {
+            if (isTranslatableSegment(core, protectedLower)) {
               textEntries.push({ node: textNode, leadingWs, core, trailingWs });
               pushUnique(core);
             }
@@ -108,7 +159,7 @@ export async function translateMailDetailPreservingStyle(
         .querySelectorAll('input[type="submit"], input[type="button"]')
         .forEach((el) => {
           const v = (el.getAttribute("value") || "").trim();
-          if (isTranslatableSegment(v)) {
+          if (isTranslatableSegment(v, protectedLower)) {
             attrEntries.push({ el, attr: "value", core: v });
             pushUnique(v);
           }
@@ -123,13 +174,17 @@ export async function translateMailDetailPreservingStyle(
         };
       }
 
+      const maskedPayloads = uniqueList.map((seg) =>
+        protectExtractedCodesInText(seg, alphaProtectedCodes),
+      );
       const translatedList = await api.translateSegmentsBatch(
-        uniqueList,
+        maskedPayloads.map((p) => p.masked),
         targetLanguage,
       );
       const dict = new Map<string, string>();
       for (let i = 0; i < uniqueList.length; i++) {
-        dict.set(uniqueList[i], translatedList[i] ?? uniqueList[i]);
+        const rawTr = translatedList[i] ?? maskedPayloads[i].masked;
+        dict.set(uniqueList[i], maskedPayloads[i].restore(rawTr));
       }
 
       for (const entry of textEntries) {
@@ -157,7 +212,9 @@ export async function translateMailDetailPreservingStyle(
 
   // 纯文本邮件：保持在同一个 IsolatedEmailFrame 纸张/护眼暗色阅读器中渲染
   const plainSource = detail.textBody.trim();
-  if (!plainSource && !isTranslatableSegment(subjTrim)) {
+  const canTranslatePlain = isTranslatableSegment(plainSource, protectedLower);
+  const canTranslateSubj = isTranslatableSegment(subjTrim, protectedLower);
+  if (!canTranslatePlain && !canTranslateSubj) {
     return {
       subject: origSubject,
       html: detail.sanitizedWebHtml,
@@ -166,19 +223,27 @@ export async function translateMailDetailPreservingStyle(
     };
   }
 
-  const [trPlain, trSubjArr] = await Promise.all([
-    plainSource
-      ? api.translateMessageBody(plainSource, targetLanguage)
+  const plainGuard = protectExtractedCodesInText(
+    plainSource,
+    alphaProtectedCodes,
+  );
+  const subjGuard = protectExtractedCodesInText(subjTrim, alphaProtectedCodes);
+
+  const [trPlainRaw, trSubjArr] = await Promise.all([
+    canTranslatePlain
+      ? api.translateMessageBody(plainGuard.masked, targetLanguage)
       : Promise.resolve(detail.textBody),
-    isTranslatableSegment(subjTrim)
-      ? api.translateSegmentsBatch([subjTrim], targetLanguage)
+    canTranslateSubj
+      ? api.translateSegmentsBatch([subjGuard.masked], targetLanguage)
       : Promise.resolve([origSubject]),
   ]);
 
   return {
-    subject: trSubjArr[0] ?? origSubject,
+    subject: canTranslateSubj
+      ? subjGuard.restore(trSubjArr[0] ?? subjGuard.masked)
+      : origSubject,
     html: "",
-    plainText: trPlain,
+    plainText: canTranslatePlain ? plainGuard.restore(trPlainRaw) : detail.textBody,
     usesHtml: false,
   };
 }

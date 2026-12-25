@@ -1,20 +1,33 @@
-import React, { useCallback, useEffect, useMemo, useState } from "react";
-import { open as openDialog, save as saveDialog } from "@tauri-apps/plugin-dialog";
-import { AnimatePresence, motion } from "framer-motion";
+import React, {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
+import {
+  open as openDialog,
+  save as saveDialog,
+} from "@tauri-apps/plugin-dialog";
+import { AnimatePresence, LayoutGroup, motion } from "framer-motion";
 import {
   Bot,
   Check,
+  ChevronRight,
   Cloud,
   Copy,
   Database,
   Download,
+  ExternalLink,
   FileCode2,
   FileText,
   FolderOpen,
   Gamepad2,
   Globe,
+  Info,
   Link2,
   Loader2,
+  MoreHorizontal,
   Play,
   Plus,
   Puzzle,
@@ -25,6 +38,7 @@ import {
   ShoppingBag,
   SlidersHorizontal,
   Sparkles,
+  Star,
   Trash2,
   Upload,
   Wand2,
@@ -38,8 +52,10 @@ import type {
   InstalledPluginView,
   MailMessageDetail,
   MailMessageSummary,
+  MarketplacePluginItem,
   PluginCategory,
   PluginExecutionOutcome,
+  PluginManifest,
   PluginSettingField,
   PluginWorkspaceSnapshot,
 } from "../types";
@@ -47,10 +63,70 @@ import {
   ModalShell,
   SpotlightCard,
   SPRING_FAST,
+  TRANSITION_POPOVER,
+  TRANSITION_POPOVER_EXIT,
   UiSelect,
   UiSwitch,
   useDialog,
 } from "./UiPrimitives";
+
+const HEX_COLOR_RE = /^#[0-9a-fA-F]{6}$/;
+
+/**
+ * 校验插件主题色 `#RRGGBB` 合法性，并在深色主题下对过暗颜色做可见度提亮保护；
+ * 非法颜色值一律回退为全局主题强调色 `var(--md-accent)`。
+ */
+export function resolvePluginAccent(accentColor?: string): string {
+  const raw = (accentColor || "").trim();
+  if (!HEX_COLOR_RE.test(raw)) {
+    return "var(--md-accent)";
+  }
+  const r = parseInt(raw.slice(1, 3), 16);
+  const g = parseInt(raw.slice(3, 5), 16);
+  const b = parseInt(raw.slice(5, 7), 16);
+  const isDarkTheme =
+    typeof document !== "undefined" &&
+    document.documentElement.classList.contains("dark");
+
+  if (isDarkTheme) {
+    const perceivedLum = (0.299 * r + 0.587 * g + 0.114 * b) / 255;
+    if (perceivedLum < 0.34) {
+      const targetLum = 0.58;
+      const mix = Math.min(
+        0.76,
+        Math.max(0.35, (targetLum - perceivedLum) / (1 - perceivedLum)),
+      );
+      const nr = Math.round(r + (255 - r) * mix);
+      const ng = Math.round(g + (255 - g) * mix);
+      const nb = Math.round(b + (255 - b) * mix);
+      return `#${nr.toString(16).padStart(2, "0")}${ng
+        .toString(16)
+        .padStart(2, "0")}${nb.toString(16).padStart(2, "0")}`;
+    }
+  }
+
+  return raw.toLowerCase();
+}
+
+function buildPluginIconChipStyle(
+  accentColor?: string,
+  alphaHex = "1a",
+): React.CSSProperties {
+  const safeColor = resolvePluginAccent(accentColor);
+  return {
+    color: safeColor,
+    backgroundColor: safeColor.startsWith("#")
+      ? `${safeColor}${alphaHex}`
+      : "var(--md-accent-soft)",
+    borderColor: safeColor.startsWith("#")
+      ? `${safeColor}2e`
+      : "var(--md-accent-border)",
+  };
+}
+
+function extractErrorText(e: unknown): string {
+  return e instanceof Error ? e.message : String(e);
+}
 
 export function renderPluginIcon(iconKey: string, className = "h-4.5 w-4.5") {
   switch ((iconKey || "").toLowerCase()) {
@@ -86,13 +162,13 @@ export function renderPluginIcon(iconKey: string, className = "h-4.5 w-4.5") {
 export function categoryDisplayLabel(cat: PluginCategory | string): string {
   switch (cat) {
     case "extractor":
-      return "验证码/链接提取";
+      return "接码提取";
     case "automation":
-      return "收信自动化流转";
+      return "自动流转";
     case "reader_action":
-      return "阅读器增强工具";
+      return "阅读增强";
     case "batch_tool":
-      return "账号与数据批处理";
+      return "批处理工具";
     default:
       return "通用扩展";
   }
@@ -139,8 +215,22 @@ export const PluginExecutionResultModal: React.FC<{
   useLocale();
   const [copiedAll, setCopiedAll] = useState(false);
   const [copiedIdx, setCopiedIdx] = useState<number | null>(null);
+  const copyAllTimerRef = useRef<number | null>(null);
+  const copyIdxTimerRef = useRef<number | null>(null);
 
-  const copyPayload = outcome.copyText || outcome.markdown || outcome.summary || "";
+  useEffect(() => {
+    return () => {
+      if (copyAllTimerRef.current !== null) {
+        window.clearTimeout(copyAllTimerRef.current);
+      }
+      if (copyIdxTimerRef.current !== null) {
+        window.clearTimeout(copyIdxTimerRef.current);
+      }
+    };
+  }, []);
+
+  const copyPayload =
+    outcome.copyText || outcome.markdown || outcome.summary || "";
 
   const handleCopyAll = async () => {
     if (!copyPayload) return;
@@ -148,7 +238,13 @@ export const PluginExecutionResultModal: React.FC<{
       await api.writeClipboardText(copyPayload, false);
       setCopiedAll(true);
       onToast("已复制插件输出结果");
-      window.setTimeout(() => setCopiedAll(false), 1600);
+      if (copyAllTimerRef.current !== null) {
+        window.clearTimeout(copyAllTimerRef.current);
+      }
+      copyAllTimerRef.current = window.setTimeout(() => {
+        copyAllTimerRef.current = null;
+        setCopiedAll(false);
+      }, 1600);
     } catch {
       // ignore
     }
@@ -159,27 +255,30 @@ export const PluginExecutionResultModal: React.FC<{
       <div className="flex items-center justify-between gap-3 border-b border-slate-200/75 dark:border-white/[0.08] px-5 py-3.5">
         <div className="flex items-center gap-2.5 min-w-0">
           <span
-            style={{
-              backgroundColor: `${accentColor}1c`,
-              color: accentColor,
-            }}
-            className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl"
+            style={buildPluginIconChipStyle(accentColor, "1c")}
+            className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl border"
           >
             {renderPluginIcon(pluginIcon, "h-4 w-4")}
           </span>
           <div className="min-w-0">
             <div className="flex items-center gap-2 min-w-0">
-              <h3 className="truncate text-sm font-bold text-slate-900 dark:text-white">
-                {outcome.title || pluginName}
+              <h3
+                data-no-i18n="true"
+                className="truncate text-sm font-bold text-slate-900 dark:text-white"
+              >
+                {outcome.title ? tr(outcome.title) : tr(pluginName)}
               </h3>
               {outcome.badge && (
-                <span className="md-active-pill md-text-accent shrink-0 rounded-full border px-2 py-0.5 text-[11px] font-bold">
-                  {outcome.badge}
+                <span
+                  data-no-i18n="true"
+                  className="md-active-pill md-text-accent shrink-0 rounded-full border px-2 py-0.5 text-[11px] font-bold"
+                >
+                  {tr(outcome.badge)}
                 </span>
               )}
             </div>
             <div className="truncate text-[11px] text-slate-400">
-              {pluginName}
+              {tr(pluginName)}
             </div>
           </div>
         </div>
@@ -195,7 +294,10 @@ export const PluginExecutionResultModal: React.FC<{
 
       <div className="max-h-[66vh] overflow-y-auto p-5 space-y-4 text-xs">
         {outcome.summary && (
-          <div className="rounded-2xl border border-slate-200/80 dark:border-white/10 bg-slate-50/90 dark:bg-white/[0.035] px-3.5 py-2.5 font-medium text-slate-700 dark:text-slate-200 leading-relaxed">
+          <div
+            data-no-i18n="true"
+            className="rounded-2xl border border-slate-200/80 dark:border-white/10 bg-slate-50/90 dark:bg-white/[0.035] px-3.5 py-2.5 font-medium text-slate-700 dark:text-slate-200 leading-relaxed"
+          >
             {outcome.summary}
           </div>
         )}
@@ -220,7 +322,13 @@ export const PluginExecutionResultModal: React.FC<{
                       await api.writeClipboardText(it.value, false);
                       setCopiedIdx(idx);
                       onToast(`已复制：${it.value.slice(0, 42)}`);
-                      window.setTimeout(() => setCopiedIdx(null), 1300);
+                      if (copyIdxTimerRef.current !== null) {
+                        window.clearTimeout(copyIdxTimerRef.current);
+                      }
+                      copyIdxTimerRef.current = window.setTimeout(() => {
+                        copyIdxTimerRef.current = null;
+                        setCopiedIdx(null);
+                      }, 1300);
                     } catch {
                       // ignore
                     }
@@ -233,8 +341,13 @@ export const PluginExecutionResultModal: React.FC<{
                         {it.badge}
                       </span>
                     )}
-                    <span className="shrink-0 text-slate-400">{it.label}</span>
-                    <span className="truncate font-mono font-semibold text-slate-800 dark:text-slate-100">
+                    <span className="shrink-0 text-slate-400">
+                      {tr(it.label)}
+                    </span>
+                    <span
+                      data-no-i18n="true"
+                      className="truncate font-mono font-semibold text-slate-800 dark:text-slate-100"
+                    >
                       {it.value}
                     </span>
                   </div>
@@ -256,7 +369,10 @@ export const PluginExecutionResultModal: React.FC<{
             <span className="font-bold text-slate-600 dark:text-slate-300">
               输出详情 / 报告内容
             </span>
-            <pre className="max-h-72 overflow-auto rounded-2xl border border-slate-200/80 dark:border-white/10 bg-slate-900/[0.03] dark:bg-black/30 p-3.5 font-mono text-[11.5px] leading-relaxed whitespace-pre-wrap break-words text-slate-800 dark:text-slate-200 select-text">
+            <pre
+              data-no-i18n="true"
+              className="max-h-72 overflow-auto rounded-2xl border border-slate-200/80 dark:border-white/10 bg-slate-900/[0.03] dark:bg-black/30 p-3.5 font-mono text-[11.5px] leading-relaxed whitespace-pre-wrap break-words text-slate-800 dark:text-slate-200 select-text"
+            >
               {outcome.markdown}
             </pre>
           </div>
@@ -296,17 +412,328 @@ export const PluginExecutionResultModal: React.FC<{
   );
 };
 
+// ======================== 按需展开：插件详情介绍与权限说明弹窗 ========================
+
+interface PluginDetailState {
+  manifest: PluginManifest;
+  sourceLabel: string;
+  installedPlugin: InstalledPluginView | null;
+  marketplaceItem: MarketplacePluginItem | null;
+}
+
+const PluginDetailModal: React.FC<{
+  detail: PluginDetailState;
+  installingId: string | null;
+  runningId: string | null;
+  togglingIds: Set<string>;
+  onInstall: (pluginId: string, pluginName: string) => void;
+  onToggleEnabled: (plugin: InstalledPluginView, next: boolean) => void;
+  onRun: (plugin: InstalledPluginView) => void;
+  onConfigure: (plugin: InstalledPluginView) => void;
+  onUninstall: (plugin: InstalledPluginView) => void;
+  onClose: () => void;
+}> = ({
+  detail,
+  installingId,
+  runningId,
+  togglingIds,
+  onInstall,
+  onToggleEnabled,
+  onRun,
+  onConfigure,
+  onUninstall,
+  onClose,
+}) => {
+  useLocale();
+  const { manifest: m, installedPlugin, marketplaceItem, sourceLabel } = detail;
+  const isInstalling = installingId === m.id;
+  const isRunning = runningId === m.id;
+  const hasUpdate = Boolean(
+    installedPlugin?.hasUpdate || marketplaceItem?.hasUpdate,
+  );
+  const targetUpdateVer = installedPlugin?.latestVersion || m.version;
+  const canRun =
+    m.category === "batch_tool" ||
+    m.category === "reader_action" ||
+    m.category === "extractor";
+
+  return (
+    <ModalShell onClose={onClose} maxWidthClass="max-w-lg" zIndexClass="z-[72]">
+      {/* 头部：大图标 + 名称 + 核心元信息 */}
+      <div className="flex items-start justify-between gap-3 border-b border-slate-200/75 dark:border-white/[0.08] px-5 py-4">
+        <div className="flex items-center gap-3.5 min-w-0">
+          <div
+            style={buildPluginIconChipStyle(m.accentColor, "1c")}
+            className="flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl border shadow-2xs"
+          >
+            {renderPluginIcon(m.icon, "h-6 w-6")}
+          </div>
+          <div className="min-w-0 space-y-1">
+            <div className="flex flex-wrap items-center gap-2">
+              <h3 className="truncate text-sm font-extrabold text-slate-900 dark:text-white">
+                {tr(m.name)}
+              </h3>
+              <span className="rounded-md border border-slate-200 dark:border-white/10 px-1.5 py-0.5 font-mono text-[10.5px] text-slate-500 dark:text-slate-400">
+                v{installedPlugin ? installedPlugin.manifest.version : m.version}
+              </span>
+              {m.featured && (
+                <span className="inline-flex items-center gap-0.5 rounded-full border border-amber-500/30 bg-amber-500/12 px-2 py-0.5 text-[10.5px] font-bold text-amber-700 dark:text-amber-300">
+                  <Star className="h-2.5 w-2.5 fill-current" />
+                  <span>精选</span>
+                </span>
+              )}
+            </div>
+            <div className="flex flex-wrap items-center gap-1.5 text-[11px] text-slate-400">
+              <span>{tr(m.author)}</span>
+              <span>·</span>
+              <span>{tr(categoryDisplayLabel(m.category))}</span>
+              <span>·</span>
+              <span>{tr(sourceLabel)}</span>
+              {m.downloadsHint > 0 && (
+                <>
+                  <span>·</span>
+                  <span className="inline-flex items-center gap-0.5 tabular-nums">
+                    <Download className="h-3 w-3" />
+                    {m.downloadsHint.toLocaleString()}
+                  </span>
+                </>
+              )}
+            </div>
+          </div>
+        </div>
+
+        <button
+          type="button"
+          onClick={onClose}
+          className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-100 dark:hover:bg-white/8 hover:text-slate-600 transition cursor-pointer shrink-0"
+        >
+          <X className="h-4 w-4" />
+        </button>
+      </div>
+
+      {/* 主体：按需阅读的功能介绍、标签与安全权限 */}
+      <div className="max-h-[62vh] overflow-y-auto p-5 space-y-4 text-xs">
+        {installedPlugin && (
+          <div className="flex items-center justify-between gap-3 rounded-2xl border border-slate-200/80 dark:border-white/10 bg-slate-50/75 dark:bg-white/[0.03] px-3.5 py-2.5">
+            <div className="space-y-0.5">
+              <div className="font-bold text-slate-800 dark:text-slate-100">
+                {installedPlugin.enabled ? "当前已启用" : "当前已停用"}
+              </div>
+              <div className="font-mono text-[10.5px] text-slate-400">
+                {m.id}
+                {installedPlugin.runCount > 0
+                  ? ` · ${tr(`已运行 ${installedPlugin.runCount} 次`)}`
+                  : ""}
+              </div>
+            </div>
+            <UiSwitch
+              checked={installedPlugin.enabled}
+              disabled={togglingIds.has(m.id)}
+              onChange={(next) => onToggleEnabled(installedPlugin, next)}
+            />
+          </div>
+        )}
+
+        <div className="space-y-1.5">
+          <div className="font-bold text-slate-700 dark:text-slate-200">
+            功能介绍
+          </div>
+          <p className="rounded-2xl border border-slate-200/75 dark:border-white/[0.08] bg-slate-50/60 dark:bg-white/[0.025] p-3.5 text-xs leading-relaxed text-slate-600 dark:text-slate-300">
+            {tr(m.description)}
+          </p>
+        </div>
+
+        {m.tags.length > 0 && (
+          <div className="space-y-1.5">
+            <div className="font-bold text-slate-700 dark:text-slate-200">
+              适用标签
+            </div>
+            <div className="flex flex-wrap items-center gap-1.5">
+              {m.tags.map((tag) => (
+                <span
+                  key={tag}
+                  className="rounded-lg border border-slate-200/80 dark:border-white/[0.08] bg-slate-100/70 dark:bg-white/[0.04] px-2.5 py-1 text-[11px] font-medium text-slate-600 dark:text-slate-300"
+                >
+                  {tr(tag)}
+                </span>
+              ))}
+            </div>
+          </div>
+        )}
+
+        <div className="space-y-1.5">
+          <div className="font-bold text-slate-700 dark:text-slate-200">
+            安全权限声明
+          </div>
+          {m.permissions.length === 0 ? (
+            <div className="inline-flex items-center gap-1.5 rounded-xl border border-emerald-500/25 bg-emerald-500/10 px-3 py-1.5 text-[11px] font-semibold text-emerald-700 dark:text-emerald-300">
+              <Shield className="h-3.5 w-3.5" />
+              <span>零外部权限 · 纯本地隔离沙箱运行</span>
+            </div>
+          ) : (
+            <div className="flex flex-wrap items-center gap-1.5">
+              {m.permissions.map((perm) => (
+                <span
+                  key={perm}
+                  className="inline-flex items-center gap-1 rounded-lg border border-slate-200/80 dark:border-white/10 bg-white dark:bg-white/[0.03] px-2.5 py-1 text-[11px] text-slate-600 dark:text-slate-300"
+                >
+                  <Shield className="h-3 w-3 text-slate-400" />
+                  <span>{tr(permissionDisplayLabel(perm))}</span>
+                </span>
+              ))}
+            </div>
+          )}
+        </div>
+
+        {m.homepage && /^https?:\/\//i.test(m.homepage) && (
+          <div>
+            <button
+              type="button"
+              onClick={() => api.openExternalUrl(m.homepage).catch(() => {})}
+              className="md-text-accent inline-flex items-center gap-1 text-[11px] font-semibold hover:underline cursor-pointer"
+            >
+              <ExternalLink className="h-3 w-3" />
+              <span>访问项目主页</span>
+            </button>
+          </div>
+        )}
+      </div>
+
+      {/* 底部操作栏 */}
+      <div className="flex flex-wrap items-center justify-between gap-2 border-t border-slate-200/75 dark:border-white/[0.08] bg-slate-50/60 dark:bg-white/[0.02] px-5 py-3 text-xs">
+        <div>
+          {installedPlugin && (
+            <button
+              type="button"
+              onClick={() => {
+                onClose();
+                onUninstall(installedPlugin);
+              }}
+              className="inline-flex items-center gap-1 rounded-xl px-2.5 py-1.5 font-medium text-slate-400 hover:bg-rose-500/10 hover:text-rose-500 transition cursor-pointer"
+            >
+              <Trash2 className="h-3.5 w-3.5" />
+              <span>卸载插件</span>
+            </button>
+          )}
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2">
+          {installedPlugin && m.settingsSchema.length > 0 && (
+            <button
+              type="button"
+              onClick={() => {
+                onClose();
+                onConfigure(installedPlugin);
+              }}
+              className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 dark:border-white/12 bg-white dark:bg-white/[0.05] px-3.5 py-1.5 font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-white/10 transition cursor-pointer"
+            >
+              <SlidersHorizontal className="h-3.5 w-3.5" />
+              <span>参数配置</span>
+            </button>
+          )}
+
+          {hasUpdate ? (
+            <motion.button
+              type="button"
+              whileTap={{ scale: 0.96 }}
+              disabled={isInstalling}
+              onClick={() => onInstall(m.id, m.name)}
+              className="md-accent-gradient inline-flex items-center gap-1.5 rounded-xl px-4 py-1.5 font-bold text-white shadow-2xs disabled:opacity-50 cursor-pointer"
+            >
+              {isInstalling ? (
+                <Loader2 className="h-3.5 w-3.5 animate-spin" />
+              ) : (
+                <Download className="h-3.5 w-3.5" />
+              )}
+              <span>{`升级 v${targetUpdateVer}`}</span>
+            </motion.button>
+          ) : installedPlugin ? (
+            canRun ? (
+              <motion.button
+                type="button"
+                whileTap={{ scale: 0.96 }}
+                disabled={isRunning || !installedPlugin.enabled}
+                onClick={() => {
+                  onClose();
+                  onRun(installedPlugin);
+                }}
+                className="md-accent-gradient inline-flex items-center gap-1.5 rounded-xl px-4 py-1.5 font-bold text-white shadow-2xs disabled:opacity-45 cursor-pointer"
+              >
+                {isRunning ? (
+                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                ) : (
+                  <Play className="h-3.5 w-3.5 fill-current" />
+                )}
+                <span>
+                  {m.id === "official.icloud-hme-suite"
+                    ? "打开管理面板"
+                    : m.category === "batch_tool"
+                      ? "立即运行工具"
+                      : m.category === "reader_action"
+                        ? "试用沙箱测试"
+                        : "立即重扫邮件"}
+                </span>
+              </motion.button>
+            ) : (
+              <button
+                type="button"
+                onClick={onClose}
+                className="rounded-xl bg-slate-200/80 dark:bg-white/10 px-4 py-1.5 font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-300/70 dark:hover:bg-white/15 transition cursor-pointer"
+              >
+                完成
+              </button>
+            )
+          ) : (
+            <motion.button
+              type="button"
+              whileTap={{ scale: 0.96 }}
+              disabled={isInstalling}
+              onClick={() => {
+                onInstall(m.id, m.name);
+                onClose();
+              }}
+              className="md-accent-gradient inline-flex items-center gap-1.5 rounded-xl px-4 py-1.5 font-bold text-white shadow-2xs disabled:opacity-50 cursor-pointer"
+            >
+              {isInstalling ? (
+                <Loader2 className="h-3.5 w-3.5 animate-spin" />
+              ) : (
+                <Download className="h-3.5 w-3.5" />
+              )}
+              <span>一键安装</span>
+            </motion.button>
+          )}
+        </div>
+      </div>
+    </ModalShell>
+  );
+};
+
 // ======================== 插件参数配置弹窗 ========================
 
 const PluginSettingsModal: React.FC<{
   plugin: InstalledPluginView;
-  onSave: (pluginId: string, nextSettings: Record<string, unknown>) => Promise<void>;
+  onSave: (
+    pluginId: string,
+    nextSettings: Record<string, unknown>,
+  ) => Promise<void>;
+  onToast: (msg: string) => void;
   onClose: () => void;
-}> = ({ plugin, onSave, onClose }) => {
+}> = ({ plugin, onSave, onToast, onClose }) => {
   useLocale();
-  const [draft, setDraft] = useState<Record<string, unknown>>(() => ({
-    ...plugin.settings,
-  }));
+  const [draft, setDraft] = useState<Record<string, unknown>>(() => {
+    const initial: Record<string, unknown> = { ...plugin.settings };
+    for (const field of plugin.manifest.settingsSchema) {
+      if (field.fieldType === "number") {
+        const current =
+          initial[field.key] !== undefined
+            ? initial[field.key]
+            : field.defaultValue;
+        initial[field.key] =
+          current === undefined || current === null ? "" : String(current);
+      }
+    }
+    return initial;
+  });
   const [saving, setSaving] = useState(false);
 
   const updateField = (key: string, val: unknown) => {
@@ -314,25 +741,47 @@ const PluginSettingsModal: React.FC<{
   };
 
   const handleSubmit = async () => {
+    if (saving) return;
     setSaving(true);
     try {
-      await onSave(plugin.manifest.id, draft);
+      const normalized: Record<string, unknown> = { ...draft };
+      for (const field of plugin.manifest.settingsSchema) {
+        if (field.fieldType === "number") {
+          const raw = normalized[field.key];
+          const fallbackNum =
+            typeof field.defaultValue === "number"
+              ? field.defaultValue
+              : Number(field.defaultValue) || 0;
+          if (raw === "" || raw === undefined || raw === null) {
+            normalized[field.key] = fallbackNum;
+          } else {
+            const parsed = Number(String(raw).trim());
+            normalized[field.key] = Number.isFinite(parsed)
+              ? parsed
+              : fallbackNum;
+          }
+        }
+      }
+      await onSave(plugin.manifest.id, normalized);
       onClose();
+    } catch (e) {
+      onToast(extractErrorText(e));
     } finally {
       setSaving(false);
     }
   };
 
   return (
-    <ModalShell onClose={saving ? undefined : onClose} maxWidthClass="max-w-lg" zIndexClass="z-[72]">
+    <ModalShell
+      onClose={saving ? undefined : onClose}
+      maxWidthClass="max-w-lg"
+      zIndexClass="z-[72]"
+    >
       <div className="flex items-center justify-between gap-3 border-b border-slate-200/75 dark:border-white/[0.08] px-5 py-3.5">
         <div className="flex items-center gap-2.5 min-w-0">
           <span
-            style={{
-              backgroundColor: `${plugin.manifest.accentColor}1c`,
-              color: plugin.manifest.accentColor,
-            }}
-            className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl"
+            style={buildPluginIconChipStyle(plugin.manifest.accentColor, "1c")}
+            className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl border"
           >
             {renderPluginIcon(plugin.manifest.icon, "h-4 w-4")}
           </span>
@@ -347,8 +796,9 @@ const PluginSettingsModal: React.FC<{
         </div>
         <button
           type="button"
+          disabled={saving}
           onClick={onClose}
-          className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-100 dark:hover:bg-white/8 hover:text-slate-600 transition cursor-pointer"
+          className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-100 dark:hover:bg-white/8 hover:text-slate-600 disabled:opacity-40 disabled:cursor-not-allowed transition cursor-pointer"
         >
           <X className="h-4 w-4" />
         </button>
@@ -429,23 +879,15 @@ const PluginSettingsModal: React.FC<{
                   </p>
                 )}
                 <input
-                  type={
-                    field.fieldType === "password"
-                      ? "password"
-                      : field.fieldType === "number"
-                        ? "number"
-                        : "text"
+                  type={field.fieldType === "password" ? "password" : "text"}
+                  inputMode={field.fieldType === "number" ? "numeric" : undefined}
+                  value={
+                    rawVal === undefined || rawVal === null
+                      ? ""
+                      : String(rawVal)
                   }
-                  value={String(rawVal ?? "")}
-                  placeholder={field.placeholder || ""}
-                  onChange={(e) =>
-                    updateField(
-                      field.key,
-                      field.fieldType === "number"
-                        ? Number(e.target.value || 0)
-                        : e.target.value,
-                    )
-                  }
+                  placeholder={field.placeholder ? tr(field.placeholder) : ""}
+                  onChange={(e) => updateField(field.key, e.target.value)}
                   className="md-input w-full rounded-xl border border-slate-200 dark:border-white/12 bg-white dark:bg-white/[0.04] px-3 py-2 text-xs text-slate-900 dark:text-white"
                 />
               </div>
@@ -459,7 +901,7 @@ const PluginSettingsModal: React.FC<{
           type="button"
           disabled={saving}
           onClick={onClose}
-          className="rounded-xl px-3.5 py-1.5 font-medium text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-white/6 transition cursor-pointer"
+          className="rounded-xl px-3.5 py-1.5 font-medium text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-white/6 disabled:opacity-45 disabled:cursor-not-allowed transition cursor-pointer"
         >
           取消
         </button>
@@ -489,9 +931,12 @@ const RegistrySourcesModal: React.FC<{
   const [name, setName] = useState("");
   const [url, setUrl] = useState("");
   const [busy, setBusy] = useState(false);
+  const [removingId, setRemovingId] = useState<string | null>(null);
+
+  const isLocked = busy || removingId !== null;
 
   const handleAdd = async () => {
-    if (!url.trim() || busy) return;
+    if (!url.trim() || isLocked) return;
     setBusy(true);
     try {
       const next = await api.addPluginRegistrySource(name.trim(), url.trim());
@@ -500,28 +945,46 @@ const RegistrySourcesModal: React.FC<{
       setUrl("");
       onToast("已成功订阅并同步远程插件市场源");
     } catch (e) {
-      onToast(String(e));
+      onToast(extractErrorText(e));
     } finally {
       setBusy(false);
     }
   };
 
   const handleRefreshAll = async () => {
-    if (busy) return;
+    if (isLocked) return;
     setBusy(true);
     try {
       const next = await api.refreshPluginRegistries();
       onUpdated(next);
       onToast("远程插件市场订阅源已刷新");
     } catch (e) {
-      onToast(String(e));
+      onToast(extractErrorText(e));
     } finally {
       setBusy(false);
     }
   };
 
+  const handleRemoveSource = async (regId: string, regName: string) => {
+    if (isLocked) return;
+    setRemovingId(regId);
+    try {
+      const next = await api.removePluginRegistrySource(regId);
+      onUpdated(next);
+      onToast(`已移除订阅源：${regName}`);
+    } catch (e) {
+      onToast(extractErrorText(e));
+    } finally {
+      setRemovingId(null);
+    }
+  };
+
   return (
-    <ModalShell onClose={busy ? undefined : onClose} maxWidthClass="max-w-xl" zIndexClass="z-[72]">
+    <ModalShell
+      onClose={isLocked ? undefined : onClose}
+      maxWidthClass="max-w-xl"
+      zIndexClass="z-[72]"
+    >
       <div className="flex items-center justify-between gap-3 border-b border-slate-200/75 dark:border-white/[0.08] px-5 py-3.5">
         <div className="flex items-center gap-2">
           <span className="flex h-7 w-7 items-center justify-center rounded-xl bg-[var(--md-accent-soft)] text-[var(--md-accent)]">
@@ -533,8 +996,9 @@ const RegistrySourcesModal: React.FC<{
         </div>
         <button
           type="button"
+          disabled={isLocked}
           onClick={onClose}
-          className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-100 dark:hover:bg-white/8 transition cursor-pointer"
+          className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-100 dark:hover:bg-white/8 disabled:opacity-40 disabled:cursor-not-allowed transition cursor-pointer"
         >
           <X className="h-4 w-4" />
         </button>
@@ -566,9 +1030,9 @@ const RegistrySourcesModal: React.FC<{
             <motion.button
               type="button"
               whileTap={{ scale: 0.96 }}
-              disabled={!url.trim() || busy}
+              disabled={!url.trim() || isLocked}
               onClick={handleAdd}
-              className="md-accent-gradient inline-flex items-center gap-1 rounded-xl px-3.5 py-1.5 font-semibold text-white disabled:opacity-45 cursor-pointer"
+              className="md-accent-gradient inline-flex shrink-0 items-center gap-1 rounded-xl px-3.5 py-1.5 font-semibold text-white disabled:opacity-45 cursor-pointer"
             >
               {busy ? (
                 <Loader2 className="h-3.5 w-3.5 animate-spin" />
@@ -588,11 +1052,13 @@ const RegistrySourcesModal: React.FC<{
             {snapshot.registries.length > 0 && (
               <button
                 type="button"
-                disabled={busy}
+                disabled={isLocked}
                 onClick={handleRefreshAll}
-                className="md-text-accent inline-flex items-center gap-1 font-semibold hover:opacity-80 cursor-pointer"
+                className="md-text-accent inline-flex items-center gap-1 font-semibold hover:opacity-80 disabled:opacity-45 disabled:cursor-not-allowed cursor-pointer"
               >
-                <RefreshCw className={`h-3 w-3 ${busy ? "animate-spin" : ""}`} />
+                <RefreshCw
+                  className={`h-3 w-3 ${busy ? "animate-spin" : ""}`}
+                />
                 <span>刷新全部订阅源</span>
               </button>
             )}
@@ -608,53 +1074,62 @@ const RegistrySourcesModal: React.FC<{
                   客户端内置离线加速源 · 官方安全审计签名
                 </div>
               </div>
-              <span className="rounded-full border border-emerald-500/30 bg-emerald-500/12 px-2.5 py-0.5 text-[11px] font-bold text-emerald-700 dark:text-emerald-300">
+              <span className="shrink-0 rounded-full border border-emerald-500/30 bg-emerald-500/12 px-2.5 py-0.5 text-[11px] font-bold text-emerald-700 dark:text-emerald-300">
                 内置常驻
               </span>
             </div>
 
-            {snapshot.registries.map((reg) => (
-              <div
-                key={reg.id}
-                className="flex items-center justify-between gap-3 px-3.5 py-2.5"
-              >
-                <div className="min-w-0">
-                  <div className="flex items-center gap-2">
-                    <span className="truncate font-bold text-slate-800 dark:text-slate-100">
-                      {reg.name}
-                    </span>
-                    <span className="rounded-md bg-slate-100 dark:bg-white/10 px-1.5 py-0.5 text-[10.5px] font-semibold text-slate-500 dark:text-slate-300">
-                      {`${reg.pluginCount} 款插件`}
-                    </span>
-                  </div>
-                  <div className="truncate font-mono text-[11px] text-slate-400">
-                    {reg.url}
-                  </div>
-                  {reg.lastError && (
-                    <div className="truncate text-[11px] text-rose-500">
-                      {reg.lastError}
-                    </div>
-                  )}
-                </div>
-
-                <button
-                  type="button"
-                  onClick={async () => {
-                    try {
-                      const next = await api.removePluginRegistrySource(reg.id);
-                      onUpdated(next);
-                      onToast(`已移除订阅源：${reg.name}`);
-                    } catch (e) {
-                      onToast(String(e));
-                    }
-                  }}
-                  className="shrink-0 rounded-lg p-1.5 text-slate-400 hover:bg-rose-500/12 hover:text-rose-500 transition cursor-pointer"
-                  title="移除此订阅源"
+            {snapshot.registries.map((reg) => {
+              const isRemovingThis = removingId === reg.id;
+              return (
+                <div
+                  key={reg.id}
+                  className="flex items-center justify-between gap-3 px-3.5 py-2.5"
                 >
-                  <Trash2 className="h-3.5 w-3.5" />
-                </button>
-              </div>
-            ))}
+                  <div className="min-w-0">
+                    <div className="flex items-center gap-2">
+                      <span
+                        data-no-i18n="true"
+                        className="truncate font-bold text-slate-800 dark:text-slate-100"
+                      >
+                        {reg.name}
+                      </span>
+                      <span className="shrink-0 rounded-md bg-slate-100 dark:bg-white/10 px-1.5 py-0.5 text-[10.5px] font-semibold text-slate-500 dark:text-slate-300">
+                        {`${reg.pluginCount} 款插件`}
+                      </span>
+                    </div>
+                    <div
+                      data-no-i18n="true"
+                      className="truncate font-mono text-[11px] text-slate-400"
+                    >
+                      {reg.url}
+                    </div>
+                    {reg.lastError && (
+                      <div
+                        data-no-i18n="true"
+                        className="truncate text-[11px] text-rose-500"
+                      >
+                        {reg.lastError}
+                      </div>
+                    )}
+                  </div>
+
+                  <button
+                    type="button"
+                    disabled={isLocked}
+                    onClick={() => handleRemoveSource(reg.id, reg.name)}
+                    className="shrink-0 rounded-lg p-1.5 text-slate-400 hover:bg-rose-500/12 hover:text-rose-500 disabled:opacity-40 disabled:cursor-not-allowed transition cursor-pointer"
+                    title="移除此订阅源"
+                  >
+                    {isRemovingThis ? (
+                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                    ) : (
+                      <Trash2 className="h-3.5 w-3.5" />
+                    )}
+                  </button>
+                </div>
+              );
+            })}
           </div>
         </div>
       </div>
@@ -662,7 +1137,7 @@ const RegistrySourcesModal: React.FC<{
   );
 };
 
-// ======================== 主插件中心与插件市场标签页 ========================
+// ======================== 极简无文字干扰插件中心与扩展市场 ========================
 
 export interface PluginsTabProps {
   snapshot: PluginWorkspaceSnapshot | null;
@@ -689,14 +1164,20 @@ export const PluginsTab: React.FC<PluginsTabProps> = ({
   const [mainView, setMainView] = useState<"marketplace" | "installed">(
     "marketplace",
   );
-  const [categoryFilter, setCategoryFilter] = useState<
-    "all" | PluginCategory
-  >("all");
+  const [categoryFilter, setCategoryFilter] = useState<"all" | PluginCategory>(
+    "all",
+  );
   const [searchQuery, setSearchQuery] = useState("");
   const [installingId, setInstallingId] = useState<string | null>(null);
   const [runningId, setRunningId] = useState<string | null>(null);
   const [rescanning, setRescanning] = useState(false);
+  const [togglingIds, setTogglingIds] = useState<Set<string>>(() => new Set());
+  const togglingIdsRef = useRef<Set<string>>(new Set());
   const [importMenuOpen, setImportMenuOpen] = useState(false);
+  const [toolsMenuOpen, setToolsMenuOpen] = useState(false);
+  const [detailPlugin, setDetailPlugin] = useState<PluginDetailState | null>(
+    null,
+  );
   const [editingPlugin, setEditingPlugin] =
     useState<InstalledPluginView | null>(null);
   const [registryModalOpen, setRegistryModalOpen] = useState(false);
@@ -708,17 +1189,16 @@ export const PluginsTab: React.FC<PluginsTabProps> = ({
   } | null>(null);
 
   useEffect(() => {
-    const closeMenu = () => setImportMenuOpen(false);
-    window.addEventListener("click", closeMenu);
-    return () => window.removeEventListener("click", closeMenu);
+    const closeMenus = () => {
+      setImportMenuOpen(false);
+      setToolsMenuOpen(false);
+    };
+    window.addEventListener("click", closeMenus);
+    return () => window.removeEventListener("click", closeMenus);
   }, []);
 
   const installedList = snapshot?.installed ?? [];
   const marketplaceList = snapshot?.marketplace ?? [];
-  const enabledCount = useMemo(
-    () => installedList.filter((p) => p.enabled).length,
-    [installedList],
-  );
 
   const normalizedQuery = searchQuery.trim().toLowerCase();
 
@@ -733,10 +1213,13 @@ export const PluginsTab: React.FC<PluginsTabProps> = ({
       if (!normalizedQuery) return true;
       const hay = [
         item.manifest.name,
+        tr(item.manifest.name),
         item.manifest.id,
         item.manifest.description,
+        tr(item.manifest.description),
         item.manifest.author,
         ...item.manifest.tags,
+        ...item.manifest.tags.map((t) => tr(t)),
       ]
         .join(" ")
         .toLowerCase();
@@ -755,16 +1238,38 @@ export const PluginsTab: React.FC<PluginsTabProps> = ({
       if (!normalizedQuery) return true;
       const hay = [
         item.manifest.name,
+        tr(item.manifest.name),
         item.manifest.id,
         item.manifest.description,
+        tr(item.manifest.description),
         item.manifest.author,
         ...item.manifest.tags,
+        ...item.manifest.tags.map((t) => tr(t)),
       ]
         .join(" ")
         .toLowerCase();
       return hay.includes(normalizedQuery);
     });
   }, [installedList, categoryFilter, normalizedQuery]);
+
+  // 同步详情弹窗中的实时安装/开关状态
+  const activeDetailState = useMemo<PluginDetailState | null>(() => {
+    if (!detailPlugin) return null;
+    const pid = detailPlugin.manifest.id;
+    const liveInst =
+      installedList.find((x) => x.manifest.id === pid) ?? null;
+    const liveMkt =
+      marketplaceList.find((x) => x.manifest.id === pid) ?? null;
+    return {
+      manifest: liveInst?.manifest ?? liveMkt?.manifest ?? detailPlugin.manifest,
+      sourceLabel:
+        liveInst?.sourceLabel ??
+        liveMkt?.sourceLabel ??
+        detailPlugin.sourceLabel,
+      installedPlugin: liveInst,
+      marketplaceItem: liveMkt,
+    };
+  }, [detailPlugin, installedList, marketplaceList]);
 
   const handleInstall = useCallback(
     async (pluginId: string, pluginName: string) => {
@@ -774,7 +1279,10 @@ export const PluginsTab: React.FC<PluginsTabProps> = ({
         const next = await api.installMarketplacePlugin(pluginId);
         onSnapshotChange(next);
         onToast(`✨ 已安装并启用插件「${pluginName}」`);
-        if (pluginId === "official.icloud-hme-suite" && onOpenICloudHmeWorkspace) {
+        if (
+          pluginId === "official.icloud-hme-suite" &&
+          onOpenICloudHmeWorkspace
+        ) {
           const installedItem = next.installed.find(
             (p) => p.manifest.id === "official.icloud-hme-suite",
           );
@@ -783,7 +1291,7 @@ export const PluginsTab: React.FC<PluginsTabProps> = ({
           }
         }
       } catch (e) {
-        onToast(`安装插件失败：${String(e)}`);
+        onToast(`安装插件失败：${extractErrorText(e)}`);
       } finally {
         setInstallingId(null);
       }
@@ -793,11 +1301,12 @@ export const PluginsTab: React.FC<PluginsTabProps> = ({
 
   const handleToggleEnabled = useCallback(
     async (plugin: InstalledPluginView, nextEnabled: boolean) => {
+      const pid = plugin.manifest.id;
+      if (togglingIdsRef.current.has(pid)) return;
+      togglingIdsRef.current.add(pid);
+      setTogglingIds(new Set(togglingIdsRef.current));
       try {
-        const next = await api.toggleInstalledPlugin(
-          plugin.manifest.id,
-          nextEnabled,
-        );
+        const next = await api.toggleInstalledPlugin(pid, nextEnabled);
         onSnapshotChange(next);
         onToast(
           nextEnabled
@@ -805,7 +1314,10 @@ export const PluginsTab: React.FC<PluginsTabProps> = ({
             : `已停用插件「${plugin.manifest.name}」`,
         );
       } catch (e) {
-        onToast(String(e));
+        onToast(extractErrorText(e));
+      } finally {
+        togglingIdsRef.current.delete(pid);
+        setTogglingIds(new Set(togglingIdsRef.current));
       }
     },
     [onSnapshotChange, onToast],
@@ -825,7 +1337,7 @@ export const PluginsTab: React.FC<PluginsTabProps> = ({
         onSnapshotChange(next);
         onToast(`已卸载插件「${plugin.manifest.name}」`);
       } catch (e) {
-        onToast(String(e));
+        onToast(extractErrorText(e));
       }
     },
     [dialog, onSnapshotChange, onToast],
@@ -848,7 +1360,7 @@ export const PluginsTab: React.FC<PluginsTabProps> = ({
       setMainView("installed");
       onToast(`🎉 已成功导入并启用本地插件「${importedName}」`);
     } catch (e) {
-      onToast(`导入插件失败：${String(e)}`);
+      onToast(`导入插件失败：${extractErrorText(e)}`);
     }
   }, [onSnapshotChange, onToast]);
 
@@ -864,7 +1376,7 @@ export const PluginsTab: React.FC<PluginsTabProps> = ({
       setMainView("installed");
       onToast(`🎉 已从文件夹导入并启用插件「${importedName}」`);
     } catch (e) {
-      onToast(`导入插件目录失败：${String(e)}`);
+      onToast(`导入插件目录失败：${extractErrorText(e)}`);
     }
   }, [onSnapshotChange, onToast]);
 
@@ -878,7 +1390,7 @@ export const PluginsTab: React.FC<PluginsTabProps> = ({
       await api.exportPluginStarterTemplate(target);
       onToast(`已导出插件开发脚手架模板至 ${target}`);
     } catch (e) {
-      onToast(`导出开发模板失败：${String(e)}`);
+      onToast(`导出开发模板失败：${extractErrorText(e)}`);
     }
   }, [onToast]);
 
@@ -894,7 +1406,7 @@ export const PluginsTab: React.FC<PluginsTabProps> = ({
           : "已完成全库邮件扫描（当前没有需要更新的提取记录）",
       );
     } catch (e) {
-      onToast(`重扫邮件失败：${String(e)}`);
+      onToast(`重扫邮件失败：${extractErrorText(e)}`);
     } finally {
       setRescanning(false);
     }
@@ -945,7 +1457,9 @@ export const PluginsTab: React.FC<PluginsTabProps> = ({
                 catchAllRecipient: "",
                 receivedAt: new Date().toISOString(),
                 matchedValues: ["860939"],
-                actionLinks: ["https://example.com/verify?utm_source=email&code=860939"],
+                actionLinks: [
+                  "https://example.com/verify?utm_source=email&code=860939",
+                ],
                 hasHtml: false,
                 attachmentCount: 0,
                 emlPath: "",
@@ -976,11 +1490,11 @@ export const PluginsTab: React.FC<PluginsTabProps> = ({
         setExecResultState({
           pluginName: plugin.manifest.name,
           pluginIcon: plugin.manifest.icon,
-          accentColor: plugin.manifest.accentColor,
+          accentColor: resolvePluginAccent(plugin.manifest.accentColor),
           outcome,
         });
       } catch (e) {
-        onToast(`插件执行失败：${String(e)}`);
+        onToast(`插件执行失败：${extractErrorText(e)}`);
       } finally {
         setRunningId(null);
       }
@@ -989,6 +1503,7 @@ export const PluginsTab: React.FC<PluginsTabProps> = ({
       accounts,
       handleRescanHistoricalMail,
       messages,
+      onOpenICloudHmeWorkspace,
       onSnapshotChange,
       onToast,
       runningId,
@@ -996,374 +1511,396 @@ export const PluginsTab: React.FC<PluginsTabProps> = ({
   );
 
   const categoryTabs: Array<{ id: "all" | PluginCategory; label: string }> = [
-    { id: "all", label: "全部类型" },
-    { id: "extractor", label: "验证码/链接提取" },
-    { id: "automation", label: "收信自动化流转" },
-    { id: "reader_action", label: "阅读器增强工具" },
-    { id: "batch_tool", label: "账号与数据批处理" },
+    { id: "all", label: "全部" },
+    { id: "extractor", label: "接码提取" },
+    { id: "automation", label: "自动流转" },
+    { id: "reader_action", label: "阅读增强" },
+    { id: "batch_tool", label: "批处理工具" },
   ];
 
   return (
-    <div className="flex h-full w-full flex-col overflow-y-auto px-5 py-4 space-y-4">
-      {/* 1. 顶部插件中心标题栏与快捷操作组 */}
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div className="space-y-1">
-          <div className="flex flex-wrap items-center gap-2.5">
-            <h1 className="text-lg font-extrabold tracking-tight text-slate-900 dark:text-white">
-              插件中心与扩展市场
+    <div className="md-ambient-bg flex h-full w-full flex-col overflow-hidden">
+      {/* 顶部一体化极简导航与工具条（零说明段落堆砌，低频工具全部收纳进「更多」菜单） */}
+      <div className="shrink-0 border-b border-slate-200/70 dark:border-white/[0.06] px-5 pt-3.5 pb-2.5 space-y-2.5">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          {/* 左侧：标题 + 市场/已装分段切换 */}
+          <div className="flex flex-wrap items-center gap-3">
+            <h1 className="text-base font-extrabold tracking-tight text-slate-900 dark:text-white">
+              插件中心
             </h1>
-            <span className="md-active-pill md-text-accent inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-xs font-bold">
-              <span className="md-dot-accent h-1.5 w-1.5 rounded-full" />
-              {`已启用 ${enabledCount} / 已安装 ${installedList.length} · 市场 ${marketplaceList.length} 款`}
-            </span>
-          </div>
-          <p className="text-xs text-slate-500 dark:text-slate-400">
-            从官方精选市场一键选装平台接码器、推送机器人与阅读器增强工具，或自由导入本地自定义插件包 (.zip / 文件夹 / .js)
-          </p>
-        </div>
 
-        <div className="flex flex-wrap items-center gap-2">
-          <motion.button
-            type="button"
-            whileTap={{ scale: 0.96 }}
-            disabled={rescanning}
-            onClick={handleRescanHistoricalMail}
-            title="使用当前已启用的提取器插件重新扫描本地全部历史邮件"
-            className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200/85 dark:border-white/10 bg-white/85 dark:bg-white/[0.04] px-3 py-1.5 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:border-[var(--md-accent-border)] transition cursor-pointer"
-          >
-            <RefreshCw
-              className={`h-3.5 w-3.5 text-[var(--md-accent)] ${
-                rescanning ? "animate-spin" : ""
-              }`}
-            />
-            <span>重扫历史邮件</span>
-          </motion.button>
-
-          <motion.button
-            type="button"
-            whileTap={{ scale: 0.96 }}
-            onClick={handleExportStarterTemplate}
-            title="导出含完整中文示例与说明文档的插件开发模板包"
-            className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200/85 dark:border-white/10 bg-white/85 dark:bg-white/[0.04] px-3 py-1.5 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:border-[var(--md-accent-border)] transition cursor-pointer"
-          >
-            <FileCode2 className="h-3.5 w-3.5 text-slate-500 dark:text-slate-400" />
-            <span>导出开发模板</span>
-          </motion.button>
-
-          <motion.button
-            type="button"
-            whileTap={{ scale: 0.96 }}
-            onClick={() => setRegistryModalOpen(true)}
-            className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200/85 dark:border-white/10 bg-white/85 dark:bg-white/[0.04] px-3 py-1.5 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:border-[var(--md-accent-border)] transition cursor-pointer"
-          >
-            <Globe className="h-3.5 w-3.5 text-slate-500 dark:text-slate-400" />
-            <span>市场订阅源</span>
-            {(snapshot?.registries.length ?? 0) > 0 && (
-              <span className="rounded-full bg-[var(--md-accent-soft)] px-1.5 py-0.2 text-[10px] font-bold text-[var(--md-accent)]">
-                {snapshot?.registries.length}
-              </span>
-            )}
-          </motion.button>
-
-          {/* 本地导入下拉菜单按钮 */}
-          <div
-            className="relative"
-            onClick={(e) => {
-              e.stopPropagation();
-            }}
-          >
-            <motion.button
-              type="button"
-              whileTap={{ scale: 0.96 }}
-              onClick={() => setImportMenuOpen((v) => !v)}
-              className="md-accent-gradient inline-flex items-center gap-1.5 rounded-xl px-3.5 py-1.5 text-xs font-bold text-white shadow-2xs hover:opacity-92 transition cursor-pointer"
-            >
-              <Upload className="h-3.5 w-3.5" />
-              <span>导入本地插件</span>
-            </motion.button>
-
-            <AnimatePresence>
-              {importMenuOpen && (
-                <motion.div
-                  initial={{ opacity: 0, y: 6, scale: 0.95 }}
-                  animate={{ opacity: 1, y: 0, scale: 1 }}
-                  exit={{ opacity: 0, y: 4, scale: 0.96 }}
-                  transition={SPRING_FAST}
-                  className="md-popover-surface absolute right-0 top-[calc(100%+0.4rem)] z-40 w-60 rounded-2xl border border-slate-200/90 dark:border-white/14 p-1.5 text-xs shadow-xl"
-                >
+            <div className="inline-flex items-center rounded-xl border border-slate-200/80 dark:border-white/10 bg-slate-100/85 dark:bg-white/[0.04] p-0.5">
+              {(
+                [
+                  {
+                    id: "marketplace" as const,
+                    label: "插件市场",
+                    count: marketplaceList.length,
+                  },
+                  {
+                    id: "installed" as const,
+                    label: "已安装",
+                    count: installedList.length,
+                  },
+                ] as const
+              ).map((tab) => {
+                const active = mainView === tab.id;
+                return (
                   <button
+                    key={tab.id}
                     type="button"
-                    onClick={() => {
-                      setImportMenuOpen(false);
-                      handleImportFile();
-                    }}
-                    className="flex w-full items-start gap-2.5 rounded-xl px-3 py-2 text-left hover:bg-slate-100/90 dark:hover:bg-white/[0.07] transition cursor-pointer"
-                  >
-                    <Upload className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[var(--md-accent)]" />
-                    <div>
-                      <div className="font-bold text-slate-800 dark:text-slate-100">
-                        选择插件包或脚本文件
-                      </div>
-                      <div className="text-[10.5px] text-slate-400">
-                        支持 .zip 压缩包、单文件 .js 或 manifest.json
-                      </div>
-                    </div>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setImportMenuOpen(false);
-                      handleImportFolder();
-                    }}
-                    className="flex w-full items-start gap-2.5 rounded-xl px-3 py-2 text-left hover:bg-slate-100/90 dark:hover:bg-white/[0.07] transition cursor-pointer"
-                  >
-                    <FolderOpen className="mt-0.5 h-3.5 w-3.5 shrink-0 text-amber-500" />
-                    <div>
-                      <div className="font-bold text-slate-800 dark:text-slate-100">
-                        选择本地插件文件夹
-                      </div>
-                      <div className="text-[10.5px] text-slate-400">
-                        直接导入包含 manifest.json 的开发目录
-                      </div>
-                    </div>
-                  </button>
-                </motion.div>
-              )}
-            </AnimatePresence>
-          </div>
-        </div>
-      </div>
-
-      {/* 2. 主视图切换（插件市场 vs 已安装管理）+ 分类筛选 + 实时检索栏 */}
-      <div className="md-card flex flex-wrap items-center justify-between gap-3 rounded-2xl border p-2.5">
-        <div className="flex flex-wrap items-center gap-2">
-          <div className="inline-flex items-center rounded-xl border border-slate-200/80 dark:border-white/10 bg-slate-100/80 dark:bg-white/[0.04] p-0.5">
-            {(
-              [
-                {
-                  id: "marketplace" as const,
-                  label: "插件市场",
-                  count: marketplaceList.length,
-                },
-                {
-                  id: "installed" as const,
-                  label: "已安装插件",
-                  count: installedList.length,
-                },
-              ] as const
-            ).map((tab) => {
-              const active = mainView === tab.id;
-              return (
-                <button
-                  key={tab.id}
-                  type="button"
-                  onClick={() => setMainView(tab.id)}
-                  className={`relative inline-flex items-center gap-1.5 rounded-[10px] px-3 py-1.5 text-xs font-bold transition cursor-pointer ${
-                    active
-                      ? "text-slate-900 dark:text-white"
-                      : "text-slate-500 dark:text-slate-400 hover:text-slate-800 dark:hover:text-slate-200"
-                  }`}
-                >
-                  {active && (
-                    <motion.span
-                      layoutId="pluginsMainSwitchPill"
-                      transition={SPRING_FAST}
-                      className="absolute inset-0 rounded-[10px] bg-white dark:bg-white/[0.11] shadow-2xs"
-                    />
-                  )}
-                  <span className="relative z-10">{tab.label}</span>
-                  <span
-                    className={`relative z-10 rounded-full px-1.5 py-0.2 text-[10px] tabular-nums ${
+                    onClick={() => setMainView(tab.id)}
+                    className={`relative inline-flex items-center gap-1.5 rounded-[10px] px-3 py-1 text-xs font-bold transition cursor-pointer ${
                       active
-                        ? "md-active-pill md-text-accent"
-                        : "bg-slate-200/75 dark:bg-white/10 text-slate-500 dark:text-slate-400"
+                        ? "text-slate-900 dark:text-white"
+                        : "text-slate-500 dark:text-slate-400 hover:text-slate-800 dark:hover:text-slate-200"
                     }`}
                   >
-                    {tab.count}
-                  </span>
-                </button>
-              );
-            })}
+                    {active && (
+                      <motion.span
+                        layoutId="pluginsMainSwitchPill"
+                        transition={SPRING_FAST}
+                        className="absolute inset-0 rounded-[10px] bg-white dark:bg-white/[0.12] shadow-2xs"
+                      />
+                    )}
+                    <span className="relative z-10">{tab.label}</span>
+                    <span
+                      className={`relative z-10 rounded-full px-1.5 py-0.2 text-[10px] tabular-nums ${
+                        active
+                          ? "md-active-pill md-text-accent"
+                          : "bg-slate-200/75 dark:bg-white/10 text-slate-500 dark:text-slate-400"
+                      }`}
+                    >
+                      {tab.count}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
           </div>
 
-          <div className="hidden xl:block h-4 w-px bg-slate-200 dark:bg-white/10" />
-
-          <div className="flex flex-wrap items-center gap-1">
-            {categoryTabs.map((cat) => {
-              const active = categoryFilter === cat.id;
-              return (
+          {/* 右侧：搜索框 + 导入插件 + 收纳式更多菜单 */}
+          <div className="flex items-center gap-2 flex-1 sm:flex-initial justify-end">
+            <div className="relative w-full sm:w-56 md:w-64">
+              <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" />
+              <input
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+                placeholder="搜索插件…"
+                className="md-input w-full rounded-xl border border-slate-200/85 dark:border-white/10 bg-white/90 dark:bg-white/[0.04] pl-8 pr-7 py-1.5 text-xs text-slate-800 dark:text-slate-100"
+              />
+              {searchQuery && (
                 <button
-                  key={cat.id}
                   type="button"
-                  onClick={() => setCategoryFilter(cat.id)}
-                  className={`rounded-xl px-2.5 py-1 text-xs font-semibold transition cursor-pointer ${
-                    active
-                      ? "md-active-pill md-text-accent border"
-                      : "border border-transparent text-slate-500 dark:text-slate-400 hover:bg-slate-100/80 dark:hover:bg-white/[0.05] hover:text-slate-800 dark:hover:text-slate-200"
-                  }`}
+                  onClick={() => setSearchQuery("")}
+                  className="absolute right-2 top-1/2 -translate-y-1/2 rounded p-0.5 text-slate-400 hover:text-slate-700 cursor-pointer"
                 >
-                  {cat.label}
+                  <X className="h-3 w-3" />
                 </button>
-              );
-            })}
+              )}
+            </div>
+
+            {/* 导入本地插件 */}
+            <div
+              className="relative shrink-0"
+              onClick={(e) => e.stopPropagation()}
+            >
+              <motion.button
+                type="button"
+                whileTap={{ scale: 0.96 }}
+                onClick={() => {
+                  setToolsMenuOpen(false);
+                  setImportMenuOpen((v) => !v);
+                }}
+                className="md-accent-gradient inline-flex items-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-bold text-white shadow-2xs hover:opacity-92 transition cursor-pointer whitespace-nowrap"
+              >
+                <Plus className="h-3.5 w-3.5" />
+                <span>导入插件</span>
+              </motion.button>
+
+              <AnimatePresence>
+                {importMenuOpen && (
+                  <motion.div
+                    initial={{ opacity: 0, y: 6, scale: 0.94 }}
+                    animate={{ opacity: 1, y: 0, scale: 1 }}
+                    exit={{
+                      opacity: 0,
+                      y: 4,
+                      scale: 0.96,
+                      transition: TRANSITION_POPOVER_EXIT,
+                    }}
+                    transition={TRANSITION_POPOVER}
+                    className="md-popover-surface absolute right-0 top-[calc(100%+0.4rem)] z-40 w-52 rounded-2xl border border-slate-200/90 dark:border-white/14 p-1.5 text-xs shadow-xl"
+                  >
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setImportMenuOpen(false);
+                        handleImportFile();
+                      }}
+                      className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-left font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-100/90 dark:hover:bg-white/[0.07] transition cursor-pointer"
+                    >
+                      <Upload className="h-3.5 w-3.5 shrink-0 text-[var(--md-accent)]" />
+                      <span>导入插件包 (.zip / .js)</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setImportMenuOpen(false);
+                        handleImportFolder();
+                      }}
+                      className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-left font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-100/90 dark:hover:bg-white/[0.07] transition cursor-pointer"
+                    >
+                      <FolderOpen className="h-3.5 w-3.5 shrink-0 text-amber-500" />
+                      <span>导入本地插件文件夹</span>
+                    </button>
+                  </motion.div>
+                )}
+              </AnimatePresence>
+            </div>
+
+            {/* 低频维护与开发者菜单收纳按钮 */}
+            <div
+              className="relative shrink-0"
+              onClick={(e) => e.stopPropagation()}
+            >
+              <button
+                type="button"
+                title="订阅源与开发者工具"
+                onClick={() => {
+                  setImportMenuOpen(false);
+                  setToolsMenuOpen((v) => !v);
+                }}
+                className="inline-flex items-center justify-center rounded-xl border border-slate-200/85 dark:border-white/10 bg-white/85 dark:bg-white/[0.04] p-1.5 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-white/8 transition cursor-pointer"
+              >
+                <MoreHorizontal className="h-4 w-4" />
+              </button>
+
+              <AnimatePresence>
+                {toolsMenuOpen && (
+                  <motion.div
+                    initial={{ opacity: 0, y: 6, scale: 0.94 }}
+                    animate={{ opacity: 1, y: 0, scale: 1 }}
+                    exit={{
+                      opacity: 0,
+                      y: 4,
+                      scale: 0.96,
+                      transition: TRANSITION_POPOVER_EXIT,
+                    }}
+                    transition={TRANSITION_POPOVER}
+                    className="md-popover-surface absolute right-0 top-[calc(100%+0.4rem)] z-40 w-52 rounded-2xl border border-slate-200/90 dark:border-white/14 p-1.5 text-xs shadow-xl space-y-0.5"
+                  >
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setToolsMenuOpen(false);
+                        setRegistryModalOpen(true);
+                      }}
+                      className="flex w-full items-center justify-between gap-2 rounded-xl px-3 py-2 text-left font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-100/90 dark:hover:bg-white/[0.07] transition cursor-pointer"
+                    >
+                      <span className="inline-flex items-center gap-2">
+                        <Globe className="h-3.5 w-3.5 text-sky-500" />
+                        <span>市场订阅源</span>
+                      </span>
+                      {(snapshot?.registries.length ?? 0) > 0 && (
+                        <span className="rounded-full bg-[var(--md-accent-soft)] px-1.5 py-0.2 text-[10px] font-bold text-[var(--md-accent)]">
+                          {snapshot?.registries.length}
+                        </span>
+                      )}
+                    </button>
+
+                    <button
+                      type="button"
+                      disabled={rescanning}
+                      onClick={() => {
+                        setToolsMenuOpen(false);
+                        handleRescanHistoricalMail();
+                      }}
+                      className="flex w-full items-center gap-2 rounded-xl px-3 py-2 text-left font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-100/90 dark:hover:bg-white/[0.07] disabled:opacity-45 transition cursor-pointer"
+                    >
+                      <RefreshCw
+                        className={`h-3.5 w-3.5 text-[var(--md-accent)] ${
+                          rescanning ? "animate-spin" : ""
+                        }`}
+                      />
+                      <span>重扫历史邮件</span>
+                    </button>
+
+                    <div className="my-1 border-t border-slate-100 dark:border-white/8" />
+
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setToolsMenuOpen(false);
+                        api.openPluginsDirectory(false).catch(() => {});
+                      }}
+                      className="flex w-full items-center gap-2 rounded-xl px-3 py-2 text-left font-medium text-slate-600 dark:text-slate-300 hover:bg-slate-100/90 dark:hover:bg-white/[0.07] transition cursor-pointer"
+                    >
+                      <FolderOpen className="h-3.5 w-3.5 text-amber-500" />
+                      <span>打开本地插件目录</span>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setToolsMenuOpen(false);
+                        api.openPluginsDirectory(true).catch(() => {});
+                      }}
+                      className="flex w-full items-center gap-2 rounded-xl px-3 py-2 text-left font-medium text-slate-600 dark:text-slate-300 hover:bg-slate-100/90 dark:hover:bg-white/[0.07] transition cursor-pointer"
+                    >
+                      <FolderOpen className="h-3.5 w-3.5 text-emerald-500" />
+                      <span>打开流水导出目录</span>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setToolsMenuOpen(false);
+                        handleExportStarterTemplate();
+                      }}
+                      className="flex w-full items-center gap-2 rounded-xl px-3 py-2 text-left font-medium text-slate-600 dark:text-slate-300 hover:bg-slate-100/90 dark:hover:bg-white/[0.07] transition cursor-pointer"
+                    >
+                      <FileCode2 className="h-3.5 w-3.5 text-indigo-500" />
+                      <span>导出开发模板 (.zip)</span>
+                    </button>
+                  </motion.div>
+                )}
+              </AnimatePresence>
+            </div>
           </div>
         </div>
 
-        <div className="relative min-w-[15rem] flex-1 sm:max-w-xs">
-          <Search className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" />
-          <input
-            value={searchQuery}
-            onChange={(e) => setSearchQuery(e.target.value)}
-            placeholder="搜索插件、平台如 Steam / OpenAI / Telegram…"
-            className="md-input w-full rounded-xl border border-slate-200/85 dark:border-white/10 bg-slate-50/80 dark:bg-white/[0.04] pl-8 pr-7 py-1.5 text-xs text-slate-800 dark:text-slate-100"
-          />
-          {searchQuery && (
-            <button
-              type="button"
-              onClick={() => setSearchQuery("")}
-              className="absolute right-2 top-1/2 -translate-y-1/2 rounded p-0.5 text-slate-400 hover:text-slate-700 cursor-pointer"
-            >
-              <X className="h-3 w-3" />
-            </button>
-          )}
+        {/* 轻量分类胶囊条 + 右侧简洁交互提示 */}
+        <div className="flex items-center justify-between gap-2">
+          <LayoutGroup id="plugins-cat-filter">
+            <div className="flex flex-wrap items-center gap-1">
+              {categoryTabs.map((cat) => {
+                const active = categoryFilter === cat.id;
+                return (
+                  <button
+                    key={cat.id}
+                    type="button"
+                    onClick={() => setCategoryFilter(cat.id)}
+                    className={`relative rounded-xl px-3 py-1 text-xs font-semibold transition cursor-pointer ${
+                      active
+                        ? "md-text-accent"
+                        : "text-slate-500 dark:text-slate-400 hover:text-slate-800 dark:hover:text-slate-200"
+                    }`}
+                  >
+                    {active && (
+                      <motion.span
+                        layoutId="pluginsCategoryActivePill"
+                        transition={SPRING_FAST}
+                        className="md-active-pill absolute inset-0 rounded-xl border"
+                      />
+                    )}
+                    <span className="relative z-10">{cat.label}</span>
+                  </button>
+                );
+              })}
+            </div>
+          </LayoutGroup>
+
+          <span className="hidden md:inline-flex items-center gap-1 text-[11px] text-slate-400 select-none">
+            <Info className="h-3 w-3" />
+            <span>点击卡片查看详情介绍</span>
+          </span>
         </div>
       </div>
 
-      {/* 3. 内容主体区：插件市场 Bento 卡片网格 vs 已安装管理视图 */}
-      {mainView === "marketplace" ? (
-        filteredMarketplace.length === 0 ? (
-          <div className="md-card flex flex-col items-center justify-center rounded-3xl border py-16 text-center">
-            <Puzzle className="h-9 w-9 text-slate-300 dark:text-slate-600 mb-2.5" />
-            <div className="text-sm font-bold text-slate-700 dark:text-slate-200">
-              未找到匹配的插件
-            </div>
-            <p className="mt-1 text-xs text-slate-400">
-              尝试切换分类筛选词，或点击右上角「导入本地插件」安装你自己的插件包
-            </p>
-          </div>
-        ) : (
-          <div className="grid grid-cols-1 md:grid-cols-2 2xl:grid-cols-3 gap-3.5">
-            {filteredMarketplace.map((item) => {
-              const m = item.manifest;
-              const isBusy = installingId === m.id;
-              const matchingInstalled = installedList.find(
-                (x) => x.manifest.id === m.id,
-              );
-
-              return (
-                <SpotlightCard
-                  key={m.id}
-                  className="flex flex-col justify-between rounded-2xl border p-4 transition"
-                >
-                  <div className="space-y-3">
-                    <div className="flex items-start justify-between gap-2.5">
-                      <div className="flex items-center gap-3 min-w-0">
-                        <div
-                          style={{
-                            backgroundColor: `${m.accentColor}1a`,
-                            color: m.accentColor,
-                          }}
-                          className="flex h-10 w-10 shrink-0 items-center justify-center rounded-2xl shadow-2xs"
-                        >
-                          {renderPluginIcon(m.icon, "h-5 w-5")}
-                        </div>
-                        <div className="min-w-0">
-                          <div className="flex items-center gap-1.5 min-w-0">
-                            <h3 className="truncate text-sm font-extrabold text-slate-900 dark:text-white">
-                              {tr(m.name)}
-                            </h3>
-                          </div>
-                          <div className="flex flex-wrap items-center gap-1.5 text-[11px] text-slate-400">
-                            <span>{tr(m.author)}</span>
-                            <span>·</span>
-                            <span className="font-mono">v{m.version}</span>
-                            <span>·</span>
-                            <span className="font-medium text-slate-500 dark:text-slate-300">
-                              {tr(categoryDisplayLabel(m.category))}
-                            </span>
-                          </div>
-                        </div>
-                      </div>
-
-                      {m.featured ? (
-                        <span className="shrink-0 rounded-full border border-amber-500/30 bg-amber-500/12 px-2 py-0.5 text-[10.5px] font-bold text-amber-700 dark:text-amber-300">
-                          精选
-                        </span>
-                      ) : (
-                        <span className="shrink-0 rounded-full border border-slate-200 dark:border-white/10 px-2 py-0.5 text-[10.5px] text-slate-400">
-                          {tr(item.sourceLabel)}
-                        </span>
-                      )}
-                    </div>
-
-                    <p className="text-xs leading-relaxed text-slate-600 dark:text-slate-300 line-clamp-3">
-                      {tr(m.description)}
-                    </p>
-
-                    {m.tags.length > 0 && (
-                      <div className="flex flex-wrap items-center gap-1.5">
-                        {m.tags.map((tag) => (
-                          <span
-                            key={tag}
-                            className="rounded-md border border-slate-200/80 dark:border-white/[0.08] bg-slate-100/70 dark:bg-white/[0.04] px-2 py-0.5 text-[10.5px] font-medium text-slate-600 dark:text-slate-300"
-                          >
-                            {tr(tag)}
-                          </span>
-                        ))}
-                      </div>
-                    )}
+      {/* 主体：清爽图标化卡片网格（长文字介绍默认全部隐藏，点击卡片按需展开） */}
+      <div className="flex-1 overflow-y-auto px-5 py-4">
+        <AnimatePresence mode="wait" initial={false}>
+          {mainView === "marketplace" ? (
+            <motion.div
+              key="plugins-view-marketplace"
+              initial={{ opacity: 0, y: 6 }}
+              animate={{ opacity: 1, y: 0 }}
+              exit={{ opacity: 0, y: -4 }}
+              transition={{ duration: 0.14, ease: [0.22, 1, 0.36, 1] }}
+            >
+              {filteredMarketplace.length === 0 ? (
+                <div className="md-card flex flex-col items-center justify-center rounded-3xl border py-16 text-center">
+                  <Puzzle className="h-9 w-9 text-slate-300 dark:text-slate-600 mb-2.5" />
+                  <div className="text-sm font-bold text-slate-700 dark:text-slate-200">
+                    未找到匹配的插件
                   </div>
+                </div>
+              ) : (
+                <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-4 gap-3">
+                  {filteredMarketplace.map((item) => {
+                    const m = item.manifest;
+                    const isBusy = installingId === m.id;
+                    const matchingInstalled =
+                      installedList.find((x) => x.manifest.id === m.id) ?? null;
 
-                  <div className="mt-4 flex items-center justify-between gap-2 border-t border-slate-200/65 dark:border-white/[0.07] pt-3">
-                    <div className="flex items-center gap-2 text-[11px] text-slate-400">
-                      {m.downloadsHint > 0 && (
-                        <span className="inline-flex items-center gap-1 tabular-nums">
-                          <Download className="h-3 w-3" />
-                          {m.downloadsHint.toLocaleString()}
-                        </span>
-                      )}
-                      {m.permissions.length > 0 && (
-                        <span
-                          title={m.permissions
-                            .map(permissionDisplayLabel)
-                            .join(" / ")}
-                          className="truncate max-w-[10rem]"
-                        >
-                          {m.permissions
-                            .slice(0, 2)
-                            .map(permissionDisplayLabel)
-                            .join(" · ")}
-                        </span>
-                      )}
-                    </div>
-
-                    <div className="flex items-center gap-1.5 shrink-0">
-                      {item.installed && !item.hasUpdate ? (
-                        <>
-                          {matchingInstalled &&
-                            matchingInstalled.manifest.settingsSchema.length >
-                              0 && (
-                              <button
-                                type="button"
-                                onClick={() =>
-                                  setEditingPlugin(matchingInstalled)
-                                }
-                                className="inline-flex items-center gap-1 rounded-xl border border-slate-200 dark:border-white/12 px-2.5 py-1 text-xs font-semibold text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-white/8 transition cursor-pointer"
-                              >
-                                <SlidersHorizontal className="h-3 w-3" />
-                                <span>配置</span>
-                              </button>
+                    return (
+                      <SpotlightCard
+                        key={m.id}
+                        onClick={() =>
+                          setDetailPlugin({
+                            manifest: m,
+                            sourceLabel: item.sourceLabel,
+                            installedPlugin: matchingInstalled,
+                            marketplaceItem: item,
+                          })
+                        }
+                        className="group flex items-center justify-between gap-3 rounded-2xl border p-3.5 hover:border-[var(--md-accent-border)] transition cursor-pointer"
+                      >
+                        {/* 左侧：大图标 + 名称 + 单行轻量分类标签 */}
+                        <div className="flex items-center gap-3 min-w-0 flex-1">
+                          <div
+                            style={buildPluginIconChipStyle(
+                              m.accentColor,
+                              "18",
                             )}
-                          {matchingInstalled &&
+                            className="flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl border shadow-2xs transition-transform duration-200 group-hover:scale-[1.04]"
+                          >
+                            {renderPluginIcon(m.icon, "h-5 w-5")}
+                          </div>
+
+                          <div className="min-w-0 flex-1 space-y-1">
+                            <div className="flex items-center gap-1.5 min-w-0">
+                              <h3 className="truncate text-[13px] font-bold text-slate-900 dark:text-white">
+                                {tr(m.name)}
+                              </h3>
+                              {m.featured && (
+                                <span
+                                  title="官方精选"
+                                  className="inline-flex shrink-0"
+                                >
+                                  <Star className="h-3 w-3 fill-amber-400 text-amber-400" />
+                                </span>
+                              )}
+                            </div>
+
+                            <div className="flex items-center gap-1.5 text-[11px] text-slate-400">
+                              <span className="truncate rounded-md bg-slate-100/90 dark:bg-white/[0.06] px-1.5 py-0.5 text-[10.5px] font-medium text-slate-500 dark:text-slate-300">
+                                {tr(categoryDisplayLabel(m.category))}
+                              </span>
+                              <span className="font-mono text-[10.5px] shrink-0">
+                                v{m.version}
+                              </span>
+                            </div>
+                          </div>
+                        </div>
+
+                        {/* 右侧：单一聚焦主操作按钮 */}
+                        <div
+                          className="flex items-center gap-1.5 shrink-0"
+                          onClick={(e) => e.stopPropagation()}
+                        >
+                          {item.installed && !item.hasUpdate ? (
+                            matchingInstalled &&
                             (m.category === "batch_tool" ||
-                              m.category === "reader_action") && (
+                              m.category === "reader_action") ? (
                               <button
                                 type="button"
                                 disabled={runningId === m.id}
                                 onClick={() =>
                                   handleRunPluginNow(matchingInstalled)
                                 }
-                                className="md-active-pill md-text-accent inline-flex items-center gap-1 rounded-xl border px-2.5 py-1 text-xs font-bold hover:opacity-85 transition cursor-pointer"
+                                className="md-active-pill md-text-accent inline-flex items-center gap-1 rounded-xl border px-3 py-1.5 text-xs font-bold hover:opacity-85 transition cursor-pointer"
                               >
                                 {runningId === m.id ? (
                                   <Loader2 className="h-3 w-3 animate-spin" />
@@ -1372,256 +1909,286 @@ export const PluginsTab: React.FC<PluginsTabProps> = ({
                                 )}
                                 <span>
                                   {m.id === "official.icloud-hme-suite"
-                                    ? "打开面板"
+                                    ? "打开"
                                     : "运行"}
                                 </span>
                               </button>
-                            )}
-                          <span className="inline-flex items-center gap-1 rounded-xl border border-emerald-500/30 bg-emerald-500/12 px-2.5 py-1 text-xs font-bold text-emerald-700 dark:text-emerald-300">
-                            <Check className="h-3.5 w-3.5 stroke-[2.5]" />
-                            <span>已安装</span>
-                          </span>
-                        </>
-                      ) : (
-                        <motion.button
-                          type="button"
-                          whileTap={{ scale: 0.95 }}
-                          disabled={isBusy}
-                          onClick={() => handleInstall(m.id, m.name)}
-                          className="md-accent-gradient inline-flex items-center gap-1.5 rounded-xl px-3.5 py-1.5 text-xs font-bold text-white shadow-2xs hover:opacity-92 disabled:opacity-50 transition cursor-pointer"
-                        >
-                          {isBusy ? (
-                            <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                            ) : matchingInstalled &&
+                              matchingInstalled.manifest.settingsSchema.length >
+                                0 ? (
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setEditingPlugin(matchingInstalled)
+                                }
+                                className="inline-flex items-center gap-1 rounded-xl border border-slate-200 dark:border-white/12 bg-white/80 dark:bg-white/[0.05] px-2.5 py-1.5 text-xs font-semibold text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-white/10 transition cursor-pointer"
+                              >
+                                <SlidersHorizontal className="h-3 w-3" />
+                                <span>配置</span>
+                              </button>
+                            ) : (
+                              <span className="inline-flex items-center gap-1 rounded-xl border border-emerald-500/25 bg-emerald-500/10 px-2.5 py-1 text-[11px] font-bold text-emerald-700 dark:text-emerald-300">
+                                <Check className="h-3 w-3 stroke-[2.5]" />
+                                <span>已装</span>
+                              </span>
+                            )
                           ) : (
-                            <Download className="h-3.5 w-3.5" />
+                            <motion.button
+                              type="button"
+                              whileTap={{ scale: 0.94 }}
+                              disabled={isBusy}
+                              onClick={() => handleInstall(m.id, m.name)}
+                              className={`inline-flex items-center gap-1 rounded-xl px-3 py-1.5 text-xs font-bold transition cursor-pointer disabled:opacity-50 ${
+                                item.hasUpdate
+                                  ? "md-accent-gradient text-white shadow-2xs"
+                                  : "border border-slate-200/90 dark:border-white/12 bg-slate-100/85 dark:bg-white/[0.06] text-slate-800 dark:text-slate-100 hover:border-transparent hover:bg-[var(--md-accent)] hover:text-white"
+                              }`}
+                            >
+                              {isBusy ? (
+                                <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                              ) : (
+                                <Download className="h-3 w-3" />
+                              )}
+                              <span>{item.hasUpdate ? "更新" : "安装"}</span>
+                            </motion.button>
                           )}
-                          <span>
-                            {item.hasUpdate
-                              ? `更新 v${m.version}`
-                              : "一键安装"}
-                          </span>
-                        </motion.button>
-                      )}
-                    </div>
-                  </div>
-                </SpotlightCard>
-              );
-            })}
-          </div>
-        )
-      ) : (
-        /* 已安装插件管理页 */
-        <div className="space-y-3.5">
-          {filteredInstalled.length === 0 ? (
-            <div className="md-card flex flex-col items-center justify-center rounded-3xl border py-16 text-center">
-              <Puzzle className="h-10 w-10 text-slate-300 dark:text-slate-600 mb-3" />
-              <div className="text-sm font-bold text-slate-800 dark:text-slate-100">
-                {installedList.length === 0
-                  ? "尚未安装任何扩展插件"
-                  : "没有符合当前筛选条件的已安装插件"}
-              </div>
-              <p className="mt-1 max-w-md text-xs text-slate-400">
-                你可以前往「插件市场」一键安装官方精选接码器、推送流转与阅读器工具，或点击右上角「导入本地插件」加载自定义插件。
-              </p>
-              {installedList.length === 0 && (
-                <div className="mt-4 flex items-center gap-2.5">
-                  <motion.button
-                    type="button"
-                    whileTap={{ scale: 0.96 }}
-                    onClick={() => setMainView("marketplace")}
-                    className="md-accent-gradient rounded-xl px-4 py-2 text-xs font-bold text-white shadow-2xs cursor-pointer"
-                  >
-                    浏览精选插件市场
-                  </motion.button>
-                  <motion.button
-                    type="button"
-                    whileTap={{ scale: 0.96 }}
-                    onClick={handleImportFile}
-                    className="rounded-xl border border-slate-200 dark:border-white/12 bg-white dark:bg-white/[0.04] px-4 py-2 text-xs font-bold text-slate-700 dark:text-slate-200 cursor-pointer"
-                  >
-                    导入本地插件包
-                  </motion.button>
+                        </div>
+                      </SpotlightCard>
+                    );
+                  })}
                 </div>
               )}
-            </div>
+            </motion.div>
           ) : (
-            <div className="grid grid-cols-1 xl:grid-cols-2 gap-3.5">
-              {filteredInstalled.map((plugin) => {
-                const m = plugin.manifest;
-                const isRunning = runningId === m.id;
-                return (
-                  <SpotlightCard
-                    key={m.id}
-                    className={`flex flex-col justify-between rounded-2xl border p-4 transition ${
-                      plugin.enabled ? "" : "opacity-70"
-                    }`}
-                  >
-                    <div className="space-y-3">
-                      <div className="flex items-start justify-between gap-3">
-                        <div className="flex items-center gap-3 min-w-0">
-                          <div
-                            style={{
-                              backgroundColor: `${m.accentColor}1a`,
-                              color: m.accentColor,
-                            }}
-                            className="flex h-10 w-10 shrink-0 items-center justify-center rounded-2xl"
-                          >
-                            {renderPluginIcon(m.icon, "h-5 w-5")}
-                          </div>
-                          <div className="min-w-0">
-                            <div className="flex flex-wrap items-center gap-2">
-                              <h3 className="truncate text-sm font-extrabold text-slate-900 dark:text-white">
-                                {tr(m.name)}
-                              </h3>
-                              <span className="rounded-md border border-slate-200 dark:border-white/10 px-1.5 py-0.2 font-mono text-[10.5px] text-slate-500 dark:text-slate-400">
-                                v{m.version}
-                              </span>
-                              <span className="rounded-md bg-slate-100 dark:bg-white/[0.07] px-1.5 py-0.2 text-[10.5px] font-semibold text-slate-600 dark:text-slate-300">
-                                {tr(plugin.sourceLabel)}
-                              </span>
-                            </div>
-                            <div className="mt-0.5 flex flex-wrap items-center gap-2 text-[11px] text-slate-400">
-                              <span className="font-mono">{m.id}</span>
-                              <span>·</span>
-                              <span>{tr(categoryDisplayLabel(m.category))}</span>
-                              {plugin.runCount > 0 && (
-                                <>
-                                  <span>·</span>
-                                  <span className="text-emerald-600 dark:text-emerald-400 font-semibold">
-                                    {`已运行 ${plugin.runCount} 次`}
-                                  </span>
-                                </>
+            /* 已安装管理：清爽紧凑磁贴网格 */
+            <motion.div
+              key="plugins-view-installed"
+              initial={{ opacity: 0, y: 6 }}
+              animate={{ opacity: 1, y: 0 }}
+              exit={{ opacity: 0, y: -4 }}
+              transition={{ duration: 0.14, ease: [0.22, 1, 0.36, 1] }}
+            >
+              {filteredInstalled.length === 0 ? (
+                <div className="md-card flex flex-col items-center justify-center rounded-3xl border py-16 text-center">
+                  <Puzzle className="h-10 w-10 text-slate-300 dark:text-slate-600 mb-3" />
+                  <div className="text-sm font-bold text-slate-800 dark:text-slate-100">
+                    {installedList.length === 0
+                      ? "尚未安装任何扩展插件"
+                      : "没有符合筛选条件的已安装插件"}
+                  </div>
+                  {installedList.length === 0 && (
+                    <div className="mt-4 flex flex-wrap items-center justify-center gap-2.5">
+                      <motion.button
+                        type="button"
+                        whileTap={{ scale: 0.96 }}
+                        onClick={() => setMainView("marketplace")}
+                        className="md-accent-gradient rounded-xl px-4 py-2 text-xs font-bold text-white shadow-2xs cursor-pointer"
+                      >
+                        浏览插件市场
+                      </motion.button>
+                      <motion.button
+                        type="button"
+                        whileTap={{ scale: 0.96 }}
+                        onClick={handleImportFile}
+                        className="rounded-xl border border-slate-200 dark:border-white/12 bg-white dark:bg-white/[0.04] px-4 py-2 text-xs font-bold text-slate-700 dark:text-slate-200 cursor-pointer"
+                      >
+                        导入本地插件
+                      </motion.button>
+                    </div>
+                  )}
+                </div>
+              ) : (
+                <div className="grid grid-cols-1 md:grid-cols-2 2xl:grid-cols-3 gap-3">
+                  {filteredInstalled.map((plugin) => {
+                    const m = plugin.manifest;
+                    const isRunning = runningId === m.id;
+                    const isToggling = togglingIds.has(m.id);
+                    const matchingMkt =
+                      marketplaceList.find((x) => x.manifest.id === m.id) ??
+                      null;
+
+                    return (
+                      <SpotlightCard
+                        key={m.id}
+                        onClick={() =>
+                          setDetailPlugin({
+                            manifest: m,
+                            sourceLabel: plugin.sourceLabel,
+                            installedPlugin: plugin,
+                            marketplaceItem: matchingMkt,
+                          })
+                        }
+                        className={`group flex flex-col justify-between gap-3 rounded-2xl border p-3.5 hover:border-[var(--md-accent-border)] transition cursor-pointer ${
+                          plugin.enabled ? "" : "opacity-65"
+                        }`}
+                      >
+                        <div className="flex items-center justify-between gap-3">
+                          <div className="flex items-center gap-3 min-w-0 flex-1">
+                            <div
+                              style={buildPluginIconChipStyle(
+                                m.accentColor,
+                                "18",
                               )}
+                              className="flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl border shadow-2xs"
+                            >
+                              {renderPluginIcon(m.icon, "h-5 w-5")}
                             </div>
+                            <div className="min-w-0 flex-1 space-y-1">
+                              <div className="flex items-center gap-1.5 min-w-0">
+                                <h3 className="truncate text-[13px] font-bold text-slate-900 dark:text-white">
+                                  {tr(m.name)}
+                                </h3>
+                              </div>
+                              <div className="flex flex-wrap items-center gap-1.5 text-[11px] text-slate-400">
+                                <span className="rounded-md bg-slate-100/90 dark:bg-white/[0.06] px-1.5 py-0.5 text-[10.5px] font-medium text-slate-500 dark:text-slate-300">
+                                  {tr(categoryDisplayLabel(m.category))}
+                                </span>
+                                <span className="font-mono text-[10.5px]">
+                                  v{m.version}
+                                </span>
+                                {plugin.runCount > 0 && (
+                                  <span className="text-[10.5px] font-semibold text-emerald-600 dark:text-emerald-400">
+                                    {`· ${tr(`已运行 ${plugin.runCount} 次`)}`}
+                                  </span>
+                                )}
+                              </div>
+                            </div>
+                          </div>
+
+                          <div
+                            onClick={(e) => e.stopPropagation()}
+                            className="shrink-0"
+                          >
+                            <UiSwitch
+                              checked={plugin.enabled}
+                              disabled={isToggling}
+                              onChange={(next) =>
+                                handleToggleEnabled(plugin, next)
+                              }
+                              title={
+                                plugin.enabled
+                                  ? "点击停用此插件"
+                                  : "点击启用此插件"
+                              }
+                            />
                           </div>
                         </div>
 
-                        <UiSwitch
-                          checked={plugin.enabled}
-                          onChange={(next) => handleToggleEnabled(plugin, next)}
-                          title={plugin.enabled ? "点击停用此插件" : "点击启用此插件"}
-                        />
-                      </div>
-
-                      <p className="text-xs leading-relaxed text-slate-600 dark:text-slate-300">
-                        {tr(m.description)}
-                      </p>
-
-                      {m.permissions.length > 0 && (
-                        <div className="flex flex-wrap items-center gap-1.5 text-[10.5px]">
-                          <span className="text-slate-400">权限声明：</span>
-                          {m.permissions.map((perm) => (
-                            <span
-                              key={perm}
-                              className="rounded-md border border-slate-200/80 dark:border-white/10 bg-slate-50 dark:bg-white/[0.03] px-1.5 py-0.5 text-slate-500 dark:text-slate-300"
-                            >
-                              {tr(permissionDisplayLabel(perm))}
-                            </span>
-                          ))}
-                        </div>
-                      )}
-                    </div>
-
-                    <div className="mt-4 flex flex-wrap items-center justify-between gap-2 border-t border-slate-200/65 dark:border-white/[0.07] pt-3 text-xs">
-                      <div className="flex items-center gap-1.5">
-                        {(m.category === "batch_tool" ||
-                          m.category === "reader_action" ||
-                          m.category === "extractor") && (
-                          <motion.button
-                            type="button"
-                            whileTap={{ scale: 0.96 }}
-                            disabled={isRunning || !plugin.enabled}
-                            onClick={() => handleRunPluginNow(plugin)}
-                            className="md-active-pill md-text-accent inline-flex items-center gap-1.5 rounded-xl border px-3 py-1 font-bold hover:opacity-85 disabled:opacity-45 transition cursor-pointer"
-                          >
-                            {isRunning ? (
-                              <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                            ) : (
-                              <Play className="h-3.5 w-3.5 fill-current" />
-                            )}
-                            <span>
-                              {m.id === "official.icloud-hme-suite"
-                                ? "打开管理面板"
-                                : m.category === "batch_tool"
-                                  ? "立即运行工具"
-                                  : m.category === "reader_action"
-                                    ? "试用沙箱测试"
-                                    : "立即重扫邮件"}
-                            </span>
-                          </motion.button>
-                        )}
-
-                        {m.settingsSchema.length > 0 && (
-                          <button
-                            type="button"
-                            onClick={() => setEditingPlugin(plugin)}
-                            className="inline-flex items-center gap-1 rounded-xl border border-slate-200 dark:border-white/12 bg-white dark:bg-white/[0.04] px-3 py-1 font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-white/8 transition cursor-pointer"
-                          >
-                            <SlidersHorizontal className="h-3.5 w-3.5" />
-                            <span>参数配置</span>
-                          </button>
-                        )}
-                      </div>
-
-                      <div className="flex items-center gap-1.5">
-                        {plugin.hasUpdate && (
-                          <button
-                            type="button"
-                            disabled={installingId === m.id}
-                            onClick={() => handleInstall(m.id, m.name)}
-                            className="md-accent-gradient rounded-xl px-3 py-1 font-bold text-white cursor-pointer"
-                          >
-                            {`升级 v${plugin.latestVersion}`}
-                          </button>
-                        )}
-                        <button
-                          type="button"
-                          onClick={() => handleUninstall(plugin)}
-                          className="inline-flex items-center gap-1 rounded-xl border border-transparent px-2.5 py-1 font-medium text-slate-400 hover:border-rose-500/30 hover:bg-rose-500/10 hover:text-rose-500 transition cursor-pointer"
+                        <div
+                          onClick={(e) => e.stopPropagation()}
+                          className="flex items-center justify-between gap-2 border-t border-slate-100 dark:border-white/[0.06] pt-2.5 text-xs"
                         >
-                          <Trash2 className="h-3.5 w-3.5" />
-                          <span>卸载</span>
-                        </button>
-                      </div>
-                    </div>
-                  </SpotlightCard>
-                );
-              })}
-            </div>
-          )}
+                          <div className="flex items-center gap-1.5">
+                            {(m.category === "batch_tool" ||
+                              m.category === "reader_action" ||
+                              m.category === "extractor") && (
+                              <button
+                                type="button"
+                                disabled={isRunning || !plugin.enabled}
+                                onClick={() => handleRunPluginNow(plugin)}
+                                className="md-active-pill md-text-accent inline-flex items-center gap-1 rounded-xl border px-2.5 py-1 font-bold hover:opacity-85 disabled:opacity-45 transition cursor-pointer"
+                              >
+                                {isRunning ? (
+                                  <Loader2 className="h-3 w-3 animate-spin" />
+                                ) : (
+                                  <Play className="h-3 w-3 fill-current" />
+                                )}
+                                <span>
+                                  {m.id === "official.icloud-hme-suite"
+                                    ? "打开面板"
+                                    : m.category === "extractor"
+                                      ? "重扫"
+                                      : "运行"}
+                                </span>
+                              </button>
+                            )}
 
-          {/* 本地磁盘目录直达快捷条 */}
-          <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-slate-200/75 dark:border-white/[0.07] bg-slate-50/70 dark:bg-white/[0.025] px-4 py-2.5 text-xs text-slate-500 dark:text-slate-400">
-            <span className="truncate">
-              提示：你也可以直接把解压后的插件文件夹放入本地 plugins 目录，MailDesk 会自动识别加载
-            </span>
-            <div className="flex items-center gap-2 shrink-0">
-              <button
-                type="button"
-                onClick={() => api.openPluginsDirectory(false).catch(() => {})}
-                className="inline-flex items-center gap-1 rounded-lg border border-slate-200 dark:border-white/10 bg-white dark:bg-white/[0.05] px-2.5 py-1 font-semibold text-slate-700 dark:text-slate-200 hover:border-[var(--md-accent-border)] transition cursor-pointer"
-              >
-                <FolderOpen className="h-3.5 w-3.5 text-[var(--md-accent)]" />
-                <span>打开本地插件目录</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => api.openPluginsDirectory(true).catch(() => {})}
-                className="inline-flex items-center gap-1 rounded-lg border border-slate-200 dark:border-white/10 bg-white dark:bg-white/[0.05] px-2.5 py-1 font-semibold text-slate-700 dark:text-slate-200 hover:border-[var(--md-accent-border)] transition cursor-pointer"
-              >
-                <FolderOpen className="h-3.5 w-3.5 text-emerald-500" />
-                <span>打开流水导出目录</span>
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
+                            {m.settingsSchema.length > 0 && (
+                              <button
+                                type="button"
+                                onClick={() => setEditingPlugin(plugin)}
+                                className="inline-flex items-center gap-1 rounded-xl border border-slate-200 dark:border-white/12 bg-white/80 dark:bg-white/[0.04] px-2.5 py-1 font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-white/8 transition cursor-pointer"
+                              >
+                                <SlidersHorizontal className="h-3 w-3" />
+                                <span>配置</span>
+                              </button>
+                            )}
+
+                            {plugin.hasUpdate && (
+                              <button
+                                type="button"
+                                disabled={installingId === m.id}
+                                onClick={() => handleInstall(m.id, m.name)}
+                                className="md-accent-gradient rounded-xl px-2.5 py-1 font-bold text-white cursor-pointer"
+                              >
+                                {`升级 v${plugin.latestVersion}`}
+                              </button>
+                            )}
+                          </div>
+
+                          <div className="flex items-center gap-1">
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setDetailPlugin({
+                                  manifest: m,
+                                  sourceLabel: plugin.sourceLabel,
+                                  installedPlugin: plugin,
+                                  marketplaceItem: matchingMkt,
+                                })
+                              }
+                              title="查看功能介绍与权限"
+                              className="inline-flex items-center gap-0.5 rounded-lg px-2 py-1 text-[11px] font-medium text-slate-400 hover:bg-slate-100 dark:hover:bg-white/8 hover:text-slate-700 dark:hover:text-slate-200 transition cursor-pointer"
+                            >
+                              <span>详情</span>
+                              <ChevronRight className="h-3 w-3" />
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => handleUninstall(plugin)}
+                              title="卸载此插件"
+                              className="rounded-lg p-1 text-slate-400 hover:bg-rose-500/10 hover:text-rose-500 transition cursor-pointer"
+                            >
+                              <Trash2 className="h-3.5 w-3.5" />
+                            </button>
+                          </div>
+                        </div>
+                      </SpotlightCard>
+                    );
+                  })}
+                </div>
+              )}
+            </motion.div>
+          )}
+        </AnimatePresence>
+      </div>
+
+      {/* 按需打开：插件完整介绍、标签与安全权限弹窗 */}
+      <AnimatePresence>
+        {activeDetailState && (
+          <PluginDetailModal
+            key={`detail-${activeDetailState.manifest.id}`}
+            detail={activeDetailState}
+            installingId={installingId}
+            runningId={runningId}
+            togglingIds={togglingIds}
+            onInstall={handleInstall}
+            onToggleEnabled={handleToggleEnabled}
+            onRun={handleRunPluginNow}
+            onConfigure={(plg) => setEditingPlugin(plg)}
+            onUninstall={handleUninstall}
+            onClose={() => setDetailPlugin(null)}
+          />
+        )}
+      </AnimatePresence>
 
       {/* 二级弹窗：插件参数配置 */}
       <AnimatePresence>
         {editingPlugin && (
           <PluginSettingsModal
+            key={editingPlugin.manifest.id}
             plugin={editingPlugin}
+            onToast={onToast}
             onClose={() => setEditingPlugin(null)}
             onSave={async (pid, nextSettings) => {
               const next = await api.savePluginSettings(pid, nextSettings);

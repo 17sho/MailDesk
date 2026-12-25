@@ -1,8 +1,10 @@
-import React, { useEffect, useMemo, useRef, useState } from "react";
+import React, { useContext, useEffect, useMemo, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { motion } from "framer-motion";
 import {
   Activity,
   ArrowRight,
+  BookOpen,
   Cloud,
   Command,
   FileText,
@@ -24,7 +26,7 @@ import {
   Terminal,
 } from "lucide-react";
 import { api } from "../api";
-import { useLocaleSnapshot } from "../i18n/core";
+import { tr, useLocaleSnapshot } from "../i18n/core";
 import { modCombo, PLATFORM_BACKUP_RESTORE_SUBTITLE } from "../platform";
 import { THEMES } from "../themes";
 import type {
@@ -34,13 +36,15 @@ import type {
   ThemeId,
   ThemeMode,
 } from "../types";
-import { CopyChip, TRANSITION_MODAL } from "./UiPrimitives";
+import { CopyChip, ModalWarmupContext, TRANSITION_MODAL } from "./UiPrimitives";
 
 interface CommandItem {
   id: string;
   category: string;
   title: string;
   subtitle?: string;
+  noI18nTitle?: boolean;
+  noI18nSubtitle?: boolean;
   keywords: string;
   icon: React.ReactNode;
   badgeCode?: string;
@@ -66,6 +70,7 @@ interface CommandPaletteModalProps {
   onToggleProxy: () => void;
   onToggleLogs: () => void;
   onOpenSettings: () => void;
+  onOpenUserGuide?: () => void;
   onExportEncryptedBackup: () => void;
   onImportEncryptedBackup: () => void;
   onOpenLocalEml?: () => void;
@@ -100,6 +105,7 @@ export const CommandPaletteModal: React.FC<CommandPaletteModalProps> = ({
   onToggleProxy,
   onToggleLogs,
   onOpenSettings,
+  onOpenUserGuide,
   onExportEncryptedBackup,
   onImportEncryptedBackup,
   onOpenLocalEml,
@@ -112,6 +118,8 @@ export const CommandPaletteModal: React.FC<CommandPaletteModalProps> = ({
   onSelectThemeMode,
   onToast,
 }) => {
+  const warmupHost = useContext(ModalWarmupContext);
+  const isWarmup = warmupHost !== null;
   const localeSnap = useLocaleSnapshot();
   const [query, setQuery] = useState("");
   const [activeIndex, setActiveIndex] = useState(0);
@@ -328,6 +336,23 @@ export const CommandPaletteModal: React.FC<CommandPaletteModalProps> = ({
           onOpenSettings();
         },
       },
+      ...(onOpenUserGuide
+        ? [
+            {
+              id: "cmd-user-guide",
+              category: "快捷命令",
+              title: "查看 MailDesk 使用说明与操作指南",
+              subtitle: "邮箱接入授权方式、高频接码技巧、Outlook 养护与全套快捷键速查",
+              keywords:
+                "guide help manual docs tutorial 使用说明 帮助 教程 指南 快捷键",
+              icon: <BookOpen className="h-4 w-4 text-blue-500" />,
+              onExecute: () => {
+                onClose();
+                onOpenUserGuide();
+              },
+            },
+          ]
+        : []),
       {
         id: "cmd-export-mdbak",
         category: "快捷命令",
@@ -387,55 +412,13 @@ export const CommandPaletteModal: React.FC<CommandPaletteModalProps> = ({
       });
     }
 
-    // 邮箱账号快速跳转
-    for (const acc of accounts.slice(0, 200)) {
-      if (!acc.accountId) continue;
-      items.push({
-        id: `acc-${acc.accountId}`,
-        category: "邮箱账号",
-        title: acc.email,
-        subtitle: `${acc.provider.toUpperCase()} · ${acc.statusLabel}${
-          acc.realtimeIdle ? " · ⚡ 实时接码" : ""
-        }`,
-        keywords: `${acc.email} ${acc.provider} ${acc.statusLabel}`,
-        icon: <Inbox className="h-4 w-4 text-blue-500" />,
-        onExecute: () => {
-          onClose();
-          onNavigateTab("workspace");
-          onSelectAccount(acc.accountId!);
-        },
-      });
-    }
-
-    // 最近邮件与提取验证码直达
-    for (const m of messages.slice(0, 120)) {
-      const firstCode = m.matchedValues[0];
-      items.push({
-        id: `msg-${m.messageId}`,
-        category: "邮件与验证码",
-        title: m.subject || "（无主题）",
-        subtitle: `${m.accountEmail} · 来自 ${m.senderDisplay}`,
-        keywords: `${m.subject} ${m.accountEmail} ${m.senderDisplay} ${m.matchedValues.join(" ")}`,
-        icon: <Mail className="h-4 w-4 text-indigo-500" />,
-        badgeCode: firstCode,
-        onExecute: () => {
-          onClose();
-          onOpenMessage(m);
-        },
-      });
-    }
-
     return items;
   }, [
-    accounts,
-    messages,
     currentThemeId,
     themeMode,
     proxyEnabled,
     onClose,
     onNavigateTab,
-    onSelectAccount,
-    onOpenMessage,
     onStartFetchAll,
     onAddAccount,
     onImportPaste,
@@ -443,6 +426,7 @@ export const CommandPaletteModal: React.FC<CommandPaletteModalProps> = ({
     onToggleProxy,
     onToggleLogs,
     onOpenSettings,
+    onOpenUserGuide,
     onExportEncryptedBackup,
     onImportEncryptedBackup,
     onOpenLocalEml,
@@ -453,7 +437,87 @@ export const CommandPaletteModal: React.FC<CommandPaletteModalProps> = ({
     onSelectTheme,
     onSelectThemeMode,
     hasLockPin,
+  ]);
+
+  const recentCodeItems = useMemo<CommandItem[]>(() => {
+    const out: CommandItem[] = [];
+    for (let i = 0; i < messages.length && out.length < 6; i++) {
+      const m = messages[i];
+      const firstCode = m.matchedValues[0];
+      if (!firstCode) continue;
+      out.push({
+        id: `msg-${m.messageId}`,
+        category: "邮件与验证码",
+        title: m.subject || tr("（无主题）"),
+        noI18nTitle: true,
+        subtitle: `${m.accountEmail} · ${m.senderDisplay || m.sender || tr("未知发件人")}`,
+        noI18nSubtitle: true,
+        keywords: "",
+        icon: <Mail className="h-4 w-4 text-indigo-500" />,
+        badgeCode: firstCode,
+        onExecute: () => {
+          onClose();
+          onOpenMessage(m);
+        },
+      });
+    }
+    return out;
+  }, [localeSnap, messages, onClose, onOpenMessage]);
+
+  const hasSearchQuery = query.trim().length > 0;
+
+  // 仅当用户输入检索词时才按需构建 300+ 账号与邮件索引项，确保 Ctrl+K 首帧挂载 < 1ms 零卡顿
+  const searchableEntityItems = useMemo<CommandItem[]>(() => {
+    if (!hasSearchQuery) return [];
+    const items: CommandItem[] = [];
+    for (const acc of accounts.slice(0, 200)) {
+      if (!acc.accountId) continue;
+      items.push({
+        id: `acc-${acc.accountId}`,
+        category: "邮箱账号",
+        title: acc.email,
+        noI18nTitle: true,
+        subtitle: `${acc.provider.toUpperCase()} · ${tr(acc.statusLabel)}${
+          acc.realtimeIdle ? ` · ${tr("⚡ 实时接码")}` : ""
+        }`,
+        noI18nSubtitle: true,
+        keywords: `${acc.email} ${acc.provider} ${acc.statusLabel}`,
+        icon: <Inbox className="h-4 w-4 text-blue-500" />,
+        onExecute: () => {
+          onClose();
+          onNavigateTab("workspace");
+          onSelectAccount(acc.accountId!);
+        },
+      });
+    }
+    for (const m of messages.slice(0, 120)) {
+      const firstCode = m.matchedValues[0];
+      items.push({
+        id: `msg-${m.messageId}`,
+        category: "邮件与验证码",
+        title: m.subject || tr("（无主题）"),
+        noI18nTitle: true,
+        subtitle: `${m.accountEmail} · ${m.senderDisplay || m.sender || tr("未知发件人")}`,
+        noI18nSubtitle: true,
+        keywords: `${m.subject} ${m.accountEmail} ${m.senderDisplay} ${m.matchedValues.join(" ")}`,
+        icon: <Mail className="h-4 w-4 text-indigo-500" />,
+        badgeCode: firstCode,
+        onExecute: () => {
+          onClose();
+          onOpenMessage(m);
+        },
+      });
+    }
+    return items;
+  }, [
+    accounts,
+    hasSearchQuery,
     localeSnap,
+    messages,
+    onClose,
+    onNavigateTab,
+    onOpenMessage,
+    onSelectAccount,
   ]);
 
   const ftsCommandItems = useMemo<CommandItem[]>(
@@ -461,8 +525,10 @@ export const CommandPaletteModal: React.FC<CommandPaletteModalProps> = ({
       ftsHits.map((hit) => ({
         id: `fts-${hit.messageId}`,
         category: "全库正文秒搜 (SQLite FTS5)",
-        title: hit.subject || "（无主题）",
+        title: hit.subject || tr("（无主题）"),
+        noI18nTitle: true,
         subtitle: `${hit.accountEmail} · ${hit.snippet || hit.senderDisplay}`,
+        noI18nSubtitle: true,
         keywords: `${hit.subject} ${hit.accountEmail} ${hit.snippet}`,
         icon: <FileText className="h-4 w-4 text-sky-500" />,
         badgeCode: hit.matchedValues[0],
@@ -482,18 +548,12 @@ export const CommandPaletteModal: React.FC<CommandPaletteModalProps> = ({
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
     if (!q) {
-      // 默认展示核心命令 + 主题预览 + 最近 6 封带验证码邮件
-      const defaults = allItems.filter(
-        (x) => x.category === "快捷命令" || x.category === "界面主题",
-      );
-      const codeMsgs = allItems
-        .filter((x) => x.category === "邮件与验证码" && x.badgeCode)
-        .slice(0, 6);
-      return [...codeMsgs, ...defaults];
+      return [...recentCodeItems, ...allItems];
     }
     const terms = q.split(/\s+/).filter(Boolean);
     const ftsMsgIds = new Set(ftsHits.map((h) => `msg-${h.messageId}`));
-    const localMatched = allItems
+    const combinedPool = [...allItems, ...searchableEntityItems];
+    const localMatched = combinedPool
       .filter((item) => {
         if (ftsMsgIds.has(item.id)) return false;
         const hay = `${item.title} ${item.subtitle ?? ""} ${item.keywords}`.toLowerCase();
@@ -501,7 +561,14 @@ export const CommandPaletteModal: React.FC<CommandPaletteModalProps> = ({
       })
       .slice(0, 30);
     return [...ftsCommandItems, ...localMatched];
-  }, [allItems, ftsCommandItems, ftsHits, query]);
+  }, [
+    allItems,
+    ftsCommandItems,
+    ftsHits,
+    query,
+    recentCodeItems,
+    searchableEntityItems,
+  ]);
 
   useEffect(() => {
     setActiveIndex(0);
@@ -514,11 +581,23 @@ export const CommandPaletteModal: React.FC<CommandPaletteModalProps> = ({
     el?.scrollIntoView({ block: "nearest" });
   }, [activeIndex]);
 
+  useEffect(() => {
+    if (isWarmup) return;
+    const onWinKeyDown = (e: KeyboardEvent) => {
+      if (document.documentElement.getAttribute("data-app-locked") === "1") {
+        return;
+      }
+      if (e.key === "Escape") {
+        e.preventDefault();
+        onClose();
+      }
+    };
+    window.addEventListener("keydown", onWinKeyDown);
+    return () => window.removeEventListener("keydown", onWinKeyDown);
+  }, [isWarmup, onClose]);
+
   const handleKeyDown = (e: React.KeyboardEvent) => {
-    if (e.key === "Escape") {
-      e.preventDefault();
-      onClose();
-    } else if (e.key === "ArrowDown") {
+    if (e.key === "ArrowDown") {
       e.preventDefault();
       setActiveIndex((i) => (filtered.length > 0 ? (i + 1) % filtered.length : 0));
     } else if (e.key === "ArrowUp") {
@@ -535,40 +614,47 @@ export const CommandPaletteModal: React.FC<CommandPaletteModalProps> = ({
     }
   };
 
-  return (
+  const paletteNode = (
     <motion.div
       data-no-drag
-      initial={{ opacity: 0 }}
+      initial={isWarmup ? false : { opacity: 0 }}
       animate={{ opacity: 1 }}
       exit={{
         opacity: 0,
-        transition: { duration: 0.18, ease: [0.32, 0, 0.67, 0] },
+        transition: { duration: 0.14, ease: [0.32, 0, 0.67, 0] },
       }}
-      transition={{ duration: 0.22, ease: [0.22, 1, 0.36, 1] }}
+      transition={{ duration: 0.15, ease: [0.22, 1, 0.36, 1] }}
       onMouseDown={(e) => {
         if (e.target === e.currentTarget) onClose();
       }}
-      className="md-modal-backdrop fixed inset-0 z-[65] flex items-start justify-center bg-slate-950/48 dark:bg-black/64 pt-[12vh] px-4"
+      className={
+        isWarmup
+          ? "flex flex-col"
+          : "md-modal-backdrop fixed inset-0 z-[65] flex items-start justify-center bg-slate-950/48 dark:bg-black/64 pt-[12vh] px-4"
+      }
     >
       <motion.div
-        initial={{ opacity: 0, scale: 0.93, y: -18 }}
+        initial={isWarmup ? false : { opacity: 0, scale: 0.96, y: -10 }}
         animate={{ opacity: 1, scale: 1, y: 0 }}
         exit={{
           opacity: 0,
-          scale: 0.955,
-          y: -10,
-          transition: { duration: 0.165, ease: [0.32, 0, 0.67, 0] },
+          scale: 0.965,
+          y: -8,
+          transition: { duration: 0.14, ease: [0.32, 0, 0.67, 0] },
         }}
         transition={TRANSITION_MODAL}
         onKeyDown={handleKeyDown}
-        style={{ maxWidth: "540px", transformOrigin: "top center" }}
+        style={{
+          maxWidth: "min(calc(100vw - 24px), calc(540px * var(--md-scale, 1)))",
+          transformOrigin: "top center",
+        }}
         className="md-modal-surface w-full rounded-2xl border border-slate-200/85 dark:border-white/12 overflow-hidden flex flex-col"
       >
         {/* 搜索输入栏 */}
         <div className="flex items-center gap-3 border-b border-slate-200/75 dark:border-white/[0.08] px-4 py-3">
           <Search className="h-4.5 w-4.5 text-blue-500 shrink-0" />
           <input
-            autoFocus
+            autoFocus={!isWarmup}
             value={query}
             onChange={(e) => setQuery(e.target.value)}
             placeholder="输入邮箱、验证码、订单号、任意历史邮件正文词句或“主题”秒切…"
@@ -629,11 +715,19 @@ export const CommandPaletteModal: React.FC<CommandPaletteModalProps> = ({
                         )}
                       </div>
                       <div className="min-w-0">
-                        <div className="truncate font-semibold">
+                        <div
+                          data-no-i18n={item.noI18nTitle ? "true" : undefined}
+                          className="truncate font-semibold"
+                        >
                           {item.title}
                         </div>
                         {item.subtitle && (
-                          <div className="md-fs-sm truncate text-slate-400">
+                          <div
+                            data-no-i18n={
+                              item.noI18nSubtitle ? "true" : undefined
+                            }
+                            className="md-fs-sm truncate text-slate-400"
+                          >
                             {item.subtitle}
                           </div>
                         )}
@@ -673,4 +767,11 @@ export const CommandPaletteModal: React.FC<CommandPaletteModalProps> = ({
       </motion.div>
     </motion.div>
   );
+
+  if (warmupHost) {
+    return createPortal(paletteNode, warmupHost);
+  }
+  return typeof document !== "undefined"
+    ? createPortal(paletteNode, document.body)
+    : paletteNode;
 };

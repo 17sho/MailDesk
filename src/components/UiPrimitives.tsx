@@ -38,19 +38,26 @@ export const SPRING_SMOOTH = {
   mass: 0.9,
 };
 
-/** 丝滑高阻尼物理弹簧弹窗入场曲线（ζ ≈ 0.84 温润悬浮阻尼，层次饱满且无抖动） */
+/** 丝滑高阻尼物理弹簧弹窗入场曲线（ζ ≈ 0.88 零拖泥带水即时响应，120fps 纯 GPU 合成） */
 export const TRANSITION_MODAL = {
   type: "spring" as const,
-  stiffness: 365,
-  damping: 29,
-  mass: 0.82,
+  stiffness: 450,
+  damping: 34,
+  mass: 0.72,
 };
 
 /** 弹窗沉降收拢退场曲线 */
 export const TRANSITION_MODAL_EXIT = {
-  duration: 0.18,
+  duration: 0.145,
   ease: [0.32, 0, 0.67, 0] as const,
 };
+
+/** 空闲后台离屏 V8 JIT 预渲染宿主上下文：非 null 时弹窗直接挂载于隐藏预热容器，不抢焦点、不拦截 Esc、不入模态栈 */
+export const ModalWarmupContext = createContext<HTMLElement | null>(null);
+
+export function useIsModalWarmup(): boolean {
+  return useContext(ModalWarmupContext) !== null;
+}
 
 /** 锚点展开式微弹簧下拉框 / 右键菜单 GPU 曲线（ζ ≈ 0.88 清脆跟手） */
 export const TRANSITION_POPOVER = {
@@ -105,12 +112,15 @@ export const ModalShell: React.FC<{
   zIndexClass = "z-50",
   children,
 }) => {
+  const warmupHost = useContext(ModalWarmupContext);
+  const isWarmup = warmupHost !== null;
   const modalTokenRef = useRef<symbol | null>(null);
   if (!modalTokenRef.current) {
     modalTokenRef.current = Symbol("ModalShell");
   }
 
   useEffect(() => {
+    if (isWarmup) return;
     const token = modalTokenRef.current!;
     activeModalStack.push(token);
     return () => {
@@ -119,10 +129,10 @@ export const ModalShell: React.FC<{
         activeModalStack.splice(idx, 1);
       }
     };
-  }, []);
+  }, [isWarmup]);
 
   useEffect(() => {
-    if (!onClose) return;
+    if (isWarmup || !onClose) return;
     const token = modalTokenRef.current!;
     const onKey = (e: KeyboardEvent) => {
       if (e.key === "Escape") {
@@ -136,7 +146,7 @@ export const ModalShell: React.FC<{
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [onClose]);
+  }, [isWarmup, onClose]);
 
   const resolvedMaxW =
     maxWidthPx ??
@@ -146,35 +156,37 @@ export const ModalShell: React.FC<{
       return m ? Number(m[1]) : 540;
     })();
 
-  const modalNode = (
+  const modalNode = isWarmup ? (
+    <div className={`w-full ${heightClass} flex flex-col`}>{children}</div>
+  ) : (
     <motion.div
       data-no-drag
       initial={{ opacity: 0 }}
       animate={{ opacity: 1 }}
       exit={{
         opacity: 0,
-        transition: { duration: 0.19, ease: [0.32, 0, 0.67, 0] },
+        transition: { duration: 0.14, ease: [0.32, 0, 0.67, 0] },
       }}
-      transition={{ duration: 0.24, ease: [0.22, 1, 0.36, 1] }}
+      transition={{ duration: 0.15, ease: [0.22, 1, 0.36, 1] }}
       onMouseDown={(e) => {
         if (e.target === e.currentTarget && onClose) onClose();
       }}
       className={`md-modal-backdrop fixed inset-0 ${zIndexClass} flex items-center justify-center bg-slate-950/48 dark:bg-black/64 p-4`}
     >
       <motion.div
-        initial={{ opacity: 0, scale: 0.92, y: 20 }}
+        initial={{ opacity: 0, scale: 0.955, y: 10 }}
         animate={{ opacity: 1, scale: 1, y: 0 }}
         exit={{
           opacity: 0,
-          scale: 0.945,
-          y: 12,
+          scale: 0.965,
+          y: 8,
           transition: TRANSITION_MODAL_EXIT,
         }}
         transition={TRANSITION_MODAL}
         style={{
           maxWidth: `min(calc(100vw - 24px), calc(${resolvedMaxW}px * var(--md-scale, 1)))`,
           maxHeight: "calc(100vh - 28px)",
-          transformOrigin: "center 42%",
+          transformOrigin: "center 44%",
         }}
         className={`md-modal-surface w-full ${heightClass} rounded-2xl border border-slate-200/85 dark:border-white/10 overflow-hidden flex flex-col`}
       >
@@ -183,6 +195,9 @@ export const ModalShell: React.FC<{
     </motion.div>
   );
 
+  if (warmupHost) {
+    return createPortal(modalNode, warmupHost);
+  }
   return typeof document !== "undefined"
     ? createPortal(modalNode, document.body)
     : modalNode;
@@ -278,11 +293,13 @@ export const DialogProvider: React.FC<{ children: React.ReactNode }> = ({
       e.preventDefault();
 
       const target = e.target as HTMLElement | null;
+      const candidateInput = target?.closest("input, textarea");
       const inputEl =
-        target instanceof HTMLInputElement ||
-        target instanceof HTMLTextAreaElement
-          ? target
+        candidateInput instanceof HTMLInputElement ||
+        candidateInput instanceof HTMLTextAreaElement
+          ? candidateInput
           : null;
+      const domSelBeforeFocus = window.getSelection()?.toString() ?? "";
 
       if (inputEl && !inputEl.disabled) {
         const isTextLike =
@@ -291,16 +308,26 @@ export const DialogProvider: React.FC<{ children: React.ReactNode }> = ({
             inputEl.type || "text",
           );
         if (isTextLike) {
-          inputEl.focus();
+          const wasFocused = document.activeElement === inputEl;
           let sel = "";
-          try {
-            const s = inputEl.selectionStart ?? 0;
-            const end = inputEl.selectionEnd ?? 0;
-            if (end > s && inputEl.type !== "password") {
-              sel = inputEl.value.slice(s, end);
+          if (inputEl.type !== "password") {
+            try {
+              const s = inputEl.selectionStart;
+              const end = inputEl.selectionEnd;
+              if (s !== null && end !== null && end > s) {
+                sel = inputEl.value.slice(s, end);
+              } else if (wasFocused && domSelBeforeFocus) {
+                sel = domSelBeforeFocus;
+              }
+            } catch {
+              // Chromium 在 type="email" / type="number" 上访问 selectionStart 会抛 InvalidStateError，回退读取真实 DOM 选区
+              if (domSelBeforeFocus) {
+                sel = domSelBeforeFocus;
+              }
             }
-          } catch {
-            // number input does not support selectionStart
+          }
+          if (!wasFocused) {
+            inputEl.focus();
           }
           setEditMenu({
             x: e.clientX,
@@ -315,7 +342,7 @@ export const DialogProvider: React.FC<{ children: React.ReactNode }> = ({
         }
       }
 
-      const selText = window.getSelection()?.toString() ?? "";
+      const selText = domSelBeforeFocus || (window.getSelection()?.toString() ?? "");
       if (selText.trim()) {
         setEditMenu({
           x: e.clientX,
@@ -487,22 +514,54 @@ export const DialogProvider: React.FC<{ children: React.ReactNode }> = ({
                   const el = editMenu.inputEl!;
                   try {
                     await api.writeClipboardText(editMenu.selectedText);
-                    const s = el.selectionStart ?? 0;
-                    const end = el.selectionEnd ?? 0;
-                    const nextVal = el.value.slice(0, s) + el.value.slice(end);
-                    const setter = Object.getOwnPropertyDescriptor(
-                      el instanceof HTMLTextAreaElement
-                        ? window.HTMLTextAreaElement.prototype
-                        : window.HTMLInputElement.prototype,
-                      "value",
-                    )?.set;
-                    setter?.call(el, nextVal);
-                    el.dispatchEvent(new Event("input", { bubbles: true }));
                     el.focus();
+                    let handledBySlice = false;
                     try {
-                      el.setSelectionRange(s, s);
+                      const s = el.selectionStart;
+                      const end = el.selectionEnd;
+                      if (s !== null && end !== null && end > s) {
+                        const nextVal =
+                          el.value.slice(0, s) + el.value.slice(end);
+                        const setter = Object.getOwnPropertyDescriptor(
+                          el instanceof HTMLTextAreaElement
+                            ? window.HTMLTextAreaElement.prototype
+                            : window.HTMLInputElement.prototype,
+                          "value",
+                        )?.set;
+                        setter?.call(el, nextVal);
+                        el.dispatchEvent(new Event("input", { bubbles: true }));
+                        el.setSelectionRange(s, s);
+                        handledBySlice = true;
+                      }
                     } catch {
-                      // non-text input fallback
+                      // type="email" / "number" fallback below
+                    }
+                    if (!handledBySlice) {
+                      const prevVal = el.value;
+                      let execOk = false;
+                      try {
+                        execOk = document.execCommand("delete");
+                      } catch {
+                        execOk = false;
+                      }
+                      if (!execOk || el.value === prevVal) {
+                        const idx = prevVal.indexOf(editMenu.selectedText);
+                        if (idx >= 0) {
+                          const nextVal =
+                            prevVal.slice(0, idx) +
+                            prevVal.slice(idx + editMenu.selectedText.length);
+                          const setter = Object.getOwnPropertyDescriptor(
+                            el instanceof HTMLTextAreaElement
+                              ? window.HTMLTextAreaElement.prototype
+                              : window.HTMLInputElement.prototype,
+                            "value",
+                          )?.set;
+                          setter?.call(el, nextVal);
+                          el.dispatchEvent(
+                            new Event("input", { bubbles: true }),
+                          );
+                        }
+                      }
                     }
                   } catch {
                     // ignore
@@ -528,29 +587,59 @@ export const DialogProvider: React.FC<{ children: React.ReactNode }> = ({
                         : rawClip.replace(/[\r\n]+/g, "");
                     if (clip) {
                       el.focus();
-                      let nextVal = el.value + clip;
-                      let caretPos = nextVal.length;
+                      let handledBySlice = false;
                       try {
-                        const s = el.selectionStart ?? el.value.length;
-                        const end = el.selectionEnd ?? el.value.length;
-                        nextVal =
-                          el.value.slice(0, s) + clip + el.value.slice(end);
-                        caretPos = s + clip.length;
+                        const s = el.selectionStart;
+                        const end = el.selectionEnd;
+                        if (s !== null && end !== null) {
+                          const nextVal =
+                            el.value.slice(0, s) + clip + el.value.slice(end);
+                          const caretPos = s + clip.length;
+                          const setter = Object.getOwnPropertyDescriptor(
+                            el instanceof HTMLTextAreaElement
+                              ? window.HTMLTextAreaElement.prototype
+                              : window.HTMLInputElement.prototype,
+                            "value",
+                          )?.set;
+                          setter?.call(el, nextVal);
+                          el.dispatchEvent(
+                            new Event("input", { bubbles: true }),
+                          );
+                          el.setSelectionRange(caretPos, caretPos);
+                          handledBySlice = true;
+                        }
                       } catch {
-                        // number input fallback
+                        // type="email" / "number" fallback below
                       }
-                      const setter = Object.getOwnPropertyDescriptor(
-                        el instanceof HTMLTextAreaElement
-                          ? window.HTMLTextAreaElement.prototype
-                          : window.HTMLInputElement.prototype,
-                        "value",
-                      )?.set;
-                      setter?.call(el, nextVal);
-                      el.dispatchEvent(new Event("input", { bubbles: true }));
-                      try {
-                        el.setSelectionRange(caretPos, caretPos);
-                      } catch {
-                        // non-text input fallback
+                      if (!handledBySlice) {
+                        const prevVal = el.value;
+                        let execOk = false;
+                        try {
+                          execOk = document.execCommand(
+                            "insertText",
+                            false,
+                            clip,
+                          );
+                        } catch {
+                          execOk = false;
+                        }
+                        if (!execOk && el.value === prevVal) {
+                          const nextVal =
+                            editMenu.selectedText &&
+                            prevVal.includes(editMenu.selectedText)
+                              ? prevVal.replace(editMenu.selectedText, clip)
+                              : prevVal + clip;
+                          const setter = Object.getOwnPropertyDescriptor(
+                            el instanceof HTMLTextAreaElement
+                              ? window.HTMLTextAreaElement.prototype
+                              : window.HTMLInputElement.prototype,
+                            "value",
+                          )?.set;
+                          setter?.call(el, nextVal);
+                          el.dispatchEvent(
+                            new Event("input", { bubbles: true }),
+                          );
+                        }
                       }
                     }
                   } catch {
@@ -914,7 +1003,7 @@ export const CopyChip: React.FC<{
       title="点击一键复制"
       className={`inline-flex items-center gap-1 rounded-md border transition cursor-pointer whitespace-nowrap ${toneCls} ${compact ? "md-fs-xs px-1.5 py-0.5" : "px-2 py-0.5 text-xs"} font-bold`}
     >
-      <span>{value}</span>
+      <span data-no-i18n="true">{value}</span>
       <AnimatePresence mode="wait" initial={false}>
         {copied ? (
           <motion.span
@@ -1249,6 +1338,7 @@ export interface UiSelectOption {
   dotColor?: string;
   badge?: string;
   disabled?: boolean;
+  noI18n?: boolean;
 }
 
 export interface UiSelectProps {
@@ -1328,7 +1418,18 @@ export const UiSelect: React.FC<UiSelectProps> = ({
 
   useLayoutEffect(() => {
     if (!open) return;
-    if (!pos) updatePosition();
+    if (!pos) {
+      updatePosition();
+      return;
+    }
+    const menuEl = menuRef.current;
+    if (menuEl) {
+      const actualW = menuEl.offsetWidth;
+      const maxLeft = Math.max(10, window.innerWidth - actualW - 10);
+      if (pos.left > maxLeft) {
+        setPos((prev) => (prev ? { ...prev, left: maxLeft } : prev));
+      }
+    }
   }, [open, options.length, pos, updatePosition]);
 
   useEffect(() => {
@@ -1401,6 +1502,7 @@ export const UiSelect: React.FC<UiSelectProps> = ({
             />
           )}
           <span
+            data-no-i18n={selectedOpt?.noI18n ? "true" : undefined}
             className={`truncate ${
               selectedOpt ? "" : "text-slate-400 dark:text-slate-500"
             }`}
@@ -1493,9 +1595,17 @@ export const UiSelect: React.FC<UiSelectProps> = ({
                               />
                             )}
                             <div className="min-w-0">
-                              <div className="truncate">{opt.label}</div>
+                              <div
+                                data-no-i18n={opt.noI18n ? "true" : undefined}
+                                className="truncate"
+                              >
+                                {opt.label}
+                              </div>
                               {opt.subtitle && (
-                                <div className="md-fs-2xs truncate text-slate-400">
+                                <div
+                                  data-no-i18n={opt.noI18n ? "true" : undefined}
+                                  className="md-fs-2xs truncate text-slate-400"
+                                >
                                   {opt.subtitle}
                                 </div>
                               )}
@@ -1799,22 +1909,18 @@ export function printEmailDetailToPdf(
   let extraHeadStyles = "";
   let renderedBody = "";
   if (usesHtml && htmlBody.trim()) {
-    if (/<(?:!doctype|html|head|body)\b/i.test(htmlBody)) {
-      const parsed = new DOMParser().parseFromString(htmlBody, "text/html");
-      parsed
-        .querySelectorAll("script, meta[http-equiv]")
-        .forEach((el) => el.remove());
-      extraHeadStyles = Array.from(parsed.head.querySelectorAll("style"))
-        .map((st) => st.outerHTML)
-        .join("\n");
-      const bodyStyleAttr = parsed.body?.getAttribute("style");
-      const inner = parsed.body ? parsed.body.innerHTML : htmlBody;
-      renderedBody = bodyStyleAttr
-        ? `<div style="${esc(bodyStyleAttr)}">${inner}</div>`
-        : inner;
-    } else {
-      renderedBody = htmlBody;
-    }
+    const parsed = new DOMParser().parseFromString(htmlBody, "text/html");
+    parsed
+      .querySelectorAll("script, meta[http-equiv]")
+      .forEach((el) => el.remove());
+    extraHeadStyles = Array.from(parsed.head.querySelectorAll("style"))
+      .map((st) => st.outerHTML)
+      .join("\n");
+    const bodyStyleAttr = parsed.body?.getAttribute("style");
+    const inner = parsed.body ? parsed.body.innerHTML : htmlBody;
+    renderedBody = bodyStyleAttr
+      ? `<div style="${esc(bodyStyleAttr)}">${inner}</div>`
+      : inner;
   } else {
     renderedBody = `<pre style="white-space:pre-wrap;word-break:break-word;font-family:system-ui,'Microsoft YaHei UI',sans-serif;font-size:13.5px;line-height:1.65;margin:0;">${esc(
       textBody,
@@ -1844,6 +1950,7 @@ export function printEmailDetailToPdf(
 <html lang="${esc(docLang)}">
 <head>
 <meta charset="UTF-8" />
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; style-src 'unsafe-inline'; font-src data:;" />
 <title>${esc(subj)}</title>
 <style>
   @page { margin: 14mm; }
@@ -1897,7 +2004,18 @@ ${extraHeadStyles}
 </body>
 </html>`;
 
+  document
+    .querySelectorAll('iframe[data-md-print-frame="1"]')
+    .forEach((old) => {
+      try {
+        old.remove();
+      } catch {
+        // ignore
+      }
+    });
+
   const iframe = document.createElement("iframe");
+  iframe.setAttribute("data-md-print-frame", "1");
   iframe.style.position = "fixed";
   iframe.style.right = "0";
   iframe.style.bottom = "0";
@@ -1908,32 +2026,37 @@ ${extraHeadStyles}
   iframe.setAttribute("aria-hidden", "true");
   document.body.appendChild(iframe);
 
-  const cleanup = () => {
-    window.setTimeout(() => {
-      try {
-        iframe.remove();
-      } catch {
-        // ignore
-      }
-    }, 1500);
+  let removed = false;
+  const removeNow = () => {
+    if (removed) return;
+    removed = true;
+    try {
+      iframe.remove();
+    } catch {
+      // ignore
+    }
+  };
+  const fallbackCleanup = () => {
+    window.setTimeout(removeNow, 65000);
   };
 
   const win = iframe.contentWindow;
   const doc = iframe.contentDocument || win?.document;
   if (!win || !doc) {
-    cleanup();
+    removeNow();
     return;
   }
   doc.open();
   doc.write(docHtml);
   doc.close();
+  win.addEventListener("afterprint", removeNow, { once: true });
 
   window.setTimeout(() => {
     try {
       win.focus();
       win.print();
     } finally {
-      cleanup();
+      fallbackCleanup();
     }
   }, 180);
 }
@@ -1961,8 +2084,21 @@ export const DeleteMessagesModal: React.FC<{
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (busy) return;
+      if (
+        busy ||
+        document.documentElement.getAttribute("data-app-locked") === "1"
+      ) {
+        return;
+      }
       if (e.key === "Enter") {
+        if (
+          e.target instanceof HTMLElement &&
+          e.target.closest(
+            "button:not([data-confirm-delete]), [role='switch'], input, select, textarea",
+          )
+        ) {
+          return;
+        }
         e.preventDefault();
         onConfirm(deleteRemote, !deleteRemote && skipTombstone);
       }
@@ -2097,6 +2233,7 @@ export const DeleteMessagesModal: React.FC<{
         </button>
         <motion.button
           type="button"
+          data-confirm-delete
           whileTap={{ scale: 0.96 }}
           disabled={busy}
           onClick={() => onConfirm(deleteRemote, !deleteRemote && skipTombstone)}

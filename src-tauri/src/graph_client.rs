@@ -795,20 +795,23 @@ pub async fn send_via_graph(
     let to_list: Vec<Value> = draft
         .to
         .iter()
-        .filter(|s| !s.trim().is_empty())
-        .map(|s| json!({ "emailAddress": { "address": s.trim() } }))
+        .map(|s| crate::protocols_mail::normalize_bare_email_addr(s))
+        .filter(|s| !s.is_empty())
+        .map(|s| json!({ "emailAddress": { "address": s } }))
         .collect();
     let cc_list: Vec<Value> = draft
         .cc
         .iter()
-        .filter(|s| !s.trim().is_empty())
-        .map(|s| json!({ "emailAddress": { "address": s.trim() } }))
+        .map(|s| crate::protocols_mail::normalize_bare_email_addr(s))
+        .filter(|s| !s.is_empty())
+        .map(|s| json!({ "emailAddress": { "address": s } }))
         .collect();
     let bcc_list: Vec<Value> = draft
         .bcc
         .iter()
-        .filter(|s| !s.trim().is_empty())
-        .map(|s| json!({ "emailAddress": { "address": s.trim() } }))
+        .map(|s| crate::protocols_mail::normalize_bare_email_addr(s))
+        .filter(|s| !s.is_empty())
+        .map(|s| json!({ "emailAddress": { "address": s } }))
         .collect();
 
     if to_list.is_empty() && cc_list.is_empty() && bcc_list.is_empty() {
@@ -828,7 +831,7 @@ pub async fn send_via_graph(
         _ => "normal",
     };
     let reply_to_list: Vec<Value> = {
-        let rt = draft.reply_to.trim();
+        let rt = crate::protocols_mail::normalize_bare_email_addr(&draft.reply_to);
         if !rt.is_empty() && rt.contains('@') {
             vec![json!({ "emailAddress": { "address": rt } })]
         } else {

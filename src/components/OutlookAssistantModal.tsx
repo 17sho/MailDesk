@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { AnimatePresence, LayoutGroup, motion } from "framer-motion";
 import {
   AlertTriangle,
@@ -25,6 +25,7 @@ import {
 import { api } from "../api";
 import { useLocale } from "../i18n/core";
 import {
+  isICloudHmeAccount,
   isOutlookFamilyAccount,
   type EmailAccount,
   type EnterpriseSettings,
@@ -84,11 +85,13 @@ export const OutlookAssistantModal: React.FC<{
         liveMap.set(acc.accountId, acc);
       }
     }
-    const hydrated = targetAccounts
+    const nonHme = targetAccounts
       .filter((a) => a.accountId != null)
-      .map((a) => liveMap.get(a.accountId!) ?? a);
-    const filtered = hydrated.filter(isOutlookFamilyAccount);
-    return filtered.length > 0 ? filtered : hydrated;
+      .map((a) => liveMap.get(a.accountId!) ?? a)
+      .filter((a) => !isICloudHmeAccount(a));
+    const filtered = nonHme.filter(isOutlookFamilyAccount);
+    if (filtered.length > 0) return filtered;
+    return targetAccounts.length === 1 ? nonHme : [];
   }, [targetAccounts, allAccounts]);
 
   const [activeAccountId, setActiveAccountId] = useState<number>(
@@ -254,14 +257,22 @@ export const OutlookAssistantModal: React.FC<{
   const [stopProcessing, setStopProcessing] = useState(true);
   const [creatingRule, setCreatingRule] = useState(false);
   const [showCreateRule, setShowCreateRule] = useState(true);
+  const rulesReqSeqRef = useRef(0);
+  const prevRulesAccountIdRef = useRef<number | null>(
+    activeAccount?.accountId ?? null,
+  );
 
   const loadCloudRules = useCallback(async () => {
-    if (!activeAccount?.accountId) return;
+    const targetAccountId = activeAccount?.accountId;
+    if (!targetAccountId) return;
+    const seq = ++rulesReqSeqRef.current;
     setLoadingRules(true);
     try {
-      const snap = await api.listOutlookServerRules(activeAccount.accountId);
+      const snap = await api.listOutlookServerRules(targetAccountId);
+      if (seq !== rulesReqSeqRef.current) return;
       setRulesSnap(snap);
     } catch (e) {
+      if (seq !== rulesReqSeqRef.current) return;
       setRulesSnap({
         kind: "error",
         rules: [],
@@ -269,12 +280,21 @@ export const OutlookAssistantModal: React.FC<{
         message: String(e),
       });
     } finally {
-      setLoadingRules(false);
+      if (seq === rulesReqSeqRef.current) {
+        setLoadingRules(false);
+      }
     }
   }, [activeAccount?.accountId]);
 
   useEffect(() => {
-    if (activeTab === "cloud_rules" && activeAccount?.accountId) {
+    const currentId = activeAccount?.accountId ?? null;
+    if (prevRulesAccountIdRef.current !== currentId) {
+      prevRulesAccountIdRef.current = currentId;
+      rulesReqSeqRef.current += 1;
+      setRulesSnap(null);
+      setLoadingRules(false);
+    }
+    if (activeTab === "cloud_rules" && currentId) {
       void loadCloudRules();
     }
   }, [activeTab, activeAccount?.accountId, loadCloudRules]);
@@ -386,9 +406,14 @@ export const OutlookAssistantModal: React.FC<{
 
   const recoveryCandidates = useMemo(
     () =>
-      allAccounts.filter(
-        (a) => a.accountId !== activeAccount?.accountId && Boolean(a.email),
-      ),
+      allAccounts
+        .filter(
+          (a) => a.accountId !== activeAccount?.accountId && Boolean(a.email),
+        )
+        .sort(
+          (a, b) =>
+            Number(isICloudHmeAccount(a)) - Number(isICloudHmeAccount(b)),
+        ),
     [allAccounts, activeAccount?.accountId],
   );
 
@@ -439,7 +464,7 @@ export const OutlookAssistantModal: React.FC<{
               </h3>
               {outlookTargets.length > 1 && (
                 <span className="md-fs-2xs rounded-full bg-sky-500/15 px-2 py-0.5 font-bold text-sky-700 dark:text-sky-300 shrink-0">
-                  已选 {outlookTargets.length} 个账号
+                  {`已选 ${outlookTargets.length} 个账号`}
                 </span>
               )}
             </div>
@@ -460,7 +485,10 @@ export const OutlookAssistantModal: React.FC<{
           ) : activeAccount ? (
             <div className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200/80 dark:border-white/10 bg-slate-50/80 dark:bg-white/[0.04] px-2.5 py-1 text-xs">
               <AvatarBadge seed={activeAccount.email} sizeClass="h-4 w-4 md-fs-2xs" />
-              <span className="font-semibold text-slate-700 dark:text-slate-200 max-w-[13rem] truncate">
+              <span
+                data-no-i18n="true"
+                className="font-semibold text-slate-700 dark:text-slate-200 max-w-[13rem] truncate"
+              >
                 {activeAccount.email}
               </span>
               <ProviderBadge provider={activeAccount.provider} />
@@ -547,10 +575,12 @@ export const OutlookAssistantModal: React.FC<{
                   onClick={handleSingleIsolatedOauth}
                   className="inline-flex items-center gap-1.5 rounded-xl bg-sky-600 px-3.5 py-2 font-bold text-white shadow-2xs hover:bg-sky-500 disabled:opacity-45 transition cursor-pointer"
                 >
-                  <ShieldCheck className="h-3.5 w-3.5" />
-                  {oauthBusy && batchOauthIdx === null
-                    ? "正在等待隔离窗口登录…"
-                    : `为当前账号 (${activeAccount.email}) 隔离登录拿 Token`}
+                  <ShieldCheck className="h-3.5 w-3.5 shrink-0" />
+                  <span>
+                    {oauthBusy && batchOauthIdx === null
+                      ? "正在等待隔离窗口登录…"
+                      : `为当前账号 (${activeAccount.email}) 隔离登录拿 Token`}
+                  </span>
                 </motion.button>
 
                 {outlookTargets.length > 1 && (
@@ -561,10 +591,12 @@ export const OutlookAssistantModal: React.FC<{
                     onClick={handleBatchQueueIsolatedOauth}
                     className="inline-flex items-center gap-1.5 rounded-xl border border-sky-500/35 bg-white/90 dark:bg-white/[0.06] px-3.5 py-2 font-bold text-sky-700 dark:text-sky-300 hover:bg-white dark:hover:bg-white/10 disabled:opacity-45 transition cursor-pointer"
                   >
-                    <Play className="h-3.5 w-3.5" />
-                    {batchOauthIdx !== null
-                      ? `排队登录中 (${batchOauthIdx}/${outlookTargets.length})…`
-                      : `批量排队转 OAuth2 Token (${outlookTargets.length} 个账号)`}
+                    <Play className="h-3.5 w-3.5 shrink-0" />
+                    <span>
+                      {batchOauthIdx !== null
+                        ? `排队登录中 (${batchOauthIdx}/${outlookTargets.length})…`
+                        : `批量排队转 OAuth2 Token (${outlookTargets.length} 个账号)`}
+                    </span>
                   </motion.button>
                 )}
               </div>
@@ -610,7 +642,7 @@ export const OutlookAssistantModal: React.FC<{
                     onClick={() => handleRescueJunkNow(true)}
                     className="inline-flex items-center gap-1.5 rounded-xl border border-emerald-500/35 bg-white/90 dark:bg-white/[0.06] px-3.5 py-1.5 font-bold text-emerald-700 dark:text-emerald-300 hover:bg-white dark:hover:bg-white/10 disabled:opacity-45 transition cursor-pointer"
                   >
-                    批量捞回已选 {outlookTargets.length} 个账号的垃圾箱邮件
+                    {`批量捞回已选 ${outlookTargets.length} 个账号的垃圾箱邮件`}
                   </motion.button>
                 )}
               </div>
@@ -627,8 +659,8 @@ export const OutlookAssistantModal: React.FC<{
                   </span>
                   {rulesSnap && rulesSnap.riskyCount > 0 && (
                     <span className="inline-flex items-center gap-1 rounded-full bg-rose-500/15 px-2.5 py-0.5 font-bold text-rose-600 dark:text-rose-400">
-                      <ShieldAlert className="h-3.5 w-3.5" />
-                      发现 {rulesSnap.riskyCount} 条高危规则
+                      <ShieldAlert className="h-3.5 w-3.5 shrink-0" />
+                      <span>{`发现 ${rulesSnap.riskyCount} 条高危规则`}</span>
                     </span>
                   )}
                 </div>
@@ -696,7 +728,10 @@ export const OutlookAssistantModal: React.FC<{
                     >
                       <div className="min-w-0 space-y-0.5">
                         <div className="flex items-center gap-2">
-                          <span className="font-bold text-slate-900 dark:text-white truncate">
+                          <span
+                            data-no-i18n="true"
+                            className="font-bold text-slate-900 dark:text-white truncate"
+                          >
                             {r.displayName}
                           </span>
                           <span
@@ -710,12 +745,16 @@ export const OutlookAssistantModal: React.FC<{
                           </span>
                           {r.isRisky && (
                             <span className="md-fs-2xs rounded bg-rose-500/20 px-1.5 py-0.5 font-bold text-rose-600 dark:text-rose-300">
-                              高危：{r.riskReason}
+                              {`高危：${r.riskReason}`}
                             </span>
                           )}
                         </div>
                         <div className="md-fs-xs text-slate-500 dark:text-slate-400 truncate">
-                          条件：{r.conditionsSummary} → 动作：{r.actionsSummary}
+                          <span>条件：</span>
+                          <span data-no-i18n="true">{r.conditionsSummary}</span>
+                          <span>{" → "}</span>
+                          <span>动作：</span>
+                          <span data-no-i18n="true">{r.actionsSummary}</span>
                         </div>
                       </div>
                       <button
@@ -885,7 +924,7 @@ export const OutlookAssistantModal: React.FC<{
                               onClick={() => void handleDeployCloudRule(true)}
                               className="inline-flex items-center gap-1.5 rounded-xl border border-sky-500/35 bg-white/90 dark:bg-white/[0.06] px-3.5 py-1.5 font-bold text-sky-700 dark:text-sky-300 hover:bg-white dark:hover:bg-white/10 disabled:opacity-45 transition cursor-pointer"
                             >
-                              批量下发到已选 {outlookTargets.length} 个账号
+                              {`批量下发到已选 ${outlookTargets.length} 个账号`}
                             </motion.button>
                           )}
                         </div>
@@ -990,45 +1029,50 @@ export const OutlookAssistantModal: React.FC<{
                 </motion.button>
               </div>
 
-              {outlookTargets.length > 1 && (
-                <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-indigo-500/20 bg-indigo-500/[0.06] px-3 py-2">
-                  <span className="text-indigo-800 dark:text-indigo-300 font-medium">
-                    批量顺序排队改密进度：第{" "}
-                    {Math.min(pwQueueCursor + 1, outlookTargets.length)} /{" "}
-                    {outlookTargets.length} 个（
-                    {outlookTargets[
-                      Math.min(pwQueueCursor, outlookTargets.length - 1)
-                    ]?.email ?? ""}
-                    ）
-                  </span>
-                  <div className="flex items-center gap-1.5">
-                    <button
-                      type="button"
-                      onClick={() => {
-                        const idx = Math.min(
-                          pwQueueCursor,
-                          outlookTargets.length - 1,
-                        );
-                        const target = outlookTargets[idx];
-                        if (target?.accountId) {
-                          setActiveAccountId(target.accountId);
-                          void launchAssistantWindow(
-                            target,
-                            "password",
-                            presetPassword,
-                          );
-                          setPwQueueCursor((prev) =>
-                            prev + 1 < outlookTargets.length ? prev + 1 : 0,
-                          );
-                        }
-                      }}
-                      className="rounded-lg bg-indigo-600 px-3 py-1 font-bold text-white hover:bg-indigo-500 transition cursor-pointer"
-                    >
-                      打开当前并推进下一个 →
-                    </button>
-                  </div>
-                </div>
-              )}
+              {outlookTargets.length > 1 &&
+                (() => {
+                  const batchPwdProgress = {
+                    current: Math.min(pwQueueCursor + 1, outlookTargets.length),
+                    total: outlookTargets.length,
+                    email:
+                      outlookTargets[
+                        Math.min(pwQueueCursor, outlookTargets.length - 1)
+                      ]?.email ?? "",
+                  };
+                  return (
+                    <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-indigo-500/20 bg-indigo-500/[0.06] px-3 py-2">
+                      <span className="text-indigo-800 dark:text-indigo-300 font-medium">
+                        {`批量顺序排队改密进度：第 ${batchPwdProgress.current} / ${batchPwdProgress.total} 个（${batchPwdProgress.email}）`}
+                      </span>
+                      <div className="flex items-center gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const idx = Math.min(
+                              pwQueueCursor,
+                              outlookTargets.length - 1,
+                            );
+                            const target = outlookTargets[idx];
+                            if (target?.accountId) {
+                              setActiveAccountId(target.accountId);
+                              void launchAssistantWindow(
+                                target,
+                                "password",
+                                presetPassword,
+                              );
+                              setPwQueueCursor((prev) =>
+                                prev + 1 < outlookTargets.length ? prev + 1 : 0,
+                              );
+                            }
+                          }}
+                          className="rounded-lg bg-indigo-600 px-3 py-1 font-bold text-white hover:bg-indigo-500 transition cursor-pointer"
+                        >
+                          打开当前并推进下一个 →
+                        </button>
+                      </div>
+                    </div>
+                  );
+                })()}
             </div>
           </>
         ) : (

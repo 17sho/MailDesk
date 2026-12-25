@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import { save as saveDialog } from "@tauri-apps/plugin-dialog";
 import { motion } from "framer-motion";
 import {
@@ -32,6 +32,49 @@ export const AttachmentPreviewModal: React.FC<{
   useLocale();
   const [zoom, setZoom] = useState(1);
   const [copied, setCopied] = useState(false);
+  const previewContainerRef = useRef<HTMLDivElement | null>(null);
+  const imgRef = useRef<HTMLImageElement | null>(null);
+  const [naturalWidth, setNaturalWidth] = useState(0);
+  const [baseDisplayWidth, setBaseDisplayWidth] = useState(0);
+
+  useEffect(() => {
+    setZoom(1);
+    setNaturalWidth(0);
+    setBaseDisplayWidth(0);
+  }, [payload.dataUrl, payload.filename]);
+
+  const adjustZoom = (updater: (prev: number) => number) => {
+    if (imgRef.current && imgRef.current.clientWidth > 0) {
+      const cw = imgRef.current.clientWidth;
+      setBaseDisplayWidth((prev) => prev || cw);
+    }
+    setZoom((z) => {
+      const next = updater(z);
+      return Math.min(4, Math.max(0.25, Number(next.toFixed(2))));
+    });
+  };
+
+  useEffect(() => {
+    if (payload.kind !== "image") return;
+    const el = previewContainerRef.current;
+    if (!el) return;
+    const onWheel = (e: WheelEvent) => {
+      if (!e.ctrlKey && !e.metaKey) return;
+      e.preventDefault();
+      const delta = e.deltaY < 0 ? 0.15 : -0.15;
+      if (imgRef.current && imgRef.current.clientWidth > 0) {
+        const cw = imgRef.current.clientWidth;
+        setBaseDisplayWidth((prev) => prev || cw);
+      }
+      setZoom((z) =>
+        Math.min(4, Math.max(0.25, Number((z + delta).toFixed(2)))),
+      );
+    };
+    el.addEventListener("wheel", onWheel, { passive: false });
+    return () => {
+      el.removeEventListener("wheel", onWheel);
+    };
+  }, [payload.kind, payload.dataUrl]);
 
   const sizeLabel = useMemo(() => {
     const b = payload.sizeBytes || attachment.size || 0;
@@ -75,13 +118,20 @@ export const AttachmentPreviewModal: React.FC<{
             )}
           </div>
           <div className="min-w-0">
-            <div className="md-fs-sm font-extrabold text-slate-900 dark:text-white truncate">
+            <div
+              data-no-i18n="true"
+              className="md-fs-sm font-extrabold text-slate-900 dark:text-white truncate"
+            >
               {payload.filename}
             </div>
             <div className="md-fs-2xs text-slate-400">
-              {payload.contentType} · {sizeLabel}
-              {payload.kind === "text" ? ` · 共 ${lineCount} 行` : ""}
-              {payload.truncated ? "（大文件仅预览前 256 KB）" : ""}
+              <span data-no-i18n="true">{`${payload.contentType} · ${sizeLabel}`}</span>
+              {payload.kind === "text" ? (
+                <span>{` · 共 ${lineCount} 行`}</span>
+              ) : null}
+              {payload.truncated ? (
+                <span>（大文件仅预览前 256 KB）</span>
+              ) : null}
             </div>
           </div>
         </div>
@@ -91,9 +141,7 @@ export const AttachmentPreviewModal: React.FC<{
             <div className="inline-flex items-center gap-1 rounded-xl border border-slate-200/80 dark:border-white/10 bg-slate-50/80 dark:bg-white/[0.04] px-1.5 py-0.5 text-xs">
               <button
                 type="button"
-                onClick={() =>
-                  setZoom((z) => Math.max(0.25, Number((z - 0.25).toFixed(2))))
-                }
+                onClick={() => adjustZoom((z) => z - 0.25)}
                 title="缩小"
                 className="rounded-md p-1 text-slate-500 hover:bg-slate-200/70 dark:hover:bg-white/10 hover:text-slate-800 dark:hover:text-white cursor-pointer"
               >
@@ -104,9 +152,7 @@ export const AttachmentPreviewModal: React.FC<{
               </span>
               <button
                 type="button"
-                onClick={() =>
-                  setZoom((z) => Math.min(4, Number((z + 0.25).toFixed(2))))
-                }
+                onClick={() => adjustZoom((z) => z + 0.25)}
                 title="放大"
                 className="rounded-md p-1 text-slate-500 hover:bg-slate-200/70 dark:hover:bg-white/10 hover:text-slate-800 dark:hover:text-white cursor-pointer"
               >
@@ -171,29 +217,49 @@ export const AttachmentPreviewModal: React.FC<{
       {/* 主体预览画布 */}
       {payload.kind === "image" ? (
         <div
-          onWheel={(e) => {
-            e.preventDefault();
-            const delta = e.deltaY < 0 ? 0.15 : -0.15;
-            setZoom((z) =>
-              Math.min(4, Math.max(0.25, Number((z + delta).toFixed(2)))),
-            );
-          }}
-          className="flex-1 min-h-0 overflow-auto flex items-center justify-center bg-slate-900/[0.04] dark:bg-black/35 p-5 select-none"
+          ref={previewContainerRef}
+          className="flex-1 min-h-0 overflow-auto p-4 flex bg-slate-900/[0.04] dark:bg-black/35 select-none"
         >
-          <img
-            src={payload.dataUrl}
-            alt={payload.filename}
-            style={{
-              transform: `scale(${zoom})`,
-              transformOrigin: "center center",
-              transition: "transform 110ms ease-out",
-            }}
-            className="max-h-full max-w-full rounded-xl object-contain shadow-lg"
-          />
+          <div
+            className={`m-auto shrink-0 ${zoom === 1 ? "max-w-full" : ""}`}
+          >
+            <img
+              ref={imgRef}
+              src={payload.dataUrl}
+              alt={payload.filename}
+              onLoad={(e) => {
+                const el = e.currentTarget;
+                setNaturalWidth(el.naturalWidth || 600);
+                if (el.clientWidth > 0) {
+                  setBaseDisplayWidth(el.clientWidth);
+                }
+              }}
+              style={
+                zoom === 1
+                  ? undefined
+                  : {
+                      width: `${Math.max(
+                        48,
+                        Math.round(
+                          (baseDisplayWidth || naturalWidth || 600) * zoom,
+                        ),
+                      )}px`,
+                    }
+              }
+              className={
+                zoom === 1
+                  ? "block max-h-[68vh] max-w-full rounded-xl object-contain shadow-lg"
+                  : "block max-w-none max-h-none rounded-xl shadow-lg"
+              }
+            />
+          </div>
         </div>
       ) : (
         <div className="flex-1 min-h-0 overflow-auto bg-slate-50/70 dark:bg-black/25 p-4">
-          <pre className="md-fs-xs font-mono leading-relaxed whitespace-pre-wrap break-words text-slate-800 dark:text-slate-200 select-text">
+          <pre
+            data-no-i18n="true"
+            className="md-fs-xs font-mono leading-relaxed whitespace-pre-wrap break-words text-slate-800 dark:text-slate-200 select-text"
+          >
             {payload.textContent}
           </pre>
         </div>
@@ -249,9 +315,14 @@ const EXPORT_TEMPLATES: Array<{
   },
 ];
 
-function maskPreviewLine(line: string, idx: number, isTsv: boolean): string {
+function maskPreviewLine(
+  line: string,
+  idx: number,
+  isTsv: boolean,
+  effectiveSep: string,
+): string {
   if (isTsv && idx === 0) return line;
-  const sep = isTsv ? "\t" : line.includes("----") ? "----" : ":";
+  const sep = isTsv ? "\t" : effectiveSep || "----";
   const parts = line.split(sep);
   if (parts.length <= 1) return line;
   return parts
@@ -281,6 +352,12 @@ export const CredentialExportModal: React.FC<{
 
   const allowCustomSep =
     template !== "email_secret_colon" && template !== "tsv_excel";
+  const effectiveSep =
+    template === "tsv_excel"
+      ? "\t"
+      : allowCustomSep
+        ? customSep || "----"
+        : ":";
 
   useEffect(() => {
     let cancelled = false;
@@ -305,19 +382,22 @@ export const CredentialExportModal: React.FC<{
     };
   }, [accountIds, allowCustomSep, customSep, onToast, template]);
 
-  const previewDisplay = useMemo(() => {
-    if (!renderedText) return "";
+  const previewInfo = useMemo(() => {
+    if (!renderedText) return { body: "", hiddenLines: 0 };
     const lines = renderedText.split("\n");
     const sample = lines.slice(0, 60);
     const body = revealPlain
       ? sample.join("\n")
       : sample
-          .map((l, idx) => maskPreviewLine(l, idx, template === "tsv_excel"))
+          .map((l, idx) =>
+            maskPreviewLine(l, idx, template === "tsv_excel", effectiveSep),
+          )
           .join("\n");
-    return lines.length > 60
-      ? `${body}\n…（其余 ${lines.length - 60} 行将在复制或保存时完整输出）`
-      : body;
-  }, [renderedText, revealPlain, template]);
+    return {
+      body,
+      hiddenLines: Math.max(0, lines.length - 60),
+    };
+  }, [effectiveSep, renderedText, revealPlain, template]);
 
   const handleCopyAll = async () => {
     if (!renderedText) return;
@@ -360,30 +440,30 @@ export const CredentialExportModal: React.FC<{
   return (
     <ModalShell onClose={onClose} maxWidthPx={680}>
       {/* 顶栏 */}
-      <div className="flex items-center justify-between border-b border-slate-200/75 dark:border-white/[0.08] px-4 py-3">
-        <div className="flex items-center gap-2">
-          <div className="flex h-7 w-7 items-center justify-center rounded-xl bg-indigo-500/12 text-indigo-600 dark:text-indigo-300">
+      <div className="flex items-center justify-between border-b border-slate-200/75 dark:border-white/[0.08] px-4 py-3 shrink-0">
+        <div className="flex items-center gap-2 min-w-0">
+          <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-xl bg-indigo-500/12 text-indigo-600 dark:text-indigo-300">
             <FileSpreadsheet className="h-4 w-4" />
           </div>
-          <div>
+          <div className="min-w-0">
             <div className="md-fs-base font-extrabold text-slate-900 dark:text-white leading-tight">
               自定义格式导出与复制凭据
             </div>
             <div className="md-fs-2xs text-slate-400">
-              当前范围：{scopeLabel}（共 {totalCount} 个账号，包含已自动刷新的最新 Refresh Token）
+              {`当前范围：${scopeLabel}（共 ${totalCount} 个账号，包含已自动刷新的最新 Refresh Token）`}
             </div>
           </div>
         </div>
         <button
           type="button"
           onClick={onClose}
-          className="rounded-lg p-1 text-slate-400 hover:bg-slate-100 dark:hover:bg-white/8 hover:text-slate-600 transition cursor-pointer"
+          className="rounded-lg p-1 text-slate-400 hover:bg-slate-100 dark:hover:bg-white/8 hover:text-slate-600 transition cursor-pointer shrink-0"
         >
           <X className="h-4 w-4" />
         </button>
       </div>
 
-      <div className="p-4 space-y-3 text-xs">
+      <div className="flex-1 min-h-0 overflow-y-auto p-4 space-y-3 text-xs">
         {/* 6 款格式模板卡片 */}
         <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
           {EXPORT_TEMPLATES.map((tpl) => {
@@ -419,7 +499,7 @@ export const CredentialExportModal: React.FC<{
         {/* 分隔符快捷选择与明文小眼睛预览开关 */}
         <div className="flex flex-wrap items-center justify-between gap-2">
           {allowCustomSep ? (
-            <div className="flex items-center gap-1.5">
+            <div className="flex flex-wrap items-center gap-1.5">
               <span className="md-fs-xs font-semibold text-slate-500 dark:text-slate-400">
                 字段分隔符：
               </span>
@@ -427,6 +507,7 @@ export const CredentialExportModal: React.FC<{
                 <button
                   key={presetSep}
                   type="button"
+                  data-no-i18n={presetSep === " | " ? undefined : "true"}
                   onClick={() => setCustomSep(presetSep)}
                   className={`md-fs-2xs rounded-lg border px-2 py-0.5 font-mono font-bold transition cursor-pointer ${
                     customSep === presetSep
@@ -472,57 +553,69 @@ export const CredentialExportModal: React.FC<{
         </div>
 
         {/* 实时输出预览框 */}
-        <div className="h-44 overflow-auto rounded-2xl border border-slate-200/80 dark:border-white/[0.08] bg-slate-950/[0.03] dark:bg-black/30 p-3">
+        <div className="min-h-[7rem] max-h-44 overflow-auto rounded-2xl border border-slate-200/80 dark:border-white/[0.08] bg-slate-950/[0.03] dark:bg-black/30 p-3">
           {loading ? (
             <div className="text-slate-400">正在生成格式化凭据…</div>
+          ) : previewInfo.body ? (
+            <>
+              <pre
+                data-no-i18n="true"
+                className="md-fs-xs font-mono leading-relaxed whitespace-pre text-slate-700 dark:text-slate-200 select-text"
+              >
+                {previewInfo.body}
+              </pre>
+              {previewInfo.hiddenLines > 0 && (
+                <div className="mt-1.5 md-fs-2xs text-slate-400">
+                  {`…（其余 ${previewInfo.hiddenLines} 行将在复制或保存时完整输出）`}
+                </div>
+              )}
+            </>
           ) : (
-            <pre className="md-fs-xs font-mono leading-relaxed whitespace-pre text-slate-700 dark:text-slate-200 select-text">
-              {previewDisplay || "暂无可导出的账号数据"}
-            </pre>
+            <div className="text-slate-400">暂无可导出的账号数据</div>
           )}
         </div>
+      </div>
 
-        {/* 底部双主操作 */}
-        <div className="flex items-center justify-between gap-2 pt-1">
-          <button
+      {/* 底部双主操作 */}
+      <div className="flex flex-wrap items-center justify-between gap-2 border-t border-slate-200/75 dark:border-white/[0.08] bg-slate-50/50 dark:bg-white/[0.02] px-4 py-2.5 text-xs shrink-0">
+        <button
+          type="button"
+          onClick={onClose}
+          className="rounded-xl px-3.5 py-1.5 font-semibold text-slate-500 hover:bg-slate-100 dark:hover:bg-white/8 transition cursor-pointer"
+        >
+          关闭
+        </button>
+        <div className="flex flex-wrap items-center gap-2">
+          <motion.button
             type="button"
-            onClick={onClose}
-            className="rounded-xl px-3.5 py-1.5 font-semibold text-slate-500 hover:bg-slate-100 dark:hover:bg-white/8 transition cursor-pointer"
+            whileTap={{ scale: 0.96 }}
+            disabled={!renderedText || loading}
+            onClick={handleCopyAll}
+            className="inline-flex items-center gap-1.5 rounded-xl border border-emerald-500/35 bg-emerald-500/12 px-3.5 py-1.5 font-bold text-emerald-700 dark:text-emerald-300 hover:bg-emerald-500/20 disabled:opacity-40 transition cursor-pointer"
           >
-            关闭
-          </button>
-          <div className="flex items-center gap-2">
-            <motion.button
-              type="button"
-              whileTap={{ scale: 0.96 }}
-              disabled={!renderedText || loading}
-              onClick={handleCopyAll}
-              className="inline-flex items-center gap-1.5 rounded-xl border border-emerald-500/35 bg-emerald-500/12 px-3.5 py-1.5 font-bold text-emerald-700 dark:text-emerald-300 hover:bg-emerald-500/20 disabled:opacity-40 transition cursor-pointer"
-            >
-              {copied ? (
-                <>
-                  <Check className="h-3.5 w-3.5 stroke-[2.75]" />
-                  <span>已复制全部 ({totalCount})</span>
-                </>
-              ) : (
-                <>
-                  <Copy className="h-3.5 w-3.5" />
-                  <span>一键复制全部</span>
-                </>
-              )}
-            </motion.button>
+            {copied ? (
+              <>
+                <Check className="h-3.5 w-3.5 stroke-[2.75]" />
+                <span>{`已复制全部 (${totalCount})`}</span>
+              </>
+            ) : (
+              <>
+                <Copy className="h-3.5 w-3.5" />
+                <span>一键复制全部</span>
+              </>
+            )}
+          </motion.button>
 
-            <motion.button
-              type="button"
-              whileTap={{ scale: 0.96 }}
-              disabled={!renderedText || loading}
-              onClick={handleSaveFile}
-              className="md-accent-gradient inline-flex items-center gap-1.5 rounded-xl px-4 py-1.5 font-bold text-white shadow-2xs disabled:opacity-40 cursor-pointer"
-            >
-              <Download className="h-3.5 w-3.5" />
-              另存为文件
-            </motion.button>
-          </div>
+          <motion.button
+            type="button"
+            whileTap={{ scale: 0.96 }}
+            disabled={!renderedText || loading}
+            onClick={handleSaveFile}
+            className="md-accent-gradient inline-flex items-center gap-1.5 rounded-xl px-4 py-1.5 font-bold text-white shadow-2xs disabled:opacity-40 cursor-pointer"
+          >
+            <Download className="h-3.5 w-3.5" />
+            <span>另存为文件</span>
+          </motion.button>
         </div>
       </div>
     </ModalShell>

@@ -2,25 +2,68 @@ use crate::config::{AppLogger, AppPaths};
 use crate::db::Database;
 use crate::domain::{EmailAccount, ParsedMailMessage, ProxyConfig, WebhookConfig};
 use crate::enterprise::{
-    push_formatted_webhook, verify_host_resolves_public, WebhookPushMessage,
+    push_formatted_webhook_with_proxy, resolve_verified_outbound_addrs, WebhookPushMessage,
 };
 use crate::mail_parser::{extract_action_links, extract_matches, validate_custom_regex};
-use crate::net_proxy::build_http_client;
+use crate::net_proxy::build_http_client_pinned;
 use chrono::Utc;
-use regex::Regex;
+use regex::{Regex, RegexBuilder};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::collections::HashMap;
 use std::fs::{self, OpenOptions};
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, OnceLock};
 use url::Url;
 use uuid::Uuid;
 
 const PLUGIN_STATE_SETTING_KEY: &str = "plugin_manager_state_v1";
 const MAX_PLUGIN_SCRIPT_BYTES: usize = 2 * 1024 * 1024;
-const MAX_PLUGIN_ZIP_TOTAL_BYTES: usize = 4 * 1024 * 1024;
+const MAX_PLUGIN_ZIP_TOTAL_BYTES: usize = 2 * 1024 * 1024;
 const MAX_REMOTE_REGISTRY_BYTES: usize = 1024 * 1024;
+const PLUGIN_SETTING_ENC_PREFIX: &str = "enc:v1:";
+const PLUGIN_REGEX_SIZE_LIMIT: usize = 1 << 20;
+const HTML_LINK_SCAN_MAX_BYTES: usize = 200_000;
+const RESCAN_PAGE_BATCH_SIZE: i64 = 400;
+
+static PLUGIN_STATE_LOCK: OnceLock<Mutex<()>> = OnceLock::new();
+static LEDGER_WRITE_LOCK: OnceLock<Mutex<()>> = OnceLock::new();
+static EXTRACTOR_CACHE_VERSION: AtomicU64 = AtomicU64::new(1);
+
+type ExtractorCacheMap = HashMap<String, (u64, Arc<Vec<CompiledExtractorPlugin>>)>;
+static COMPILED_EXTRACTOR_CACHE: OnceLock<Mutex<ExtractorCacheMap>> = OnceLock::new();
+
+fn plugin_state_lock() -> &'static Mutex<()> {
+    PLUGIN_STATE_LOCK.get_or_init(|| Mutex::new(()))
+}
+
+fn ledger_write_lock() -> &'static Mutex<()> {
+    LEDGER_WRITE_LOCK.get_or_init(|| Mutex::new(()))
+}
+
+fn bump_extractor_cache_version() {
+    EXTRACTOR_CACHE_VERSION.fetch_add(1, Ordering::SeqCst);
+}
+
+fn truncate_utf8_bytes(s: &str, max_bytes: usize) -> &str {
+    if s.len() <= max_bytes {
+        return s;
+    }
+    let mut end = max_bytes;
+    while end > 0 && !s.is_char_boundary(end) {
+        end -= 1;
+    }
+    &s[..end]
+}
+
+fn compile_plugin_regex(pat: &str) -> Option<Regex> {
+    RegexBuilder::new(pat)
+        .size_limit(PLUGIN_REGEX_SIZE_LIMIT)
+        .build()
+        .ok()
+}
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -256,9 +299,15 @@ pub fn validate_plugin_manifest(manifest: &mut PluginManifest) -> Result<(), Str
     for rule in &manifest.extractor_rules {
         for pat in &rule.code_patterns {
             validate_custom_regex(pat)?;
+            if compile_plugin_regex(pat).is_none() {
+                return Err("插件提取正则表达式复杂度超出安全上限".to_string());
+            }
         }
         for pat in &rule.link_patterns {
             validate_custom_regex(pat)?;
+            if compile_plugin_regex(pat).is_none() {
+                return Err("插件链接正则表达式复杂度超出安全上限".to_string());
+            }
         }
     }
     if manifest.script_code.len() > MAX_PLUGIN_SCRIPT_BYTES {
@@ -303,6 +352,60 @@ fn merge_default_settings(
     out
 }
 
+fn is_sensitive_plugin_setting_key(key: &str, schema: &[PluginSettingField]) -> bool {
+    let low = key.trim().to_ascii_lowercase();
+    if low.contains("token") || low.contains("webhook") || low.contains("secret") {
+        return true;
+    }
+    schema
+        .iter()
+        .any(|f| f.key == key && f.field_type.eq_ignore_ascii_case("password"))
+}
+
+fn encrypt_plugin_settings_for_storage(
+    db: &Database,
+    schema: &[PluginSettingField],
+    settings: &HashMap<String, Value>,
+) -> Result<(HashMap<String, Value>, bool), String> {
+    let mut out = HashMap::with_capacity(settings.len());
+    let mut migrated = false;
+    for (k, v) in settings {
+        if is_sensitive_plugin_setting_key(k, schema) {
+            if let Value::String(raw_s) = v {
+                if !raw_s.is_empty() && !raw_s.starts_with(PLUGIN_SETTING_ENC_PREFIX) {
+                    let ct = db.cipher().encrypt_text(raw_s)?;
+                    out.insert(
+                        k.clone(),
+                        Value::String(format!("{PLUGIN_SETTING_ENC_PREFIX}{ct}")),
+                    );
+                    migrated = true;
+                    continue;
+                }
+            }
+        }
+        out.insert(k.clone(), v.clone());
+    }
+    Ok((out, migrated))
+}
+
+fn decrypt_plugin_settings_for_runtime(
+    db: &Database,
+    settings: &HashMap<String, Value>,
+) -> HashMap<String, Value> {
+    let mut out = HashMap::with_capacity(settings.len());
+    for (k, v) in settings {
+        if let Value::String(raw_s) = v {
+            if let Some(ct) = raw_s.strip_prefix(PLUGIN_SETTING_ENC_PREFIX) {
+                let plain = db.cipher().decrypt_text(ct).unwrap_or_default();
+                out.insert(k.clone(), Value::String(plain));
+                continue;
+            }
+        }
+        out.insert(k.clone(), v.clone());
+    }
+    out
+}
+
 fn load_state(db: &Database) -> PersistedPluginManagerState {
     db.get_setting::<PersistedPluginManagerState>(PLUGIN_STATE_SETTING_KEY)
         .ok()
@@ -311,7 +414,9 @@ fn load_state(db: &Database) -> PersistedPluginManagerState {
 }
 
 fn save_state(db: &Database, st: &PersistedPluginManagerState) -> Result<(), String> {
-    db.set_setting(PLUGIN_STATE_SETTING_KEY, st)
+    db.set_setting(PLUGIN_STATE_SETTING_KEY, st)?;
+    bump_extractor_cache_version();
+    Ok(())
 }
 
 pub fn is_plugin_installed_and_enabled(db: &Database, plugin_id: &str) -> bool {
@@ -322,9 +427,45 @@ pub fn is_plugin_installed_and_enabled(db: &Database, plugin_id: &str) -> bool {
         .unwrap_or(false)
 }
 
+/// 检查官方 `official.icloud-hme-suite` 插件是否已在磁盘安装且处于启用状态
+pub fn is_icloud_hme_plugin_active(db: &Database, paths: &AppPaths) -> bool {
+    const HME_PLUGIN_ID: &str = "official.icloud-hme-suite";
+    let st = load_state(db);
+    let Some(rec) = st.installed.get(HME_PLUGIN_ID) else {
+        return false;
+    };
+    if !rec.enabled || rec.source != "official" {
+        return false;
+    }
+    paths
+        .plugins_dir
+        .join(HME_PLUGIN_ID)
+        .join("manifest.json")
+        .is_file()
+}
+
 fn read_manifest_from_dir(dir: &Path) -> Result<PluginManifest, String> {
+    let dir_meta = fs::symlink_metadata(dir)
+        .map_err(|e| format!("读取插件目录元数据 {} 失败: {e}", dir.display()))?;
+    if dir_meta.file_type().is_symlink() {
+        return Err("安全策略禁止加载符号链接插件目录".to_string());
+    }
+    let canon_dir = fs::canonicalize(dir)
+        .map_err(|e| format!("规范化插件目录路径 {} 失败: {e}", dir.display()))?;
+
     let manifest_path = dir.join("manifest.json");
-    let raw = fs::read_to_string(&manifest_path)
+    let mf_meta = fs::symlink_metadata(&manifest_path)
+        .map_err(|e| format!("读取插件清单 {} 失败: {e}", manifest_path.display()))?;
+    if mf_meta.file_type().is_symlink() {
+        return Err("安全策略禁止加载符号链接 manifest.json".to_string());
+    }
+    let canon_mf = fs::canonicalize(&manifest_path)
+        .map_err(|e| format!("规范化插件清单路径失败: {e}"))?;
+    if !canon_mf.starts_with(&canon_dir) {
+        return Err("安全策略拦截越界插件清单路径".to_string());
+    }
+
+    let raw = fs::read_to_string(&canon_mf)
         .map_err(|e| format!("读取插件清单 {} 失败: {e}", manifest_path.display()))?;
     let mut manifest: PluginManifest =
         serde_json::from_str(&raw).map_err(|e| format!("解析 manifest.json 失败: {e}"))?;
@@ -334,15 +475,33 @@ fn read_manifest_from_dir(dir: &Path) -> Result<PluginManifest, String> {
     } else {
         "main.js".to_string()
     };
-    if !entry_rel.contains("..") && !entry_rel.contains('/') && !entry_rel.contains('\\') {
-        let js_path = dir.join(&entry_rel);
-        if js_path.is_file() {
-            if let Ok(code) = fs::read_to_string(&js_path) {
-                if code.len() <= MAX_PLUGIN_SCRIPT_BYTES {
-                    manifest.script_code = code;
-                    manifest.entry = entry_rel;
-                }
+    if entry_rel.contains("..") || entry_rel.contains('/') || entry_rel.contains('\\') {
+        return Err("插件入口脚本路径禁止包含子目录或越界字符".to_string());
+    }
+    let js_path = dir.join(&entry_rel);
+    if let Ok(js_meta) = fs::symlink_metadata(&js_path) {
+        if js_meta.file_type().is_symlink() {
+            return Err("安全策略禁止加载符号链接插件脚本".to_string());
+        }
+        if js_meta.is_file() {
+            let canon_js = fs::canonicalize(&js_path)
+                .map_err(|e| format!("规范化插件脚本路径失败: {e}"))?;
+            if !canon_js.starts_with(&canon_dir) {
+                return Err("安全策略拦截越界插件脚本路径".to_string());
             }
+            let f = fs::File::open(&canon_js)
+                .map_err(|e| format!("打开插件脚本失败: {e}"))?;
+            let mut buf = Vec::new();
+            f.take((MAX_PLUGIN_SCRIPT_BYTES as u64) + 1)
+                .read_to_end(&mut buf)
+                .map_err(|e| format!("读取插件脚本失败: {e}"))?;
+            if buf.len() > MAX_PLUGIN_SCRIPT_BYTES {
+                return Err("插件脚本大小超过 2 MiB 安全上限".to_string());
+            }
+            let code = String::from_utf8(buf)
+                .map_err(|_| "插件入口脚本必须为 UTF-8 编码".to_string())?;
+            manifest.script_code = code;
+            manifest.entry = entry_rel;
         }
     }
     validate_plugin_manifest(&mut manifest)?;
@@ -1276,20 +1435,47 @@ fn build_catalog_lookup(
     map
 }
 
-/// 扫描 `plugins/` 磁盘目录并与 SQLite 状态表对账，自动发现手工放入插件目录的插件并清理已删目录孤儿记录
-fn reconcile_installed_plugins(
+/// 在持有 `PLUGIN_STATE_LOCK` 的前提下扫描 `plugins/` 磁盘目录并与 SQLite 状态表对账；
+/// 自动将旧版明文敏感配置透明迁移为 `enc:v1:` 加密落盘，并向运行时返回解密后的明文配置视图。
+fn reconcile_installed_plugins_locked(
     db: &Database,
     paths: &AppPaths,
-) -> (PersistedPluginManagerState, Vec<(PluginManifest, InstalledPluginRecord, PathBuf)>) {
+) -> (
+    PersistedPluginManagerState,
+    Vec<(PluginManifest, InstalledPluginRecord, PathBuf)>,
+) {
     let mut st = load_state(db);
     let mut changed = false;
+    let official_catalog: HashMap<String, PluginManifest> = builtin_official_marketplace()
+        .into_iter()
+        .map(|m| (m.id.clone(), m))
+        .collect();
     let mut disk_manifests: HashMap<String, (PluginManifest, PathBuf)> = HashMap::new();
 
     if let Ok(entries) = fs::read_dir(&paths.plugins_dir) {
         for entry in entries.flatten() {
             let p = entry.path();
-            if p.is_dir() && p.join("manifest.json").is_file() {
+            let Some(dir_name) = p.file_name().and_then(|s| s.to_str()) else {
+                continue;
+            };
+            if p.is_dir() && p.join("manifest.json").exists() {
                 if let Ok(m) = read_manifest_from_dir(&p) {
+                    // 严格校验子目录名称必须与 manifest.id 完全一致
+                    if dir_name != m.id {
+                        continue;
+                    }
+                    // 严格拦截磁盘上冒用 `official.` 前缀的非官方目录或未经官方市场安装记录的伪造目录
+                    if dir_name.starts_with("official.") || m.id.starts_with("official.") {
+                        let is_valid_official = official_catalog.contains_key(&m.id)
+                            && st
+                                .installed
+                                .get(&m.id)
+                                .map(|r| r.source == "official")
+                                .unwrap_or(false);
+                        if !is_valid_official {
+                            continue;
+                        }
+                    }
                     disk_manifests.insert(m.id.clone(), (m, p));
                 }
             }
@@ -1297,8 +1483,20 @@ fn reconcile_installed_plugins(
     }
 
     for (id, (m, _)) in &disk_manifests {
-        if !st.installed.contains_key(id) {
+        if let Some(existing_rec) = st.installed.get_mut(id) {
+            if let Ok((enc_map, migrated)) =
+                encrypt_plugin_settings_for_storage(db, &m.settings_schema, &existing_rec.settings)
+            {
+                if migrated {
+                    existing_rec.settings = enc_map;
+                    changed = true;
+                }
+            }
+        } else {
             let defaults = merge_default_settings(&m.settings_schema, &HashMap::new());
+            let enc_defaults = encrypt_plugin_settings_for_storage(db, &m.settings_schema, &defaults)
+                .map(|(m_enc, _)| m_enc)
+                .unwrap_or(defaults);
             st.installed.insert(
                 id.clone(),
                 InstalledPluginRecord {
@@ -1307,7 +1505,7 @@ fn reconcile_installed_plugins(
                     source: "local".to_string(),
                     source_label: "本地目录发现".to_string(),
                     installed_at: Utc::now().to_rfc3339(),
-                    settings: defaults,
+                    settings: enc_defaults,
                     run_count: 0,
                     last_run_at: None,
                 },
@@ -1330,7 +1528,8 @@ fn reconcile_installed_plugins(
         .into_iter()
         .filter_map(|(id, (m, dir))| {
             let mut rec = st.installed.get(&id)?.clone();
-            rec.settings = merge_default_settings(&m.settings_schema, &rec.settings);
+            let decrypted = decrypt_plugin_settings_for_runtime(db, &rec.settings);
+            rec.settings = merge_default_settings(&m.settings_schema, &decrypted);
             Some((m, rec, dir))
         })
         .collect();
@@ -1339,11 +1538,24 @@ fn reconcile_installed_plugins(
     (st, list)
 }
 
-pub fn get_plugin_workspace_snapshot(
+fn reconcile_installed_plugins(
     db: &Database,
     paths: &AppPaths,
-) -> Result<PluginWorkspaceSnapshot, String> {
-    let (st, installed_raw) = reconcile_installed_plugins(db, paths);
+) -> (
+    PersistedPluginManagerState,
+    Vec<(PluginManifest, InstalledPluginRecord, PathBuf)>,
+) {
+    let _guard = plugin_state_lock()
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
+    reconcile_installed_plugins_locked(db, paths)
+}
+
+fn build_plugin_workspace_snapshot_from_reconciled(
+    st: PersistedPluginManagerState,
+    installed_raw: Vec<(PluginManifest, InstalledPluginRecord, PathBuf)>,
+    paths: &AppPaths,
+) -> PluginWorkspaceSnapshot {
     let catalog_map = build_catalog_lookup(&st);
 
     let mut installed_lookup: HashMap<String, (String, bool)> = HashMap::new();
@@ -1432,13 +1644,25 @@ pub fn get_plugin_workspace_snapshot(
         }
     }
 
-    Ok(PluginWorkspaceSnapshot {
+    PluginWorkspaceSnapshot {
         installed: installed_views,
         marketplace: marketplace_items,
         registries: st.registries,
         plugins_dir: paths.plugins_dir.to_string_lossy().into_owned(),
         exports_dir: paths.plugin_exports_dir.to_string_lossy().into_owned(),
-    })
+    }
+}
+
+pub fn get_plugin_workspace_snapshot(
+    db: &Database,
+    paths: &AppPaths,
+) -> Result<PluginWorkspaceSnapshot, String> {
+    let (st, installed_raw) = reconcile_installed_plugins(db, paths);
+    Ok(build_plugin_workspace_snapshot_from_reconciled(
+        st,
+        installed_raw,
+        paths,
+    ))
 }
 
 pub fn install_marketplace_plugin(
@@ -1447,6 +1671,9 @@ pub fn install_marketplace_plugin(
     plugin_id: &str,
 ) -> Result<PluginWorkspaceSnapshot, String> {
     let clean_id = validate_plugin_id(plugin_id)?;
+    let _guard = plugin_state_lock()
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
     let mut st = load_state(db);
     let catalog = build_catalog_lookup(&st);
     let (manifest, source, source_label) = catalog
@@ -1459,7 +1686,7 @@ pub fn install_marketplace_plugin(
     let prev_settings = st
         .installed
         .get(&clean_id)
-        .map(|r| r.settings.clone())
+        .map(|r| decrypt_plugin_settings_for_runtime(db, &r.settings))
         .unwrap_or_default();
     let prev_enabled = st
         .installed
@@ -1473,6 +1700,8 @@ pub fn install_marketplace_plugin(
         .unwrap_or((0, None));
 
     let merged_settings = merge_default_settings(&manifest.settings_schema, &prev_settings);
+    let (enc_settings, _) =
+        encrypt_plugin_settings_for_storage(db, &manifest.settings_schema, &merged_settings)?;
     st.installed.insert(
         clean_id.clone(),
         InstalledPluginRecord {
@@ -1481,13 +1710,18 @@ pub fn install_marketplace_plugin(
             source,
             source_label,
             installed_at: Utc::now().to_rfc3339(),
-            settings: merged_settings,
+            settings: enc_settings,
             run_count: prev_runs.0,
             last_run_at: prev_runs.1,
         },
     );
     save_state(db, &st)?;
-    get_plugin_workspace_snapshot(db, paths)
+    let (st_after, installed_raw) = reconcile_installed_plugins_locked(db, paths);
+    Ok(build_plugin_workspace_snapshot_from_reconciled(
+        st_after,
+        installed_raw,
+        paths,
+    ))
 }
 
 pub fn toggle_installed_plugin(
@@ -1497,14 +1731,22 @@ pub fn toggle_installed_plugin(
     enabled: bool,
 ) -> Result<PluginWorkspaceSnapshot, String> {
     let clean_id = validate_plugin_id(plugin_id)?;
-    let (mut st, _) = reconcile_installed_plugins(db, paths);
+    let _guard = plugin_state_lock()
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
+    let (mut st, _) = reconcile_installed_plugins_locked(db, paths);
     let rec = st
         .installed
         .get_mut(&clean_id)
         .ok_or_else(|| format!("未找到已安装的插件 '{clean_id}'"))?;
     rec.enabled = enabled;
     save_state(db, &st)?;
-    get_plugin_workspace_snapshot(db, paths)
+    let (st_after, installed_raw) = reconcile_installed_plugins_locked(db, paths);
+    Ok(build_plugin_workspace_snapshot_from_reconciled(
+        st_after,
+        installed_raw,
+        paths,
+    ))
 }
 
 pub fn save_installed_plugin_settings(
@@ -1514,23 +1756,40 @@ pub fn save_installed_plugin_settings(
     settings: HashMap<String, Value>,
 ) -> Result<PluginWorkspaceSnapshot, String> {
     let clean_id = validate_plugin_id(plugin_id)?;
-    let (mut st, _) = reconcile_installed_plugins(db, paths);
+    let _guard = plugin_state_lock()
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
+    let (mut st, installed_list) = reconcile_installed_plugins_locked(db, paths);
+    let schema = installed_list
+        .iter()
+        .find(|(m, _, _)| m.id == clean_id)
+        .map(|(m, _, _)| m.settings_schema.as_slice())
+        .unwrap_or(&[]);
+    let (enc_settings, _) = encrypt_plugin_settings_for_storage(db, schema, &settings)?;
     let rec = st
         .installed
         .get_mut(&clean_id)
         .ok_or_else(|| format!("未找到已安装的插件 '{clean_id}'"))?;
-    rec.settings = settings;
+    rec.settings = enc_settings;
     save_state(db, &st)?;
-    get_plugin_workspace_snapshot(db, paths)
+    let (st_after, installed_raw) = reconcile_installed_plugins_locked(db, paths);
+    Ok(build_plugin_workspace_snapshot_from_reconciled(
+        st_after,
+        installed_raw,
+        paths,
+    ))
 }
 
 pub fn record_plugin_execution(db: &Database, plugin_id: &str) {
     if let Ok(clean_id) = validate_plugin_id(plugin_id) {
+        let _guard = plugin_state_lock()
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
         let mut st = load_state(db);
         if let Some(rec) = st.installed.get_mut(&clean_id) {
             rec.run_count = rec.run_count.saturating_add(1);
             rec.last_run_at = Some(Utc::now().to_rfc3339());
-            let _ = save_state(db, &st);
+            let _ = db.set_setting(PLUGIN_STATE_SETTING_KEY, &st);
         }
     }
 }
@@ -1541,6 +1800,9 @@ pub fn uninstall_plugin(
     plugin_id: &str,
 ) -> Result<PluginWorkspaceSnapshot, String> {
     let clean_id = validate_plugin_id(plugin_id)?;
+    let _guard = plugin_state_lock()
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
     let target_dir = paths.plugins_dir.join(&clean_id);
     if target_dir.exists() {
         fs::remove_dir_all(&target_dir)
@@ -1549,7 +1811,12 @@ pub fn uninstall_plugin(
     let mut st = load_state(db);
     st.installed.remove(&clean_id);
     save_state(db, &st)?;
-    get_plugin_workspace_snapshot(db, paths)
+    let (st_after, installed_raw) = reconcile_installed_plugins_locked(db, paths);
+    Ok(build_plugin_workspace_snapshot_from_reconciled(
+        st_after,
+        installed_raw,
+        paths,
+    ))
 }
 
 /// 从单文件 `.js` 头部注释块 `/* @maildesk-plugin { ... } */` 解析嵌入式插件清单
@@ -1648,19 +1915,23 @@ fn parse_zip_plugin_package(zip_path: &Path) -> Result<PluginManifest, String> {
         let Some(enclosed) = entry.enclosed_name() else {
             return Err("ZIP 插件包内发现越界路径，已拒绝导入".to_string());
         };
-        let size = entry.size() as usize;
-        if size > MAX_PLUGIN_SCRIPT_BYTES {
+        let declared_size = entry.size();
+        if declared_size > MAX_PLUGIN_SCRIPT_BYTES as u64 {
             return Err("ZIP 插件包内单个文件超过 2 MiB 安全上限".to_string());
         }
-        total_bytes = total_bytes.saturating_add(size);
-        if total_bytes > MAX_PLUGIN_ZIP_TOTAL_BYTES {
-            return Err("ZIP 插件包解压总大小超过 4 MiB 安全上限".to_string());
-        }
-        let mut buf = Vec::with_capacity(size.min(65536));
-        entry
+        let norm_key = enclosed.to_string_lossy().replace('\\', "/");
+        let mut buf = Vec::with_capacity((declared_size as usize).min(65536));
+        (&mut entry)
+            .take((MAX_PLUGIN_SCRIPT_BYTES as u64) + 1)
             .read_to_end(&mut buf)
             .map_err(|e| format!("解压插件条目失败: {e}"))?;
-        let norm_key = enclosed.to_string_lossy().replace('\\', "/");
+        if buf.len() > MAX_PLUGIN_SCRIPT_BYTES {
+            return Err("ZIP 插件包内单个文件实际解压流超过 2 MiB 安全上限（已拦截 Zip Bomb）".to_string());
+        }
+        total_bytes = total_bytes.saturating_add(buf.len());
+        if total_bytes > MAX_PLUGIN_ZIP_TOTAL_BYTES {
+            return Err("ZIP 插件包实际总解压字节超过 2 MiB 安全上限（已拦截 Zip Bomb）".to_string());
+        }
         files_map.insert(norm_key, buf);
     }
 
@@ -1748,15 +2019,24 @@ pub fn import_local_plugin(
         }
     };
 
+    if manifest.id.starts_with("official.") {
+        return Err("安全策略禁止本地导入插件冒用官方 official. 前缀 ID".to_string());
+    }
+
+    let _guard = plugin_state_lock()
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
     write_manifest_and_script_to_dir(&paths.plugins_dir, &manifest)?;
 
     let mut st = load_state(db);
     let prev_settings = st
         .installed
         .get(&manifest.id)
-        .map(|r| r.settings.clone())
+        .map(|r| decrypt_plugin_settings_for_runtime(db, &r.settings))
         .unwrap_or_default();
     let merged_settings = merge_default_settings(&manifest.settings_schema, &prev_settings);
+    let (enc_settings, _) =
+        encrypt_plugin_settings_for_storage(db, &manifest.settings_schema, &merged_settings)?;
 
     let imported_name = manifest.name.clone();
     st.installed.insert(
@@ -1767,13 +2047,14 @@ pub fn import_local_plugin(
             source: "local".to_string(),
             source_label: "本地导入".to_string(),
             installed_at: Utc::now().to_rfc3339(),
-            settings: merged_settings,
+            settings: enc_settings,
             run_count: 0,
             last_run_at: None,
         },
     );
     save_state(db, &st)?;
-    let snap = get_plugin_workspace_snapshot(db, paths)?;
+    let (st_after, installed_raw) = reconcile_installed_plugins_locked(db, paths);
+    let snap = build_plugin_workspace_snapshot_from_reconciled(st_after, installed_raw, paths);
     Ok((imported_name, snap))
 }
 
@@ -1913,16 +2194,18 @@ async fn fetch_remote_registry_manifests(raw_url: &str) -> Result<(String, Vec<P
     }
     let host = parsed
         .host_str()
-        .ok_or_else(|| "插件市场源 URL 缺少主机名".to_string())?;
+        .ok_or_else(|| "插件市场源 URL 缺少主机名".to_string())?
+        .to_string();
     let port = parsed.port_or_known_default().unwrap_or(443);
-    if crate::net_proxy::current_upstream_proxy().is_none() {
-        let host_owned = host.to_string();
-        tokio::task::spawn_blocking(move || verify_host_resolves_public(&host_owned, port))
-            .await
-            .map_err(|e| format!("DNS 安全校验任务异常: {e}"))??;
-    }
+    let via_proxy = crate::net_proxy::current_upstream_proxy().is_some();
+    let host_for_dns = host.clone();
+    let pinned_addrs = tokio::task::spawn_blocking(move || {
+        resolve_verified_outbound_addrs(&host_for_dns, port, via_proxy)
+    })
+    .await
+    .map_err(|e| format!("DNS 安全校验任务异常: {e}"))??;
 
-    let client = build_http_client(None, 12)?;
+    let client = build_http_client_pinned(None, 12, Some((&host, &pinned_addrs)))?;
     let resp = client
         .get(parsed.as_str())
         .header("Accept", "application/json")
@@ -1967,6 +2250,9 @@ pub async fn add_plugin_registry_source(
 ) -> Result<PluginWorkspaceSnapshot, String> {
     let clean_url = url.trim().to_string();
     let (remote_name, manifests) = fetch_remote_registry_manifests(&clean_url).await?;
+    let _guard = plugin_state_lock()
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
     let mut st = load_state(db);
     if st.registries.iter().any(|r| r.url.eq_ignore_ascii_case(&clean_url)) {
         return Err("该远程插件市场订阅源已存在".to_string());
@@ -1990,7 +2276,12 @@ pub async fn add_plugin_registry_source(
     });
     st.remote_catalog_cache.insert(id, manifests);
     save_state(db, &st)?;
-    get_plugin_workspace_snapshot(db, paths)
+    let (st_after, installed_raw) = reconcile_installed_plugins_locked(db, paths);
+    Ok(build_plugin_workspace_snapshot_from_reconciled(
+        st_after,
+        installed_raw,
+        paths,
+    ))
 }
 
 pub fn remove_plugin_registry_source(
@@ -1998,36 +2289,71 @@ pub fn remove_plugin_registry_source(
     paths: &AppPaths,
     source_id: &str,
 ) -> Result<PluginWorkspaceSnapshot, String> {
+    let _guard = plugin_state_lock()
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
     let mut st = load_state(db);
     st.registries.retain(|r| r.id != source_id);
     st.remote_catalog_cache.remove(source_id);
     save_state(db, &st)?;
-    get_plugin_workspace_snapshot(db, paths)
+    let (st_after, installed_raw) = reconcile_installed_plugins_locked(db, paths);
+    Ok(build_plugin_workspace_snapshot_from_reconciled(
+        st_after,
+        installed_raw,
+        paths,
+    ))
 }
 
 pub async fn refresh_plugin_registries(
     db: &Database,
     paths: &AppPaths,
 ) -> Result<PluginWorkspaceSnapshot, String> {
+    let targets: Vec<(String, String)> = {
+        let _guard = plugin_state_lock()
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        load_state(db)
+            .registries
+            .into_iter()
+            .filter(|r| r.enabled)
+            .map(|r| (r.id, r.url))
+            .collect()
+    };
+
+    let mut results: HashMap<String, Result<Vec<PluginManifest>, String>> = HashMap::new();
+    for (rid, rurl) in targets {
+        let res = fetch_remote_registry_manifests(&rurl)
+            .await
+            .map(|(_, list)| list);
+        results.insert(rid, res);
+    }
+
+    let _guard = plugin_state_lock()
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
     let mut st = load_state(db);
     for reg in &mut st.registries {
-        if !reg.enabled {
-            continue;
-        }
-        match fetch_remote_registry_manifests(&reg.url).await {
-            Ok((_, list)) => {
-                reg.plugin_count = list.len();
-                reg.last_synced_at = Some(Utc::now().to_rfc3339());
-                reg.last_error.clear();
-                st.remote_catalog_cache.insert(reg.id.clone(), list);
-            }
-            Err(e) => {
-                reg.last_error = e;
+        if let Some(res) = results.remove(&reg.id) {
+            match res {
+                Ok(list) => {
+                    reg.plugin_count = list.len();
+                    reg.last_synced_at = Some(Utc::now().to_rfc3339());
+                    reg.last_error.clear();
+                    st.remote_catalog_cache.insert(reg.id.clone(), list);
+                }
+                Err(e) => {
+                    reg.last_error = e;
+                }
             }
         }
     }
     save_state(db, &st)?;
-    get_plugin_workspace_snapshot(db, paths)
+    let (st_after, installed_raw) = reconcile_installed_plugins_locked(db, paths);
+    Ok(build_plugin_workspace_snapshot_from_reconciled(
+        st_after,
+        installed_raw,
+        paths,
+    ))
 }
 
 // ======================== 收信解析流水线与自动化流转实时执行钩子 ========================
@@ -2039,7 +2365,22 @@ struct CompiledExtractorPlugin {
     link_regexes: Vec<Regex>,
 }
 
-fn load_compiled_extractors(db: &Database, paths: &AppPaths) -> Vec<CompiledExtractorPlugin> {
+fn load_compiled_extractors(db: &Database, paths: &AppPaths) -> Arc<Vec<CompiledExtractorPlugin>> {
+    let cur_ver = EXTRACTOR_CACHE_VERSION.load(Ordering::SeqCst);
+    let cache_key = format!(
+        "{}::{}",
+        db.path().to_string_lossy(),
+        paths.plugins_dir.to_string_lossy()
+    );
+    let cache_mutex = COMPILED_EXTRACTOR_CACHE.get_or_init(|| Mutex::new(HashMap::new()));
+    if let Ok(guard) = cache_mutex.lock() {
+        if let Some((cached_ver, arc_list)) = guard.get(&cache_key) {
+            if *cached_ver == cur_ver {
+                return arc_list.clone();
+            }
+        }
+    }
+
     let (_, installed) = reconcile_installed_plugins(db, paths);
     let mut out = Vec::new();
     for (manifest, rec, _) in installed {
@@ -2056,12 +2397,12 @@ fn load_compiled_extractors(db: &Database, paths: &AppPaths) -> Vec<CompiledExtr
             let code_regexes: Vec<Regex> = rule
                 .code_patterns
                 .iter()
-                .filter_map(|p| Regex::new(p).ok())
+                .filter_map(|p| compile_plugin_regex(p))
                 .collect();
             let link_regexes: Vec<Regex> = if include_links {
                 rule.link_patterns
                     .iter()
-                    .filter_map(|p| Regex::new(p).ok())
+                    .filter_map(|p| compile_plugin_regex(p))
                     .collect()
             } else {
                 Vec::new()
@@ -2087,7 +2428,18 @@ fn load_compiled_extractors(db: &Database, paths: &AppPaths) -> Vec<CompiledExtr
             });
         }
     }
-    out
+
+    let compiled_arc = Arc::new(out);
+    let after_ver = EXTRACTOR_CACHE_VERSION.load(Ordering::SeqCst);
+    if after_ver == cur_ver {
+        if let Ok(mut guard) = cache_mutex.lock() {
+            if guard.len() >= 16 {
+                guard.clear();
+            }
+            guard.insert(cache_key, (cur_ver, compiled_arc.clone()));
+        }
+    }
+    compiled_arc
 }
 
 fn apply_compiled_extractors_single(
@@ -2105,7 +2457,8 @@ fn apply_compiled_extractors_single(
     let sender_low = sender.to_ascii_lowercase();
     let subj_low = subject.to_ascii_lowercase();
     let combined_text = format!("{subject}\n{text_body}");
-    let combined_for_links = format!("{subject}\n{text_body}\n{html_body}");
+    let capped_html = truncate_utf8_bytes(html_body, HTML_LINK_SCAN_MAX_BYTES);
+    let combined_for_links = format!("{subject}\n{text_body}\n{capped_html}");
 
     let mut changed = false;
     for ex in extractors {
@@ -2195,7 +2548,7 @@ pub fn apply_enabled_extractor_plugins_to_messages(
     }
 }
 
-/// 一键使用当前系统提取规则 + 所有已启用 `extractor` 插件，非破坏性重扫本地历史邮件库
+/// 一键使用当前系统提取规则 + 所有已启用 `extractor` 插件，按 `id` 分页（每批 400 封）非破坏性重扫本地历史邮件库并同步刷新 `messages_fts` 全文索引
 pub fn rescan_stored_messages_with_plugins(
     db: &Database,
     paths: &AppPaths,
@@ -2203,95 +2556,115 @@ pub fn rescan_stored_messages_with_plugins(
     let ent = db.load_enterprise_settings();
     let extractors = load_compiled_extractors(db, paths);
 
-    let rows: Vec<(i64, String, String, String, String, String, String, String)> = {
-        let conn = db.read_conn()?;
-        let mut stmt = conn
-            .prepare(
-                "SELECT m.id, COALESCE(m.sender, ''), COALESCE(m.sender_name, ''), m.subject,
-                        COALESCE(b.text_body, ''), COALESCE(b.html_body, ''),
-                        COALESCE(b.web_html_body, ''),
-                        m.matched_values_json || '|||' || COALESCE(m.action_links_json, '[]')
-                 FROM messages m
-                 LEFT JOIN message_bodies b ON b.message_id = m.id",
-            )
-            .map_err(|e| e.to_string())?;
-        let mapped = stmt
-            .query_map([], |r| {
-                Ok((
-                    r.get::<_, i64>(0)?,
-                    r.get::<_, String>(1)?,
-                    r.get::<_, String>(2)?,
-                    r.get::<_, String>(3)?,
-                    r.get::<_, String>(4)?,
-                    r.get::<_, String>(5)?,
-                    r.get::<_, String>(6)?,
-                    r.get::<_, String>(7)?,
-                ))
-            })
-            .map_err(|e| e.to_string())?;
-        mapped.collect::<Result<Vec<_>, _>>().map_err(|e| e.to_string())?
-    };
+    let mut last_id: i64 = 0;
+    let mut total_updated: usize = 0;
 
-    if rows.is_empty() {
-        return Ok(0);
-    }
-
-    let mut updates: Vec<(i64, String, String)> = Vec::new();
-    for (mid, sender, sender_name, subject, text_body, html_body, web_html_body, old_pair) in rows {
-        let (old_matched, old_links) = old_pair
-            .split_once("|||")
-            .unwrap_or((old_pair.as_str(), "[]"));
-
-        let combined = format!("{subject}\n{text_body}");
-        let mut codes =
-            extract_matches(&combined, &ent.extract_keywords, &ent.extract_pattern)
-                .unwrap_or_default();
-        let html_src = if !html_body.trim().is_empty() {
-            &html_body
-        } else {
-            &web_html_body
+    loop {
+        let rows: Vec<(i64, String, String, String, String, String, String, String)> = {
+            let conn = db.read_conn()?;
+            let mut stmt = conn
+                .prepare(
+                    "SELECT m.id, COALESCE(m.sender, ''), COALESCE(m.sender_name, ''), m.subject,
+                            COALESCE(b.text_body, ''), COALESCE(b.html_body, ''),
+                            COALESCE(b.web_html_body, ''),
+                            m.matched_values_json || '|||' || COALESCE(m.action_links_json, '[]')
+                     FROM messages m
+                     LEFT JOIN message_bodies b ON b.message_id = m.id
+                     WHERE m.id > ?1
+                     ORDER BY m.id ASC
+                     LIMIT ?2",
+                )
+                .map_err(|e| e.to_string())?;
+            let mapped = stmt
+                .query_map(rusqlite::params![last_id, RESCAN_PAGE_BATCH_SIZE], |r| {
+                    Ok((
+                        r.get::<_, i64>(0)?,
+                        r.get::<_, String>(1)?,
+                        r.get::<_, String>(2)?,
+                        r.get::<_, String>(3)?,
+                        r.get::<_, String>(4)?,
+                        r.get::<_, String>(5)?,
+                        r.get::<_, String>(6)?,
+                        r.get::<_, String>(7)?,
+                    ))
+                })
+                .map_err(|e| e.to_string())?;
+            mapped
+                .collect::<Result<Vec<_>, _>>()
+                .map_err(|e| e.to_string())?
         };
-        let mut links = extract_action_links(&subject, &text_body, html_src);
 
-        let sender_full = if sender_name.is_empty() {
-            sender
-        } else {
-            format!("{sender_name} <{sender}>")
-        };
-        apply_compiled_extractors_single(
-            &extractors,
-            &sender_full,
-            &subject,
-            &text_body,
-            html_src,
-            &mut codes,
-            &mut links,
-        );
+        if rows.is_empty() {
+            break;
+        }
+        let batch_len = rows.len() as i64;
+        if let Some(last_row) = rows.last() {
+            last_id = last_row.0;
+        }
 
-        let new_matched = serde_json::to_string(&codes).unwrap_or_else(|_| "[]".to_string());
-        let new_links = serde_json::to_string(&links).unwrap_or_else(|_| "[]".to_string());
-        if new_matched != old_matched || new_links != old_links {
-            updates.push((mid, new_matched, new_links));
+        let mut updates: Vec<(i64, String, String)> = Vec::new();
+        for (mid, sender, sender_name, subject, text_body, html_body, web_html_body, old_pair) in
+            rows
+        {
+            let (old_matched, old_links) = old_pair
+                .split_once("|||")
+                .unwrap_or((old_pair.as_str(), "[]"));
+
+            let combined = format!("{subject}\n{text_body}");
+            let mut codes =
+                extract_matches(&combined, &ent.extract_keywords, &ent.extract_pattern)
+                    .unwrap_or_default();
+            let html_src = if !html_body.trim().is_empty() {
+                &html_body
+            } else {
+                &web_html_body
+            };
+            let capped_html = truncate_utf8_bytes(html_src, HTML_LINK_SCAN_MAX_BYTES);
+            let mut links = extract_action_links(&subject, &text_body, capped_html);
+
+            let sender_full = if sender_name.is_empty() {
+                sender
+            } else {
+                format!("{sender_name} <{sender}>")
+            };
+            apply_compiled_extractors_single(
+                &extractors,
+                &sender_full,
+                &subject,
+                &text_body,
+                capped_html,
+                &mut codes,
+                &mut links,
+            );
+
+            let new_matched = serde_json::to_string(&codes).unwrap_or_else(|_| "[]".to_string());
+            let new_links = serde_json::to_string(&links).unwrap_or_else(|_| "[]".to_string());
+            if new_matched != old_matched || new_links != old_links {
+                updates.push((mid, new_matched, new_links));
+            }
+        }
+
+        if !updates.is_empty() {
+            total_updated += updates.len();
+            let mut wconn = db.write_conn()?;
+            let tx = wconn.transaction().map_err(|e| e.to_string())?;
+            for (mid, mj, lj) in &updates {
+                tx.execute(
+                    "UPDATE messages SET matched_values_json = ?1, action_links_json = ?2 WHERE id = ?3",
+                    rusqlite::params![mj, lj, mid],
+                )
+                .map_err(|e| e.to_string())?;
+                Database::refresh_fts_row_conn(&tx, *mid)?;
+            }
+            tx.commit().map_err(|e| e.to_string())?;
+        }
+
+        if batch_len < RESCAN_PAGE_BATCH_SIZE {
+            break;
         }
     }
 
-    if updates.is_empty() {
-        return Ok(0);
-    }
-
-    let updated_count = updates.len();
-    let mut wconn = db.write_conn()?;
-    let tx = wconn.transaction().map_err(|e| e.to_string())?;
-    {
-        let mut stmt = tx
-            .prepare("UPDATE messages SET matched_values_json = ?1, action_links_json = ?2 WHERE id = ?3")
-            .map_err(|e| e.to_string())?;
-        for (mid, mj, lj) in updates {
-            let _ = stmt.execute(rusqlite::params![mj, lj, mid]);
-        }
-    }
-    tx.commit().map_err(|e| e.to_string())?;
-    Ok(updated_count)
+    Ok(total_updated)
 }
 
 fn sanitize_export_basename(raw: &str) -> String {
@@ -2317,14 +2690,14 @@ fn csv_escape_cell(s: &str) -> String {
     format!("\"{}\"", safe.replace('"', "\"\""))
 }
 
-/// 在后台收到新邮件入库后，自动执行全部已启用的 `automation` 流转类插件
+/// 在后台收到新邮件入库后，自动执行全部已启用的 `automation` 流转类插件（透传代理路由并对本地流水账加互斥锁保护）
 pub async fn run_enabled_automation_plugins_for_messages(
     db: &Database,
     paths: &AppPaths,
     logger: &AppLogger,
     account: &EmailAccount,
     new_messages: &[ParsedMailMessage],
-    _proxy: Option<&ProxyConfig>,
+    proxy: Option<&ProxyConfig>,
 ) {
     if new_messages.is_empty() {
         return;
@@ -2419,7 +2792,8 @@ pub async fn run_enabled_automation_plugins_for_messages(
                         enabled: true,
                     };
                     if let Err(e) =
-                        push_formatted_webhook(&wh, &ent.webhook_hosts, &push_msg).await
+                        push_formatted_webhook_with_proxy(&wh, &ent.webhook_hosts, &push_msg, proxy)
+                            .await
                     {
                         logger.warn(format!("插件 [{}] 推送失败: {e}", manifest.name));
                     } else {
@@ -2454,7 +2828,8 @@ pub async fn run_enabled_automation_plugins_for_messages(
                         enabled: true,
                     };
                     if let Err(e) =
-                        push_formatted_webhook(&wh, &ent.webhook_hosts, &push_msg).await
+                        push_formatted_webhook_with_proxy(&wh, &ent.webhook_hosts, &push_msg, proxy)
+                            .await
                     {
                         logger.warn(format!("插件 [{}] 群推送失败: {e}", manifest.name));
                     } else {
@@ -2473,6 +2848,9 @@ pub async fn run_enabled_automation_plugins_for_messages(
                             .and_then(|v| v.as_str())
                             .unwrap_or("otp-realtime-ledger"),
                     );
+                    let _ledger_guard = ledger_write_lock()
+                        .lock()
+                        .unwrap_or_else(|e| e.into_inner());
                     let _ = fs::create_dir_all(&paths.plugin_exports_dir);
                     if fmt == "jsonl" {
                         let out_path = paths.plugin_exports_dir.join(format!("{base}.jsonl"));
@@ -2535,4 +2913,247 @@ pub async fn run_enabled_automation_plugins_for_messages(
             record_plugin_execution(db, &manifest.id);
         }
     }
+}
+
+/// `.mdbak` 全量加密备份中的单个已安装插件磁盘包快照
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PortablePluginBundle {
+    pub dir_name: String,
+    pub manifest_json: String,
+    #[serde(default)]
+    pub entry_name: Option<String>,
+    #[serde(default)]
+    pub script_code: Option<String>,
+}
+
+/// 导出跨设备可迁移的插件管理器状态（将 `enc:v1:...` 敏感设置项解密为明文，由外层 `.mdbak` 主密码统一 AES-256-GCM 加密）及磁盘插件包
+pub fn export_portable_plugin_state(
+    db: &Database,
+    paths: Option<&AppPaths>,
+) -> Result<(Option<String>, Vec<PortablePluginBundle>), String> {
+    let _guard = plugin_state_lock()
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
+
+    let mut bundles: Vec<PortablePluginBundle> = Vec::new();
+    let mut st = if let Some(p) = paths {
+        let (reconciled_st, installed_list) = reconcile_installed_plugins_locked(db, p);
+        for (manifest, _rec, dir) in installed_list {
+            let mf_path = dir.join("manifest.json");
+            let manifest_json = match fs::read_to_string(&mf_path) {
+                Ok(raw) => raw,
+                Err(_) => {
+                    let mut clean_m = manifest.clone();
+                    clean_m.script_code.clear();
+                    serde_json::to_string_pretty(&clean_m)
+                        .map_err(|e| format!("序列化插件清单失败: {e}"))?
+                }
+            };
+            let (entry_name, script_code) = if !manifest.script_code.trim().is_empty() {
+                let entry = if manifest.entry.trim().is_empty() {
+                    "main.js".to_string()
+                } else {
+                    manifest.entry.trim().to_string()
+                };
+                (Some(entry), Some(manifest.script_code))
+            } else {
+                (None, None)
+            };
+            bundles.push(PortablePluginBundle {
+                dir_name: manifest.id,
+                manifest_json,
+                entry_name,
+                script_code,
+            });
+        }
+        reconciled_st
+    } else {
+        load_state(db)
+    };
+
+    if st.installed.is_empty() && st.registries.is_empty() && bundles.is_empty() {
+        return Ok((None, Vec::new()));
+    }
+
+    for rec in st.installed.values_mut() {
+        rec.settings = decrypt_plugin_settings_for_runtime(db, &rec.settings);
+    }
+
+    let state_json =
+        serde_json::to_string(&st).map_err(|e| format!("序列化插件迁移状态失败: {e}"))?;
+    Ok((Some(state_json), bundles))
+}
+
+/// 从 `.mdbak` 全量加密备份恢复插件磁盘包与插件状态（安全校验目录边界并用目标机 `db.cipher()` 重新加密敏感配置项）
+pub fn import_portable_plugin_state(
+    db: &Database,
+    paths: Option<&AppPaths>,
+    portable_state_json: Option<&str>,
+    bundles: &[PortablePluginBundle],
+) -> Result<(), String> {
+    if portable_state_json
+        .map(|s| s.trim().is_empty())
+        .unwrap_or(true)
+        && bundles.is_empty()
+    {
+        return Ok(());
+    }
+
+    let _guard = plugin_state_lock()
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
+
+    let mut st: PersistedPluginManagerState = match portable_state_json {
+        Some(raw) if !raw.trim().is_empty() => {
+            serde_json::from_str(raw).map_err(|e| format!("解析备份插件状态失败: {e}"))?
+        }
+        _ => load_state(db),
+    };
+
+    let official_catalog: HashMap<String, PluginManifest> = builtin_official_marketplace()
+        .into_iter()
+        .map(|m| (m.id.clone(), m))
+        .collect();
+    let mut schema_lookup: HashMap<String, Vec<PluginSettingField>> = official_catalog
+        .iter()
+        .map(|(k, m)| (k.clone(), m.settings_schema.clone()))
+        .collect();
+
+    if let Some(p) = paths {
+        fs::create_dir_all(&p.plugins_dir)
+            .map_err(|e| format!("创建插件目录 {} 失败: {e}", p.plugins_dir.display()))?;
+        let canon_plugins_root = fs::canonicalize(&p.plugins_dir)
+            .map_err(|e| format!("规范化插件根目录失败: {e}"))?;
+
+        for bundle in bundles {
+            let raw_dir = bundle.dir_name.trim();
+            if raw_dir.is_empty()
+                || raw_dir.contains("..")
+                || raw_dir.contains('/')
+                || raw_dir.contains('\\')
+            {
+                continue;
+            }
+            let Ok(clean_id) = validate_plugin_id(raw_dir) else {
+                continue;
+            };
+            if clean_id != raw_dir {
+                continue;
+            }
+
+            let Ok(mut parsed_manifest) =
+                serde_json::from_str::<PluginManifest>(&bundle.manifest_json)
+            else {
+                continue;
+            };
+            if parsed_manifest.id.trim() != clean_id {
+                continue;
+            }
+
+            if clean_id.starts_with("official.") {
+                // 官方插件仅允许恢复内置受信任清单与脚本，绝不执行外部篡改脚本
+                let Some(official_m) = official_catalog.get(&clean_id) else {
+                    continue;
+                };
+                let is_official_source = st
+                    .installed
+                    .get(&clean_id)
+                    .map(|r| r.source == "official")
+                    .unwrap_or(false);
+                if !is_official_source {
+                    continue;
+                }
+                let _ = write_manifest_and_script_to_dir(&p.plugins_dir, official_m)?;
+                continue;
+            }
+
+            if let Some(ref script) = bundle.script_code {
+                if script.len() > MAX_PLUGIN_SCRIPT_BYTES {
+                    continue;
+                }
+                parsed_manifest.script_code = script.clone();
+            }
+            let entry_file = bundle
+                .entry_name
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .unwrap_or("main.js");
+            if entry_file.contains("..")
+                || entry_file.contains('/')
+                || entry_file.contains('\\')
+                || !entry_file.to_ascii_lowercase().ends_with(".js")
+            {
+                continue;
+            }
+            parsed_manifest.entry = entry_file.to_string();
+            if validate_plugin_manifest(&mut parsed_manifest).is_err() {
+                continue;
+            }
+
+            let target_dir = p.plugins_dir.join(&clean_id);
+            if target_dir.parent() != Some(p.plugins_dir.as_path()) {
+                continue;
+            }
+            if let Ok(meta) = fs::symlink_metadata(&target_dir) {
+                if meta.file_type().is_symlink() {
+                    continue;
+                }
+            }
+            fs::create_dir_all(&target_dir)
+                .map_err(|e| format!("创建恢复插件目录失败: {e}"))?;
+            let Ok(canon_target) = fs::canonicalize(&target_dir) else {
+                continue;
+            };
+            if !canon_target.starts_with(&canon_plugins_root) {
+                let _ = fs::remove_dir_all(&target_dir);
+                continue;
+            }
+
+            if !parsed_manifest.script_code.trim().is_empty() {
+                fs::write(
+                    canon_target.join(entry_file),
+                    parsed_manifest.script_code.as_bytes(),
+                )
+                .map_err(|e| format!("恢复插件入口脚本失败: {e}"))?;
+            }
+            let mut disk_manifest = parsed_manifest.clone();
+            if !parsed_manifest.script_code.trim().is_empty() {
+                disk_manifest.script_code.clear();
+            }
+            let pretty = serde_json::to_string_pretty(&disk_manifest)
+                .map_err(|e| format!("序列化恢复插件清单失败: {e}"))?;
+            fs::write(canon_target.join("manifest.json"), pretty.as_bytes())
+                .map_err(|e| format!("写入恢复插件清单失败: {e}"))?;
+
+            schema_lookup.insert(clean_id, parsed_manifest.settings_schema);
+        }
+    }
+
+    // 过滤掉无效或冒用 `official.` 前缀的记录，并用目标机密钥重加密全部敏感设置项
+    st.installed.retain(|id, rec| {
+        if id.starts_with("official.") {
+            official_catalog.contains_key(id) && rec.source == "official"
+        } else {
+            validate_plugin_id(id).map(|c| &c == id).unwrap_or(false)
+        }
+    });
+
+    for (id, rec) in st.installed.iter_mut() {
+        // 先确保若含有源库残留前缀则剥离，随后统一使用目标机 cipher 重新加密
+        let plain_map = decrypt_plugin_settings_for_runtime(db, &rec.settings);
+        let schema = schema_lookup
+            .get(id)
+            .map(|v| v.as_slice())
+            .unwrap_or(&[]);
+        let (re_encrypted, _) = encrypt_plugin_settings_for_storage(db, schema, &plain_map)?;
+        rec.settings = re_encrypted;
+    }
+
+    save_state(db, &st)?;
+    if let Some(p) = paths {
+        let _ = reconcile_installed_plugins_locked(db, p);
+    }
+    Ok(())
 }

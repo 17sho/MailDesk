@@ -252,6 +252,9 @@ struct RedactionPatterns {
     auth_header: Regex,
     bearer: Regex,
     secret_kv: Regex,
+    tg_bot_token: Regex,
+    mdk_token: Regex,
+    apple_webauth: Regex,
     win_user_path: Regex,
     unix_user_path: Regex,
     email: Regex,
@@ -270,19 +273,28 @@ fn redaction_patterns() -> &'static RedactionPatterns {
             r"(?i)\b((?:password|passwd|secret|client_secret|refresh_token|access_token|id_token|api_key)\s*[:=]\s*)[^\s,;'\x22]+",
         )
         .unwrap(),
+        tg_bot_token: Regex::new(r"(?i)/bot\d{5,16}:[A-Za-z0-9_-]{20,}").unwrap(),
+        mdk_token: Regex::new(r"\bmdk_[A-Za-z0-9_-]{12,128}\b").unwrap(),
+        apple_webauth: Regex::new(
+            r"(?i)\b(X-APPLE-(?:WEBAUTH-[A-Z0-9_-]*|DS-WEB-SESSION-TOKEN)\s*[:=]\s*)[^\s,;'\x22]+",
+        )
+        .unwrap(),
         win_user_path: Regex::new(r"(?i)([A-Z]:\\Users\\)[^\\\s\x22']+").unwrap(),
         unix_user_path: Regex::new(r"(/(?:Users|home)/)[^/\s\x22']+").unwrap(),
         email: Regex::new(r"(?i)\b([A-Z0-9._%+-]{1,64})@([A-Z0-9.-]+\.[A-Z]{2,})\b").unwrap(),
     })
 }
 
-/// 严格按原版 6 层安全规则脱敏所有日志和审计输出
+/// 严格按多层安全规则脱敏所有日志和审计输出（含 Telegram Bot Token、本地 API Token 与 Apple WebAuth 会话凭据）
 pub fn redact_text(input: &str) -> String {
     let p = redaction_patterns();
     let s = p.url_creds.replace_all(input, "$1://<redacted>:<redacted>@");
     let s = p.auth_header.replace_all(&s, "${1}<redacted>");
     let s = p.bearer.replace_all(&s, "Bearer <redacted>");
     let s = p.secret_kv.replace_all(&s, "${1}<redacted>");
+    let s = p.tg_bot_token.replace_all(&s, "/bot<redacted>");
+    let s = p.mdk_token.replace_all(&s, "mdk_<redacted>");
+    let s = p.apple_webauth.replace_all(&s, "${1}<redacted>");
     let s = p.win_user_path.replace_all(&s, "${1}<redacted>");
     let s = p.unix_user_path.replace_all(&s, "${1}<redacted>");
     p.email

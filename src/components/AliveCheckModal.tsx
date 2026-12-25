@@ -20,12 +20,13 @@ import {
 import { api } from "../api";
 import { tr, useLocale } from "../i18n/core";
 import {
+  isICloudHmeAccount,
   STATUS_COLORS,
   type AccountAliveCheckItem,
   type AliveCheckProgressEvent,
   type EmailAccount,
 } from "../types";
-import { ModalShell, useDialog } from "./UiPrimitives";
+import { ModalShell, useDialog, useIsModalWarmup } from "./UiPrimitives";
 
 interface AliveCheckModalProps {
   accounts: EmailAccount[];
@@ -50,8 +51,34 @@ export const AliveCheckModal: React.FC<AliveCheckModalProps> = ({
 }) => {
   useLocale();
   const dialog = useDialog();
-  const [scope, setScope] = useState<"all" | "selected">(
-    selectedIds.size > 0 ? "selected" : "all",
+  const isWarmup = useIsModalWarmup();
+
+  // 自动跳过只收 Cookie 虚拟别名（iCloud HME 别名由其专属工作台校验会话）
+  const checkableAccounts = useMemo(
+    () => accounts.filter((a) => !isICloudHmeAccount(a)),
+    [accounts],
+  );
+  const excludedHmeCount = accounts.length - checkableAccounts.length;
+  const checkableIdSet = useMemo(
+    () =>
+      new Set(
+        checkableAccounts
+          .map((a) => a.accountId)
+          .filter((id): id is number => id != null),
+      ),
+    [checkableAccounts],
+  );
+  const selectedCheckableIds = useMemo(
+    () => Array.from(selectedIds).filter((id) => checkableIdSet.has(id)),
+    [selectedIds, checkableIdSet],
+  );
+
+  const [scope, setScope] = useState<"all" | "selected">(() =>
+    Array.from(selectedIds).some((id) =>
+      accounts.some((a) => a.accountId === id && !isICloudHmeAccount(a)),
+    )
+      ? "selected"
+      : "all",
   );
   const [concurrency, setConcurrency] = useState(
     Math.min(30, Math.max(3, defaultConcurrency || 10)),
@@ -67,96 +94,119 @@ export const AliveCheckModal: React.FC<AliveCheckModalProps> = ({
   const [archiving, setArchiving] = useState(false);
 
   useEffect(() => {
-    const unlistenPromise = listen<AliveCheckProgressEvent>(
-      "alive-check-progress",
-      (ev) => {
-        const p = ev.payload;
-        setProgress({ completed: p.completed, total: p.total });
-        if (p.items && p.items.length > 0) {
-          setResults((prev) => {
-            const map = new Map<number, AccountAliveCheckItem>();
-            for (const old of prev) map.set(old.accountId, old);
-            for (const it of p.items) map.set(it.accountId, it);
-            return Array.from(map.values());
-          });
+    if (scope === "selected" && selectedCheckableIds.length === 0) {
+      setScope("all");
+    }
+  }, [scope, selectedCheckableIds.length]);
+
+  useEffect(() => {
+    if (isWarmup) return;
+    let disposed = false;
+    let unlistenFn: (() => void) | null = null;
+    listen<AliveCheckProgressEvent>("alive-check-progress", (ev) => {
+      if (disposed) return;
+      const p = ev.payload;
+      setProgress({ completed: p.completed, total: p.total });
+      if (p.items && p.items.length > 0) {
+        setResults((prev) => {
+          const map = new Map<number, AccountAliveCheckItem>();
+          for (const old of prev) map.set(old.accountId, old);
+          for (const it of p.items) map.set(it.accountId, it);
+          return Array.from(map.values());
+        });
+      }
+      if (p.finished) {
+        setRunning(false);
+        setStopping(false);
+        onAccountsMutated();
+      }
+    })
+      .then((fn) => {
+        if (disposed) {
+          fn();
+        } else {
+          unlistenFn = fn;
         }
-        if (p.finished) {
-          setRunning(false);
-          setStopping(false);
-          onAccountsMutated();
-        }
-      },
-    );
+      })
+      .catch(() => {});
     return () => {
-      unlistenPromise.then((u) => u());
+      disposed = true;
+      unlistenFn?.();
     };
-  }, [onAccountsMutated]);
+  }, [isWarmup, onAccountsMutated]);
 
   const targetIds = useMemo(() => {
-    if (scope === "selected" && selectedIds.size > 0) {
-      return Array.from(selectedIds);
+    if (scope === "selected" && selectedCheckableIds.length > 0) {
+      return selectedCheckableIds;
     }
-    return accounts
+    return checkableAccounts
       .map((a) => a.accountId)
       .filter((id): id is number => id != null);
-  }, [accounts, scope, selectedIds]);
+  }, [checkableAccounts, scope, selectedCheckableIds]);
+
+  const visibleResults = useMemo(
+    () => results.filter((r) => checkableIdSet.has(r.accountId)),
+    [results, checkableIdSet],
+  );
 
   const stats = useMemo(() => {
     let alive = 0;
     let authFailed = 0;
     let blockedOrNet = 0;
     let latencySum = 0;
-    for (const r of results) {
+    for (const r of visibleResults) {
       latencySum += r.latencyMs;
       if (r.category === "alive") alive += 1;
       else if (r.category === "auth_failed") authFailed += 1;
       else blockedOrNet += 1;
     }
     const avgMs =
-      results.length > 0 ? Math.round(latencySum / results.length) : 0;
+      visibleResults.length > 0
+        ? Math.round(latencySum / visibleResults.length)
+        : 0;
     return {
-      totalChecked: results.length,
+      totalChecked: visibleResults.length,
       alive,
       authFailed,
       blockedOrNet,
       abnormal: authFailed + blockedOrNet,
       avgMs,
     };
-  }, [results]);
+  }, [visibleResults]);
 
   const filteredItems = useMemo(() => {
     if (filter === "alive") {
-      return results.filter((r) => r.category === "alive");
+      return visibleResults.filter((r) => r.category === "alive");
     }
     if (filter === "auth_failed") {
-      return results.filter((r) => r.category === "auth_failed");
+      return visibleResults.filter((r) => r.category === "auth_failed");
     }
     if (filter === "abnormal") {
-      return results.filter((r) => r.category !== "alive");
+      return visibleResults.filter((r) => r.category !== "alive");
     }
-    return results;
-  }, [results, filter]);
+    return visibleResults;
+  }, [visibleResults, filter]);
 
   const aliveIds = useMemo(
     () =>
-      results
+      visibleResults
         .filter((r) => r.category === "alive")
         .map((r) => r.accountId),
-    [results],
+    [visibleResults],
   );
   const abnormalIds = useMemo(
     () =>
-      results
+      visibleResults
         .filter((r) => r.category !== "alive")
         .map((r) => r.accountId),
-    [results],
+    [visibleResults],
   );
   const authFailedIds = useMemo(
     () =>
-      results
+      visibleResults
         .filter((r) => r.category === "auth_failed")
         .map((r) => r.accountId),
-    [results],
+    [visibleResults],
   );
 
   const handleStart = async () => {
@@ -268,17 +318,22 @@ export const AliveCheckModal: React.FC<AliveCheckModalProps> = ({
     >
       {/* 顶栏 */}
       <div className="flex items-center justify-between border-b border-slate-200/75 dark:border-white/[0.08] px-4 py-3 shrink-0">
-        <div className="flex items-center gap-2">
-          <div className="flex h-7 w-7 items-center justify-center rounded-xl bg-emerald-500/12 text-emerald-600 dark:text-emerald-300">
+        <div className="flex items-center gap-2 min-w-0">
+          <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-xl bg-emerald-500/12 text-emerald-600 dark:text-emerald-300">
             <Activity className="h-4 w-4" />
           </div>
-          <div>
+          <div className="min-w-0">
             <div className="md-fs-base font-extrabold text-slate-900 dark:text-white leading-tight">
               批量极速测活筛号工作台
             </div>
             <div className="md-fs-2xs text-slate-400">
               仅执行轻量级 TLS + IMAP / OAuth2 / POP3 握手鉴权，不下载邮件正文，秒级筛出失效与风控账号
             </div>
+            {excludedHmeCount > 0 && (
+              <div className="md-fs-2xs mt-0.5 text-amber-600 dark:text-amber-400">
+                {`已自动跳过 ${excludedHmeCount} 个只收 Cookie 虚拟别名，请在其专属工作台校验会话`}
+              </div>
+            )}
           </div>
         </div>
         <button
@@ -289,7 +344,7 @@ export const AliveCheckModal: React.FC<AliveCheckModalProps> = ({
             }
             onClose();
           }}
-          className="rounded-lg p-1 text-slate-400 hover:bg-slate-100 dark:hover:bg-white/8 hover:text-slate-600 transition cursor-pointer"
+          className="rounded-lg p-1 text-slate-400 hover:bg-slate-100 dark:hover:bg-white/8 hover:text-slate-600 transition cursor-pointer shrink-0"
         >
           <X className="h-4 w-4" />
         </button>
@@ -308,9 +363,9 @@ export const AliveCheckModal: React.FC<AliveCheckModalProps> = ({
                 : "border-slate-200/80 dark:border-white/10 bg-white/80 dark:bg-white/[0.04] text-slate-600 dark:text-slate-300"
             }`}
           >
-            全部账号 ({accounts.length})
+            {`全部账号 (${checkableAccounts.length})`}
           </button>
-          {selectedIds.size > 0 && (
+          {selectedCheckableIds.length > 0 && (
             <button
               type="button"
               disabled={running}
@@ -321,7 +376,7 @@ export const AliveCheckModal: React.FC<AliveCheckModalProps> = ({
                   : "border-slate-200/80 dark:border-white/10 bg-white/80 dark:bg-white/[0.04] text-slate-600 dark:text-slate-300"
               }`}
             >
-              仅已勾选 ({selectedIds.size})
+              {`仅已勾选 (${selectedCheckableIds.length})`}
             </button>
           )}
 
@@ -431,6 +486,7 @@ export const AliveCheckModal: React.FC<AliveCheckModalProps> = ({
             <button
               key={card.key}
               type="button"
+              title={tr(card.label)}
               onClick={() => setFilter(card.key)}
               className={`flex items-center justify-between gap-2 rounded-2xl border px-3 py-2 text-left transition cursor-pointer ${
                 active
@@ -439,7 +495,10 @@ export const AliveCheckModal: React.FC<AliveCheckModalProps> = ({
               }`}
             >
               <div className="min-w-0">
-                <div className="md-fs-2xs truncate text-slate-500 dark:text-slate-400 font-semibold">
+                <div
+                  title={tr(card.label)}
+                  className="md-fs-2xs truncate text-slate-500 dark:text-slate-400 font-semibold"
+                >
                   {card.label}
                 </div>
                 <div className={`md-fs-lg font-extrabold tabular-nums ${card.tone}`}>
@@ -458,7 +517,7 @@ export const AliveCheckModal: React.FC<AliveCheckModalProps> = ({
           <div className="flex h-full flex-col items-center justify-center rounded-2xl border border-dashed border-slate-200 dark:border-white/10 text-slate-400 py-10">
             <WifiOff className="h-7 w-7 mb-2 opacity-40" />
             <div className="md-fs-sm font-semibold">
-              {results.length === 0
+              {visibleResults.length === 0
                 ? "点击右上角「开始极速测活」批量检验账号存活状态"
                 : "当前筛选分类下暂无账号"}
             </div>
@@ -474,17 +533,29 @@ export const AliveCheckModal: React.FC<AliveCheckModalProps> = ({
                 >
                   <div className="min-w-0 flex-1">
                     <div className="flex items-center gap-2">
-                      <span className="font-bold text-slate-900 dark:text-slate-100 truncate">
+                      <span
+                        data-no-i18n="true"
+                        className="font-bold text-slate-900 dark:text-slate-100 truncate"
+                      >
                         {it.email}
                       </span>
-                      <span className="md-fs-2xs rounded bg-slate-100 dark:bg-white/8 px-1.5 py-0.5 font-semibold text-slate-500 dark:text-slate-300 uppercase shrink-0">
+                      <span
+                        data-no-i18n="true"
+                        className="md-fs-2xs rounded bg-slate-100 dark:bg-white/8 px-1.5 py-0.5 font-semibold text-slate-500 dark:text-slate-300 uppercase shrink-0"
+                      >
                         {it.provider}
                       </span>
-                      <span className="md-fs-2xs tabular-nums text-slate-400 shrink-0">
-                        {it.latencyMs} ms
+                      <span
+                        data-no-i18n="true"
+                        className="md-fs-2xs tabular-nums text-slate-400 shrink-0"
+                      >
+                        {`${it.latencyMs} ms`}
                       </span>
                     </div>
-                    <div className="md-fs-2xs text-slate-500 dark:text-slate-400 truncate mt-0.5">
+                    <div
+                      data-no-i18n="true"
+                      className="md-fs-2xs text-slate-500 dark:text-slate-400 truncate mt-0.5"
+                    >
                       {it.detail}
                     </div>
                   </div>
@@ -495,7 +566,7 @@ export const AliveCheckModal: React.FC<AliveCheckModalProps> = ({
                       className="h-1.5 w-1.5 rounded-full"
                       style={{ backgroundColor: sc.dot }}
                     />
-                    {it.statusLabel}
+                    <span>{it.statusLabel}</span>
                   </span>
                 </div>
               );
@@ -514,7 +585,7 @@ export const AliveCheckModal: React.FC<AliveCheckModalProps> = ({
             className="md-fs-xs inline-flex items-center gap-1 rounded-xl border border-amber-500/35 bg-amber-500/10 px-2.5 py-1.5 font-bold text-amber-700 dark:text-amber-300 hover:bg-amber-500/18 disabled:opacity-35 transition cursor-pointer"
           >
             <FolderInput className="h-3.5 w-3.5" />
-            归入「异常待处理」({abnormalIds.length})
+            <span>{`归入「异常待处理」(${abnormalIds.length})`}</span>
           </button>
 
           <button
@@ -544,7 +615,7 @@ export const AliveCheckModal: React.FC<AliveCheckModalProps> = ({
           </button>
         </div>
 
-        <div className="flex items-center gap-1.5">
+        <div className="flex flex-wrap items-center gap-1.5">
           <button
             type="button"
             disabled={aliveIds.length === 0}
@@ -552,7 +623,7 @@ export const AliveCheckModal: React.FC<AliveCheckModalProps> = ({
             className="md-fs-xs inline-flex items-center gap-1 rounded-xl border border-emerald-500/35 bg-emerald-500/10 px-2.5 py-1.5 font-bold text-emerald-700 dark:text-emerald-300 hover:bg-emerald-500/18 disabled:opacity-35 transition cursor-pointer"
           >
             <Download className="h-3.5 w-3.5" />
-            导出健康号 ({aliveIds.length})
+            <span>{`导出健康号 (${aliveIds.length})`}</span>
           </button>
 
           <button
@@ -562,7 +633,7 @@ export const AliveCheckModal: React.FC<AliveCheckModalProps> = ({
             className="md-fs-xs inline-flex items-center gap-1 rounded-xl border border-red-400/35 bg-red-500/10 px-2.5 py-1.5 font-bold text-red-600 dark:text-red-400 hover:bg-red-500/18 disabled:opacity-35 transition cursor-pointer"
           >
             <Trash2 className="h-3.5 w-3.5" />
-            清理失效号 ({authFailedIds.length > 0 ? authFailedIds.length : abnormalIds.length})
+            <span>{`清理失效号 (${authFailedIds.length > 0 ? authFailedIds.length : abnormalIds.length})`}</span>
           </button>
         </div>
       </div>

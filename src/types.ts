@@ -5,7 +5,7 @@ declare global {
 export const APP_VERSION: string =
   typeof __APP_VERSION__ !== "undefined" && __APP_VERSION__
     ? __APP_VERSION__
-    : "1.6.7";
+    : "1.6.8";
 
 export type ProtocolType = "imap" | "pop3" | "graph";
 export type SecurityMode = "ssl" | "starttls" | "plain";
@@ -817,8 +817,18 @@ export function classifyFolderKind(folder?: string): FolderCategory {
   return "other";
 }
 
+export function isICloudHmeAccount(
+  acc?: Pick<EmailAccount, "oauthProvider"> | null,
+): boolean {
+  return (acc?.oauthProvider ?? "").trim().toLowerCase() === "icloud_hme";
+}
+
 export function formatAccountCredentialLine(a: EmailAccount): string {
-  const cols = [a.email.trim()];
+  const email = a.email.trim();
+  if (isICloudHmeAccount(a)) {
+    return email;
+  }
+  const cols = [email];
   const cid = (a.clientId || "").trim();
   const rt = (a.refreshToken || "").trim();
   const sec = (a.secret || "").trim();
@@ -828,6 +838,13 @@ export function formatAccountCredentialLine(a: EmailAccount): string {
     cols.push(cid, rt);
     if (totp) cols.push(totp);
   } else {
+    if (
+      !sec &&
+      !totp &&
+      !(a.provider === "custom" && a.host.trim() && a.port > 0)
+    ) {
+      return email;
+    }
     cols.push(sec);
     if (a.provider === "custom" && a.host.trim() && a.port > 0) {
       cols.push(a.host.trim(), String(a.port));

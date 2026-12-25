@@ -152,11 +152,19 @@ function localizeProps(
       const nextOpts = props.options.map((item: unknown) => {
         if (!item || typeof item !== "object") return item;
         const rec = item as Record<string, unknown>;
+        if (rec.noI18n === true || rec["data-no-i18n"]) return item;
         let nextRec: Record<string, unknown> | null = null;
         if (typeof rec.label === "string" && HAS_CJK_RE.test(rec.label)) {
           const nl = tr(rec.label, locale);
           if (nl !== rec.label) {
             nextRec = { ...rec, label: nl };
+            optChanged = true;
+          }
+        }
+        if (typeof rec.subtitle === "string" && HAS_CJK_RE.test(rec.subtitle)) {
+          const ns = tr(rec.subtitle, locale);
+          if (ns !== rec.subtitle) {
+            nextRec = { ...(nextRec || rec), subtitle: ns };
             optChanged = true;
           }
         }

@@ -332,7 +332,7 @@ impl Drop for ActiveFetchIdGuard {
     }
 }
 
-/// 单账号互斥防重取件：若主界面正在同步该账号则等待其完成后直接复用最新入库结果，绝不并发双连竞争游标
+/// 单账号互斥防重取件：若主界面正在同步该账号则等待单账号异步锁释放并复用最新结果，绝不并发双连竞争游标
 async fn run_exclusive_single_fetch(
     st: &AppState,
     ent: &crate::domain::EnterpriseSettings,
@@ -354,17 +354,8 @@ async fn run_exclusive_single_fetch(
             .unwrap_or(false);
 
         if already_busy {
-            for _ in 0..65 {
-                tokio::time::sleep(Duration::from_millis(150)).await;
-                let still_busy = st
-                    .active_fetching_ids
-                    .lock()
-                    .map(|g| g.contains(&aid))
-                    .unwrap_or(false);
-                if !still_busy {
-                    break;
-                }
-            }
+            let lock = st.account_fetch_lock(aid);
+            let _waited = tokio::time::timeout(Duration::from_secs(10), lock.lock()).await;
             return None;
         }
     }
@@ -408,6 +399,7 @@ async fn write_http_response(
         401 => "Unauthorized",
         403 => "Forbidden",
         404 => "Not Found",
+        423 => "Locked",
         500 => "Internal Server Error",
         _ => "OK",
     };
@@ -442,6 +434,21 @@ async fn write_json_response(
     write_http_response(stream, status, "application/json; charset=utf-8", &bytes, req_origin).await
 }
 
+pub(crate) fn build_locked_api_response(method: &str, path: &str) -> (u16, Value) {
+    if method == "GET" && path == "/api/v1/health" {
+        (200, json!({ "ok": true, "locked": true }))
+    } else {
+        (
+            423,
+            json!({
+                "ok": false,
+                "locked": true,
+                "error": "应用处于隐私锁屏状态，Local API 已临时锁定 (423 Locked)"
+            }),
+        )
+    }
+}
+
 async fn handle_http_connection(mut stream: TcpStream, app: AppHandle) -> Result<(), String> {
     let req = read_http_request(&mut stream).await?;
     let origin_header = req.headers.get("origin").cloned();
@@ -463,7 +470,15 @@ async fn handle_http_connection(mut stream: TcpStream, app: AppHandle) -> Result
         return write_http_response(&mut stream, 204, "text/plain", b"", origin_opt).await;
     }
 
-    let st = app.state::<AppState>();
+    let Some(st) = app.try_state::<AppState>() else {
+        return write_json_response(
+            &mut stream,
+            500,
+            json!({ "ok": false, "error": "Application state unavailable" }),
+            origin_opt,
+        )
+        .await;
+    };
     let ent = st.db.load_enterprise_settings();
     let expected_token = ent.local_api_token.trim();
 
@@ -486,9 +501,27 @@ async fn handle_http_connection(mut stream: TcpStream, app: AppHandle) -> Result
         .await;
     }
 
+    if st.is_effectively_locked() {
+        let (status_code, payload) =
+            build_locked_api_response(req.method.as_str(), req.path.as_str());
+        return write_json_response(&mut stream, status_code, payload, origin_opt).await;
+    }
+
+    let hme_active = crate::plugins::is_icloud_hme_plugin_active(&st.db, &st.paths);
+
     match (req.method.as_str(), req.path.as_str()) {
+        ("GET", "/api/v1/health") => {
+            write_json_response(
+                &mut stream,
+                200,
+                json!({ "ok": true, "locked": false }),
+                origin_opt,
+            )
+            .await
+        }
+
         ("GET", "/api/v1/ping") => {
-            let ov = st.db.dashboard_overview().ok();
+            let ov = st.db.dashboard_overview_with_hme(hme_active).ok();
             write_json_response(
                 &mut stream,
                 200,
@@ -508,6 +541,7 @@ async fn handle_http_connection(mut stream: TcpStream, app: AppHandle) -> Result
             let list = st.db.list_accounts().unwrap_or_default();
             let items: Vec<Value> = list
                 .into_iter()
+                .filter(|a| hme_active || !crate::icloud_hme::is_icloud_hme_alias_account(a))
                 .map(|a| {
                     json!({
                         "accountId": a.account_id,
@@ -805,7 +839,10 @@ async fn handle_http_connection(mut stream: TcpStream, app: AppHandle) -> Result
             } else {
                 None
             };
-            let mut list = st.db.list_messages(aid, limit * 2).unwrap_or_default();
+            let mut list = st
+                .db
+                .list_messages_with_hme(aid, limit * 2, hme_active)
+                .unwrap_or_default();
             if !to_sub.is_empty() {
                 list.retain(|m| {
                     m.catch_all_recipient.to_lowercase() == to_sub

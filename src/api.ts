@@ -442,6 +442,8 @@ export const api = {
     ui: UiPreferences,
     scheduleGroupId: number | null,
   ) => invoke<void>("save_all_settings", { enterprise, ui, scheduleGroupId }),
+  saveUiPreferences: (ui: UiPreferences) =>
+    invoke<void>("save_ui_preferences_cmd", { ui }),
   syncAppLanguage: (locale: string) =>
     invoke<void>("sync_app_language_cmd", { locale }),
   getLocalApiStatus: () =>

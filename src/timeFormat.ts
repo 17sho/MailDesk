@@ -11,9 +11,9 @@ function parseIsoSafe(raw?: string | null): Date | null {
   if (!raw) return null;
   const trimmed = raw.trim();
   if (!trimmed) return null;
-  // 兼容无 T / 无时区后缀的 SQLite UTC 时间格式 "YYYY-MM-DD HH:MM:SS"
+  // 兼容无时区后缀的 SQLite / ISO UTC 时间格式 "YYYY-MM-DD[ T]HH:MM(:SS(.sss))?"
   const normalized =
-    /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}(:\d{2})?$/.test(trimmed)
+    /^\d{4}-\d{2}-\d{2}[ T]\d{2}:\d{2}(:\d{2}(\.\d+)?)?$/.test(trimmed)
       ? `${trimmed.replace(" ", "T")}Z`
       : trimmed;
   const d = new Date(normalized);
