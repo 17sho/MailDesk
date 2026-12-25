@@ -65,7 +65,14 @@ import {
   type WebhookConfig,
   type WebhookPlatform,
 } from "../types";
-import { ModalShell, UiSelect, UiSwitch, useDialog } from "./UiPrimitives";
+import {
+  ModalShell,
+  SPRING_FAST,
+  UiSelect,
+  UiSwitch,
+  useDialog,
+  useIsModalWarmup,
+} from "./UiPrimitives";
 
 interface SettingsModalProps {
   initialEnterprise: EnterpriseSettings;
@@ -81,9 +88,10 @@ interface SettingsModalProps {
     mode: ThemeMode,
     origin: { x: number; y: number },
   ) => void;
+  onRestoreUiLive?: (restoredUi: UiPreferences) => void;
   onPreviewUiLive?: (ui: UiPreferences) => void;
   onToggleLaunchAnimationLive?: (enabled: boolean) => void;
-  onPreviewLaunchAnimation?: () => void;
+  onPreviewLaunchAnimation?: (draftUi?: UiPreferences) => void;
   onPinSettingsUpdated?: (ent: EnterpriseSettings) => void;
   onProxiesChanged: () => void;
   onClearAllMessagesGlobal?: () => Promise<number>;
@@ -268,6 +276,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   onSaved,
   onSelectThemeLive,
   onSelectThemeModeLive,
+  onRestoreUiLive,
   onPreviewUiLive,
   onToggleLaunchAnimationLive,
   onPreviewLaunchAnimation,
@@ -280,12 +289,64 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 }) => {
   useLocale();
   const dialog = useDialog();
+  const isWarmup = useIsModalWarmup();
   const [activeNav, setActiveNav] = useState<string>("appearance");
   const [navDir, setNavDir] = useState<1 | -1>(1);
   const [ent, setEnt] = useState<EnterpriseSettings>(initialEnterprise);
   const [ui, setUi] = useState<UiPreferences>(initialUi);
   const uiDraftRef = useRef<UiPreferences>(ui);
   uiDraftRef.current = ui;
+
+  // 记录打开设置弹窗时的初始实时预览外观与语言完整快照，供所有关闭/取消入口原子级回滚
+  const resolveUiColorMode = (targetUi: UiPreferences): ThemeMode =>
+    targetUi.themeMode === "system" ||
+    targetUi.themeMode === "light" ||
+    targetUi.themeMode === "dark"
+      ? targetUi.themeMode
+      : getThemeById(targetUi.themeId).isDark
+        ? "dark"
+        : "light";
+
+  const initialSnapshotRef = useRef<UiPreferences>({ ...initialUi });
+  const initialLiveAppearanceRef = useRef<{
+    themeId: ThemeId;
+    colorMode: ThemeMode;
+    darkTheme: boolean;
+    preferredLightTheme?: ThemeId;
+    preferredDarkTheme?: ThemeId;
+    bootSplashEnabled: boolean;
+    fontSizePt: number;
+    fontWeight: number;
+    fontFamily: string;
+    language: AppLanguage;
+  }>({
+    themeId: initialUi.themeId,
+    colorMode: resolveUiColorMode(initialUi),
+    darkTheme: initialUi.darkTheme,
+    preferredLightTheme: initialUi.preferredLightTheme,
+    preferredDarkTheme: initialUi.preferredDarkTheme,
+    bootSplashEnabled: initialUi.launchAnimation !== false,
+    fontSizePt: initialUi.fontSize,
+    fontWeight: initialUi.fontWeight,
+    fontFamily: initialUi.fontFamily,
+    language: (initialUi.language || "system") as AppLanguage,
+  });
+
+  const syncInitialAppearanceSnapshot = (savedUi: UiPreferences) => {
+    initialSnapshotRef.current = { ...savedUi };
+    initialLiveAppearanceRef.current = {
+      themeId: savedUi.themeId,
+      colorMode: resolveUiColorMode(savedUi),
+      darkTheme: savedUi.darkTheme,
+      preferredLightTheme: savedUi.preferredLightTheme,
+      preferredDarkTheme: savedUi.preferredDarkTheme,
+      bootSplashEnabled: savedUi.launchAnimation !== false,
+      fontSizePt: savedUi.fontSize,
+      fontWeight: savedUi.fontWeight,
+      fontFamily: savedUi.fontFamily,
+      language: (savedUi.language || "system") as AppLanguage,
+    };
+  };
 
   // 编辑期数字字符串草稿：允许退格清空 "" 或逐位敲入中间数字（如 "8" -> "8080"），失焦与保存时统一钳制回合法区间
   const [numDrafts, setNumDrafts] = useState<Record<string, string>>({});
@@ -396,14 +457,16 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
       themeMode: initialUi.themeMode,
       preferredLightTheme: initialUi.preferredLightTheme,
       preferredDarkTheme: initialUi.preferredDarkTheme,
+      launchAnimation: initialUi.launchAnimation,
     }));
-    applyFontPreferencesToDom(uiDraftRef.current);
+    reapplyDraftFontPrefs(uiDraftRef.current);
   }, [
     initialUi.themeId,
     initialUi.darkTheme,
     initialUi.themeMode,
     initialUi.preferredLightTheme,
     initialUi.preferredDarkTheme,
+    initialUi.launchAnimation,
   ]);
 
   const updateUiLive = (patch: Partial<UiPreferences>) => {
@@ -433,6 +496,9 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   const [showWebhookForm, setShowWebhookForm] = useState(false);
   const [showWhWhitelist, setShowWhWhitelist] = useState(false);
   const [editingWhId, setEditingWhId] = useState<number | null>(null);
+  const [editingWhHadSecret, setEditingWhHadSecret] = useState(false);
+  const [editingWhEnabled, setEditingWhEnabled] = useState(true);
+  const [whClearSecret, setWhClearSecret] = useState(false);
   const [whPlatform, setWhPlatform] = useState<WebhookPlatform>("telegram");
   const [whName, setWhName] = useState("");
   const [whUrl, setWhUrl] = useState("");
@@ -622,12 +688,56 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 
   const handleToggleLaunchAnim = (on: boolean) => {
     const next = { ...ui, launchAnimation: on };
+    uiDraftRef.current = next;
     setUi(next);
     onToggleLaunchAnimationLive?.(on);
+    reapplyDraftFontPrefs(next);
   };
 
   const handlePreviewLaunchAnimClick = () => {
-    onPreviewLaunchAnimation?.();
+    onPreviewLaunchAnimation?.(uiDraftRef.current);
+    reapplyDraftFontPrefs(uiDraftRef.current);
+  };
+
+  const handleCancelWithRollback = () => {
+    const snap = initialLiveAppearanceRef.current;
+    const curMode = resolveUiColorMode(ui);
+    const curSplash = ui.launchAnimation !== false;
+    const curLanguage = (ui.language || "system") as AppLanguage;
+
+    const hasUnsavedLivePreview =
+      ui.themeId !== snap.themeId ||
+      curMode !== snap.colorMode ||
+      ui.preferredLightTheme !== snap.preferredLightTheme ||
+      ui.preferredDarkTheme !== snap.preferredDarkTheme ||
+      curSplash !== snap.bootSplashEnabled ||
+      ui.fontSize !== snap.fontSizePt ||
+      ui.fontWeight !== snap.fontWeight ||
+      ui.fontFamily !== snap.fontFamily ||
+      curLanguage !== snap.language;
+
+    if (hasUnsavedLivePreview) {
+      const restoredUi: UiPreferences = {
+        ...initialSnapshotRef.current,
+        themeId: snap.themeId,
+        themeMode: snap.colorMode,
+        darkTheme: snap.darkTheme,
+        preferredLightTheme: snap.preferredLightTheme,
+        preferredDarkTheme: snap.preferredDarkTheme,
+        launchAnimation: snap.bootSplashEnabled,
+        fontSize: snap.fontSizePt,
+        fontWeight: snap.fontWeight,
+        fontFamily: snap.fontFamily,
+        language: snap.language,
+      };
+      if (onRestoreUiLive) {
+        onRestoreUiLive(restoredUi);
+      } else {
+        applyFontPreferencesToDom(restoredUi);
+        api.saveUiPreferences(restoredUi).catch(() => {});
+      }
+    }
+    onClose();
   };
 
   const handleSaveAll = async () => {
@@ -740,6 +850,9 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 
   const resetWebhookForm = (nextPlatform?: WebhookPlatform) => {
     setEditingWhId(null);
+    setEditingWhHadSecret(false);
+    setEditingWhEnabled(true);
+    setWhClearSecret(false);
     if (nextPlatform) setWhPlatform(nextPlatform);
     setWhName("");
     setWhUrl("");
@@ -748,30 +861,39 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     setWhPushAllCodes(true);
   };
 
-  const buildDraftWebhook = (): WebhookConfig => ({
-    webhookId: editingWhId,
-    name: whName.trim() || `${whPlatform.toUpperCase()} 推送`,
-    platform: whPlatform,
-    url: whUrl.trim(),
-    chatId: whChatId.trim(),
-    secret: whSecret.trim(),
-    hasSecret: Boolean(whSecret.trim()),
-    pushAllCodes: whPushAllCodes,
-    enabled: true,
-  });
+  const buildDraftWebhook = (): WebhookConfig => {
+    const trimmedSecret = whSecret.trim();
+    const effectiveSecret = whClearSecret ? "__CLEAR__" : trimmedSecret;
+    const effectiveHasSecret = whClearSecret
+      ? false
+      : Boolean(trimmedSecret) || (editingWhId !== null && editingWhHadSecret);
+    return {
+      webhookId: editingWhId,
+      name: whName.trim() || `${whPlatform.toUpperCase()} 推送`,
+      platform: whPlatform,
+      url: whUrl.trim(),
+      chatId: whChatId.trim(),
+      secret: effectiveSecret,
+      hasSecret: effectiveHasSecret,
+      pushAllCodes: whPushAllCodes,
+      enabled: editingWhId !== null ? editingWhEnabled : true,
+    };
+  };
 
   const handleCreateWebhook = async () => {
     const hosts = whHostsInput
       .split(/[,，\n]+/)
       .map((s) => s.trim().toLowerCase())
       .filter(Boolean);
+    const nextEnt: EnterpriseSettings = {
+      ...ent,
+      webhookHosts: hosts,
+    };
     try {
-      await api.saveAllSettings(
-        { ...initialEnterprise, webhookHosts: hosts },
-        initialUi,
-        null,
-      );
-      setEnt((prev) => ({ ...prev, webhookHosts: hosts }));
+      await api.saveAllSettings(nextEnt, ui, null);
+      setEnt(nextEnt);
+      onSaved(nextEnt, ui);
+      syncInitialAppearanceSnapshot(ui);
       await api.saveWebhook(buildDraftWebhook());
       resetWebhookForm();
       setShowWebhookForm(false);
@@ -831,7 +953,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 
   return (
     <ModalShell
-      onClose={onClose}
+      onClose={handleCancelWithRollback}
       maxWidthPx={760}
       heightClass="h-[min(calc(560px*var(--md-scale,1)),86vh)]"
     >
@@ -846,7 +968,8 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
           </h3>
         </div>
         <button
-          onClick={onClose}
+          type="button"
+          onClick={handleCancelWithRollback}
           className="rounded-lg p-1 text-slate-400 hover:bg-slate-100 dark:hover:bg-white/8 hover:text-slate-600 transition cursor-pointer"
         >
           <X className="h-4 w-4" />
@@ -855,7 +978,9 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 
       <div className="flex-1 flex min-h-0">
         {/* 左侧分区式导航栏 */}
-        <LayoutGroup id="settings-modal-nav">
+        <LayoutGroup
+          id={isWarmup ? "settings-modal-nav-warmup" : "settings-modal-nav"}
+        >
           <nav className="w-[11.8rem] shrink-0 border-r border-slate-200/70 dark:border-white/[0.08] px-2.5 py-2.5 space-y-3 bg-slate-50/70 dark:bg-white/[0.018] overflow-y-auto select-none">
             {NAV_GROUPS.map((grp) => (
               <div key={grp.group} className="space-y-0.5">
@@ -882,7 +1007,9 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     >
                       {active && (
                         <motion.div
-                          layoutId="settingsActiveNav"
+                          layoutId={
+                            isWarmup ? undefined : "settingsActiveNav"
+                          }
                           transition={NAV_INDICATOR_SPRING}
                           className="md-active-pill absolute inset-0 rounded-xl border"
                         />
@@ -1016,14 +1143,25 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                                     });
                                     reapplyDraftFontPrefs(nextUi);
                                   }}
-                                  className={`md-fs-xs inline-flex items-center gap-1 rounded-lg px-2.5 py-1 font-bold transition cursor-pointer whitespace-nowrap ${
+                                  className={`md-fs-xs relative inline-flex items-center gap-1 rounded-lg px-2.5 py-1 font-bold transition cursor-pointer whitespace-nowrap ${
                                     modeActive
-                                      ? "md-pane-1 md-text-accent shadow-2xs"
+                                      ? "md-text-accent"
                                       : "text-slate-500 dark:text-slate-400 hover:text-slate-800 dark:hover:text-slate-200"
                                   }`}
                                 >
-                                  <Icon className="h-3.5 w-3.5 shrink-0" />
-                                  <span>{label}</span>
+                                  {modeActive && (
+                                    <motion.span
+                                      layoutId={
+                                        isWarmup
+                                          ? undefined
+                                          : "settingsThemeModePill"
+                                      }
+                                      transition={SPRING_FAST}
+                                      className="md-pane-1 absolute inset-0 rounded-lg shadow-2xs"
+                                    />
+                                  )}
+                                  <Icon className="relative z-10 h-3.5 w-3.5 shrink-0" />
+                                  <span className="relative z-10">{label}</span>
                                 </button>
                               );
                             })}
@@ -1163,13 +1301,24 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                                     onClick={() =>
                                       updateUiLive({ fontSize: pt })
                                     }
-                                    className={`md-fs-xs rounded-lg px-2 py-1 font-bold tabular-nums transition cursor-pointer ${
+                                    className={`md-fs-xs relative rounded-lg px-2 py-1 font-bold tabular-nums transition cursor-pointer ${
                                       active
-                                        ? "md-pane-1 md-text-accent shadow-2xs"
+                                        ? "md-text-accent"
                                         : "text-slate-500 dark:text-slate-400 hover:text-slate-800 dark:hover:text-slate-200"
                                     }`}
                                   >
-                                    {pt}
+                                    {active && (
+                                      <motion.span
+                                        layoutId={
+                                          isWarmup
+                                            ? undefined
+                                            : "settingsFontSizePill"
+                                        }
+                                        transition={SPRING_FAST}
+                                        className="md-pane-1 absolute inset-0 rounded-lg shadow-2xs"
+                                      />
+                                    )}
+                                    <span className="relative z-10">{pt}</span>
                                   </button>
                                 );
                               })}
@@ -1253,13 +1402,26 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                                   onClick={() =>
                                     updateUiLive({ fontWeight: opt.w })
                                   }
-                                  className={`md-fs-xs rounded-lg px-2.5 py-1 font-semibold transition cursor-pointer ${
+                                  className={`md-fs-xs relative rounded-lg px-2.5 py-1 font-semibold transition cursor-pointer ${
                                     active
-                                      ? "md-pane-1 md-text-accent shadow-2xs"
+                                      ? "md-text-accent"
                                       : "text-slate-500 dark:text-slate-400 hover:text-slate-800 dark:hover:text-slate-200"
                                   }`}
                                 >
-                                  {opt.label}
+                                  {active && (
+                                    <motion.span
+                                      layoutId={
+                                        isWarmup
+                                          ? undefined
+                                          : "settingsFontWeightPill"
+                                      }
+                                      transition={SPRING_FAST}
+                                      className="md-pane-1 absolute inset-0 rounded-lg shadow-2xs"
+                                    />
+                                  )}
+                                  <span className="relative z-10">
+                                    {opt.label}
+                                  </span>
                                 </button>
                               );
                             })}
@@ -1837,13 +1999,24 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                               onClick={() =>
                                 setEnt({ ...ent, fetchRecentDays: opt.d })
                               }
-                              className={`md-fs-xs rounded-lg px-2 py-1 font-semibold transition cursor-pointer ${
+                              className={`md-fs-xs relative rounded-lg px-2 py-1 font-semibold transition cursor-pointer ${
                                 active
-                                  ? "md-pane-1 md-text-accent shadow-2xs"
+                                  ? "md-text-accent"
                                   : "text-slate-500 dark:text-slate-400 hover:text-slate-800 dark:hover:text-slate-200"
                               }`}
                             >
-                              {opt.label}
+                              {active && (
+                                <motion.span
+                                  layoutId={
+                                    isWarmup
+                                      ? undefined
+                                      : "settingsFetchDaysPill"
+                                  }
+                                  transition={SPRING_FAST}
+                                  className="md-pane-1 absolute inset-0 rounded-lg shadow-2xs"
+                                />
+                              )}
+                              <span className="relative z-10">{opt.label}</span>
                             </button>
                           );
                         })}
@@ -2224,13 +2397,24 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                               key={tab.id}
                               type="button"
                               onClick={() => setProxyAddTab(tab.id)}
-                              className={`md-fs-2xs rounded-lg px-2.5 py-1 font-bold transition cursor-pointer ${
+                              className={`md-fs-2xs relative rounded-lg px-2.5 py-1 font-bold transition cursor-pointer ${
                                 active
-                                  ? "md-pane-1 md-text-accent shadow-2xs"
+                                  ? "md-text-accent"
                                   : "text-slate-500 dark:text-slate-400 hover:text-slate-800 dark:hover:text-slate-200"
                               }`}
                             >
-                              {tab.label}
+                              {active && (
+                                <motion.span
+                                  layoutId={
+                                    isWarmup
+                                      ? undefined
+                                      : "settingsProxyAddTabPill"
+                                  }
+                                  transition={SPRING_FAST}
+                                  className="md-pane-1 absolute inset-0 rounded-lg shadow-2xs"
+                                />
+                              )}
+                              <span className="relative z-10">{tab.label}</span>
                             </button>
                           );
                         })}
@@ -2587,13 +2771,24 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                                   clearNumDraft("scheduleInterval");
                                   setEnt({ ...ent, scheduleInterval: m });
                                 }}
-                                className={`md-fs-2xs rounded-lg px-2 py-1 font-bold transition cursor-pointer ${
+                                className={`md-fs-2xs relative rounded-lg px-2 py-1 font-bold transition cursor-pointer ${
                                   active
-                                    ? "md-pane-1 md-text-accent shadow-2xs"
+                                    ? "md-text-accent"
                                     : "text-slate-500 dark:text-slate-400 hover:text-slate-800 dark:hover:text-slate-200"
                                 }`}
                               >
-                                {`${m}分`}
+                                {active && (
+                                  <motion.span
+                                    layoutId={
+                                      isWarmup
+                                        ? undefined
+                                        : "settingsSchedIntervalPill"
+                                    }
+                                    transition={SPRING_FAST}
+                                    className="md-pane-1 absolute inset-0 rounded-lg shadow-2xs"
+                                  />
+                                )}
+                                <span className="relative z-10">{`${m}分`}</span>
                               </button>
                             );
                           })}
@@ -2906,6 +3101,9 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                                     type="button"
                                     onClick={() => {
                                       setEditingWhId(w.webhookId);
+                                      setEditingWhHadSecret(Boolean(w.hasSecret));
+                                      setEditingWhEnabled(w.enabled);
+                                      setWhClearSecret(false);
                                       setWhPlatform(plat);
                                       setWhName(w.name);
                                       setWhUrl(w.url);
@@ -3042,14 +3240,52 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 
                             {(whPlatform === "feishu" ||
                               whPlatform === "dingtalk" ||
-                              whPlatform === "custom") && (
-                              <input
-                                type="password"
-                                value={whSecret}
-                                onChange={(e) => setWhSecret(e.target.value)}
-                                placeholder="可选：机器人加签 / 签名校验密钥"
-                                className={INPUT_CLS}
-                              />
+                              whPlatform === "custom" ||
+                              (editingWhId !== null && editingWhHadSecret)) && (
+                              <div className="space-y-1.5">
+                                <input
+                                  type="password"
+                                  disabled={whClearSecret}
+                                  value={whSecret}
+                                  onChange={(e) => {
+                                    const val = e.target.value;
+                                    setWhSecret(val);
+                                    if (val.trim()) setWhClearSecret(false);
+                                  }}
+                                  placeholder={
+                                    whClearSecret
+                                      ? "保存后将清除已保存的加签密钥"
+                                      : editingWhId !== null && editingWhHadSecret
+                                        ? "已保存加签密钥（留空保持不变，输入新密钥可覆盖）"
+                                        : "可选：机器人加签 / 签名校验密钥"
+                                  }
+                                  className={`${INPUT_CLS} ${
+                                    whClearSecret ? "opacity-55" : ""
+                                  }`}
+                                />
+                                {editingWhId !== null && editingWhHadSecret && (
+                                  <div
+                                    onClick={() => {
+                                      const next = !whClearSecret;
+                                      setWhClearSecret(next);
+                                      if (next) setWhSecret("");
+                                    }}
+                                    className="flex items-center justify-between gap-2 rounded-xl border border-amber-500/25 bg-amber-500/[0.06] px-3 py-1.5 cursor-pointer select-none"
+                                  >
+                                    <span className="md-fs-xs font-medium text-amber-800 dark:text-amber-300">
+                                      清除已保存密钥（更新后移除加签校验密钥）
+                                    </span>
+                                    <UiSwitch
+                                      size="sm"
+                                      checked={whClearSecret}
+                                      onChange={(next) => {
+                                        setWhClearSecret(next);
+                                        if (next) setWhSecret("");
+                                      }}
+                                    />
+                                  </div>
+                                )}
+                              </div>
                             )}
 
                             <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5">
@@ -3583,10 +3819,12 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                                     const next =
                                       await api.regenerateLocalApiToken();
                                     setLocalApiStatus(next);
-                                    setEnt((prev) => ({
-                                      ...prev,
+                                    const updatedEnt: EnterpriseSettings = {
+                                      ...ent,
                                       localApiToken: next.token,
-                                    }));
+                                    };
+                                    setEnt(updatedEnt);
+                                    onPinSettingsUpdated?.(updatedEnt);
                                     onToast("已重新生成新的 API 访问令牌");
                                   } catch (e) {
                                     onToast(String(e));
@@ -3636,13 +3874,26 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                                   key={tab.id}
                                   type="button"
                                   onClick={() => setApiGuideTab(tab.id)}
-                                  className={`md-fs-2xs rounded-lg px-2.5 py-1 font-bold transition cursor-pointer ${
+                                  className={`md-fs-2xs relative rounded-lg px-2.5 py-1 font-bold transition cursor-pointer ${
                                     active
-                                      ? "md-pane-1 md-text-accent shadow-2xs"
+                                      ? "md-text-accent"
                                       : "text-slate-500 dark:text-slate-400 hover:text-slate-800 dark:hover:text-slate-200"
                                   }`}
                                 >
-                                  {tab.label}
+                                  {active && (
+                                    <motion.span
+                                      layoutId={
+                                        isWarmup
+                                          ? undefined
+                                          : "settingsApiGuideTabPill"
+                                      }
+                                      transition={SPRING_FAST}
+                                      className="md-pane-1 absolute inset-0 rounded-lg shadow-2xs"
+                                    />
+                                  )}
+                                  <span className="relative z-10">
+                                    {tab.label}
+                                  </span>
                                 </button>
                               );
                             })}
@@ -3995,7 +4246,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
       <div className="flex flex-wrap items-center justify-end gap-2 border-t border-slate-200/70 dark:border-white/[0.08] px-4 py-2.5 bg-slate-50/60 dark:bg-white/[0.02] text-xs shrink-0">
         <button
           type="button"
-          onClick={onClose}
+          onClick={handleCancelWithRollback}
           className="rounded-xl px-3.5 py-1.5 font-medium text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-white/6 transition cursor-pointer"
         >
           取消

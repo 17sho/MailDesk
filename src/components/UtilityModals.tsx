@@ -1,4 +1,11 @@
-import React, { useEffect, useMemo, useRef, useState } from "react";
+import React, {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import { save as saveDialog } from "@tauri-apps/plugin-dialog";
 import { motion } from "framer-motion";
 import {
@@ -18,7 +25,7 @@ import {
 import { api } from "../api";
 import { tr, useLocale } from "../i18n/core";
 import type { AttachmentPreviewPayload, MailAttachment } from "../types";
-import { ModalShell } from "./UiPrimitives";
+import { ModalShell, useIsModalWarmup } from "./UiPrimitives";
 
 // ======================== 1. 邮件附件免落盘内联高清预览灯箱 ========================
 
@@ -34,20 +41,141 @@ export const AttachmentPreviewModal: React.FC<{
   const [copied, setCopied] = useState(false);
   const previewContainerRef = useRef<HTMLDivElement | null>(null);
   const imgRef = useRef<HTMLImageElement | null>(null);
-  const [naturalWidth, setNaturalWidth] = useState(0);
-  const [baseDisplayWidth, setBaseDisplayWidth] = useState(0);
+  const [naturalSize, setNaturalSize] = useState<{ w: number; h: number }>({
+    w: 0,
+    h: 0,
+  });
+  const [containerInnerSize, setContainerInnerSize] = useState<{
+    w: number;
+    h: number;
+  }>({ w: 0, h: 0 });
+  const [canPan, setCanPan] = useState(false);
+  const [isPanning, setIsPanning] = useState(false);
+  const panSessionRef = useRef<{
+    startX: number;
+    startY: number;
+    scrollLeft: number;
+    scrollTop: number;
+  } | null>(null);
 
   useEffect(() => {
     setZoom(1);
-    setNaturalWidth(0);
-    setBaseDisplayWidth(0);
+    setNaturalSize({ w: 0, h: 0 });
+    setCanPan(false);
+    setIsPanning(false);
+    panSessionRef.current = null;
   }, [payload.dataUrl, payload.filename]);
 
-  const adjustZoom = (updater: (prev: number) => number) => {
-    if (imgRef.current && imgRef.current.clientWidth > 0) {
-      const cw = imgRef.current.clientWidth;
-      setBaseDisplayWidth((prev) => prev || cw);
+  const measureContainer = useCallback(() => {
+    const el = previewContainerRef.current;
+    if (!el) return;
+    const style = window.getComputedStyle(el);
+    const padX =
+      (parseFloat(style.paddingLeft) || 0) +
+      (parseFloat(style.paddingRight) || 0);
+    const padY =
+      (parseFloat(style.paddingTop) || 0) +
+      (parseFloat(style.paddingBottom) || 0);
+    const availW = Math.max(0, el.clientWidth - padX);
+    const availH = Math.max(0, el.clientHeight - padY);
+    setContainerInnerSize((prev) =>
+      prev.w === availW && prev.h === availH ? prev : { w: availW, h: availH },
+    );
+    const overflows =
+      el.scrollWidth > el.clientWidth + 1 ||
+      el.scrollHeight > el.clientHeight + 1;
+    setCanPan((prev) => (prev === overflows ? prev : overflows));
+  }, []);
+
+  useEffect(() => {
+    if (payload.kind !== "image") return;
+    const el = previewContainerRef.current;
+    if (!el) return;
+    measureContainer();
+    if (typeof ResizeObserver === "undefined") return;
+    const ro = new ResizeObserver(() => {
+      measureContainer();
+    });
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [measureContainer, payload.kind, payload.dataUrl]);
+
+  const baseDisplayWidth = useMemo(() => {
+    if (naturalSize.w <= 0 || naturalSize.h <= 0) return 0;
+    if (containerInnerSize.w <= 0 || containerInnerSize.h <= 0) {
+      return naturalSize.w;
     }
+    const fitScale = Math.min(
+      1,
+      containerInnerSize.w / naturalSize.w,
+      containerInnerSize.h / naturalSize.h,
+    );
+    return Math.max(48, Math.round(naturalSize.w * fitScale));
+  }, [containerInnerSize.h, containerInnerSize.w, naturalSize.h, naturalSize.w]);
+
+  const renderedImageWidth = useMemo(() => {
+    if (baseDisplayWidth <= 0) return 0;
+    return Math.max(48, Math.round(baseDisplayWidth * zoom));
+  }, [baseDisplayWidth, zoom]);
+
+  useLayoutEffect(() => {
+    if (payload.kind !== "image") return;
+    const el = previewContainerRef.current;
+    if (!el) return;
+    const overflows =
+      el.scrollWidth > el.clientWidth + 1 ||
+      el.scrollHeight > el.clientHeight + 1;
+    setCanPan(overflows);
+  }, [payload.kind, renderedImageWidth, containerInnerSize]);
+
+  useEffect(() => {
+    if (!isPanning) return;
+    const onMouseMove = (ev: MouseEvent) => {
+      const session = panSessionRef.current;
+      const el = previewContainerRef.current;
+      if (!session || !el) return;
+      if ((ev.buttons & 1) !== 1) {
+        panSessionRef.current = null;
+        setIsPanning(false);
+        return;
+      }
+      el.scrollLeft = session.scrollLeft - (ev.clientX - session.startX);
+      el.scrollTop = session.scrollTop - (ev.clientY - session.startY);
+    };
+    const endPan = () => {
+      panSessionRef.current = null;
+      setIsPanning(false);
+    };
+    window.addEventListener("mousemove", onMouseMove, true);
+    window.addEventListener("mouseup", endPan, true);
+    window.addEventListener("blur", endPan);
+    return () => {
+      window.removeEventListener("mousemove", onMouseMove, true);
+      window.removeEventListener("mouseup", endPan, true);
+      window.removeEventListener("blur", endPan);
+    };
+  }, [isPanning]);
+
+  const handleCanvasMouseDown = (e: React.MouseEvent<HTMLDivElement>) => {
+    if (e.button !== 0) return;
+    const el = previewContainerRef.current;
+    if (!el) return;
+    const overflows =
+      el.scrollWidth > el.clientWidth + 1 ||
+      el.scrollHeight > el.clientHeight + 1;
+    if (!overflows) return;
+    e.preventDefault();
+    e.stopPropagation();
+    panSessionRef.current = {
+      startX: e.clientX,
+      startY: e.clientY,
+      scrollLeft: el.scrollLeft,
+      scrollTop: el.scrollTop,
+    };
+    setIsPanning(true);
+  };
+
+  const adjustZoom = (updater: (prev: number) => number) => {
     setZoom((z) => {
       const next = updater(z);
       return Math.min(4, Math.max(0.25, Number(next.toFixed(2))));
@@ -62,10 +190,6 @@ export const AttachmentPreviewModal: React.FC<{
       if (!e.ctrlKey && !e.metaKey) return;
       e.preventDefault();
       const delta = e.deltaY < 0 ? 0.15 : -0.15;
-      if (imgRef.current && imgRef.current.clientWidth > 0) {
-        const cw = imgRef.current.clientWidth;
-        setBaseDisplayWidth((prev) => prev || cw);
-      }
       setZoom((z) =>
         Math.min(4, Math.max(0.25, Number((z + delta).toFixed(2)))),
       );
@@ -218,38 +342,39 @@ export const AttachmentPreviewModal: React.FC<{
       {payload.kind === "image" ? (
         <div
           ref={previewContainerRef}
-          className="flex-1 min-h-0 overflow-auto p-4 flex bg-slate-900/[0.04] dark:bg-black/35 select-none"
+          data-no-drag
+          onMouseDown={handleCanvasMouseDown}
+          className={`flex-1 min-h-0 overflow-auto p-4 flex bg-slate-900/[0.04] dark:bg-black/35 select-none ${
+            canPan
+              ? isPanning
+                ? "cursor-grabbing"
+                : "cursor-grab active:cursor-grabbing"
+              : ""
+          }`}
         >
-          <div
-            className={`m-auto shrink-0 ${zoom === 1 ? "max-w-full" : ""}`}
-          >
+          <div className="m-auto shrink-0">
             <img
               ref={imgRef}
               src={payload.dataUrl}
               alt={payload.filename}
+              draggable={false}
               onLoad={(e) => {
                 const el = e.currentTarget;
-                setNaturalWidth(el.naturalWidth || 600);
-                if (el.clientWidth > 0) {
-                  setBaseDisplayWidth(el.clientWidth);
-                }
+                setNaturalSize({
+                  w: el.naturalWidth || 600,
+                  h: el.naturalHeight || 400,
+                });
+                measureContainer();
               }}
               style={
-                zoom === 1
-                  ? undefined
-                  : {
-                      width: `${Math.max(
-                        48,
-                        Math.round(
-                          (baseDisplayWidth || naturalWidth || 600) * zoom,
-                        ),
-                      )}px`,
-                    }
+                renderedImageWidth > 0
+                  ? { width: `${renderedImageWidth}px`, height: "auto" }
+                  : undefined
               }
               className={
-                zoom === 1
-                  ? "block max-h-[68vh] max-w-full rounded-xl object-contain shadow-lg"
-                  : "block max-w-none max-h-none rounded-xl shadow-lg"
+                renderedImageWidth > 0
+                  ? "block max-w-none max-h-none rounded-xl shadow-lg select-none"
+                  : "block max-h-full max-w-full rounded-xl object-contain shadow-lg select-none"
               }
             />
           </div>
@@ -342,6 +467,7 @@ export const CredentialExportModal: React.FC<{
   onToast: (msg: string) => void;
 }> = ({ accountIds, scopeLabel, totalCount, onClose, onToast }) => {
   useLocale();
+  const isWarmup = useIsModalWarmup();
   const [template, setTemplate] = useState<ExportTemplateKey>("standard_quad");
   const [customSep, setCustomSep] = useState("----");
   const [renderedText, setRenderedText] = useState("");
@@ -360,6 +486,7 @@ export const CredentialExportModal: React.FC<{
         : ":";
 
   useEffect(() => {
+    if (isWarmup) return;
     let cancelled = false;
     setLoading(true);
     api
@@ -380,7 +507,7 @@ export const CredentialExportModal: React.FC<{
     return () => {
       cancelled = true;
     };
-  }, [accountIds, allowCustomSep, customSep, onToast, template]);
+  }, [accountIds, allowCustomSep, customSep, isWarmup, onToast, template]);
 
   const previewInfo = useMemo(() => {
     if (!renderedText) return { body: "", hiddenLines: 0 };

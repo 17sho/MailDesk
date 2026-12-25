@@ -48,8 +48,11 @@ export default defineConfig({
     rollupOptions: {
       output: {
         manualChunks(id) {
-          if (id.includes("i18n/dictionaries")) {
-            return "i18n-dict";
+          const localeMatch = id.match(
+            /i18n[\\/]locales[\\/]([A-Za-z-]+)(?:\.[A-Za-z]+)?(?:\?.*)?$/,
+          );
+          if (localeMatch) {
+            return `i18n-${localeMatch[1]}`;
           }
           if (id.includes("node_modules/framer-motion")) {
             return "vendor-motion";

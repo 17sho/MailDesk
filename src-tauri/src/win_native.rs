@@ -845,6 +845,40 @@ pub fn show_and_focus_tray_popup(win: &tauri::WebviewWindow, is_dark: bool) {
     }
 }
 
+/// 判断当前屏幕鼠标光标是否仍位于托盘悬浮窗矩形范围（含安全缓冲边距）内，
+/// 防止 Win32 Foreground Lock 阻止 `SetForegroundWindow` 抢焦点时误把用户正准备点击的托盘菜单瞬间关掉
+#[cfg(windows)]
+pub fn is_cursor_inside_tray_popup(win: &tauri::WebviewWindow, margin_px: i32) -> bool {
+    use windows_sys::Win32::Foundation::{POINT, RECT};
+    use windows_sys::Win32::UI::WindowsAndMessaging::{GetCursorPos, GetWindowRect};
+
+    let Ok(hwnd) = win.hwnd() else {
+        return false;
+    };
+    let raw_hwnd = hwnd.0 as *mut core::ffi::c_void;
+    unsafe {
+        let mut pt = POINT { x: 0, y: 0 };
+        let mut rect = RECT {
+            left: 0,
+            top: 0,
+            right: 0,
+            bottom: 0,
+        };
+        if GetCursorPos(&mut pt) == 0 || GetWindowRect(raw_hwnd, &mut rect) == 0 {
+            return false;
+        }
+        pt.x >= rect.left - margin_px
+            && pt.x <= rect.right + margin_px
+            && pt.y >= rect.top - margin_px
+            && pt.y <= rect.bottom + margin_px
+    }
+}
+
+#[cfg(not(windows))]
+pub fn is_cursor_inside_tray_popup(_win: &tauri::WebviewWindow, _margin_px: i32) -> bool {
+    false
+}
+
 /// 获取当前物理屏幕鼠标坐标（作为托盘右键坐标兜底与跨屏校验）
 #[cfg(windows)]
 pub fn current_cursor_physical_pos() -> Option<(i32, i32)> {

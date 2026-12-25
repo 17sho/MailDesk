@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
+import { useVirtualizer } from "@tanstack/react-virtual";
 import { listen } from "@tauri-apps/api/event";
 import { open as openDialog, save as saveDialog } from "@tauri-apps/plugin-dialog";
 import { AnimatePresence, LayoutGroup, motion } from "framer-motion";
@@ -7,6 +8,7 @@ import {
   Bold,
   Bookmark,
   BookmarkPlus,
+  Check,
   CheckCircle2,
   ChevronDown,
   Code2,
@@ -83,7 +85,10 @@ import {
   cleanReleaseNotesForModal,
 } from "../releaseNotes";
 import { BrandLogoMark } from "./BrandLogo";
-import type { TranslatedMailResult } from "../emailTranslator";
+import {
+  syncHydratedImagesIntoTranslatedHtml,
+  type TranslatedMailResult,
+} from "../emailTranslator";
 import { formatFullLocalTime, formatSmartLocalTime } from "../timeFormat";
 import { IsolatedEmailFrame } from "./IsolatedEmailFrame";
 import {
@@ -212,6 +217,10 @@ export const AddAccountModal: React.FC<{
   const [waitingClipboardCode, setWaitingClipboardCode] = useState(false);
   const [clipboardAutoCaptured, setClipboardAutoCaptured] = useState(false);
   const baselineClipRef = useRef<string>("");
+  const manualServerEditedRef = useRef<boolean>(Boolean(initial));
+  const lastAutoDomainRef = useRef<string>(
+    initial?.email?.split("@")[1]?.trim().toLowerCase() ?? "",
+  );
   const [testing, setTesting] = useState(false);
   const [saving, setSaving] = useState(false);
 
@@ -433,11 +442,9 @@ export const AddAccountModal: React.FC<{
         setWaitingClipboardCode(false);
         setClipboardAutoCaptured(true);
         onToast(
-          `✨ 已自动识别并填入刚复制的${
-            resolvedSuggestion?.preset.name
-              ? ` ${resolvedSuggestion.preset.name} `
-              : ""
-          }授权码`,
+          resolvedSuggestion?.preset.name
+            ? `✨ 已自动识别并填入刚复制的 ${resolvedSuggestion.preset.name} 授权码`
+            : "✨ 已自动识别并填入刚复制的授权码",
         );
       } catch {
         // ignore clipboard transient failure
@@ -456,13 +463,28 @@ export const AddAccountModal: React.FC<{
     const cleanEmail = email.trim().toLowerCase();
     const domain = cleanEmail.split("@")[1]?.trim().toLowerCase();
     if (!domain || !domain.includes(".")) {
+      if (!cleanEmail || !domain) {
+        if (!initial) {
+          manualServerEditedRef.current = false;
+        }
+        lastAutoDomainRef.current = "";
+      }
       setResolvedSuggestion(null);
       setResolvingMx(false);
       return;
     }
 
+    if (
+      !initial &&
+      lastAutoDomainRef.current &&
+      domain !== lastAutoDomainRef.current
+    ) {
+      manualServerEditedRef.current = false;
+    }
+    lastAutoDomainRef.current = domain;
+
     const applyPresetToForm = (found: ProviderPreset) => {
-      if (initial) return;
+      if (initial || manualServerEditedRef.current) return;
       setPortDraft(null);
       setSmtpPortDraft(null);
       setProvider(found.key);
@@ -493,8 +515,8 @@ export const AddAccountModal: React.FC<{
       return;
     }
 
-    // 临时占位默认主机，同时后台发起地区后缀家族 + DNS MX 企业邮探测
-    if (!initial) {
+    // 临时占位默认主机，同时后台发起地区后缀家族 + DNS MX 企业邮探测（已手填自定义服务器参数时保留不覆盖）
+    if (!initial && !manualServerEditedRef.current) {
       setPortDraft(null);
       setSmtpPortDraft(null);
       setProvider("custom");
@@ -828,7 +850,11 @@ export const AddAccountModal: React.FC<{
               onChange={(val) => {
                 const m = val as "password" | "oauth";
                 setAuthMode(m);
-                if (m === "oauth" && email.toLowerCase().includes("outlook")) {
+                if (
+                  !manualServerEditedRef.current &&
+                  m === "oauth" &&
+                  email.toLowerCase().includes("outlook")
+                ) {
                   setProtocol("graph");
                 }
               }}
@@ -847,6 +873,7 @@ export const AddAccountModal: React.FC<{
               value={protocol}
               onChange={(val) => {
                 const p = val as ProtocolType;
+                manualServerEditedRef.current = true;
                 setProtocol(p);
                 setPortDraft(null);
                 if (p === "pop3" && port === 993) setPort(995);
@@ -1194,7 +1221,10 @@ export const AddAccountModal: React.FC<{
                   <label className="block mb-1 font-semibold">收件服务器</label>
                   <input
                     value={host}
-                    onChange={(e) => setHost(e.target.value)}
+                    onChange={(e) => {
+                      manualServerEditedRef.current = true;
+                      setHost(e.target.value);
+                    }}
                     placeholder="imap.example.com"
                     className={INPUT_CLS}
                   />
@@ -1206,6 +1236,7 @@ export const AddAccountModal: React.FC<{
                     inputMode="numeric"
                     value={portDraft ?? String(port)}
                     onChange={(e) => {
+                      manualServerEditedRef.current = true;
                       const cleaned = e.target.value.replace(/[^\d]/g, "");
                       setPortDraft(cleaned);
                       if (cleaned !== "") {
@@ -1232,7 +1263,10 @@ export const AddAccountModal: React.FC<{
                   <UiSelect
                     className="w-full"
                     value={security}
-                    onChange={(val) => setSecurity(val as SecurityMode)}
+                    onChange={(val) => {
+                      manualServerEditedRef.current = true;
+                      setSecurity(val as SecurityMode);
+                    }}
                     options={[
                       { value: "ssl", label: "SSL / TLS" },
                       { value: "starttls", label: "STARTTLS" },
@@ -1250,7 +1284,10 @@ export const AddAccountModal: React.FC<{
             <label className="block mb-1 font-semibold">SMTP 服务器（可选）</label>
             <input
               value={smtpHost}
-              onChange={(e) => setSmtpHost(e.target.value)}
+              onChange={(e) => {
+                manualServerEditedRef.current = true;
+                setSmtpHost(e.target.value);
+              }}
               placeholder="smtp.example.com"
               className={INPUT_CLS}
             />
@@ -1262,6 +1299,7 @@ export const AddAccountModal: React.FC<{
               inputMode="numeric"
               value={smtpPortDraft ?? String(smtpPort)}
               onChange={(e) => {
+                manualServerEditedRef.current = true;
                 const cleaned = e.target.value.replace(/[^\d]/g, "");
                 setSmtpPortDraft(cleaned);
                 if (cleaned !== "") {
@@ -1289,6 +1327,7 @@ export const AddAccountModal: React.FC<{
               className="w-full"
               value={smtpSecurity}
               onChange={(val) => {
+                manualServerEditedRef.current = true;
                 const nextSec = val as SecurityMode;
                 setSmtpSecurity(nextSec);
                 setSmtpPortDraft(null);
@@ -1422,6 +1461,60 @@ export const ImportModal: React.FC<{
   const [selectedLines, setSelectedLines] = useState<Set<number>>(new Set());
   const [targetGroup, setTargetGroup] = useState<string>("");
   const [submitting, setSubmitting] = useState(false);
+  const importScrollRef = useRef<HTMLDivElement | null>(null);
+  const prevInitialRowsRef = useRef<ImportPreviewRow[] | null | undefined>(
+    initialRows,
+  );
+
+  // 当弹窗已处于打开状态且外部传入新的 initialRows（例如在粘贴导入界面直接拖入 .txt / .csv 文件）时，实时同步预览行与滚动位置
+  useEffect(() => {
+    if (initialRows === prevInitialRowsRef.current) return;
+    prevInitialRowsRef.current = initialRows;
+    if (initialRows !== undefined && initialRows !== null) {
+      setRows(initialRows);
+      importScrollRef.current?.scrollTo({ top: 0 });
+    }
+  }, [initialRows]);
+
+  const IMPORT_PREVIEW_GRID_COLS =
+    "2.75rem 3.5rem minmax(11.5rem, 1.8fr) 6.2rem 5.8rem minmax(9.5rem, 1.35fr) 4.2rem minmax(9rem, 1.5fr)";
+
+  const importVirtualizer = useVirtualizer({
+    count: rows?.length ?? 0,
+    getScrollElement: () => importScrollRef.current,
+    getItemKey: (index) => rows?.[index]?.lineNumber ?? index,
+    estimateSize: (index) => (rows?.[index]?.inlineProxy ? 54 : 40),
+    measureElement: (el) => (el as HTMLElement).offsetHeight,
+    overscan: 14,
+  });
+
+  const validLineNumbers = useMemo(() => {
+    if (!rows) return [];
+    const out: number[] = [];
+    for (const r of rows) {
+      if (r.account && !r.error) out.push(r.lineNumber);
+    }
+    return out;
+  }, [rows]);
+
+  const selectedValidCount = useMemo(
+    () => validLineNumbers.filter((ln) => selectedLines.has(ln)).length,
+    [validLineNumbers, selectedLines],
+  );
+  const allValidSelected =
+    validLineNumbers.length > 0 &&
+    selectedValidCount === validLineNumbers.length;
+  const someValidSelected =
+    selectedValidCount > 0 && selectedValidCount < validLineNumbers.length;
+
+  const toggleAllImportRows = () => {
+    if (validLineNumbers.length === 0) return;
+    if (allValidSelected) {
+      setSelectedLines(new Set());
+    } else {
+      setSelectedLines(new Set(validLineNumbers));
+    }
+  };
 
   useEffect(() => {
     if (rows) {
@@ -1430,6 +1523,8 @@ export const ImportModal: React.FC<{
         if (r.account && !r.error) valid.add(r.lineNumber);
       }
       setSelectedLines(valid);
+    } else {
+      setSelectedLines(new Set());
     }
   }, [rows]);
 
@@ -1462,9 +1557,9 @@ export const ImportModal: React.FC<{
         proxyBindCount > 0 ? inlineProxies : undefined,
       );
       onToast(
-        `导入成功：新增 ${res.inserted}，更新 ${res.updated}，重复跳过 ${res.duplicates}${
-          proxyBindCount > 0 ? `（自动绑定专属代理 ${proxyBindCount} 个）` : ""
-        }`,
+        proxyBindCount > 0
+          ? `导入成功：新增 ${res.inserted}，更新 ${res.updated}，重复跳过 ${res.duplicates}（自动绑定专属代理 ${proxyBindCount} 个）`
+          : `导入成功：新增 ${res.inserted}，更新 ${res.updated}，重复跳过 ${res.duplicates}`,
       );
       onImported();
       onClose();
@@ -1525,68 +1620,132 @@ export const ImportModal: React.FC<{
         </div>
       ) : (
         <>
-          <div className="flex-1 overflow-auto min-h-0">
-            <table className="w-full min-w-[40rem] text-left text-xs border-collapse">
-              <thead className="md-fs-sm sticky top-0 z-10 bg-slate-100/95 dark:bg-[#131b2e]/95 backdrop-blur text-slate-600 dark:text-slate-300 whitespace-nowrap">
-                <tr>
-                  <th className="p-2.5 w-10">导入</th>
-                  <th className="p-2.5 w-12">行</th>
-                  <th className="p-2.5">账号</th>
-                  <th className="p-2.5">服务商</th>
-                  <th className="p-2.5">认证方式</th>
-                  <th className="p-2.5">服务器</th>
-                  <th className="p-2.5 w-16">置信度</th>
-                  <th className="p-2.5">提示 / 错误</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-100 dark:divide-white/[0.06]">
-                {rows.map((r) => {
+          <div
+            ref={importScrollRef}
+            className="flex-1 overflow-auto min-h-0 relative"
+          >
+            <div className="min-w-[52.5rem] min-h-full flex flex-col text-left text-xs">
+              <div
+                style={{ gridTemplateColumns: IMPORT_PREVIEW_GRID_COLS }}
+                className="md-fs-sm sticky top-0 z-10 grid items-center gap-x-2 border-b border-slate-200/75 dark:border-white/[0.08] bg-slate-100/95 dark:bg-[#131b2e]/95 backdrop-blur px-3 py-2.5 font-bold text-slate-600 dark:text-slate-300 whitespace-nowrap select-none"
+              >
+                <div className="flex items-center">
+                  <UiRowSelector
+                    disabled={validLineNumbers.length === 0}
+                    checked={allValidSelected}
+                    indeterminate={someValidSelected}
+                    onChange={toggleAllImportRows}
+                    title={
+                      allValidSelected
+                        ? "取消全选全部有效账号"
+                        : `全选全部有效可导入账号 (${validLineNumbers.length})`
+                    }
+                  />
+                </div>
+                <div>行</div>
+                <div>账号</div>
+                <div>服务商</div>
+                <div>认证方式</div>
+                <div>服务器</div>
+                <div>置信度</div>
+                <div>提示 / 错误</div>
+              </div>
+
+              <div
+                style={{
+                  height: `${importVirtualizer.getTotalSize()}px`,
+                  width: "100%",
+                  position: "relative",
+                }}
+              >
+                {importVirtualizer.getVirtualItems().map((virtualRow) => {
+                  const r = rows[virtualRow.index];
+                  if (!r) return null;
                   const checked = selectedLines.has(r.lineNumber);
                   const acc = r.account;
+                  const accountDisplayText = acc ? acc.email : r.rawMasked;
+                  const serverDisplayText = acc
+                    ? acc.protocol === "graph"
+                      ? "Microsoft Graph"
+                      : `${acc.host}:${acc.port}`
+                    : "—";
+                  const inlineProxyDisplayText = r.inlineProxy
+                    ? `${r.inlineProxy.proxyType.toUpperCase()} ${r.inlineProxy.host}:${r.inlineProxy.port}`
+                    : "";
                   return (
-                    <tr
+                    <div
                       key={r.lineNumber}
-                      className="hover:bg-slate-50/80 dark:hover:bg-white/[0.03] transition-colors"
+                      data-index={virtualRow.index}
+                      ref={importVirtualizer.measureElement}
+                      style={{
+                        position: "absolute",
+                        top: 0,
+                        left: 0,
+                        width: "100%",
+                        transform: `translateY(${virtualRow.start}px)`,
+                        willChange: "transform",
+                        gridTemplateColumns: IMPORT_PREVIEW_GRID_COLS,
+                      }}
+                      className="grid items-center gap-x-2 border-b border-slate-100 dark:border-white/[0.06] px-3 py-2 hover:bg-slate-50/80 dark:hover:bg-white/[0.03] transition-colors"
                     >
-                      <td className="p-2.5">
+                      <div className="flex items-center">
                         <UiRowSelector
                           disabled={!acc || Boolean(r.error)}
                           checked={checked}
                           onChange={() => {
-                            const next = new Set(selectedLines);
-                            if (checked) next.delete(r.lineNumber);
-                            else next.add(r.lineNumber);
-                            setSelectedLines(next);
+                            setSelectedLines((prev) => {
+                              const next = new Set(prev);
+                              if (next.has(r.lineNumber)) {
+                                next.delete(r.lineNumber);
+                              } else {
+                                next.add(r.lineNumber);
+                              }
+                              return next;
+                            });
                           }}
                         />
-                      </td>
-                      <td className="p-2.5 text-slate-400">{r.lineNumber}</td>
-                      <td data-no-i18n="true" className="p-2.5 font-medium">
-                        {acc ? acc.email : r.rawMasked}
-                      </td>
-                      <td className="p-2.5">
+                      </div>
+                      <div className="text-slate-400 tabular-nums">
+                        {r.lineNumber}
+                      </div>
+                      <div
+                        data-no-i18n="true"
+                        title={accountDisplayText}
+                        className="min-w-0 truncate font-medium"
+                      >
+                        {accountDisplayText}
+                      </div>
+                      <div className="min-w-0">
                         {acc ? <ProviderBadge provider={acc.provider} /> : "—"}
-                      </td>
-                      <td className="p-2.5">{r.authLabel || "—"}</td>
-                      <td className="p-2.5 text-slate-500">
-                        <div data-no-i18n="true">
-                          {acc
-                            ? acc.protocol === "graph"
-                              ? "Microsoft Graph"
-                              : `${acc.host}:${acc.port}`
-                            : "—"}
+                      </div>
+                      <div
+                        title={r.authLabel || undefined}
+                        className="min-w-0 truncate"
+                      >
+                        {r.authLabel || "—"}
+                      </div>
+                      <div className="min-w-0 text-slate-500">
+                        <div
+                          data-no-i18n="true"
+                          title={acc ? serverDisplayText : undefined}
+                          className="truncate"
+                        >
+                          {serverDisplayText}
                         </div>
                         {r.inlineProxy && (
                           <span
                             data-no-i18n="true"
-                            className="md-fs-2xs mt-0.5 inline-flex items-center gap-1 rounded bg-purple-500/15 px-1.5 py-0.5 font-mono font-semibold text-purple-700 dark:text-purple-300"
+                            title={`专属代理：${inlineProxyDisplayText}`}
+                            className="md-fs-2xs mt-0.5 inline-flex max-w-full items-center gap-1 rounded bg-purple-500/15 px-1.5 py-0.5 font-mono font-semibold text-purple-700 dark:text-purple-300 truncate"
                           >
                             <Globe className="h-2.5 w-2.5 shrink-0" />
-                            {`${r.inlineProxy.proxyType.toUpperCase()} ${r.inlineProxy.host}:${r.inlineProxy.port}`}
+                            <span className="truncate">
+                              {inlineProxyDisplayText}
+                            </span>
                           </span>
                         )}
-                      </td>
-                      <td className="p-2.5">
+                      </div>
+                      <div>
                         <span
                           className={`inline-block rounded px-1.5 py-0.5 text-[10px] font-semibold ${
                             r.confidence === "high"
@@ -1602,8 +1761,8 @@ export const ImportModal: React.FC<{
                               ? "中"
                               : "低"}
                         </span>
-                      </td>
-                      <td className="p-2.5">
+                      </div>
+                      <div className="min-w-0 break-words">
                         {r.error ? (
                           <span className="text-red-600 dark:text-red-400 font-semibold">
                             {r.error}
@@ -1617,12 +1776,12 @@ export const ImportModal: React.FC<{
                             校验通过
                           </span>
                         )}
-                      </td>
-                    </tr>
+                      </div>
+                    </div>
                   );
                 })}
-              </tbody>
-            </table>
+              </div>
+            </div>
           </div>
 
           <div className="flex flex-wrap items-center justify-between gap-3 border-t border-slate-200/70 dark:border-white/[0.08] px-5 py-3 bg-slate-50/60 dark:bg-white/[0.02] text-xs shrink-0">
@@ -2210,6 +2369,8 @@ function splitMailMergeLine(line: string, delimiter: "----" | "\t" | "," | ";"):
 
 function parseMailMergeRecipients(rawText: string): {
   rows: MailMergeRecipientRow[];
+  rowRawLines: string[];
+  headerRawLine: string | null;
   headerCols: string[];
   maxColCount: number;
 } {
@@ -2219,7 +2380,13 @@ function parseMailMergeRecipients(rawText: string): {
     .map((l) => l.trim())
     .filter(Boolean);
   if (lines.length === 0) {
-    return { rows: [], headerCols: [], maxColCount: 0 };
+    return {
+      rows: [],
+      rowRawLines: [],
+      headerRawLine: null,
+      headerCols: [],
+      maxColCount: 0,
+    };
   }
 
   const first = lines[0];
@@ -2241,9 +2408,11 @@ function parseMailMergeRecipients(rawText: string): {
   const headerCols = hasHeader
     ? firstCells.map((h, idx) => h.trim() || `col${idx + 1}`)
     : [];
+  const headerRawLine = hasHeader ? first : null;
   const dataLines = hasHeader ? lines.slice(1) : lines;
 
   const rows: MailMergeRecipientRow[] = [];
+  const rowRawLines: string[] = [];
   let maxColCount = 0;
 
   for (const line of dataLines) {
@@ -2263,15 +2432,18 @@ function parseMailMergeRecipients(rawText: string): {
       vars,
       cols: cells,
     });
+    rowRawLines.push(line);
   }
 
-  return { rows, headerCols, maxColCount };
+  return { rows, rowRawLines, headerRawLine, headerCols, maxColCount };
 }
 
 export const ComposeModal: React.FC<{
   senderAccounts: EmailAccount[];
   allAccounts?: EmailAccount[];
   initialSeed?: ComposeInitialSeed | null;
+  emailDarkAdapt?: boolean;
+  themeId?: ThemeId;
   onSent?: () => void;
   onClose: () => void;
   onToast: (msg: string) => void;
@@ -2279,6 +2451,8 @@ export const ComposeModal: React.FC<{
   senderAccounts,
   allAccounts = [],
   initialSeed,
+  emailDarkAdapt,
+  themeId,
   onSent,
   onClose,
   onToast,
@@ -2309,6 +2483,12 @@ export const ComposeModal: React.FC<{
   const [lastFocusedField, setLastFocusedField] = useState<"subject" | "body">(
     "body",
   );
+  const subjectInputRef = useRef<HTMLInputElement | null>(null);
+  const bodyTextareaRef = useRef<HTMLTextAreaElement | null>(null);
+  const selectionRangeRef = useRef<{
+    subject: { start: number; end: number } | null;
+    body: { start: number; end: number } | null;
+  }>({ subject: null, body: null });
   const csvFileInputRef = useRef<HTMLInputElement | null>(null);
 
   const [draftRestored, setDraftRestored] = useState<boolean>(
@@ -2338,6 +2518,79 @@ export const ComposeModal: React.FC<{
       : initialDraft?.editorMode ?? "plain",
   );
   const [previewHtml, setPreviewHtml] = useState(false);
+  const [previewInitialHeight, setPreviewInitialHeight] = useState<number>(210);
+  const [previewDarkAdapt, setPreviewDarkAdapt] = useState<boolean>(() => {
+    const isHostDark =
+      typeof document !== "undefined" &&
+      document.documentElement.classList.contains("dark");
+    return isHostDark ? (emailDarkAdapt ?? true) : Boolean(emailDarkAdapt);
+  });
+
+  useEffect(() => {
+    if (typeof document === "undefined") return;
+    const syncHostDark = () => {
+      const isDark = document.documentElement.classList.contains("dark");
+      setPreviewDarkAdapt(isDark ? (emailDarkAdapt ?? true) : false);
+    };
+    if (typeof MutationObserver === "undefined") return;
+    const mo = new MutationObserver(() => syncHostDark());
+    mo.observe(document.documentElement, {
+      attributes: true,
+      attributeFilter: ["class"],
+    });
+    return () => mo.disconnect();
+  }, [emailDarkAdapt]);
+
+  const toggleComposeHtmlPreview = () => {
+    if (!previewHtml) {
+      const el = bodyTextareaRef.current;
+      if (el) {
+        if (document.activeElement === el) {
+          captureFieldSelection("body", el);
+        }
+        const rectH = Math.round(
+          el.getBoundingClientRect().height || el.offsetHeight || 0,
+        );
+        if (rectH > 0) {
+          setPreviewInitialHeight(rectH);
+        }
+      }
+      setPreviewHtml(true);
+    } else {
+      setPreviewHtml(false);
+      window.requestAnimationFrame(() => {
+        const el = bodyTextareaRef.current;
+        if (el) {
+          el.focus();
+          const saved = selectionRangeRef.current.body;
+          if (saved) {
+            const len = el.value.length;
+            const s = Math.max(0, Math.min(len, saved.start));
+            const e = Math.max(s, Math.min(len, saved.end));
+            el.setSelectionRange(s, e);
+          }
+        }
+      });
+    }
+  };
+
+  const handleComposePreviewExternalLink = async (rawUrl: string) => {
+    const clean = rawUrl.trim();
+    if (!clean) return;
+    if (/\{\{[^{}]+\}\}/.test(clean)) {
+      onToast(`写信预览已只读拦截未渲染的变量宏链接：${clean}`);
+      return;
+    }
+    const ok = await dialog.confirm({
+      title: "写信预览链接安全确认",
+      message: `当前处于写信只读预览模式，确定要在系统默认浏览器中打开此外部链接吗？\n\n${clean}`,
+      confirmLabel: "在浏览器打开",
+      cancelLabel: "仅预览不打开",
+    });
+    if (ok) {
+      api.openExternalUrl(clean).catch(() => {});
+    }
+  };
   const [activeSingleSenderId, setActiveSingleSenderId] = useState<
     number | null
   >(() => senderAccounts[0]?.accountId ?? allAccounts[0]?.accountId ?? null);
@@ -2646,16 +2899,103 @@ export const ComposeModal: React.FC<{
     if (target) onToast(`已删除模板「${target.name}」`);
   };
 
+  const captureFieldSelection = (
+    field: "subject" | "body",
+    el: HTMLInputElement | HTMLTextAreaElement | null,
+  ) => {
+    if (!el) return;
+    const len = el.value.length;
+    const start = Math.max(0, Math.min(len, el.selectionStart ?? len));
+    const end = Math.max(start, Math.min(len, el.selectionEnd ?? start));
+    selectionRangeRef.current[field] = { start, end };
+  };
+
   const insertHtmlSnippet = (openTag: string, closeTag: string) => {
     setEditorMode("html");
-    setBody((prev) => `${prev}${openTag}${tr("内容")}${closeTag}`);
+    setPreviewHtml(false);
+    setLastFocusedField("body");
+    const liveEl = bodyTextareaRef.current;
+    if (liveEl && document.activeElement === liveEl) {
+      captureFieldSelection("body", liveEl);
+    }
+    const saved = selectionRangeRef.current.body;
+    const start = Math.max(0, Math.min(body.length, saved?.start ?? body.length));
+    const end = Math.max(start, Math.min(body.length, saved?.end ?? start));
+    const selectedText = body.slice(start, end);
+    const placeholder = tr("内容");
+    const inner = selectedText.length > 0 ? selectedText : placeholder;
+    const snippet = `${openTag}${inner}${closeTag}`;
+    const nextBody = `${body.slice(0, start)}${snippet}${body.slice(end)}`;
+    const nextSelStart =
+      selectedText.length > 0
+        ? start + snippet.length
+        : start + openTag.length;
+    const nextSelEnd =
+      selectedText.length > 0
+        ? start + snippet.length
+        : start + openTag.length + inner.length;
+    setBody(nextBody);
+    selectionRangeRef.current.body = { start: nextSelStart, end: nextSelEnd };
+    window.requestAnimationFrame(() => {
+      const target = bodyTextareaRef.current;
+      if (target) {
+        target.focus();
+        target.setSelectionRange(nextSelStart, nextSelEnd);
+      }
+    });
   };
 
   const insertMacroToken = (token: string) => {
     if (lastFocusedField === "subject") {
-      setSubject((prev) => `${prev}${token}`);
+      const liveEl = subjectInputRef.current;
+      if (liveEl && document.activeElement === liveEl) {
+        captureFieldSelection("subject", liveEl);
+      }
+      const saved = selectionRangeRef.current.subject;
+      const start = Math.max(
+        0,
+        Math.min(subject.length, saved?.start ?? subject.length),
+      );
+      const end = Math.max(
+        start,
+        Math.min(subject.length, saved?.end ?? start),
+      );
+      const nextSubj = `${subject.slice(0, start)}${token}${subject.slice(end)}`;
+      const caret = start + token.length;
+      setSubject(nextSubj);
+      selectionRangeRef.current.subject = { start: caret, end: caret };
+      window.requestAnimationFrame(() => {
+        const target = subjectInputRef.current;
+        if (target) {
+          target.focus();
+          target.setSelectionRange(caret, caret);
+        }
+      });
     } else {
-      setBody((prev) => `${prev}${token}`);
+      if (previewHtml) {
+        setPreviewHtml(false);
+      }
+      const liveEl = bodyTextareaRef.current;
+      if (liveEl && document.activeElement === liveEl) {
+        captureFieldSelection("body", liveEl);
+      }
+      const saved = selectionRangeRef.current.body;
+      const start = Math.max(
+        0,
+        Math.min(body.length, saved?.start ?? body.length),
+      );
+      const end = Math.max(start, Math.min(body.length, saved?.end ?? start));
+      const nextBody = `${body.slice(0, start)}${token}${body.slice(end)}`;
+      const caret = start + token.length;
+      setBody(nextBody);
+      selectionRangeRef.current.body = { start: caret, end: caret };
+      window.requestAnimationFrame(() => {
+        const target = bodyTextareaRef.current;
+        if (target) {
+          target.focus();
+          target.setSelectionRange(caret, caret);
+        }
+      });
     }
   };
 
@@ -2670,11 +3010,9 @@ export const ComposeModal: React.FC<{
       setMergeRawText(text);
       const parsed = parseMailMergeRecipients(text);
       onToast(
-        `已导入名单「${file.name}」：识别 ${parsed.rows.length} 位有效收件人${
-          parsed.headerCols.length > 0
-            ? `（表头变量：${parsed.headerCols.join(", ")}）`
-            : ""
-        }`,
+        parsed.headerCols.length > 0
+          ? `已导入名单「${file.name}」：识别 ${parsed.rows.length} 位有效收件人（表头变量：${parsed.headerCols.join(", ")}）`
+          : `已导入名单「${file.name}」：识别 ${parsed.rows.length} 位有效收件人`,
       );
     } catch (err) {
       onToast(`读取名单文件失败：${String(err)}`);
@@ -2690,6 +3028,55 @@ export const ComposeModal: React.FC<{
       .split("\n")
       .map((line) => `<p style="margin:0 0 8px">${line || "&nbsp;"}</p>`)
       .join("");
+  };
+
+  /** 为写信 HTML 实时预览包裹完整文档头、与主阅读器同等级别的离线安全 CSP 及现代系统无衬线排版 */
+  const buildSandboxedComposePreviewHtml = (): string => {
+    const raw = buildEffectiveHtml();
+    const cspMeta = `<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data: cid:; style-src 'unsafe-inline'; font-src 'none';">`;
+    const baseStyle = `<style id="maildesk-compose-preview-base">
+      *, *::before, *::after { box-sizing: border-box; }
+      html, body {
+        margin: 0;
+        padding: 0;
+        background-color: #ffffff;
+        color: #0f172a;
+        font-family: "Microsoft YaHei UI", "Segoe UI Variable Text", "Segoe UI", -apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", system-ui, sans-serif;
+        font-size: 14px;
+        line-height: 1.68;
+        word-break: break-word;
+        -webkit-font-smoothing: antialiased;
+      }
+      body {
+        padding: 14px 16px;
+      }
+      img { max-width: 100%; height: auto; }
+      a { color: #2563eb; text-decoration: underline; }
+      blockquote {
+        margin: 8px 0;
+        padding-left: 12px;
+        border-left: 3px solid #cbd5e1;
+        color: #475569;
+      }
+      pre, code {
+        font-family: "JetBrains Mono", "Cascadia Mono", Consolas, monospace;
+      }
+    </style>`;
+    if (/<html[\s>]/i.test(raw) || /<!doctype\s+html/i.test(raw)) {
+      const withHead = /<head[\s>]/i.test(raw)
+        ? raw.replace(
+            /<head([^>]*)>/i,
+            `<head$1><meta charset="utf-8">${cspMeta}${baseStyle}`,
+          )
+        : raw.replace(
+            /<html([^>]*)>/i,
+            `<html$1><head><meta charset="utf-8">${cspMeta}${baseStyle}</head>`,
+          );
+      return /<!doctype\s+html/i.test(withHead)
+        ? withHead
+        : `<!doctype html>${withHead}`;
+    }
+    return `<!doctype html><html><head><meta charset="utf-8">${cspMeta}${baseStyle}</head><body>${raw}</body></html>`;
   };
 
   const splitAddrs = (raw: string) =>
@@ -2785,13 +3172,11 @@ export const ComposeModal: React.FC<{
         minDelaySec: lowDelay,
         maxDelaySec: highDelay,
       });
-      onToast(
-        `轮换变量群发完成：成功 ${outcome.succeeded} / ${outcome.total}${
-          outcome.failed > 0 ? `，失败 ${outcome.failed}` : ""
-        }`,
-      );
       onSent?.();
       if (outcome.succeeded > 0 && outcome.failed === 0) {
+        onToast(
+          `轮换变量群发完成：成功 ${outcome.succeeded} / ${outcome.total}`,
+        );
         if (!initialSeed) {
           try {
             localStorage.removeItem(COMPOSE_DRAFT_STORAGE_KEY);
@@ -2800,6 +3185,31 @@ export const ComposeModal: React.FC<{
           }
         }
         onClose();
+      } else if (outcome.succeeded > 0 && outcome.failed > 0) {
+        const failedLines: string[] = [];
+        for (let i = 0; i < parsedMerge.rows.length; i++) {
+          const item = outcome.items[i];
+          const isOk =
+            item &&
+            (item.status === "success" || item.status === "partial_success");
+          if (!isOk) {
+            failedLines.push(
+              parsedMerge.rowRawLines[i] || parsedMerge.rows[i].cols.join(","),
+            );
+          }
+        }
+        const nextMergeText =
+          parsedMerge.headerRawLine && failedLines.length > 0
+            ? `${parsedMerge.headerRawLine}\n${failedLines.join("\n")}`
+            : failedLines.join("\n");
+        setMergeRawText(nextMergeText);
+        onToast(
+          `轮换变量群发部分完成：成功 ${outcome.succeeded} / ${outcome.total}（已自动保留 ${failedLines.length} 位未成功收件人，修正后可直接点击重试）`,
+        );
+      } else {
+        onToast(
+          `轮换变量群发未成功：成功 0 / ${outcome.total}，失败 ${outcome.failed}`,
+        );
       }
     } catch (e) {
       onToast(`轮换群发异常：${String(e)}`);
@@ -2869,9 +3279,9 @@ export const ComposeModal: React.FC<{
         (o) => o.status === "success" || o.status === "partial_success",
       ).length;
       onToast(
-        `发件完成：成功 ${okCount} / ${outcomes.length}${
-          outcomes[0] && okCount === 0 ? `（${outcomes[0].detail}）` : ""
-        }`,
+        outcomes[0] && okCount === 0
+          ? `发件完成：成功 ${okCount} / ${outcomes.length}（${outcomes[0].detail}）`
+          : `发件完成：成功 ${okCount} / ${outcomes.length}`,
       );
       onSent?.();
       if (okCount > 0) {
@@ -3029,7 +3439,7 @@ export const ComposeModal: React.FC<{
           </div>
         )}
 
-        {draftRestored && !initialSeed && composeMode === "standard" && (
+        {draftRestored && !initialSeed && (
           <div className="flex items-center justify-between gap-2 rounded-xl border border-amber-500/30 bg-amber-500/10 px-3 py-1.5 text-amber-800 dark:text-amber-300">
             <span className="md-fs-xs font-semibold">
               已自动恢复上次未发送的草稿（输入内容将实时自动暂存，发送成功后自动清除）
@@ -3284,6 +3694,7 @@ export const ComposeModal: React.FC<{
                   <button
                     key={m.token}
                     type="button"
+                    onMouseDown={(e) => e.preventDefault()}
                     onClick={() => insertMacroToken(m.token)}
                     className="md-fs-2xs rounded-lg border border-slate-200/85 dark:border-white/10 bg-white dark:bg-white/[0.05] px-2 py-0.5 font-mono text-slate-700 dark:text-slate-200 hover:border-[var(--md-accent)] md-hover-accent-text transition cursor-pointer"
                   >
@@ -3435,9 +3846,20 @@ export const ComposeModal: React.FC<{
             )}
           </AnimatePresence>
           <input
+            ref={subjectInputRef}
             value={subject}
-            onFocus={() => setLastFocusedField("subject")}
-            onChange={(e) => setSubject(e.target.value)}
+            onFocus={(e) => {
+              setLastFocusedField("subject");
+              captureFieldSelection("subject", e.currentTarget);
+            }}
+            onSelect={(e) => captureFieldSelection("subject", e.currentTarget)}
+            onKeyUp={(e) => captureFieldSelection("subject", e.currentTarget)}
+            onMouseUp={(e) => captureFieldSelection("subject", e.currentTarget)}
+            onBlur={(e) => captureFieldSelection("subject", e.currentTarget)}
+            onChange={(e) => {
+              setSubject(e.target.value);
+              captureFieldSelection("subject", e.currentTarget);
+            }}
             placeholder={
               composeMode === "merge"
                 ? "例如：您好 {{$2}}，您的专属激活码为 {{$3}}"
@@ -3485,6 +3907,7 @@ export const ComposeModal: React.FC<{
               <div className="flex items-center gap-1">
                 <button
                   type="button"
+                  onMouseDown={(e) => e.preventDefault()}
                   onClick={() => insertHtmlSnippet("<b>", "</b>")}
                   title="加粗"
                   className="rounded-lg border border-slate-200 dark:border-white/10 p-1 hover:bg-slate-100 dark:hover:bg-white/8 cursor-pointer"
@@ -3493,6 +3916,7 @@ export const ComposeModal: React.FC<{
                 </button>
                 <button
                   type="button"
+                  onMouseDown={(e) => e.preventDefault()}
                   onClick={() => insertHtmlSnippet("<i>", "</i>")}
                   title="斜体"
                   className="rounded-lg border border-slate-200 dark:border-white/10 p-1 hover:bg-slate-100 dark:hover:bg-white/8 cursor-pointer"
@@ -3501,6 +3925,7 @@ export const ComposeModal: React.FC<{
                 </button>
                 <button
                   type="button"
+                  onMouseDown={(e) => e.preventDefault()}
                   onClick={() =>
                     insertHtmlSnippet(
                       '<code style="background:#f1f5f9;padding:2px 6px;border-radius:4px">',
@@ -3514,6 +3939,7 @@ export const ComposeModal: React.FC<{
                 </button>
                 <button
                   type="button"
+                  onMouseDown={(e) => e.preventDefault()}
                   onClick={() =>
                     insertHtmlSnippet('<a href="https://example.com">', "</a>")
                   }
@@ -3522,9 +3948,37 @@ export const ComposeModal: React.FC<{
                 >
                   <Link2 className="h-3.5 w-3.5" />
                 </button>
+                {previewHtml && (
+                  <button
+                    type="button"
+                    onClick={() => setPreviewDarkAdapt((v) => !v)}
+                    title={
+                      previewDarkAdapt
+                        ? "当前为护眼暗色预览，点击切换原色白底纸张校对"
+                        : "当前为原色白底预览，点击切换护眼暗色预览"
+                    }
+                    className={`md-fs-xs inline-flex items-center gap-1 rounded-lg border px-2 py-0.5 font-semibold transition cursor-pointer ${
+                      previewDarkAdapt
+                        ? "border-indigo-500/35 bg-indigo-500/12 text-indigo-700 dark:text-indigo-300 hover:bg-indigo-500/20"
+                        : "border-slate-200 dark:border-white/10 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-white/8"
+                    }`}
+                  >
+                    {previewDarkAdapt ? (
+                      <>
+                        <Moon className="h-3 w-3 shrink-0" />
+                        <span>护眼暗色</span>
+                      </>
+                    ) : (
+                      <>
+                        <Sun className="h-3 w-3 shrink-0 text-amber-500" />
+                        <span>原色白底</span>
+                      </>
+                    )}
+                  </button>
+                )}
                 <button
                   type="button"
-                  onClick={() => setPreviewHtml((v) => !v)}
+                  onClick={toggleComposeHtmlPreview}
                   className={`md-fs-xs inline-flex items-center gap-1 rounded-lg border px-2 py-0.5 cursor-pointer ${
                     previewHtml
                       ? "md-active-pill md-text-accent border"
@@ -3538,27 +3992,58 @@ export const ComposeModal: React.FC<{
             )}
           </div>
 
-          {previewHtml && editorMode === "html" ? (
+          {previewHtml && editorMode === "html" && (
             <div
-              className="min-h-[160px] rounded-xl border border-slate-200 dark:border-white/10 bg-white text-slate-900 p-4 prose prose-sm max-w-none overflow-auto"
-              dangerouslySetInnerHTML={{ __html: buildEffectiveHtml() }}
-            />
-          ) : (
-            <textarea
-              rows={composeMode === "merge" ? 6 : 8}
-              value={body}
-              onFocus={() => setLastFocusedField("body")}
-              onChange={(e) => setBody(e.target.value)}
-              placeholder={
-                composeMode === "merge"
-                  ? "支持嵌入 {{email}}、{{$2}}、{{date}}、{{rand6}} 等变量宏，每位收件人独立渲染…"
-                  : editorMode === "html"
-                    ? "支持输入 HTML 标签或使用右上角快捷格式按钮…"
-                    : "输入邮件正文…"
-              }
-              className={`${INPUT_CLS} p-3 ${editorMode === "html" ? "font-mono" : ""}`}
-            />
+              className={`rounded-xl border overflow-hidden transition-colors ${
+                previewDarkAdapt
+                  ? "border-slate-300/80 dark:border-white/12 bg-slate-950/60"
+                  : "border-slate-200 dark:border-white/14 bg-white"
+              }`}
+            >
+              <IsolatedEmailFrame
+                html={buildSandboxedComposePreviewHtml()}
+                darkAdapt={previewDarkAdapt}
+                themeId={themeId}
+                autoHeight={{
+                  minPx: Math.max(160, Math.min(previewInitialHeight, 420)),
+                  maxPx: 420,
+                  initialPx: previewInitialHeight,
+                }}
+                onExternalLink={handleComposePreviewExternalLink}
+                onNotify={onToast}
+              />
+            </div>
           )}
+
+          <textarea
+            ref={bodyTextareaRef}
+            rows={composeMode === "merge" ? 6 : 8}
+            value={body}
+            onFocus={(e) => {
+              setLastFocusedField("body");
+              captureFieldSelection("body", e.currentTarget);
+            }}
+            onSelect={(e) => captureFieldSelection("body", e.currentTarget)}
+            onKeyUp={(e) => captureFieldSelection("body", e.currentTarget)}
+            onMouseUp={(e) => captureFieldSelection("body", e.currentTarget)}
+            onBlur={(e) => captureFieldSelection("body", e.currentTarget)}
+            onChange={(e) => {
+              setBody(e.target.value);
+              captureFieldSelection("body", e.currentTarget);
+            }}
+            placeholder={
+              composeMode === "merge"
+                ? "支持嵌入 {{email}}、{{$2}}、{{date}}、{{rand6}} 等变量宏，每位收件人独立渲染…"
+                : editorMode === "html"
+                  ? "支持输入 HTML 标签或使用右上角快捷格式按钮…"
+                  : "输入邮件正文…"
+            }
+            className={
+              previewHtml && editorMode === "html"
+                ? "hidden"
+                : `${INPUT_CLS} p-3 ${editorMode === "html" ? "font-mono" : ""}`
+            }
+          />
         </div>
 
         <div className="space-y-1.5">
@@ -3663,6 +4148,89 @@ export const ComposeModal: React.FC<{
 
 // ======================== 4. 多条件内容筛选、傻瓜截取与批量附件/激活弹窗 ========================
 
+const LongMatchCopyCapsule: React.FC<{
+  value: string;
+  onCopied?: (val: string) => void;
+}> = ({ value, onCopied }) => {
+  const [copied, setCopied] = useState(false);
+  const timerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (timerRef.current !== null) {
+        window.clearTimeout(timerRef.current);
+        timerRef.current = null;
+      }
+    };
+  }, []);
+
+  const handleCopy = async (e: React.MouseEvent) => {
+    e.stopPropagation();
+    try {
+      await api.writeClipboardText(value, true);
+      setCopied(true);
+      onCopied?.(value);
+      if (timerRef.current !== null) {
+        window.clearTimeout(timerRef.current);
+      }
+      timerRef.current = window.setTimeout(() => {
+        timerRef.current = null;
+        setCopied(false);
+      }, 1500);
+    } catch {
+      // ignore
+    }
+  };
+
+  return (
+    <motion.button
+      type="button"
+      whileTap={{ scale: 0.985 }}
+      onClick={handleCopy}
+      title={`点击一键复制完整命中内容：\n${value}`}
+      className={`group/lchip md-fs-xs inline-flex max-w-full items-center gap-1.5 rounded-lg border px-2 py-1 text-left font-mono font-semibold transition cursor-pointer ${
+        copied
+          ? "border-emerald-500/45 bg-emerald-500/18 text-emerald-700 dark:text-emerald-300"
+          : "border-emerald-500/28 bg-emerald-500/10 text-emerald-800 dark:text-emerald-300 hover:bg-emerald-500/18 hover:border-emerald-500/40"
+      }`}
+    >
+      <span
+        data-no-i18n="true"
+        className="line-clamp-2 break-all leading-snug"
+      >
+        {value}
+      </span>
+      <span className="inline-flex h-3.5 w-3.5 shrink-0 items-center justify-center">
+        <AnimatePresence mode="wait" initial={false}>
+          {copied ? (
+            <motion.span
+              key="copied"
+              initial={{ scale: 0.45, opacity: 0, rotate: -22 }}
+              animate={{ scale: 1, opacity: 1, rotate: 0 }}
+              exit={{ scale: 0.6, opacity: 0 }}
+              transition={SPRING_FAST}
+              className="inline-flex items-center justify-center"
+            >
+              <Check className="h-3 w-3 stroke-[2.75] text-emerald-500" />
+            </motion.span>
+          ) : (
+            <motion.span
+              key="copy"
+              initial={{ scale: 0.75, opacity: 0 }}
+              animate={{ scale: 1, opacity: 0.7 }}
+              exit={{ scale: 0.75, opacity: 0 }}
+              transition={{ duration: 0.11 }}
+              className="inline-flex items-center justify-center group-hover/lchip:opacity-100"
+            >
+              <Copy className="h-2.5 w-2.5" />
+            </motion.span>
+          )}
+        </AnimatePresence>
+      </span>
+    </motion.button>
+  );
+};
+
 export const ContentFilterModal: React.FC<{
   currentAccount: EmailAccount | null;
   onMessagesChanged?: () => void;
@@ -3696,6 +4264,22 @@ export const ContentFilterModal: React.FC<{
     null,
   );
   const [deletingMatched, setDeletingMatched] = useState(false);
+  const filterScrollRef = useRef<HTMLDivElement | null>(null);
+
+  const FILTER_HITS_GRID_COLS =
+    "minmax(11rem, 1.4fr) 5.2rem minmax(10.5rem, 1.45fr) minmax(9rem, 1.1fr) minmax(13rem, 1.85fr) 5.8rem";
+
+  const hitsVirtualizer = useVirtualizer({
+    count: hits.length,
+    getScrollElement: () => filterScrollRef.current,
+    getItemKey: (index) => {
+      const h = hits[index];
+      return h ? `${h.messageId}-${index}` : index;
+    },
+    estimateSize: () => 46,
+    measureElement: (el) => (el as HTMLElement).offsetHeight,
+    overscan: 14,
+  });
 
   const activeConditions = useMemo(
     () => conditions.filter((c) => c.value.trim().length > 0),
@@ -3795,6 +4379,7 @@ export const ContentFilterModal: React.FC<{
         catchAllRecipient: catchAllFilter.trim() || null,
       });
       setHits(res);
+      filterScrollRef.current?.scrollTo({ top: 0 });
       onToast(`筛选完成：共命中 ${res.length} 条结果`);
     } catch (e) {
       onToast(`筛选失败：${String(e)}`);
@@ -3844,9 +4429,9 @@ export const ContentFilterModal: React.FC<{
     try {
       const out = await api.batchVisitActionLinks(uniqueActionLinks, true);
       onToast(
-        `⚡ 批量静默激活完成：成功 ${out.succeeded} / ${out.total}${
-          out.failed > 0 ? `，异常 ${out.failed}` : ""
-        }`,
+        out.failed > 0
+          ? `⚡ 批量静默激活完成：成功 ${out.succeeded} / ${out.total}，异常 ${out.failed}`
+          : `⚡ 批量静默激活完成：成功 ${out.succeeded} / ${out.total}`,
       );
     } catch (e) {
       onToast(`批量静默请求失败：${String(e)}`);
@@ -3860,11 +4445,10 @@ export const ContentFilterModal: React.FC<{
     const batch = uniqueActionLinks.slice(0, 15);
     const confirmed = await dialog.confirm({
       title: "浏览器批量打开链接",
-      message: `即将在系统默认浏览器中批量打开 ${batch.length} 条提取链接${
+      message:
         uniqueActionLinks.length > 15
-          ? `（为防卡死单次最多打开前 15 条，超过数量建议使用“静默激活”）`
-          : ""
-      }。是否继续？`,
+          ? `即将在系统默认浏览器中批量打开 ${batch.length} 条提取链接（为防卡死单次最多打开前 15 条，超过数量建议使用“静默激活”）。是否继续？`
+          : `即将在系统默认浏览器中批量打开 ${batch.length} 条提取链接。是否继续？`,
       confirmLabel: "批量打开",
     });
     if (!confirmed) return;
@@ -4025,7 +4609,10 @@ export const ContentFilterModal: React.FC<{
             autoFocus={!isWarmup}
             value={query}
             onChange={(e) => setQuery(e.target.value)}
-            onKeyDown={(e) => e.key === "Enter" && canRun && handleRun()}
+            onKeyDown={(e) => {
+              if (e.nativeEvent.isComposing || e.keyCode === 229) return;
+              if (e.key === "Enter" && canRun) handleRun();
+            }}
             placeholder="输入关键词、域名/URL（自动提取完整链接）或正则表达式（也可留空仅按下方组合条件截取）…"
             className="md-input flex-1 min-w-[210px] rounded-xl border border-slate-200 dark:border-white/10 bg-slate-50 dark:bg-white/[0.04] px-3 py-1.5"
           />
@@ -4128,6 +4715,11 @@ export const ContentFilterModal: React.FC<{
                     <input
                       value={extractBefore}
                       onChange={(e) => setExtractBefore(e.target.value)}
+                      onKeyDown={(e) => {
+                        if (e.nativeEvent.isComposing || e.keyCode === 229)
+                          return;
+                        if (e.key === "Enter" && canRun) handleRun();
+                      }}
                       placeholder="例如：订单号：||金额： 或 code is "
                       className={INPUT_CLS}
                     />
@@ -4139,6 +4731,11 @@ export const ContentFilterModal: React.FC<{
                     <input
                       value={extractAfter}
                       onChange={(e) => setExtractAfter(e.target.value)}
+                      onKeyDown={(e) => {
+                        if (e.nativeEvent.isComposing || e.keyCode === 229)
+                          return;
+                        if (e.key === "Enter" && canRun) handleRun();
+                      }}
                       placeholder="例如：，||元 或 ."
                       className={INPUT_CLS}
                     />
@@ -4150,6 +4747,11 @@ export const ContentFilterModal: React.FC<{
                     <input
                       value={catchAllFilter}
                       onChange={(e) => setCatchAllFilter(e.target.value)}
+                      onKeyDown={(e) => {
+                        if (e.nativeEvent.isComposing || e.keyCode === 229)
+                          return;
+                        if (e.key === "Enter" && canRun) handleRun();
+                      }}
                       placeholder="例如：shop01@yourdomain.com"
                       className={INPUT_CLS}
                     />
@@ -4239,9 +4841,11 @@ export const ContentFilterModal: React.FC<{
                         onChange={(e) =>
                           handleUpdateCondition(idx, { value: e.target.value })
                         }
-                        onKeyDown={(e) =>
-                          e.key === "Enter" && canRun && handleRun()
-                        }
+                        onKeyDown={(e) => {
+                          if (e.nativeEvent.isComposing || e.keyCode === 229)
+                            return;
+                          if (e.key === "Enter" && canRun) handleRun();
+                        }}
                         placeholder="输入该字段匹配值…"
                         className="md-input flex-1 min-w-[160px] rounded-xl border border-slate-200 dark:border-white/10 bg-white dark:bg-white/[0.05] px-2.5 py-1"
                       />
@@ -4261,27 +4865,39 @@ export const ContentFilterModal: React.FC<{
         </AnimatePresence>
       </div>
 
-      <div className="flex-1 overflow-auto min-h-0">
-        <table className="w-full min-w-[46rem] text-left text-xs border-collapse">
-          <thead className="md-fs-sm sticky top-0 z-10 bg-slate-100/95 dark:bg-[#131b2e]/95 backdrop-blur text-slate-600 dark:text-slate-300 whitespace-nowrap">
-            <tr>
-              <th className="p-2.5">邮箱账号 / 子号</th>
-              <th className="p-2.5">文件夹</th>
-              <th className="p-2.5">邮件主题</th>
-              <th className="p-2.5">发件人</th>
-              <th className="p-2.5">提取 / 匹配内容</th>
-              <th className="p-2.5">时间</th>
-            </tr>
-          </thead>
-          <tbody className="divide-y divide-slate-100 dark:divide-white/[0.06]">
-            {hits.length === 0 ? (
-              <tr>
-                <td colSpan={6} className="p-12 text-center text-slate-400">
-                  输入关键词、前后特征词或组合条件后点击“开始筛选”
-                </td>
-              </tr>
-            ) : (
-              hits.map((h, i) => {
+      <div
+        ref={filterScrollRef}
+        className="flex-1 overflow-auto min-h-0 relative"
+      >
+        <div className="min-w-[56rem] min-h-full flex flex-col text-left text-xs">
+          <div
+            style={{ gridTemplateColumns: FILTER_HITS_GRID_COLS }}
+            className="md-fs-sm sticky top-0 z-10 grid items-center gap-x-2.5 border-b border-slate-200/75 dark:border-white/[0.08] bg-slate-100/95 dark:bg-[#131b2e]/95 backdrop-blur px-3 py-2.5 font-bold text-slate-600 dark:text-slate-300 whitespace-nowrap select-none"
+          >
+            <div>邮箱账号 / 子号</div>
+            <div>文件夹</div>
+            <div>邮件主题</div>
+            <div>发件人</div>
+            <div>提取 / 匹配内容</div>
+            <div>时间</div>
+          </div>
+
+          {hits.length === 0 ? (
+            <div className="flex flex-1 items-center justify-center p-12 text-center text-slate-400">
+              输入关键词、前后特征词或组合条件后点击“开始筛选”
+            </div>
+          ) : (
+            <div
+              style={{
+                height: `${hitsVirtualizer.getTotalSize()}px`,
+                width: "100%",
+                position: "relative",
+              }}
+            >
+              {hitsVirtualizer.getVirtualItems().map((virtualRow) => {
+                const i = virtualRow.index;
+                const h = hits[i];
+                if (!h) return null;
                 const subAddr =
                   h.catchAllRecipient &&
                   h.catchAllRecipient.toLowerCase() !==
@@ -4289,22 +4905,42 @@ export const ContentFilterModal: React.FC<{
                     ? h.catchAllRecipient
                     : "";
                 return (
-                  <tr
+                  <div
                     key={`${h.messageId}-${i}`}
-                    className="hover:bg-slate-50/80 dark:hover:bg-white/[0.03] select-text transition-colors"
+                    data-index={virtualRow.index}
+                    ref={hitsVirtualizer.measureElement}
+                    style={{
+                      position: "absolute",
+                      top: 0,
+                      left: 0,
+                      width: "100%",
+                      transform: `translateY(${virtualRow.start}px)`,
+                      willChange: "transform",
+                      gridTemplateColumns: FILTER_HITS_GRID_COLS,
+                    }}
+                    className="grid items-center gap-x-2.5 border-b border-slate-100 dark:border-white/[0.06] px-3 py-2 hover:bg-slate-50/80 dark:hover:bg-white/[0.03] select-text transition-colors"
                   >
-                    <td className="p-2.5 whitespace-nowrap">
-                      <div data-no-i18n="true" className="font-medium">
+                    <div className="min-w-0">
+                      <div
+                        data-no-i18n="true"
+                        title={h.accountEmail}
+                        className="truncate font-medium"
+                      >
                         {h.accountEmail}
                       </div>
                       {subAddr && (
-                        <span className="md-fs-2xs mt-0.5 inline-flex items-center gap-1 rounded bg-violet-500/15 px-1.5 py-0.5 font-mono font-semibold text-violet-700 dark:text-violet-300">
-                          <span>子号</span>
-                          <span data-no-i18n="true">{subAddr}</span>
+                        <span
+                          title={`泛解析 / 别名子号：${subAddr}`}
+                          className="md-fs-2xs mt-0.5 inline-flex max-w-full items-center gap-1 rounded bg-violet-500/15 px-1.5 py-0.5 font-mono font-semibold text-violet-700 dark:text-violet-300 truncate"
+                        >
+                          <span className="shrink-0">子号</span>
+                          <span data-no-i18n="true" className="truncate">
+                            {subAddr}
+                          </span>
                         </span>
                       )}
-                    </td>
-                    <td className="p-2.5 whitespace-nowrap">
+                    </div>
+                    <div className="min-w-0 whitespace-nowrap">
                       {classifyFolderKind(h.folder) === "junk" ? (
                         <span className="md-fs-xs rounded bg-amber-500/15 px-1.5 py-0.5 font-bold text-amber-600 dark:text-amber-300">
                           垃圾箱
@@ -4316,16 +4952,18 @@ export const ContentFilterModal: React.FC<{
                       ) : (
                         <span
                           data-no-i18n="true"
-                          className="md-fs-sm text-slate-500"
+                          title={h.folder || "INBOX"}
+                          className="md-fs-sm block truncate text-slate-500"
                         >
                           {h.folder || "INBOX"}
                         </span>
                       )}
-                    </td>
-                    <td className="p-2.5 max-w-[14rem]">
-                      <div className="flex items-center gap-1.5">
+                    </div>
+                    <div className="min-w-0">
+                      <div className="flex items-center gap-1.5 min-w-0">
                         <span
                           data-no-i18n={h.subject ? "true" : undefined}
+                          title={h.subject || tr("（无主题）")}
                           className="truncate"
                         >
                           {h.subject || "（无主题）"}
@@ -4337,34 +4975,50 @@ export const ContentFilterModal: React.FC<{
                           </span>
                         )}
                       </div>
-                    </td>
-                    <td
+                    </div>
+                    <div
                       data-no-i18n="true"
-                      className="p-2.5 max-w-[11rem] truncate"
+                      className="min-w-0 truncate"
+                      title={h.sender}
                     >
                       {h.sender}
-                    </td>
-                    <td className="p-2.5">
+                    </div>
+                    <div className="min-w-0">
                       <div className="flex flex-wrap items-center gap-1.5">
                         {h.captureGroups && h.captureGroups.length > 0 ? (
                           h.captureGroups.map((grp, gIdx) => (
                             <span
                               key={`${gIdx}-${grp}`}
-                              className="inline-flex items-center gap-1"
+                              className="inline-flex items-center gap-1 max-w-full"
                             >
                               <span
                                 data-no-i18n="true"
-                                className="md-fs-2xs rounded bg-indigo-500/12 px-1 py-0.5 font-mono font-bold text-indigo-600 dark:text-indigo-300"
+                                className="md-fs-2xs shrink-0 rounded bg-indigo-500/12 px-1 py-0.5 font-mono font-bold text-indigo-600 dark:text-indigo-300"
                               >
                                 {`$${gIdx + 1}`}
                               </span>
-                              <CopyChip
-                                compact
-                                value={grp || "—"}
-                                onCopied={(val) =>
-                                  onToast(`已复制分组 $${gIdx + 1}：${val}`)
-                                }
-                              />
+                              {(grp || "").length > 36 ? (
+                                <LongMatchCopyCapsule
+                                  value={grp}
+                                  onCopied={(val) =>
+                                    onToast(
+                                      `已复制分组 $${gIdx + 1}：${
+                                        val.length > 42
+                                          ? `${val.slice(0, 42)}…`
+                                          : val
+                                      }`,
+                                    )
+                                  }
+                                />
+                              ) : (
+                                <CopyChip
+                                  compact
+                                  value={grp || "—"}
+                                  onCopied={(val) =>
+                                    onToast(`已复制分组 $${gIdx + 1}：${val}`)
+                                  }
+                                />
+                              )}
                             </span>
                           ))
                         ) : h.matchedContent.length <= 36 &&
@@ -4375,12 +5029,16 @@ export const ContentFilterModal: React.FC<{
                             onCopied={(val) => onToast(`已复制：${val}`)}
                           />
                         ) : (
-                          <span
-                            data-no-i18n="true"
-                            className="md-text-accent font-mono break-all"
-                          >
-                            {h.matchedContent}
-                          </span>
+                          <LongMatchCopyCapsule
+                            value={h.matchedContent}
+                            onCopied={(val) =>
+                              onToast(
+                                `已复制：${
+                                  val.length > 42 ? `${val.slice(0, 42)}…` : val
+                                }`,
+                              )
+                            }
+                          />
                         )}
                         {h.note && (
                           <span
@@ -4400,19 +5058,19 @@ export const ContentFilterModal: React.FC<{
                           />
                         )}
                       </div>
-                    </td>
-                    <td
+                    </div>
+                    <div
                       title={formatFullLocalTime(h.receivedAt)}
-                      className="p-2.5 text-slate-400 whitespace-nowrap tabular-nums"
+                      className="text-slate-400 whitespace-nowrap tabular-nums"
                     >
                       {formatSmartLocalTime(h.receivedAt)}
-                    </td>
-                  </tr>
+                    </div>
+                  </div>
                 );
-              })
-            )}
-          </tbody>
-        </table>
+              })}
+            </div>
+          )}
+        </div>
       </div>
 
       <div className="flex flex-wrap items-center justify-between gap-2 border-t border-slate-200/70 dark:border-white/[0.08] px-5 py-3 bg-slate-50/60 dark:bg-white/[0.02] text-xs shrink-0">
@@ -4475,7 +5133,9 @@ export const ContentFilterModal: React.FC<{
                 <FolderOpen className="h-3.5 w-3.5" />
                 {exportingAtt
                   ? "导出附件中…"
-                  : `批量导出附件${totalMatchedAttachments > 0 ? ` (${totalMatchedAttachments})` : ""}`}
+                  : totalMatchedAttachments > 0
+                    ? `批量导出附件 (${totalMatchedAttachments})`
+                    : "批量导出附件"}
               </motion.button>
               <motion.button
                 whileTap={{ scale: 0.96 }}
@@ -4585,6 +5245,7 @@ export const MailViewerModal: React.FC<{
   onClose,
 }) => {
   useLocale();
+  const isWarmup = useIsModalWarmup();
   const [list, setList] = useState<MailMessageSummary[]>([]);
   const [folderTab, setFolderTab] = useState<
     "all" | "inbox" | "junk" | "sent"
@@ -4593,6 +5254,7 @@ export const MailViewerModal: React.FC<{
   const [activeMsgId, setActiveMsgId] = useState<number | null>(
     initialMessageId ?? null,
   );
+  const setSelectedId = setActiveMsgId;
   const activeMsgIdRef = useRef<number | null>(initialMessageId ?? null);
   activeMsgIdRef.current = activeMsgId;
   const [detail, setDetail] = useState<MailMessageDetail | null>(null);
@@ -4667,6 +5329,17 @@ export const MailViewerModal: React.FC<{
     }
   };
 
+  const clearActiveDetailPane = () => {
+    reqSeqRef.current += 1;
+    viewerTrSeqRef.current += 1;
+    setTranslating(false);
+    setShowingTranslation(false);
+    setTranslatedCache(null);
+    setLoadingImages(false);
+    setSelectedId(null);
+    setDetail(null);
+  };
+
   const loadList = async () => {
     const seq = ++loadSeqRef.current;
     const msgs = await api.listMessages(account.accountId, search, 500);
@@ -4682,14 +5355,13 @@ export const MailViewerModal: React.FC<{
       didApplyInitialMsgRef.current = true;
       const initTarget =
         initialMessageId != null &&
-        msgs.some((m) => m.messageId === initialMessageId)
+        visibleMsgs.some((m) => m.messageId === initialMessageId)
           ? initialMessageId
-          : (visibleMsgs[0]?.messageId ?? msgs[0]?.messageId);
+          : visibleMsgs[0]?.messageId;
       if (initTarget != null) {
         await openMessageInstant(initTarget, false);
       } else {
-        setActiveMsgId(null);
-        setDetail(null);
+        clearActiveDetailPane();
       }
       return;
     }
@@ -4701,10 +5373,13 @@ export const MailViewerModal: React.FC<{
     const nextId = visibleMsgs[0]?.messageId;
     if (nextId != null) {
       await openMessageInstant(nextId, false);
+    } else {
+      clearActiveDetailPane();
     }
   };
 
   useEffect(() => {
+    viewerLastIdxRef.current = null;
     void loadList();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [account.accountId, search]);
@@ -4715,16 +5390,30 @@ export const MailViewerModal: React.FC<{
   }, [list, folderTab]);
 
   useEffect(() => {
+    viewerLastIdxRef.current = null;
+    const visibleSet = new Set(filteredByTab.map((m) => m.messageId));
+    setViewerCheckedIds((prev) => {
+      if (prev.size === 0) return prev;
+      let changed = false;
+      const next = new Set<number>();
+      for (const id of prev) {
+        if (visibleSet.has(id)) next.add(id);
+        else changed = true;
+      }
+      return changed ? next : prev;
+    });
     if (!didApplyInitialMsgRef.current) return;
+    if (filteredByTab.length === 0) {
+      clearActiveDetailPane();
+      return;
+    }
     const curId = activeMsgIdRef.current;
     if (curId != null && filteredByTab.some((m) => m.messageId === curId)) {
       return;
     }
-    if (filteredByTab[0]) {
-      void openMessageInstant(filteredByTab[0].messageId, false);
-    }
+    void openMessageInstant(filteredByTab[0].messageId, false);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [folderTab]);
+  }, [folderTab, filteredByTab]);
 
   const viewerCheckedVisible = useMemo(
     () =>
@@ -4805,11 +5494,14 @@ export const MailViewerModal: React.FC<{
         return next;
       });
       if (detail && delSet.has(detail.summary.messageId)) {
-        if (remaining[0]) {
-          await openMessageInstant(remaining[0].messageId, false);
+        const remainingInTab =
+          folderTab === "all"
+            ? remaining
+            : remaining.filter((m) => classifyFolderKind(m.folder) === folderTab);
+        if (remainingInTab[0]) {
+          await openMessageInstant(remainingInTab[0].messageId, false);
         } else {
-          setActiveMsgId(null);
-          setDetail(null);
+          clearActiveDetailPane();
         }
       }
       setViewerDeleteTarget(null);
@@ -4938,7 +5630,13 @@ export const MailViewerModal: React.FC<{
                 </button>
               )}
             </div>
-            <LayoutGroup id="mail-viewer-folder-tabs">
+            <LayoutGroup
+              id={
+                isWarmup
+                  ? "mail-viewer-folder-tabs-warmup"
+                  : "mail-viewer-folder-tabs"
+              }
+            >
               <div className="md-fs-sm relative grid grid-cols-4 gap-0.5 rounded-xl bg-slate-100 dark:bg-white/[0.05] p-1">
                 {(
                   [
@@ -4961,7 +5659,7 @@ export const MailViewerModal: React.FC<{
                     >
                       {active && (
                         <motion.div
-                          layoutId="viewerFolderTab"
+                          layoutId={isWarmup ? undefined : "viewerFolderTab"}
                           transition={SPRING_FAST}
                           className="md-pane-1 absolute inset-0 rounded-lg shadow-2xs"
                         />
@@ -5134,13 +5832,26 @@ export const MailViewerModal: React.FC<{
         <div className="flex-1 flex flex-col min-w-0">
           {detail ? (
             (() => {
-              const viewerCacheKey = `${detail.summary.messageId}:${detail.sanitizedWebHtml.length}`;
-              const activeTr =
+              const translateTargetLang =
+                settings.translationLanguage || "zh-CN";
+              const viewerCacheKey = `${detail.summary.messageId}:${translateTargetLang}`;
+              const rawActiveTr =
                 showingTranslation &&
                 translatedCache &&
                 translatedCache.cacheKey === viewerCacheKey
                   ? translatedCache.result
                   : null;
+              const activeTr: TranslatedMailResult | null = rawActiveTr
+                ? rawActiveTr.usesHtml
+                  ? {
+                      ...rawActiveTr,
+                      html: syncHydratedImagesIntoTranslatedHtml(
+                        rawActiveTr.html,
+                        detail.sanitizedWebHtml,
+                      ),
+                    }
+                  : rawActiveTr
+                : null;
               const displayedSubject = activeTr
                 ? activeTr.subject
                 : detail.summary.subject;
@@ -6053,7 +6764,11 @@ export const CloseWindowModal: React.FC<{
   useLocale();
   const [remember, setRemember] = useState(false);
   return (
-    <ModalShell onClose={onCancel} maxWidthClass="max-w-md">
+    <ModalShell
+      onClose={onCancel}
+      maxWidthClass="max-w-md"
+      zIndexClass="z-[235]"
+    >
       <div className="p-5 space-y-4 text-xs">
         <div className="flex items-center justify-between">
           <h3 className="text-sm font-bold text-slate-900 dark:text-white">

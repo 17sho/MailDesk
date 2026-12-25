@@ -5,12 +5,13 @@ import React, {
   useRef,
   useState,
 } from "react";
+import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { open as openDialog, save as saveDialog } from "@tauri-apps/plugin-dialog";
 import { sendNotification } from "@tauri-apps/plugin-notification";
 import { AnimatePresence, motion } from "framer-motion";
-import { FileUp, Lock, ShieldCheck, Terminal, Unlock } from "lucide-react";
+import { FileUp, Lock, Puzzle, ShieldCheck, Terminal, Unlock } from "lucide-react";
 import { api } from "./api";
 import {
   AnimatedLaunchSplash,
@@ -20,6 +21,7 @@ import {
 import { DashboardTab } from "./components/DashboardTab";
 import {
   ModalWarmupContext,
+  ModalZIndexOverrideContext,
   SPRING_FAST,
   SPRING_SMOOTH,
   ToastStack,
@@ -29,6 +31,7 @@ import {
 import {
   CustomTitlebar,
   FramelessResizeGrips,
+  LockScreenTitlebar,
   SlimNavRail,
 } from "./components/WindowChrome";
 import { modCombo, PLATFORM_CRYPTO_BADGE } from "./platform";
@@ -350,27 +353,72 @@ export const App: React.FC = () => {
   const [animatingTabs, setAnimatingTabs] = useState<
     Set<"dashboard" | "workspace" | "plugins">
   >(() => new Set());
-  const tabAnimTimerRef = useRef<number | null>(null);
+  const tabAnimTimersRef = useRef<
+    Map<"dashboard" | "workspace" | "plugins", number>
+  >(new Map());
 
-  const setActiveTab = useCallback(
+  useEffect(() => {
+    return () => {
+      for (const tid of tabAnimTimersRef.current.values()) {
+        window.clearTimeout(tid);
+      }
+      tabAnimTimersRef.current.clear();
+    };
+  }, []);
+
+  const commitTabSwitch = useCallback(
     (next: "dashboard" | "workspace" | "plugins") => {
       if (next === "workspace") setWorkspaceMounted(true);
       if (next === "plugins") setPluginsMounted(true);
       const prev = activeTabRef.current;
-      if (prev !== next) {
-        activeTabRef.current = next;
-        setAnimatingTabs(new Set([prev, next]));
-        if (tabAnimTimerRef.current !== null) {
-          window.clearTimeout(tabAnimTimerRef.current);
+      if (prev === next) return;
+      activeTabRef.current = next;
+      setAnimatingTabs((prevSet) => new Set([...prevSet, prev, next]));
+
+      const scheduleTabSettle = (
+        tab: "dashboard" | "workspace" | "plugins",
+        delayMs: number,
+      ) => {
+        const oldTid = tabAnimTimersRef.current.get(tab);
+        if (oldTid !== undefined) {
+          window.clearTimeout(oldTid);
         }
-        tabAnimTimerRef.current = window.setTimeout(() => {
-          tabAnimTimerRef.current = null;
-          setAnimatingTabs((cur) => (cur.size === 0 ? cur : new Set()));
-        }, 620);
-        setActiveTabRaw(next);
-      }
+        const tid = window.setTimeout(() => {
+          tabAnimTimersRef.current.delete(tab);
+          setAnimatingTabs((cur) => {
+            if (!cur.has(tab)) return cur;
+            const nextSet = new Set(cur);
+            nextSet.delete(tab);
+            return nextSet;
+          });
+        }, delayMs);
+        tabAnimTimersRef.current.set(tab, tid);
+      };
+
+      scheduleTabSettle(prev, 260);
+      scheduleTabSettle(next, 620);
+      setActiveTabRaw(next);
     },
     [],
+  );
+
+  const setActiveTab = useCallback(
+    (next: "dashboard" | "workspace" | "plugins") => {
+      if (activeTabRef.current === next) return;
+      if (
+        next === "plugins" &&
+        !sharedLazyModules.get(loadPluginsModule)?.resolved
+      ) {
+        preloadPluginsTab()
+          .catch(() => {})
+          .finally(() => {
+            commitTabSwitch("plugins");
+          });
+        return;
+      }
+      commitTabSwitch(next);
+    },
+    [commitTabSwitch],
   );
   const [presets, setPresets] = useState<ProviderPreset[]>([]);
   const [overview, setOverview] = useState<DashboardOverview | null>(null);
@@ -433,7 +481,7 @@ export const App: React.FC = () => {
   const [modalsChunkReady, setModalsChunkReady] = useState(false);
   const [modalWarmupStep, setModalWarmupStep] = useState<number>(0);
   const modalWarmupDoneRef = useRef(false);
-  const [warmupHostEl, setWarmupHostEl] = useState<HTMLDivElement | null>(null);
+  const warmupHostRef = useRef<HTMLDivElement | null>(null);
   const [splashRunKey, setSplashRunKey] = useState(0);
   const bootSplashTimersRef = useRef<number[]>([]);
   const [bootSplashPhase, setBootSplashPhase] = useState<
@@ -480,7 +528,8 @@ export const App: React.FC = () => {
   const [importModal, setImportModal] = useState<{
     open: boolean;
     rows: ImportPreviewRow[] | null;
-  }>({ open: false, rows: null });
+    seq?: number;
+  }>({ open: false, rows: null, seq: 0 });
   const [composeState, setComposeState] = useState<{
     senders: EmailAccount[];
     seed?: ComposeInitialSeed | null;
@@ -562,17 +611,22 @@ export const App: React.FC = () => {
 
   // 应用级隐私 PIN 码锁屏与闲置自动上锁状态
   const [appLocked, setAppLocked] = useState(false);
+  const [hasLockPin, setHasLockPin] = useState(false);
   const [lockPinInput, setLockPinInput] = useState("");
   const [lockPinError, setLockPinError] = useState("");
   const [unlockingPin, setUnlockingPin] = useState(false);
   const lastUserActivityRef = useRef<number>(Date.now());
 
-  // 实时 2FA TOTP 动态码与 30 秒纪元同步（仅在存在 2FA 账号时启动 1Hz 秒针，每 30 秒边界批量拉取一次）
+  useEffect(() => {
+    setHasLockPin(Boolean(enterprise.appLockPinHash?.trim()));
+  }, [enterprise.appLockPinHash]);
+
+  // 实时 2FA TOTP 动态码与 30 秒纪元同步（1Hz 倒计时秒针已下沉至可见 TotpCountdownChip，App 仅在跨越 30 秒边界时更新一次纪元）
   const [totpPreviews, setTotpPreviews] = useState<
     Record<string, TotpLivePreview>
   >({});
-  const [totpNowSec, setTotpNowSec] = useState<number>(() =>
-    Math.floor(Date.now() / 1000),
+  const [totpEpoch30, setTotpEpoch30] = useState<number>(() =>
+    Math.floor(Date.now() / 30000),
   );
 
   // 供后台流式事件读取最新筛选与写信弹窗状态的稳定引用
@@ -592,6 +646,10 @@ export const App: React.FC = () => {
   const listReqSeqRef = useRef<number>(0);
   const latestSavedUiRef = useRef<UiPreferences>(ui);
   latestSavedUiRef.current = ui;
+  const previewUiDraftRef = useRef<UiPreferences | null>(null);
+  const [previewSplashThemeId, setPreviewSplashThemeId] =
+    useState<ThemeId | null>(null);
+  const themeTransitionSeqRef = useRef<number>(0);
 
   useEffect(() => {
     if (typeof document !== "undefined") {
@@ -608,7 +666,10 @@ export const App: React.FC = () => {
       }
       setRunningReaderPluginId(null);
       setReaderPluginResult(null);
+      setCommandPaletteOpen(false);
       window.dispatchEvent(new Event("maildesk-app-locked"));
+    } else if (typeof window !== "undefined") {
+      window.dispatchEvent(new Event("maildesk-app-unlocked"));
     }
   }, [appLocked]);
 
@@ -626,19 +687,41 @@ export const App: React.FC = () => {
         durationMs?: number;
       },
     ) => {
-      const id = `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+      const translatedMsg = tr(msg);
+      const translatedAction = opts?.actionLabel
+        ? tr(opts.actionLabel)
+        : undefined;
       const durationMs = opts?.durationMs ?? 3800;
-      setToasts((prev) => [
-        ...prev.slice(-5),
-        {
-          id,
-          message: tr(msg),
-          code: opts?.code,
-          actionLabel: opts?.actionLabel ? tr(opts.actionLabel) : undefined,
-          onAction: opts?.onAction,
-          durationMs,
-        },
-      ]);
+      setToasts((prev) => {
+        const latest = prev.length > 0 ? prev[prev.length - 1] : null;
+        if (
+          latest &&
+          latest.message === translatedMsg &&
+          (latest.code ?? undefined) === (opts?.code ?? undefined)
+        ) {
+          const refreshed: ToastItem = {
+            ...latest,
+            actionLabel: translatedAction ?? latest.actionLabel,
+            onAction: opts?.onAction ?? latest.onAction,
+            durationMs,
+            resetSeq: (latest.resetSeq ?? 0) + 1,
+          };
+          return [...prev.slice(0, -1), refreshed];
+        }
+        const id = `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+        return [
+          ...prev.slice(-5),
+          {
+            id,
+            message: translatedMsg,
+            code: opts?.code,
+            actionLabel: translatedAction,
+            onAction: opts?.onAction,
+            durationMs,
+            resetSeq: 0,
+          },
+        ];
+      });
     },
     [],
   );
@@ -650,12 +733,41 @@ export const App: React.FC = () => {
   );
   const emailDarkAdapt = ui.emailDarkMode !== "light";
 
-  // 应用主题属性与字号层级变量
+  // 应用主题属性与字号层级变量（若设置中心正在实时预览字号/字重草稿，优先保持草稿 DOM 字号不被主题/开场动画开关覆写）
   useEffect(() => {
     applyThemeToDom(ui.themeId);
-    applyFontPreferencesToDom(ui);
+    applyFontPreferencesToDom(previewUiDraftRef.current ?? ui);
     persistThemePrefsToLocalStorage(ui);
   }, [ui]);
+
+  // 在设置中心预览开场动画期间按 Esc 优先跳过开场动画遮罩，避免穿透关闭底层未保存的设置弹窗
+  useEffect(() => {
+    if (bootSplashPhase === "done") {
+      setPreviewSplashThemeId(null);
+      return;
+    }
+    if (!settingsOpen) return;
+    const onCaptureEsc = (e: KeyboardEvent) => {
+      if (e.key !== "Escape") return;
+      e.preventDefault();
+      e.stopPropagation();
+      e.stopImmediatePropagation();
+      setBootSplashPhase((prev) => {
+        if (prev === "playing" || prev === "prewarm") {
+          clearBootSplashTimers();
+          const tDone = window.setTimeout(
+            () => setBootSplashPhase("done"),
+            615,
+          );
+          bootSplashTimersRef.current = [tDone];
+          return "exiting";
+        }
+        return prev;
+      });
+    };
+    window.addEventListener("keydown", onCaptureEsc, true);
+    return () => window.removeEventListener("keydown", onCaptureEsc, true);
+  }, [bootSplashPhase, clearBootSplashTimers, settingsOpen]);
 
   // 实时监听 Windows 系统浅色 / 深色模式切换（当处于“跟随系统”模式时秒级自动响应）
   useEffect(() => {
@@ -692,9 +804,10 @@ export const App: React.FC = () => {
     };
   }, [ui.themeId]);
 
-  // 统一提交主题状态并触发纯 GPU 圆形光圈扩散过渡
+  // 统一提交主题状态并触发纯 GPU 圆形光圈扩散过渡（带过渡序号防旧 ViewTransition 回调覆写）
   const commitUiThemeWithRipple = useCallback(
     (nextUi: UiPreferences, origin: { x: number; y: number } | null) => {
+      const seq = ++themeTransitionSeqRef.current;
       persistThemePrefsToLocalStorage(nextUi);
       api.syncWindowThemeBg(nextUi.themeId).catch(() => {});
       if (nextUi.themeId === ui.themeId) {
@@ -703,12 +816,34 @@ export const App: React.FC = () => {
         return;
       }
       runThemeRippleTransition(origin, nextUi.themeId, () => {
+        if (themeTransitionSeqRef.current !== seq) {
+          applyThemeToDom(latestSavedUiRef.current.themeId);
+          return;
+        }
         setUi(nextUi);
         api.saveUiPreferences(nextUi).catch(() => {});
       });
     },
     [ui.themeId],
   );
+
+  // 原子级无竞态回滚实时外观/语言预览状态（不弹切换提示 Toast，作废任何在途 startViewTransition 回调）
+  const handleRestoreUiLive = useCallback((restoredUi: UiPreferences) => {
+    themeTransitionSeqRef.current += 1;
+    previewUiDraftRef.current = null;
+    const normUi = normalizeUiThemePreferences(restoredUi);
+    latestSavedUiRef.current = normUi;
+    setPreviewLanguage(null);
+    const nextLocale = resolveAppLocale(normUi.language);
+    setCurrentLocale(nextLocale, true);
+    applyThemeToDom(normUi.themeId);
+    applyFontPreferencesToDom(normUi);
+    persistThemePrefsToLocalStorage(normUi);
+    setUi(normUi);
+    api.syncWindowThemeBg(normUi.themeId).catch(() => {});
+    api.syncAppLanguage(nextLocale).catch(() => {});
+    api.saveUiPreferences(normUi).catch(() => {});
+  }, []);
 
   const handleSelectThemeWithRipple = useCallback(
     (nextThemeId: ThemeId, origin: { x: number; y: number }) => {
@@ -799,7 +934,9 @@ export const App: React.FC = () => {
 
         setPresets(snap.presets);
         setEnterprise(snap.enterprise);
-        if (snap.enterprise.appLockPinHash?.trim()) {
+        const bootHasPin = Boolean(snap.enterprise.appLockPinHash?.trim());
+        setHasLockPin(bootHasPin);
+        if (bootHasPin) {
           setAppLocked(true);
         } else {
           api.getPluginWorkspace().then(setPluginSnapshot).catch(() => {});
@@ -947,6 +1084,28 @@ export const App: React.FC = () => {
     reloadMessages(selectedAccountId, messageQuery);
   }, [selectedAccountId, messageQuery, reloadMessages]);
 
+  const queryAppLockStatus = useCallback(async (): Promise<{
+    locked: boolean;
+    hasPin: boolean;
+  }> => {
+    const maybeGetStatus = (
+      api as unknown as {
+        getAppLockStatus?: () => Promise<{ locked: boolean; hasPin: boolean }>;
+      }
+    ).getAppLockStatus;
+    if (typeof maybeGetStatus === "function") {
+      return maybeGetStatus();
+    }
+    try {
+      return await invoke<{ locked: boolean; hasPin: boolean }>(
+        "get_app_lock_status_cmd",
+      );
+    } catch {
+      const traySt = await api.getTrayMenuState();
+      return { locked: traySt.appLocked, hasPin: traySt.hasLockPin };
+    }
+  }, []);
+
   const restoreEncryptedBackupFromPath = useCallback(
     async (filePath: string) => {
       const pw = await dialog.prompt({
@@ -959,13 +1118,26 @@ export const App: React.FC = () => {
       if (!pw?.value) return;
       try {
         const out = await api.importEncryptedBackup(filePath, pw.value);
+        const lockSt = await queryAppLockStatus();
+        if (lockSt.locked) {
+          setHasLockPin(Boolean(lockSt.hasPin || true));
+          setLockPinInput("");
+          setLockPinError("");
+          setAppLocked(true);
+          showToast("加密备份已成功恢复，请输入备份包的隐私 PIN 码解锁", {
+            durationMs: 5600,
+          });
+          return;
+        }
         const [ent, uiPref, hidden] = await api.getAllSettings();
         const normUi = normalizeUiThemePreferences(uiPref);
+        latestSavedUiRef.current = normUi;
         setEnterprise(ent);
+        setHasLockPin(Boolean(ent.appLockPinHash?.trim()));
         setUi(normUi);
         applyThemeToDom(normUi.themeId);
         applyFontPreferencesToDom(normUi);
-        setCurrentLocale(resolveAppLocale(normUi.language));
+        setCurrentLocale(resolveAppLocale(normUi.language), true);
         persistThemePrefsToLocalStorage(normUi);
         api.syncWindowThemeBg(normUi.themeId).catch(() => {});
         setHiddenColumns(hidden);
@@ -983,6 +1155,7 @@ export const App: React.FC = () => {
     [
       dialog,
       messageQuery,
+      queryAppLockStatus,
       reloadCoreData,
       reloadMessages,
       selectedAccountId,
@@ -1144,9 +1317,9 @@ export const App: React.FC = () => {
           messageQueryRef.current,
         );
         const toastText = p.code
-          ? `⚡ 秒级接码 [${p.email}]${
-              p.autoCopied ? "（验证码已自动复制）" : ""
-            }`
+          ? p.autoCopied
+            ? `⚡ 秒级接码 [${p.email}]（验证码已自动复制）`
+            : `⚡ 秒级接码 [${p.email}]`
           : `⚡ 实时新邮件 [${p.email}]：${p.subject || "刚刚收到新邮件"}`;
         showToast(toastText, {
           code: p.code ?? undefined,
@@ -1218,6 +1391,21 @@ export const App: React.FC = () => {
     track(
       listen<EnterpriseSettings>("enterprise-settings-updated", (ev) => {
         setEnterprise(ev.payload);
+        setHasLockPin(Boolean(ev.payload.appLockPinHash?.trim()));
+      }),
+    );
+
+    track(
+      listen<UiPreferences>("ui-preferences-restored", (ev) => {
+        const normUi = normalizeUiThemePreferences(ev.payload);
+        latestSavedUiRef.current = normUi;
+        setPreviewLanguage(null);
+        setUi(normUi);
+        applyThemeToDom(normUi.themeId);
+        applyFontPreferencesToDom(normUi);
+        setCurrentLocale(resolveAppLocale(normUi.language), true);
+        persistThemePrefsToLocalStorage(normUi);
+        api.syncWindowThemeBg(normUi.themeId).catch(() => {});
       }),
     );
 
@@ -1225,6 +1413,7 @@ export const App: React.FC = () => {
       listen<boolean>("app-lock-state-changed", (ev) => {
         const locked = Boolean(ev.payload);
         if (locked) {
+          setHasLockPin(true);
           setLockPinInput("");
           setLockPinError("");
           setIsDraggingFile(false);
@@ -1256,6 +1445,10 @@ export const App: React.FC = () => {
     track(
       listen<boolean>("window-visibility-changed", (ev) => {
         document.documentElement.dataset.hibernated = ev.payload ? "0" : "1";
+        if (ev.payload && !appLockedRef.current) {
+          const freshEpoch = Math.floor(Date.now() / 30000);
+          setTotpEpoch30((prev) => (prev === freshEpoch ? prev : freshEpoch));
+        }
       }),
     );
 
@@ -1350,49 +1543,160 @@ export const App: React.FC = () => {
         }
         if (kind === "drop") {
           setIsDraggingFile(false);
-          const path = event.payload.paths[0];
-          if (!path) return;
-          const low = path.toLowerCase();
-          const isPluginTabJson =
-            activeTabRef.current === "plugins" && low.endsWith(".json");
-          if (
-            low.endsWith(".zip") ||
-            low.endsWith(".js") ||
-            low.endsWith(".mjs") ||
-            isPluginTabJson
-          ) {
-            try {
-              const [importedName, nextSnap] =
-                await api.importLocalPlugin(path);
-              setPluginSnapshot(nextSnap);
+          const droppedPaths = (event.payload.paths ?? []).filter(Boolean);
+          if (droppedPaths.length === 0) return;
+
+          const pluginFiles: string[] = [];
+          const accountFiles: string[] = [];
+          const backupFiles: string[] = [];
+          const emlFiles: string[] = [];
+          let unsupportedCount = 0;
+
+          for (const p of droppedPaths) {
+            const low = p.toLowerCase();
+            const isManifestJson = /(?:^|[\\/])manifest\.json$/i.test(p);
+            const isPluginTabJson =
+              activeTabRef.current === "plugins" && low.endsWith(".json");
+            if (
+              low.endsWith(".zip") ||
+              low.endsWith(".js") ||
+              low.endsWith(".mjs") ||
+              isManifestJson ||
+              isPluginTabJson
+            ) {
+              pluginFiles.push(p);
+            } else if (
+              low.endsWith(".txt") ||
+              low.endsWith(".csv") ||
+              low.endsWith(".json")
+            ) {
+              accountFiles.push(p);
+            } else if (low.endsWith(".mdbak")) {
+              backupFiles.push(p);
+            } else if (low.endsWith(".eml")) {
+              emlFiles.push(p);
+            } else {
+              unsupportedCount += 1;
+            }
+          }
+
+          if (pluginFiles.length > 0) {
+            const importedNames: string[] = [];
+            let latestSnap: PluginWorkspaceSnapshot | null = null;
+            let firstErr: unknown = null;
+            for (const p of pluginFiles) {
+              try {
+                const [importedName, nextSnap] =
+                  await api.importLocalPlugin(p);
+                importedNames.push(importedName);
+                latestSnap = nextSnap;
+              } catch (e) {
+                if (!firstErr) firstErr = e;
+              }
+            }
+            if (latestSnap) {
+              setPluginSnapshot(latestSnap);
               setActiveTab("plugins");
-              showToast(`🎉 已成功拖入安装插件「${importedName}」`);
-            } catch (e) {
-              showToast(`导入插件失败：${String(e)}`);
             }
-          } else if (
-            low.endsWith(".txt") ||
-            low.endsWith(".csv") ||
-            low.endsWith(".json")
-          ) {
-            try {
-              const rows = await api.previewImportFile(path);
-              setImportModal({ open: true, rows });
-            } catch (e) {
-              showToast(`导入文件解析失败：${String(e)}`);
+            if (pluginFiles.length === 1) {
+              if (importedNames.length === 1) {
+                showToast(`🎉 已成功拖入安装插件「${importedNames[0]}」`);
+              } else if (firstErr) {
+                showToast(`导入插件失败：${String(firstErr)}`);
+              }
+            } else if (importedNames.length > 0 && !firstErr) {
+              showToast(
+                `🎉 已批量安装 ${importedNames.length} 个插件：${importedNames.join("、")}`,
+              );
+            } else if (importedNames.length > 0 && firstErr) {
+              showToast(
+                `已安装 ${importedNames.length}/${pluginFiles.length} 个插件（部分失败：${String(firstErr)}）`,
+              );
+            } else if (firstErr) {
+              showToast(`导入插件失败：${String(firstErr)}`);
             }
-          } else if (low.endsWith(".mdbak")) {
-            await restoreEncryptedBackupFromPath(path);
-          } else if (low.endsWith(".eml")) {
+          }
+
+          if (accountFiles.length > 0) {
+            if (accountFiles.length === 1) {
+              try {
+                const rows = await api.previewImportFile(accountFiles[0]);
+                setImportModal((prev) => ({
+                  open: true,
+                  rows,
+                  seq: (prev.seq ?? 0) + 1,
+                }));
+              } catch (e) {
+                showToast(`导入文件解析失败：${String(e)}`);
+              }
+            } else {
+              const mergedRows: ImportPreviewRow[] = [];
+              let parsedFiles = 0;
+              let firstErr: unknown = null;
+              for (const p of accountFiles) {
+                try {
+                  const fileRows = await api.previewImportFile(p);
+                  parsedFiles += 1;
+                  for (const r of fileRows) {
+                    mergedRows.push({
+                      ...r,
+                      lineNumber: mergedRows.length + 1,
+                    });
+                  }
+                } catch (e) {
+                  if (!firstErr) firstErr = e;
+                }
+              }
+              if (parsedFiles > 0) {
+                setImportModal((prev) => ({
+                  open: true,
+                  rows: mergedRows,
+                  seq: (prev.seq ?? 0) + 1,
+                }));
+                if (firstErr) {
+                  showToast(
+                    `已合并解析 ${parsedFiles}/${accountFiles.length} 个账号文件（部分文件读取失败：${String(firstErr)}）`,
+                  );
+                } else {
+                  showToast(
+                    `📂 已合并解析 ${parsedFiles} 个文件，共 ${mergedRows.length} 行待导入记录`,
+                  );
+                }
+              } else if (firstErr) {
+                showToast(`导入文件解析失败：${String(firstErr)}`);
+              }
+            }
+          }
+
+          if (emlFiles.length > 0) {
             try {
-              const emlDetail = await api.parseLocalEmlFile(path);
+              const emlDetail = await api.parseLocalEmlFile(emlFiles[0]);
               setStandaloneEmlDetail(emlDetail);
+              if (emlFiles.length >= 2) {
+                showToast(
+                  `已打开首封 .eml 邮件原件（共拖入 ${emlFiles.length} 封）`,
+                );
+              }
             } catch (e) {
               showToast(`解析 .eml 邮件失败：${String(e)}`);
             }
-          } else {
+          }
+
+          if (backupFiles.length > 0) {
+            await restoreEncryptedBackupFromPath(backupFiles[0]);
+          }
+
+          if (
+            pluginFiles.length === 0 &&
+            accountFiles.length === 0 &&
+            emlFiles.length === 0 &&
+            backupFiles.length === 0 &&
+            unsupportedCount > 0
+          ) {
             showToast(
-              "支持拖入 .txt / .csv / .json 账号文件、.eml 邮件原件或 .mdbak 加密迁移包",
+              activeTabRef.current === "plugins"
+                ? "支持 .zip 压缩包、单文件 .js 或 manifest.json"
+                : "支持拖入 .txt / .csv / .json 账号文件、.eml 邮件原件或 .mdbak 加密迁移包",
             );
           }
         }
@@ -1547,8 +1851,6 @@ export const App: React.FC = () => {
     );
   }, [enterprise.proxyFetchEnabled, showToast]);
 
-  const hasLockPin = Boolean(enterprise.appLockPinHash?.trim());
-
   const handleLockApp = useCallback(() => {
     if (!hasLockPin) return;
     setLockPinInput("");
@@ -1565,8 +1867,9 @@ export const App: React.FC = () => {
     try {
       const ok = await api.verifyAppLockPin(lockPinInput.trim());
       if (ok) {
-        const [recentLogs] = await Promise.all([
+        const [recentLogs, allSettings] = await Promise.all([
           api.getRecentLogs().catch(() => [] as string[]),
+          api.getAllSettings().catch(() => null),
           api.getPluginWorkspace().then(setPluginSnapshot).catch(() => {}),
           reloadCoreData().catch(() => {}),
           reloadMessages(
@@ -1574,6 +1877,20 @@ export const App: React.FC = () => {
             messageQueryRef.current,
           ).catch(() => {}),
         ]);
+        if (allSettings) {
+          const [ent, uiPref, hidden] = allSettings;
+          const normUi = normalizeUiThemePreferences(uiPref);
+          latestSavedUiRef.current = normUi;
+          setEnterprise(ent);
+          setHasLockPin(Boolean(ent.appLockPinHash?.trim()));
+          setUi(normUi);
+          applyThemeToDom(normUi.themeId);
+          applyFontPreferencesToDom(normUi);
+          setCurrentLocale(resolveAppLocale(normUi.language), true);
+          persistThemePrefsToLocalStorage(normUi);
+          api.syncWindowThemeBg(normUi.themeId).catch(() => {});
+          setHiddenColumns(hidden);
+        }
         setLogs(recentLogs);
         api
           .takePendingLaunchEml()
@@ -1612,6 +1929,7 @@ export const App: React.FC = () => {
     window.addEventListener("mousedown", bump, { passive: true });
     window.addEventListener("keydown", bump, { passive: true });
     window.addEventListener("wheel", bump, { passive: true });
+    window.addEventListener("maildesk-iframe-pointerdown", bump);
     const limitMs = autoMins * 60_000;
     const timer = window.setInterval(() => {
       if (Date.now() - lastUserActivityRef.current >= limitMs) {
@@ -1624,10 +1942,11 @@ export const App: React.FC = () => {
       window.removeEventListener("mousedown", bump);
       window.removeEventListener("keydown", bump);
       window.removeEventListener("wheel", bump);
+      window.removeEventListener("maildesk-iframe-pointerdown", bump);
     };
   }, [appLocked, enterprise.appLockAutoMinutes, handleLockApp, hasLockPin]);
 
-  // 实时 2FA TOTP 30 秒纪元刷新（零冗余轮询：仅在跨越 30 秒边界或 2FA 账号集合变更时请求一次 Rust）
+  // 实时 2FA TOTP 30 秒纪元刷新（零全树秒级重绘：仅在跨越 30 秒边界时更新一次 totpEpoch30，锁屏或托盘休眠时彻底跳过轮询）
   const totpAccountIds = useMemo(
     () =>
       accounts
@@ -1636,28 +1955,47 @@ export const App: React.FC = () => {
     [accounts],
   );
   const totpAccountKey = totpAccountIds.join(",");
-  const totpEpoch30 = Math.floor(totpNowSec / 30);
-  const totpRemainingSec = 30 - (totpNowSec % 30);
 
   useEffect(() => {
     if (!totpAccountKey) {
       setTotpPreviews({});
       return;
     }
-    const timer = window.setInterval(() => {
-      setTotpNowSec(Math.floor(Date.now() / 1000));
-    }, 1000);
-    return () => window.clearInterval(timer);
-  }, [totpAccountKey]);
+    if (appLocked) return;
+    const checkEpochBoundary = () => {
+      if (
+        document.hidden ||
+        document.documentElement.getAttribute("data-hibernated") === "1"
+      ) {
+        return;
+      }
+      const nextEpoch = Math.floor(Date.now() / 30000);
+      setTotpEpoch30((prev) => (prev === nextEpoch ? prev : nextEpoch));
+    };
+    checkEpochBoundary();
+    const timer = window.setInterval(checkEpochBoundary, 1000);
+    const onVis = () => checkEpochBoundary();
+    document.addEventListener("visibilitychange", onVis);
+    return () => {
+      window.clearInterval(timer);
+      document.removeEventListener("visibilitychange", onVis);
+    };
+  }, [appLocked, totpAccountKey]);
 
   useEffect(() => {
-    if (!totpAccountKey) return;
+    if (!totpAccountKey || appLocked) return;
+    if (
+      typeof document !== "undefined" &&
+      document.documentElement.getAttribute("data-hibernated") === "1"
+    ) {
+      return;
+    }
     const ids = totpAccountKey.split(",").map(Number).filter(Boolean);
     api
       .getAccountsTotpPreviews(ids)
       .then(setTotpPreviews)
       .catch(() => {});
-  }, [totpAccountKey, totpEpoch30]);
+  }, [appLocked, totpAccountKey, totpEpoch30]);
 
   const installedICloudHmePlugin = useMemo(
     () =>
@@ -1713,7 +2051,16 @@ export const App: React.FC = () => {
     const hiddenAccs = accounts.filter(
       (a) => a.accountId != null && hiddenICloudHmeIds.has(a.accountId),
     );
-    if (hiddenAccs.length === 0) return overview;
+    const filteredRecent = overview.recentMessages.filter(
+      (m) => m.accountId == null || !hiddenICloudHmeIds.has(m.accountId),
+    );
+    // 后端 dashboard_overview 与 list_accounts 现已在停用插件时统一排除 icloud_hme 虚拟账号；
+    // 仅当 accounts 数组中仍残留未刷新掉的隐藏账号且 overview.totalAccounts >= accounts.length 时才执行过渡期扣减，杜绝双重扣减归零
+    if (hiddenAccs.length === 0 || overview.totalAccounts < accounts.length) {
+      return filteredRecent.length === overview.recentMessages.length
+        ? overview
+        : { ...overview, recentMessages: filteredRecent };
+    }
     const nextStatusCounts: Record<string, number> = {
       ...overview.statusCounts,
     };
@@ -1737,9 +2084,7 @@ export const App: React.FC = () => {
       healthyAccounts: Math.max(0, overview.healthyAccounts - hiddenHealthy),
       abnormalAccounts: Math.max(0, overview.abnormalAccounts - hiddenAbnormal),
       statusCounts: nextStatusCounts,
-      recentMessages: overview.recentMessages.filter(
-        (m) => m.accountId == null || !hiddenICloudHmeIds.has(m.accountId),
-      ),
+      recentMessages: filteredRecent,
     };
   }, [accounts, hiddenICloudHmeIds, overview]);
 
@@ -1781,16 +2126,22 @@ export const App: React.FC = () => {
     commandPaletteOpen || hasActiveNonPaletteModal,
   );
 
-  // 全局键盘快捷键（含 Ctrl+K 命令面板、Ctrl+L 立即锁屏、Ctrl+Shift+L 运行日志）
+  // 全局键盘快捷键（含 Ctrl+K 命令面板、Ctrl+, 系统设置、Ctrl+L 立即锁屏、Ctrl+Shift+L 运行日志）
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (!e.ctrlKey && !e.metaKey) return;
+      if (e.altKey) return;
       if (appLocked) return;
       const k = e.key.toLowerCase();
       if (k === "k") {
         if (!commandPaletteOpen && hasActiveNonPaletteModal) return;
         e.preventDefault();
         setCommandPaletteOpen((v) => !v);
+      } else if (e.key === "," && !e.shiftKey) {
+        if (hasActiveNonPaletteModal && !settingsOpen) return;
+        e.preventDefault();
+        setCommandPaletteOpen(false);
+        setSettingsOpen(true);
       } else if (k === "n") {
         if (hasActiveNonPaletteModal) return;
         e.preventDefault();
@@ -1821,7 +2172,7 @@ export const App: React.FC = () => {
         } else {
           showToast("请先添加至少一个邮箱账号后再写信");
         }
-      } else if (k === "r") {
+      } else if (k === "r" && !e.shiftKey) {
         if (hasActiveNonPaletteModal) return;
         e.preventDefault();
         if (!fetchRunning) handleStartFetch([]);
@@ -1851,6 +2202,7 @@ export const App: React.FC = () => {
     hasLockPin,
     realSendableAccounts,
     selectedAccountId,
+    settingsOpen,
     showToast,
   ]);
 
@@ -2482,6 +2834,15 @@ export const App: React.FC = () => {
         return;
       }
 
+      // 最大化全屏态仅允许在顶栏 <header>、左侧主导航栏 <aside> 或底部状态栏 <footer> 的空白处拖动，
+      // 严禁在中间主内容画布 <main>（Bento 卡片、SVG 图表空白处、空列表区）按住滑动 3px 误触“撕下”全屏窗口
+      if (
+        windowMaximized &&
+        (target.closest("main") || !target.closest("header, aside, footer"))
+      ) {
+        return;
+      }
+
       let node: Element | null = target;
       while (node && node !== document.documentElement) {
         if (node instanceof HTMLElement) {
@@ -2546,7 +2907,7 @@ export const App: React.FC = () => {
       window.addEventListener("mouseup", cleanup, true);
       window.addEventListener("blur", cleanup, { once: true });
     },
-    [],
+    [windowMaximized],
   );
 
   const TAB_STAGE_ENTER = {
@@ -2739,8 +3100,11 @@ export const App: React.FC = () => {
       {/* 无边框窗口八向宽热区缩放手柄 */}
       <FramelessResizeGrips maximized={windowMaximized} />
 
-      {/* 顶栏 + 主画布一体化舞台壳层（保持零变换静止以消除二级弹窗唤起时的全屏重栅格化掉帧） */}
-      <div className="md-stage-shell flex flex-1 flex-col min-h-0 overflow-hidden">
+      {/* 顶栏 + 主画布一体化舞台壳层（锁屏时标记 inert 防 Tab 键焦点落入底层，保持零变换静止以消除二级弹窗唤起时的全屏重栅格化掉帧） */}
+      <div
+        inert={appLocked && hasLockPin ? true : undefined}
+        className="md-stage-shell flex flex-1 flex-col min-h-0 overflow-hidden"
+      >
         {/* 一体化沉浸式无边框顶栏（开场动画退场时分层丝滑落位） */}
         <div
           className={`shrink-0 z-30 ${
@@ -2879,7 +3243,15 @@ export const App: React.FC = () => {
                 onRefresh={reloadCoreData}
                 onToggleGlobalProxy={handleToggleGlobalProxy}
                 onQuickAction={(actionId) => {
-                  if (actionId === "accounts") setActiveTab("workspace");
+                  if (actionId.startsWith("status:")) {
+                    const targetStatus = actionId
+                      .slice("status:".length)
+                      .trim();
+                    if (targetStatus) {
+                      setExternalStatusFilter(targetStatus);
+                      setActiveTab("workspace");
+                    }
+                  } else if (actionId === "accounts") setActiveTab("workspace");
                   else if (actionId === "unread_messages") {
                     setSelectedAccountId(null);
                     setExternalMailFilter("unread");
@@ -2905,6 +3277,12 @@ export const App: React.FC = () => {
                   } else if (actionId === "fetch") handleStartFetch([]);
                   else if (actionId === "add_account")
                     setAddAccountModal({ open: true, editing: null });
+                  else if (actionId === "import_paste")
+                    setImportModal((prev) => ({
+                      open: true,
+                      rows: null,
+                      seq: (prev.seq ?? 0) + 1,
+                    }));
                   else if (actionId === "content_filter")
                     setFilterAccountId(null);
                 }}
@@ -3116,11 +3494,11 @@ export const App: React.FC = () => {
                         if (out.summary.status === "success") {
                           if (out.summary.insertedCount > 0) {
                             const firstNew = out.newMessages[0];
-                            const codeHint = firstNew?.matchedValues?.[0]
-                              ? ` · 验证码 ${firstNew.matchedValues[0]}`
-                              : "";
+                            const firstCode = firstNew?.matchedValues?.[0];
                             showToast(
-                              `⚡ ${out.summary.email} 新收 ${out.summary.insertedCount} 封邮件${codeHint}`,
+                              firstCode
+                                ? `⚡ ${out.summary.email} 新收 ${out.summary.insertedCount} 封邮件 · 验证码 ${firstCode}`
+                                : `⚡ ${out.summary.email} 新收 ${out.summary.insertedCount} 封邮件`,
                             );
                             if (
                               firstNew &&
@@ -3187,7 +3565,7 @@ export const App: React.FC = () => {
                       }
                     }}
                     totpPreviews={totpPreviews}
-                    totpRemainingSec={totpRemainingSec}
+                    totpRemainingSec={undefined}
                     refreshingTokens={refreshingTokens}
                     onRefreshOauthTokens={async (aids, outlookOnly) => {
                       if (refreshingTokens) return;
@@ -3213,9 +3591,9 @@ export const App: React.FC = () => {
                           }
                         } else {
                           showToast(
-                            `Token 刷新完成：成功 ${out.succeeded}/${out.total}（更新新 RT ${out.rotatedCount} 个${
-                              out.failed > 0 ? `，失败 ${out.failed} 个` : ""
-                            }）`,
+                            out.failed > 0
+                              ? `Token 刷新完成：成功 ${out.succeeded}/${out.total}（更新新 RT ${out.rotatedCount} 个，失败 ${out.failed} 个）`
+                              : `Token 刷新完成：成功 ${out.succeeded}/${out.total}（更新新 RT ${out.rotatedCount} 个）`,
                             { durationMs: 5200 },
                           );
                         }
@@ -3230,12 +3608,11 @@ export const App: React.FC = () => {
                         showToast("正在刷新并获取最新 Access Token…");
                         const out = await api.copyFreshOauthAccessToken(aid);
                         await reloadCoreData();
+                        const validMins = Math.round(out.expiresIn / 60);
                         showToast(
-                          `✅ 已复制 ${out.email} 的最新 Access Token（有效期 ${Math.round(
-                            out.expiresIn / 60,
-                          )} 分钟${
-                            out.rotated ? "，已同步保存新 Refresh Token" : ""
-                          }）`,
+                          out.rotated
+                            ? `✅ 已复制 ${out.email} 的最新 Access Token（有效期 ${validMins} 分钟，已同步保存新 Refresh Token）`
+                            : `✅ 已复制 ${out.email} 的最新 Access Token（有效期 ${validMins} 分钟）`,
                           { durationMs: 5000 },
                         );
                       } catch (e) {
@@ -3575,15 +3952,27 @@ export const App: React.FC = () => {
               className="md-modal-surface flex max-w-md flex-col items-center gap-3 rounded-3xl border-2 border-dashed px-10 py-9 text-center shadow-2xl"
             >
               <div className="md-accent-gradient flex h-14 w-14 items-center justify-center rounded-2xl text-white shadow-lg animate-bounce">
-                <FileUp className="h-7 w-7" />
+                {activeTab === "plugins" ? (
+                  <Puzzle className="h-7 w-7" />
+                ) : (
+                  <FileUp className="h-7 w-7" />
+                )}
               </div>
               <div className="text-base font-extrabold text-slate-900 dark:text-white">
-                松开鼠标即可极速导入
+                {activeTab === "plugins"
+                  ? "导入本地插件包"
+                  : "松开鼠标即可极速导入"}
               </div>
-              <p className="text-xs text-slate-500 dark:text-slate-400 leading-relaxed">
-                支持 <span className="font-bold text-slate-700 dark:text-slate-200">.txt / .csv / .json</span> 批量账号清单、<span className="font-bold text-slate-700 dark:text-slate-200">.eml</span> 邮件原件阅读，或拖入{" "}
-                <span className="md-text-accent font-bold">.mdbak</span> 全量加密迁移包一键解密恢复
-              </p>
+              {activeTab === "plugins" ? (
+                <p className="text-xs text-slate-500 dark:text-slate-400 leading-relaxed">
+                  支持 .zip 压缩包、单文件 .js 或 manifest.json
+                </p>
+              ) : (
+                <p className="text-xs text-slate-500 dark:text-slate-400 leading-relaxed">
+                  支持 <span className="font-bold text-slate-700 dark:text-slate-200">.txt / .csv / .json</span> 批量账号清单、<span className="font-bold text-slate-700 dark:text-slate-200">.eml</span> 邮件原件阅读，或拖入{" "}
+                  <span className="md-text-accent font-bold">.mdbak</span> 全量加密迁移包一键解密恢复
+                </p>
+              )}
             </motion.div>
           </motion.div>
         )}
@@ -3603,142 +3992,142 @@ export const App: React.FC = () => {
         </div>
       )}
 
-      {/* 空闲分帧离屏 V8 JIT / React Fiber 预热容器（display:none 跳过排版绘制，每步仅编译 JS 与组件树后立即销毁，首次点击弹窗 0 卡顿） */}
-      {modalWarmupStep > 0 && !hasActivePrimaryModal && !appLocked && (
-        <div
-          ref={setWarmupHostEl}
-          aria-hidden="true"
-          style={{ display: "none" }}
-        >
-          {warmupHostEl && (
-            <ModalWarmupContext.Provider value={warmupHostEl}>
-              {modalWarmupStep === 1 && (
-                <SettingsModal
-                  initialEnterprise={enterprise}
-                  initialUi={ui}
-                  proxies={proxies}
+      {/* 常驻空隐藏离屏 V8 JIT / React Fiber 预热宿主（零 ref 回调 setState，真弹窗首帧打开零二次全树重渲染） */}
+      <div
+        ref={warmupHostRef}
+        aria-hidden="true"
+        style={{ display: "none" }}
+      >
+        {modalWarmupStep > 0 && !hasActivePrimaryModal && !appLocked && (
+          <ModalWarmupContext.Provider value={true}>
+            {modalWarmupStep === 1 && (
+              <SettingsModal
+                initialEnterprise={enterprise}
+                initialUi={ui}
+                proxies={proxies}
+                onClose={() => {}}
+                onSaved={() => {}}
+                onSelectThemeLive={() => {}}
+                onSelectThemeModeLive={() => {}}
+                onRestoreUiLive={() => {}}
+                onProxiesChanged={() => {}}
+                onCheckUpdate={() => {}}
+                onToast={() => {}}
+              />
+            )}
+            {modalWarmupStep === 2 && (
+              <AddAccountModal
+                initial={null}
+                presets={presets}
+                groups={effectiveGroups}
+                proxies={proxies}
+                onClose={() => {}}
+                onSaved={() => {}}
+                onToast={() => {}}
+              />
+            )}
+            {modalWarmupStep === 3 && (
+              <CommandPaletteModal
+                accounts={effectiveAccounts}
+                messages={effectiveMessages}
+                currentThemeId={ui.themeId}
+                themeMode={ui.themeMode}
+                proxyEnabled={enterprise.proxyFetchEnabled}
+                hasLockPin={hasLockPin}
+                onClose={() => {}}
+                onNavigateTab={() => {}}
+                onSelectAccount={() => {}}
+                onOpenMessage={() => {}}
+                onStartFetchAll={() => {}}
+                onAddAccount={() => {}}
+                onImportPaste={() => {}}
+                onOpenFilter={() => {}}
+                onToggleProxy={() => {}}
+                onToggleLogs={() => {}}
+                onOpenSettings={() => {}}
+                onExportEncryptedBackup={() => {}}
+                onImportEncryptedBackup={() => {}}
+                onSelectTheme={() => {}}
+                onToast={() => {}}
+              />
+            )}
+            {modalWarmupStep === 4 && (
+              <ICloudHmeModal
+                themeId={ui.themeId}
+                fontSize={ui.fontSize}
+                emailDarkAdapt={emailDarkAdapt}
+                onClose={() => {}}
+                onToast={() => {}}
+              />
+            )}
+            {modalWarmupStep === 5 && (
+              <OutlookAssistantModal
+                targetAccounts={effectiveAccounts.slice(0, 2)}
+                allAccounts={effectiveAccounts.slice(0, 5)}
+                enterpriseSettings={enterprise}
+                onClose={() => {}}
+                onReloadAccounts={() => {}}
+                onToast={() => {}}
+              />
+            )}
+            {modalWarmupStep === 6 && (
+              <AliveCheckModal
+                accounts={effectiveAccounts.slice(0, 5)}
+                selectedIds={new Set()}
+                defaultConcurrency={concurrency}
+                onClose={() => {}}
+                onSelectAccountIds={() => {}}
+                onAccountsMutated={() => {}}
+                onToast={() => {}}
+              />
+            )}
+            {modalWarmupStep === 7 && (
+              <ComposeModal
+                senderAccounts={realSendableAccounts.slice(0, 1)}
+                allAccounts={realSendableAccounts.slice(0, 3)}
+                initialSeed={null}
+                {...({ emailDarkAdapt } as Record<string, unknown>)}
+                onClose={() => {}}
+                onToast={() => {}}
+              />
+            )}
+            {modalWarmupStep === 8 && (
+              <ContentFilterModal
+                currentAccount={null}
+                onClose={() => {}}
+                onToast={() => {}}
+              />
+            )}
+            {modalWarmupStep === 9 && (
+              <ImportModal
+                initialRows={null}
+                groups={effectiveGroups}
+                onClose={() => {}}
+                onImported={() => {}}
+                onToast={() => {}}
+              />
+            )}
+            {modalWarmupStep === 10 && (
+              <>
+                <CredentialExportModal
+                  accountIds={null}
+                  scopeLabel="全部账号"
+                  totalCount={effectiveAccounts.length}
                   onClose={() => {}}
-                  onSaved={() => {}}
-                  onSelectThemeLive={() => {}}
-                  onSelectThemeModeLive={() => {}}
-                  onProxiesChanged={() => {}}
-                  onCheckUpdate={() => {}}
                   onToast={() => {}}
                 />
-              )}
-              {modalWarmupStep === 2 && (
-                <AddAccountModal
-                  initial={null}
-                  presets={presets}
-                  groups={effectiveGroups}
-                  proxies={proxies}
-                  onClose={() => {}}
-                  onSaved={() => {}}
-                  onToast={() => {}}
-                />
-              )}
-              {modalWarmupStep === 3 && (
-                <CommandPaletteModal
-                  accounts={effectiveAccounts}
-                  messages={effectiveMessages}
-                  currentThemeId={ui.themeId}
-                  themeMode={ui.themeMode}
-                  proxyEnabled={enterprise.proxyFetchEnabled}
-                  hasLockPin={hasLockPin}
-                  onClose={() => {}}
-                  onNavigateTab={() => {}}
-                  onSelectAccount={() => {}}
-                  onOpenMessage={() => {}}
-                  onStartFetchAll={() => {}}
-                  onAddAccount={() => {}}
-                  onImportPaste={() => {}}
-                  onOpenFilter={() => {}}
-                  onToggleProxy={() => {}}
-                  onToggleLogs={() => {}}
-                  onOpenSettings={() => {}}
-                  onExportEncryptedBackup={() => {}}
-                  onImportEncryptedBackup={() => {}}
-                  onSelectTheme={() => {}}
-                  onToast={() => {}}
-                />
-              )}
-              {modalWarmupStep === 4 && (
-                <ICloudHmeModal
+                <ChangelogModal
+                  currentVersion={APP_VERSION}
                   themeId={ui.themeId}
-                  fontSize={ui.fontSize}
-                  emailDarkAdapt={emailDarkAdapt}
+                  onCheckUpdate={() => {}}
                   onClose={() => {}}
-                  onToast={() => {}}
                 />
-              )}
-              {modalWarmupStep === 5 && (
-                <OutlookAssistantModal
-                  targetAccounts={effectiveAccounts.slice(0, 2)}
-                  allAccounts={effectiveAccounts.slice(0, 5)}
-                  enterpriseSettings={enterprise}
-                  onClose={() => {}}
-                  onReloadAccounts={() => {}}
-                  onToast={() => {}}
-                />
-              )}
-              {modalWarmupStep === 6 && (
-                <AliveCheckModal
-                  accounts={effectiveAccounts.slice(0, 5)}
-                  selectedIds={new Set()}
-                  defaultConcurrency={concurrency}
-                  onClose={() => {}}
-                  onSelectAccountIds={() => {}}
-                  onAccountsMutated={() => {}}
-                  onToast={() => {}}
-                />
-              )}
-              {modalWarmupStep === 7 && (
-                <ComposeModal
-                  senderAccounts={realSendableAccounts.slice(0, 1)}
-                  allAccounts={realSendableAccounts.slice(0, 3)}
-                  initialSeed={null}
-                  onClose={() => {}}
-                  onToast={() => {}}
-                />
-              )}
-              {modalWarmupStep === 8 && (
-                <ContentFilterModal
-                  currentAccount={null}
-                  onClose={() => {}}
-                  onToast={() => {}}
-                />
-              )}
-              {modalWarmupStep === 9 && (
-                <ImportModal
-                  initialRows={null}
-                  groups={effectiveGroups}
-                  onClose={() => {}}
-                  onImported={() => {}}
-                  onToast={() => {}}
-                />
-              )}
-              {modalWarmupStep === 10 && (
-                <>
-                  <CredentialExportModal
-                    accountIds={null}
-                    scopeLabel="全部账号"
-                    totalCount={effectiveAccounts.length}
-                    onClose={() => {}}
-                    onToast={() => {}}
-                  />
-                  <ChangelogModal
-                    currentVersion={APP_VERSION}
-                    themeId={ui.themeId}
-                    onCheckUpdate={() => {}}
-                    onClose={() => {}}
-                  />
-                  <UserGuideModal onClose={() => {}} />
-                </>
-              )}
-            </ModalWarmupContext.Provider>
-          )}
-        </div>
-      )}
+                <UserGuideModal onClose={() => {}} />
+              </>
+            )}
+          </ModalWarmupContext.Provider>
+        )}
+      </div>
 
       {/* 二级业务弹窗挂载区（已静态预编译就绪，首次打开零延迟） */}
       <>
@@ -3910,10 +4299,16 @@ export const App: React.FC = () => {
         <AnimatePresence>
           {importModal.open && (
             <ImportModal
-              key="modal-import"
+              key={`modal-import-${importModal.seq ?? 0}`}
               initialRows={importModal.rows}
               groups={effectiveGroups}
-              onClose={() => setImportModal({ open: false, rows: null })}
+              onClose={() =>
+                setImportModal((prev) => ({
+                  open: false,
+                  rows: null,
+                  seq: prev.seq,
+                }))
+              }
               onImported={reloadCoreData}
               onToast={showToast}
             />
@@ -3927,6 +4322,7 @@ export const App: React.FC = () => {
               senderAccounts={composeState.senders}
               allAccounts={realSendableAccounts}
               initialSeed={composeState.seed}
+              {...({ emailDarkAdapt } as Record<string, unknown>)}
               onSent={() => {
                 reloadCoreData();
                 reloadMessages(selectedAccountId, messageQuery);
@@ -4106,11 +4502,13 @@ export const App: React.FC = () => {
               initialUi={ui}
               proxies={proxies}
               onClose={() => {
+                previewUiDraftRef.current = null;
                 setPreviewLanguage(null);
                 applyFontPreferencesToDom(latestSavedUiRef.current);
                 setSettingsOpen(false);
               }}
               onSaved={(newEnt, newUi) => {
+                previewUiDraftRef.current = null;
                 setPreviewLanguage(null);
                 const ruleChanged =
                   newEnt.extractKeywords !== enterprise.extractKeywords ||
@@ -4128,7 +4526,9 @@ export const App: React.FC = () => {
               }}
               onSelectThemeLive={handleSelectThemeWithRipple}
               onSelectThemeModeLive={handleSelectThemeModeWithRipple}
+              onRestoreUiLive={handleRestoreUiLive}
               onPreviewUiLive={(previewUi) => {
+                previewUiDraftRef.current = previewUi;
                 applyFontPreferencesToDom(previewUi);
                 if (previewUi.language !== undefined) {
                   setPreviewLanguage(previewUi.language);
@@ -4139,15 +4539,25 @@ export const App: React.FC = () => {
                 setUi(nextUi);
                 persistThemePrefsToLocalStorage(nextUi);
                 api.saveUiPreferences(nextUi).catch(() => {});
+                if (previewUiDraftRef.current) {
+                  previewUiDraftRef.current = {
+                    ...previewUiDraftRef.current,
+                    launchAnimation: enabled,
+                  };
+                  applyFontPreferencesToDom(previewUiDraftRef.current);
+                }
               }}
-              onPreviewLaunchAnimation={() => {
-                setPreviewLanguage(null);
-                applyFontPreferencesToDom(ui);
-                setSettingsOpen(false);
-                window.setTimeout(() => {
-                  setSplashRunKey((k) => k + 1);
-                  playLaunchSplashTimeline();
-                }, 185);
+              onPreviewLaunchAnimation={(draftUi) => {
+                const effectiveDraft =
+                  draftUi ?? previewUiDraftRef.current ?? ui;
+                previewUiDraftRef.current = effectiveDraft;
+                applyFontPreferencesToDom(effectiveDraft);
+                if (effectiveDraft.language !== undefined) {
+                  setPreviewLanguage(effectiveDraft.language);
+                }
+                setPreviewSplashThemeId(effectiveDraft.themeId);
+                setSplashRunKey((k) => k + 1);
+                playLaunchSplashTimeline();
               }}
               onPinSettingsUpdated={(updatedEnt) => setEnterprise(updatedEnt)}
               onProxiesChanged={reloadCoreData}
@@ -4272,19 +4682,24 @@ export const App: React.FC = () => {
 
         <AnimatePresence>
           {closeModalOpen && (
-            <CloseWindowModal
-              key="modal-close"
-              onConfirm={async (action, remember) => {
-                setCloseModalOpen(false);
-                await api.confirmCloseWindow(action, remember);
-              }}
-              onCancel={() => setCloseModalOpen(false)}
-            />
+            <ModalZIndexOverrideContext.Provider
+              key="modal-close-z-provider"
+              value="z-[235]"
+            >
+              <CloseWindowModal
+                key="modal-close"
+                onConfirm={async (action, remember) => {
+                  setCloseModalOpen(false);
+                  await api.confirmCloseWindow(action, remember);
+                }}
+                onCancel={() => setCloseModalOpen(false)}
+              />
+            </ModalZIndexOverrideContext.Provider>
           )}
         </AnimatePresence>
       </>
 
-      {/* 应用级隐私 PIN 码毛玻璃全屏锁屏遮罩（最高层级覆盖一切浮层，周围空白仍支持顺滑拖拽窗口，后台收件/IDLE/刷票全速不中断） */}
+      {/* 应用级隐私 PIN 码毛玻璃全屏锁屏遮罩（保留顶部拖拽与原生最小化/最大化/关闭三键，后台收件/IDLE/刷票全速不中断） */}
       <AnimatePresence>
         {appLocked && hasLockPin && (
           <motion.div
@@ -4295,6 +4710,7 @@ export const App: React.FC = () => {
             transition={{ duration: 0.18 }}
             className="md-modal-backdrop fixed inset-0 z-[220] flex flex-col items-center justify-center bg-slate-950/72 dark:bg-black/82 backdrop-blur-2xl p-6 select-none"
           >
+            <LockScreenTitlebar maximized={windowMaximized} />
             <motion.div
               data-no-drag
               initial={{ scale: 0.94, y: 12, opacity: 0 }}
@@ -4362,7 +4778,7 @@ export const App: React.FC = () => {
       {bootSplashPhase !== "done" && (
         <AnimatedLaunchSplash
           key={`launch-splash-${splashRunKey}`}
-          themeId={ui.themeId}
+          themeId={previewSplashThemeId ?? ui.themeId}
           appVersion={APP_VERSION}
           active={bootSplashPhase !== "prewarm"}
           exiting={bootSplashPhase === "exiting"}

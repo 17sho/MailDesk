@@ -77,42 +77,42 @@ export const FramelessResizeGrips: React.FC<{ maximized?: boolean }> = ({
       <div
         data-no-drag
         onMouseDown={startResize("North")}
-        className="fixed top-0 left-2.5 right-2.5 h-1.5 z-[70] cursor-ns-resize"
+        className="fixed top-0 left-2.5 right-2.5 h-1.5 z-[225] cursor-ns-resize"
       />
       <div
         data-no-drag
         onMouseDown={startResize("South")}
-        className="fixed bottom-0 left-2.5 right-2.5 h-1.5 z-[70] cursor-ns-resize"
+        className="fixed bottom-0 left-2.5 right-2.5 h-1.5 z-[225] cursor-ns-resize"
       />
       <div
         data-no-drag
         onMouseDown={startResize("West")}
-        className="fixed left-0 top-2.5 bottom-2.5 w-1.5 z-[70] cursor-ew-resize"
+        className="fixed left-0 top-2.5 bottom-2.5 w-1.5 z-[225] cursor-ew-resize"
       />
       <div
         data-no-drag
         onMouseDown={startResize("East")}
-        className="fixed right-0 top-2.5 bottom-2.5 w-1.5 z-[70] cursor-ew-resize"
+        className="fixed right-0 top-2.5 bottom-2.5 w-1.5 z-[225] cursor-ew-resize"
       />
       <div
         data-no-drag
         onMouseDown={startResize("NorthWest")}
-        className="fixed top-0 left-0 h-3 w-3 z-[71] cursor-nwse-resize"
+        className="fixed top-0 left-0 h-3 w-3 z-[226] cursor-nwse-resize"
       />
       <div
         data-no-drag
         onMouseDown={startResize("NorthEast")}
-        className="fixed top-0 right-0 h-3 w-3 z-[71] cursor-nesw-resize"
+        className="fixed top-0 right-0 h-3 w-3 z-[226] cursor-nesw-resize"
       />
       <div
         data-no-drag
         onMouseDown={startResize("SouthWest")}
-        className="fixed bottom-0 left-0 h-3 w-3 z-[71] cursor-nesw-resize"
+        className="fixed bottom-0 left-0 h-3 w-3 z-[226] cursor-nesw-resize"
       />
       <div
         data-no-drag
         onMouseDown={startResize("SouthEast")}
-        className="fixed bottom-0 right-0 h-3 w-3 z-[71] cursor-nwse-resize"
+        className="fixed bottom-0 right-0 h-3 w-3 z-[226] cursor-nwse-resize"
       />
     </>
   );
@@ -223,14 +223,24 @@ export const CustomTitlebar: React.FC<CustomTitlebarProps> = ({
       setImportOpen(false);
       setThemeOpen(false);
     };
+    const onKeyDown = (ev: KeyboardEvent) => {
+      if (ev.key === "Escape") {
+        setImportOpen(false);
+        setThemeOpen(false);
+      }
+    };
     window.addEventListener("click", closeMenus);
     window.addEventListener("maildesk-app-locked", closeMenus);
+    window.addEventListener("maildesk-iframe-pointerdown", closeMenus);
+    window.addEventListener("keydown", onKeyDown);
     return () => {
       if (resizeDebounceRef.current !== null) {
         window.clearTimeout(resizeDebounceRef.current);
       }
       window.removeEventListener("click", closeMenus);
       window.removeEventListener("maildesk-app-locked", closeMenus);
+      window.removeEventListener("maildesk-iframe-pointerdown", closeMenus);
+      window.removeEventListener("keydown", onKeyDown);
       unlistenPromise.then((u) => u());
     };
   }, []);
@@ -273,10 +283,10 @@ export const CustomTitlebar: React.FC<CustomTitlebarProps> = ({
       onDoubleClick={handleHeaderDoubleClick}
       className={`md-chrome-surface relative flex min-h-[3rem] w-full items-center justify-between gap-2 border-b border-slate-200/80 dark:border-white/[0.07] ${
         IS_MAC ? "pl-[76px] pr-3.5" : "pl-3.5 pr-0"
-      } py-1 shrink-0 select-none z-30`}
+      } shrink-0 select-none z-30`}
     >
       {/* 左侧品牌徽标 + 动态安全/取件/实时接码胶囊 */}
-      <div className="flex flex-1 items-center gap-2 min-w-0 overflow-hidden">
+      <div className="flex grow shrink basis-0 items-center gap-2 py-1 min-w-0 overflow-hidden">
         <div className="flex items-center gap-2 shrink-0">
           <div
             className="relative flex h-[1.95rem] w-[1.95rem] shrink-0 items-center justify-center overflow-visible"
@@ -383,7 +393,7 @@ export const CustomTitlebar: React.FC<CustomTitlebarProps> = ({
       </div>
 
       {/* 中部快捷命令栏（仅实际按钮本身响应点击，四周与间隙空白均可顺滑拖动窗口） */}
-      <div className="flex items-center gap-1 sm:gap-1.5 shrink-0 whitespace-nowrap">
+      <div className="flex items-center gap-1 sm:gap-1.5 py-1 shrink-0 whitespace-nowrap">
         <motion.button
           whileTap={{ scale: 0.96 }}
           onClick={onAddAccount}
@@ -511,8 +521,8 @@ export const CustomTitlebar: React.FC<CustomTitlebarProps> = ({
         </div>
       </div>
 
-      {/* 右侧：更新胶囊 + 多主题画廊色盘 + 日夜快切 + Windows 11 窗口控制键（左侧伸展空白区完整开放窗口拖动） */}
-      <div className="flex flex-1 min-w-0 self-stretch items-center justify-end">
+      {/* 右侧：更新胶囊 + 多主题画廊色盘 + 日夜快切 + Windows 11 窗口控制键（右侧固定控件不收缩，防止 1080px+18pt 下被挤出视口） */}
+      <div className="flex grow shrink-0 basis-auto self-stretch items-center justify-end">
         {updateInfo?.hasUpdate && (
           <motion.button
             initial={{ scale: 0.9, opacity: 0 }}
@@ -846,13 +856,13 @@ export const CustomTitlebar: React.FC<CustomTitlebarProps> = ({
           )}
         </motion.button>
 
-        {/* Windows 标准标题栏三键（macOS 使用左上角系统原生红黄绿控制钮） */}
+        {/* Windows 标准标题栏三键（macOS 使用左上角系统原生红黄绿控制钮；100% 撑满顶栏上下边缘，满足最大化 Fitts's Law 屏幕右上角 (max_x, 0) 盲点即命中） */}
         {!IS_MAC && (
           <div className="flex shrink-0 self-stretch items-stretch">
             <button
               onClick={() => appWindow.minimize()}
               title="最小化"
-              className="flex w-11 min-h-[2.5rem] items-center justify-center text-slate-500 dark:text-slate-400 hover:bg-slate-200/70 dark:hover:bg-white/10 transition cursor-pointer"
+              className="flex h-full min-h-[3rem] w-11 items-center justify-center text-slate-500 dark:text-slate-400 hover:bg-slate-200/70 dark:hover:bg-white/10 transition cursor-pointer"
             >
               <Minus className="h-3.5 w-3.5" />
             </button>
@@ -893,7 +903,7 @@ export const CustomTitlebar: React.FC<CustomTitlebarProps> = ({
                   ? "向下还原（悬停或右键打开 Win11 分屏布局）"
                   : "最大化（悬停或右键打开 Win11 分屏布局）"
               }
-              className="flex w-11 min-h-[2.5rem] items-center justify-center text-slate-500 dark:text-slate-400 hover:bg-slate-200/70 dark:hover:bg-white/10 transition cursor-pointer"
+              className="flex h-full min-h-[3rem] w-11 items-center justify-center text-slate-500 dark:text-slate-400 hover:bg-slate-200/70 dark:hover:bg-white/10 transition cursor-pointer"
             >
               {maximized ? (
                 <RestoreIcon className="h-3.5 w-3.5" />
@@ -904,7 +914,7 @@ export const CustomTitlebar: React.FC<CustomTitlebarProps> = ({
             <button
               onClick={() => appWindow.close()}
               title="关闭"
-              className="flex w-11 min-h-[2.5rem] items-center justify-center text-slate-500 dark:text-slate-400 hover:bg-[#e81123] hover:text-white transition cursor-pointer"
+              className="flex h-full min-h-[3rem] w-11 items-center justify-center text-slate-500 dark:text-slate-400 hover:bg-[#e81123] hover:text-white transition cursor-pointer"
             >
               <X className="h-4 w-4" />
             </button>
@@ -963,13 +973,22 @@ export const SlimNavRail: React.FC<SlimNavRailProps> = ({
 
   useEffect(() => {
     const close = () => setExportOpen(false);
+    const onKeyDown = (ev: KeyboardEvent) => {
+      if (ev.key === "Escape") {
+        setExportOpen(false);
+      }
+    };
     window.addEventListener("click", close);
     window.addEventListener("resize", close);
     window.addEventListener("maildesk-app-locked", close);
+    window.addEventListener("maildesk-iframe-pointerdown", close);
+    window.addEventListener("keydown", onKeyDown);
     return () => {
       window.removeEventListener("click", close);
       window.removeEventListener("resize", close);
       window.removeEventListener("maildesk-app-locked", close);
+      window.removeEventListener("maildesk-iframe-pointerdown", close);
+      window.removeEventListener("keydown", onKeyDown);
     };
   }, []);
 
@@ -1016,8 +1035,8 @@ export const SlimNavRail: React.FC<SlimNavRailProps> = ({
   ];
 
   return (
-    <aside className="md-chrome-surface relative z-20 flex w-[4.65rem] shrink-0 flex-col items-center justify-between border-r border-slate-200/80 dark:border-white/[0.07] py-2.5 select-none">
-      <div className="flex flex-col items-center gap-2 w-full px-1.5">
+    <aside className="md-chrome-surface md-nav-rail relative z-20 flex w-[4.65rem] shrink-0 flex-col items-center justify-between gap-2 overflow-y-auto overflow-x-hidden [scrollbar-width:none] [&::-webkit-scrollbar]:hidden border-r border-slate-200/80 dark:border-white/[0.07] py-2 select-none">
+      <div className="md-nav-rail-group flex flex-col items-center gap-1.5 w-full px-1.5 shrink-0">
         {navItems.map((item) => {
           const Icon = item.icon;
           const active = activeTab === item.id;
@@ -1028,7 +1047,7 @@ export const SlimNavRail: React.FC<SlimNavRailProps> = ({
               whileTap={{ scale: 0.93 }}
               onClick={() => onSelectTab(item.id)}
               title={item.label}
-              className={`group relative flex min-h-[3.05rem] w-full min-w-0 flex-col items-center justify-end rounded-xl pt-2 pb-1 px-0.5 transition cursor-pointer ${
+              className={`md-nav-rail-primary-btn group relative flex min-h-[2.9rem] w-full min-w-0 flex-col items-center justify-end rounded-xl pt-1.5 pb-1 px-0.5 transition cursor-pointer ${
                 active
                   ? "md-text-accent"
                   : "text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white hover:bg-slate-100/80 dark:hover:bg-white/[0.05]"
@@ -1097,13 +1116,13 @@ export const SlimNavRail: React.FC<SlimNavRailProps> = ({
           );
         })}
 
-        <div className="my-1 h-px w-7 bg-slate-200 dark:bg-white/10" />
+        <div className="my-0.5 h-px w-7 bg-slate-200 dark:bg-white/10" />
 
         <motion.button
           whileTap={{ scale: 0.92 }}
           onClick={onOpenFilter}
           title="内容筛选与提取导出"
-          className="flex min-h-[2.65rem] w-full min-w-0 overflow-hidden flex-col items-center justify-center rounded-xl py-1 px-0.5 text-slate-500 dark:text-slate-400 hover:bg-slate-100/80 dark:hover:bg-white/[0.05] hover:text-slate-900 dark:hover:text-white transition cursor-pointer"
+          className="md-nav-rail-btn flex min-h-[2.45rem] w-full min-w-0 overflow-hidden flex-col items-center justify-center rounded-xl py-1 px-0.5 text-slate-500 dark:text-slate-400 hover:bg-slate-100/80 dark:hover:bg-white/[0.05] hover:text-slate-900 dark:hover:text-white transition cursor-pointer"
         >
           <Filter className="h-4 w-4 shrink-0" />
           <span className="md-fs-2xs mt-0.5 block w-full max-w-full truncate px-0.5 text-center">
@@ -1118,7 +1137,7 @@ export const SlimNavRail: React.FC<SlimNavRailProps> = ({
             whileTap={{ scale: 0.92 }}
             onClick={() => setExportOpen((v) => !v)}
             title="安全导出数据与审计报告"
-            className={`flex min-h-[2.65rem] w-full min-w-0 overflow-hidden flex-col items-center justify-center rounded-xl py-1 px-0.5 transition cursor-pointer ${
+            className={`md-nav-rail-btn flex min-h-[2.45rem] w-full min-w-0 overflow-hidden flex-col items-center justify-center rounded-xl py-1 px-0.5 transition cursor-pointer ${
               exportOpen
                 ? "md-active-pill md-text-accent border"
                 : "text-slate-500 dark:text-slate-400 hover:bg-slate-100/80 dark:hover:bg-white/[0.05] hover:text-slate-900 dark:hover:text-white"
@@ -1226,12 +1245,12 @@ export const SlimNavRail: React.FC<SlimNavRailProps> = ({
       </div>
 
       {/* 底部：使用说明 + 运行日志 + 系统设置 */}
-      <div className="flex flex-col items-center gap-1.5 w-full px-1.5">
+      <div className="md-nav-rail-group flex flex-col items-center gap-1 w-full px-1.5 shrink-0">
         <motion.button
           whileTap={{ scale: 0.92 }}
           onClick={onOpenUserGuide}
           title="使用说明与快捷键指南"
-          className="flex min-h-[2.65rem] w-full min-w-0 overflow-hidden flex-col items-center justify-center rounded-xl py-1 px-0.5 text-slate-500 dark:text-slate-400 hover:bg-slate-100/80 dark:hover:bg-white/[0.05] hover:text-slate-900 dark:hover:text-white transition cursor-pointer"
+          className="md-nav-rail-btn flex min-h-[2.45rem] w-full min-w-0 overflow-hidden flex-col items-center justify-center rounded-xl py-1 px-0.5 text-slate-500 dark:text-slate-400 hover:bg-slate-100/80 dark:hover:bg-white/[0.05] hover:text-slate-900 dark:hover:text-white transition cursor-pointer"
         >
           <BookOpen className="h-4 w-4 shrink-0" />
           <span className="md-fs-2xs mt-0.5 block w-full max-w-full truncate px-0.5 text-center">
@@ -1243,7 +1262,7 @@ export const SlimNavRail: React.FC<SlimNavRailProps> = ({
           whileTap={{ scale: 0.92 }}
           onClick={onToggleLogs}
           title={`显示/收起脱敏运行日志 (${modCombo("L", hasLockPin)})`}
-          className={`flex min-h-[2.65rem] w-full min-w-0 overflow-hidden flex-col items-center justify-center rounded-xl py-1 px-0.5 transition cursor-pointer ${
+          className={`md-nav-rail-btn flex min-h-[2.45rem] w-full min-w-0 overflow-hidden flex-col items-center justify-center rounded-xl py-1 px-0.5 transition cursor-pointer ${
             logsOpen
               ? "bg-emerald-500/15 text-emerald-600 dark:text-emerald-400"
               : "text-slate-500 dark:text-slate-400 hover:bg-slate-100/80 dark:hover:bg-white/[0.05] hover:text-slate-900 dark:hover:text-white"
@@ -1259,7 +1278,7 @@ export const SlimNavRail: React.FC<SlimNavRailProps> = ({
           whileTap={{ scale: 0.92, rotate: 20 }}
           onClick={onOpenSettings}
           title="系统设置与企业策略"
-          className="flex min-h-[2.65rem] w-full min-w-0 overflow-hidden flex-col items-center justify-center rounded-xl py-1 px-0.5 text-slate-500 dark:text-slate-400 hover:bg-slate-100/80 dark:hover:bg-white/[0.05] hover:text-slate-900 dark:hover:text-white transition cursor-pointer"
+          className="md-nav-rail-btn flex min-h-[2.45rem] w-full min-w-0 overflow-hidden flex-col items-center justify-center rounded-xl py-1 px-0.5 text-slate-500 dark:text-slate-400 hover:bg-slate-100/80 dark:hover:bg-white/[0.05] hover:text-slate-900 dark:hover:text-white transition cursor-pointer"
         >
           <Settings className="h-4 w-4 shrink-0" />
           <span className="md-fs-2xs mt-0.5 block w-full max-w-full truncate px-0.5 text-center">
@@ -1268,5 +1287,104 @@ export const SlimNavRail: React.FC<SlimNavRailProps> = ({
         </motion.button>
       </div>
     </aside>
+  );
+};
+
+/**
+ * 锁屏遮罩顶部可拖拽热区与右上角原生最小化 / 最大化 / 关闭窗口控制三键
+ */
+export const LockScreenTitlebar: React.FC<{ maximized?: boolean }> = ({
+  maximized = false,
+}) => {
+  useLocale();
+  const appWindow = getCurrentWindow();
+  const snapHoverTimerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (snapHoverTimerRef.current !== null) {
+        window.clearTimeout(snapHoverTimerRef.current);
+      }
+    };
+  }, []);
+
+  const handleDoubleClick = (e: React.MouseEvent) => {
+    const tag = (e.target as HTMLElement).closest("button, [data-no-drag]");
+    if (tag) return;
+    appWindow.toggleMaximize().catch(() => {});
+  };
+
+  return (
+    <header
+      onDoubleClick={handleDoubleClick}
+      className="fixed inset-x-0 top-0 z-[222] flex h-10 items-stretch justify-end select-none"
+    >
+      <div className="flex-1" />
+      {!IS_MAC && (
+        <div
+          data-no-drag
+          className="flex shrink-0 self-stretch items-stretch"
+        >
+          <button
+            type="button"
+            onClick={() => appWindow.minimize().catch(() => {})}
+            title="最小化"
+            className="flex w-11 items-center justify-center text-slate-200/85 hover:bg-white/14 hover:text-white transition cursor-pointer"
+          >
+            <Minus className="h-3.5 w-3.5" />
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              if (snapHoverTimerRef.current !== null) {
+                window.clearTimeout(snapHoverTimerRef.current);
+                snapHoverTimerRef.current = null;
+              }
+              appWindow.toggleMaximize().catch(() => {});
+            }}
+            onMouseEnter={() => {
+              if (snapHoverTimerRef.current !== null) {
+                window.clearTimeout(snapHoverTimerRef.current);
+              }
+              snapHoverTimerRef.current = window.setTimeout(() => {
+                snapHoverTimerRef.current = null;
+                api.triggerWin11SnapLayouts().catch(() => {});
+              }, 520);
+            }}
+            onMouseLeave={() => {
+              if (snapHoverTimerRef.current !== null) {
+                window.clearTimeout(snapHoverTimerRef.current);
+                snapHoverTimerRef.current = null;
+              }
+            }}
+            onContextMenu={(e) => {
+              e.preventDefault();
+              e.stopPropagation();
+              if (snapHoverTimerRef.current !== null) {
+                window.clearTimeout(snapHoverTimerRef.current);
+                snapHoverTimerRef.current = null;
+              }
+              api.triggerWin11SnapLayouts().catch(() => {});
+            }}
+            title={maximized ? "向下还原" : "最大化"}
+            className="flex w-11 items-center justify-center text-slate-200/85 hover:bg-white/14 hover:text-white transition cursor-pointer"
+          >
+            {maximized ? (
+              <RestoreIcon className="h-3.5 w-3.5" />
+            ) : (
+              <MaxIcon className="h-3 w-3" />
+            )}
+          </button>
+          <button
+            type="button"
+            onClick={() => appWindow.close().catch(() => {})}
+            title="关闭"
+            className="flex w-11 items-center justify-center text-slate-200/85 hover:bg-[#e81123] hover:text-white transition cursor-pointer"
+          >
+            <X className="h-4 w-4" />
+          </button>
+        </div>
+      )}
+    </header>
   );
 };

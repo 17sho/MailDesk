@@ -5,7 +5,7 @@ declare global {
 export const APP_VERSION: string =
   typeof __APP_VERSION__ !== "undefined" && __APP_VERSION__
     ? __APP_VERSION__
-    : "1.6.8";
+    : "1.6.9";
 
 export type ProtocolType = "imap" | "pop3" | "graph";
 export type SecurityMode = "ssl" | "starttls" | "plain";
@@ -1087,6 +1087,7 @@ export interface ICloudHmeAccountView {
   realEmail: string;
   icloudEmail: string;
   forwardToEmail?: string;
+  forwardToEmails?: string[];
   host: "icloud.com" | "icloud.com.cn" | string;
   status: "active" | "error" | string;
   aliasTotal: number;

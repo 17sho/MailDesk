@@ -40,6 +40,7 @@ import {
   UiSelect,
   UiSwitch,
   useDialog,
+  useIsModalWarmup,
 } from "./UiPrimitives";
 
 export { isOutlookFamilyAccount, type OutlookAssistantTab };
@@ -76,6 +77,7 @@ export const OutlookAssistantModal: React.FC<{
   onToast,
 }) => {
   const dialog = useDialog();
+  const isWarmup = useIsModalWarmup();
   useLocale();
 
   const outlookTargets = useMemo(() => {
@@ -229,13 +231,17 @@ export const OutlookAssistantModal: React.FC<{
       if (totalMoved > 0) {
         onReloadAccounts();
       }
-      onToast(
-        list.length === 1
-          ? `📥 捞信完成：已将 ${totalMoved} 封垃圾箱邮件移回收件箱${
-              errs[0] ? `（${errs[0]}）` : ""
-            }`
-          : `📥 批量捞信完成：${okAccs}/${list.length} 个账号成功，共捞回 ${totalMoved} 封邮件`,
-      );
+      if (list.length === 1) {
+        onToast(
+          errs[0]
+            ? `📥 捞信完成：已将 ${totalMoved} 封垃圾箱邮件移回收件箱（${errs[0]}）`
+            : `📥 捞信完成：已将 ${totalMoved} 封垃圾箱邮件移回收件箱`,
+        );
+      } else {
+        onToast(
+          `📥 批量捞信完成：${okAccs}/${list.length} 个账号成功，共捞回 ${totalMoved} 封邮件`,
+        );
+      }
     } finally {
       setRescuingBusy(false);
     }
@@ -381,9 +387,9 @@ export const OutlookAssistantModal: React.FC<{
           .filter((id) => id > 0);
         const res = await api.batchCreateOutlookServerRule(ids, payload);
         onToast(
-          `☁️ 批量下发完成：成功 ${res.succeeded}/${res.total}${
-            res.failed > 0 ? `，失败 ${res.failed}` : ""
-          }`,
+          res.failed > 0
+            ? `☁️ 批量下发完成：成功 ${res.succeeded}/${res.total}，失败 ${res.failed}`
+            : `☁️ 批量下发完成：成功 ${res.succeeded}/${res.total}`,
         );
       } else {
         await api.createOutlookServerRule(activeAccount.accountId, payload);
@@ -404,18 +410,32 @@ export const OutlookAssistantModal: React.FC<{
   const [pwQueueCursor, setPwQueueCursor] = useState(0);
   const [recoveryEmailPreset, setRecoveryEmailPreset] = useState("");
 
-  const recoveryCandidates = useMemo(
-    () =>
-      allAccounts
-        .filter(
-          (a) => a.accountId !== activeAccount?.accountId && Boolean(a.email),
-        )
-        .sort(
-          (a, b) =>
-            Number(isICloudHmeAccount(a)) - Number(isICloudHmeAccount(b)),
-        ),
-    [allAccounts, activeAccount?.accountId],
-  );
+  const recoveryCandidates = useMemo(() => {
+    const activeEmailLow = (activeAccount?.email || "").trim().toLowerCase();
+    return allAccounts
+      .filter(
+        (a) =>
+          a.accountId !== activeAccount?.accountId &&
+          Boolean(a.email) &&
+          a.email.trim().toLowerCase() !== activeEmailLow,
+      )
+      .sort(
+        (a, b) =>
+          Number(isICloudHmeAccount(a)) - Number(isICloudHmeAccount(b)),
+      );
+  }, [allAccounts, activeAccount?.accountId, activeAccount?.email]);
+
+  useEffect(() => {
+    const activeEmailLow = (activeAccount?.email || "").trim().toLowerCase();
+    if (!activeEmailLow) return;
+    setRecoveryEmailPreset((prev) => {
+      if (!prev.trim()) return prev;
+      if (prev.trim().toLowerCase() === activeEmailLow) {
+        return recoveryCandidates[0]?.email ?? "";
+      }
+      return prev;
+    });
+  }, [activeAccount?.accountId, activeAccount?.email, recoveryCandidates]);
 
   const launchAssistantWindow = async (
     account: EmailAccount | null,
@@ -423,6 +443,14 @@ export const OutlookAssistantModal: React.FC<{
     preset?: string,
   ) => {
     if (!account?.accountId) return;
+    if (
+      mode === "security_2fa" &&
+      preset &&
+      preset.trim().toLowerCase() === account.email.trim().toLowerCase()
+    ) {
+      onToast("辅助安全邮箱不能与当前目标账号自身相同，请更换其他接码邮箱");
+      return;
+    }
     try {
       await api.openOutlookWebAssistant(account.accountId, mode, preset);
       onToast(`🛡️ 已为 ${account.email} 打开独立代理隔离养护窗口`);
@@ -452,13 +480,13 @@ export const OutlookAssistantModal: React.FC<{
       heightClass="h-[min(calc(590px*var(--md-scale,1)),88vh)]"
     >
       {/* 顶栏 */}
-      <div className="flex items-center justify-between border-b border-slate-200/70 dark:border-white/[0.08] px-5 py-3 shrink-0">
+      <div className="flex flex-wrap items-center justify-between gap-2.5 border-b border-slate-200/70 dark:border-white/[0.08] px-5 py-3 shrink-0">
         <div className="flex items-center gap-2.5 min-w-0">
           <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-xl bg-sky-500/12 border border-sky-500/25 text-sky-600 dark:text-sky-400">
             <ShieldCheck className="h-4 w-4" />
           </div>
           <div className="min-w-0">
-            <div className="flex items-center gap-2">
+            <div className="flex flex-wrap items-center gap-2">
               <h3 className="text-sm font-bold text-slate-900 dark:text-white truncate">
                 Outlook 专属养护与云端规则中心
               </h3>
@@ -470,7 +498,7 @@ export const OutlookAssistantModal: React.FC<{
             </div>
           </div>
         </div>
-        <div className="flex items-center gap-2 shrink-0">
+        <div className="flex flex-wrap items-center gap-2 shrink-0 ml-auto">
           {outlookTargets.length > 1 ? (
             <UiSelect
               size="sm"
@@ -504,7 +532,13 @@ export const OutlookAssistantModal: React.FC<{
       </div>
 
       {/* 胶囊分段导航（弹簧滑动指示器 + 零边框位移抖动） */}
-      <LayoutGroup id="outlook-assistant-tabs">
+      <LayoutGroup
+        id={
+          isWarmup
+            ? "outlook-assistant-tabs-warmup"
+            : "outlook-assistant-tabs"
+        }
+      >
         <div className="flex items-center gap-1.5 border-b border-slate-200/60 dark:border-white/[0.06] bg-slate-50/70 dark:bg-white/[0.015] px-5 py-2 shrink-0 overflow-x-auto select-none">
           {TABS.map((t) => {
             const Icon = t.icon;
@@ -522,7 +556,9 @@ export const OutlookAssistantModal: React.FC<{
               >
                 {active && (
                   <motion.div
-                    layoutId="outlookAssistantTabPill"
+                    layoutId={
+                      isWarmup ? undefined : "outlookAssistantTabPill"
+                    }
                     transition={SPRING_FAST}
                     className="md-active-pill absolute inset-0 rounded-xl border shadow-2xs"
                   />

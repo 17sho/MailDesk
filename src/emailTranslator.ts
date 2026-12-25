@@ -48,7 +48,8 @@ function hasSkippedAncestor(node: Node, root: HTMLElement): boolean {
 }
 
 /**
- * 将文本内包含的含字母提取码（如 G-482910）临时替换为纯数字锚点，翻译完成后原样还原
+ * 将文本内包含的含字母提取码（如 G-482910）临时替换为抗机器翻译拆分的混合令牌锚点（如 ZXQ7_00_9K），
+ * 翻译完成后同时支持精确匹配与容忍空格/逗号/全角标点/大小写改写的正则回退精准还原。
  */
 function protectExtractedCodesInText(
   input: string,
@@ -58,13 +59,31 @@ function protectExtractedCodesInText(
     return { masked: input, restore: (s) => s };
   }
   let masked = input;
-  const pairs: Array<{ token: string; code: string }> = [];
+  const pairs: Array<{
+    token: string;
+    fallbackRe: RegExp;
+    legacyNumericRe: RegExp;
+    code: string;
+  }> = [];
   alphaCodes.forEach((code, idx) => {
     if (!code) return;
-    const token = `9876543${idx}9`;
+    const padIdx = String(idx).padStart(2, "0");
+    const token = `ZXQ7_${padIdx}_9K`;
     if (!masked.includes(token) && masked.includes(code)) {
       masked = masked.split(code).join(token);
-      pairs.push({ token, code });
+      const digitPattern = padIdx
+        .split("")
+        .map((d) => `[${d}${String.fromCharCode(d.charCodeAt(0) + 0xfee0)}]`)
+        .join("[\\s_.,，。－-]*");
+      const fallbackRe = new RegExp(
+        `[ZzＺｚ][\\s_.,，。－-]*[XxＸｘ][\\s_.,，。－-]*[QqＱｑ][\\s_.,，。－-]*[7７][\\s_.,，。－-]*${digitPattern}[\\s_.,，。－-]*[9９][\\s_.,，。－-]*[KkＫｋ]`,
+        "g",
+      );
+      const legacyNumericRe = new RegExp(
+        `987[\\s,，.]*654[\\s,，.]*3${idx}9`,
+        "g",
+      );
+      pairs.push({ token, fallbackRe, legacyNumericRe, code });
     }
   });
   if (pairs.length === 0) {
@@ -74,12 +93,94 @@ function protectExtractedCodesInText(
     masked,
     restore: (translated: string) => {
       let out = translated;
-      for (const { token, code } of pairs) {
-        out = out.split(token).join(code);
+      for (const { token, fallbackRe, legacyNumericRe, code } of pairs) {
+        if (out.includes(token)) {
+          out = out.split(token).join(code);
+        }
+        out = out.replace(fallbackRe, () => code);
+        out = out.replace(legacyNumericRe, () => code);
       }
       return out;
     },
   };
+}
+
+/**
+ * 当邮件完成翻译后，若底层 sanitizedWebHtml 因后台异步水合远程图片更新了 <img src="data:image/...">，
+ * 将最新的 data: 图片源无损同步进译文 HTML，避免图片加载完成瞬间丢失已翻译正文。
+ */
+export function syncHydratedImagesIntoTranslatedHtml(
+  translatedHtml: string,
+  latestSanitizedHtml: string,
+): string {
+  if (
+    !translatedHtml ||
+    !latestSanitizedHtml ||
+    !latestSanitizedHtml.includes("data:image/")
+  ) {
+    return translatedHtml;
+  }
+  try {
+    const parser = new DOMParser();
+    const trDoc = parser.parseFromString(translatedHtml, "text/html");
+    const srcDoc = parser.parseFromString(latestSanitizedHtml, "text/html");
+    const trImgs = trDoc.querySelectorAll("img");
+    const srcImgs = srcDoc.querySelectorAll("img");
+    if (trImgs.length === 0 || srcImgs.length === 0) {
+      return translatedHtml;
+    }
+
+    let patched = false;
+    if (trImgs.length === srcImgs.length) {
+      for (let i = 0; i < trImgs.length; i++) {
+        const nextSrc = srcImgs[i].getAttribute("src") || "";
+        const curSrc = trImgs[i].getAttribute("src") || "";
+        if (nextSrc.startsWith("data:image/") && nextSrc !== curSrc) {
+          trImgs[i].setAttribute("src", nextSrc);
+          patched = true;
+        }
+        if (!srcImgs[i].hasAttribute("srcset") && trImgs[i].hasAttribute("srcset")) {
+          trImgs[i].removeAttribute("srcset");
+          patched = true;
+        }
+      }
+    } else {
+      // 兜底：按原 URL / data-original-src / alt 匹配已水合图片
+      const byKey = new Map<string, string>();
+      srcImgs.forEach((img) => {
+        const s = img.getAttribute("src") || "";
+        if (!s.startsWith("data:image/")) return;
+        const orig =
+          img.getAttribute("data-original-src") ||
+          img.getAttribute("data-md-orig-src") ||
+          img.getAttribute("alt") ||
+          "";
+        if (orig) byKey.set(orig, s);
+      });
+      trImgs.forEach((img) => {
+        const curSrc = img.getAttribute("src") || "";
+        if (curSrc.startsWith("data:image/")) return;
+        const key =
+          img.getAttribute("data-original-src") ||
+          img.getAttribute("data-md-orig-src") ||
+          curSrc ||
+          img.getAttribute("alt") ||
+          "";
+        const hit = key ? byKey.get(key) : undefined;
+        if (hit) {
+          img.setAttribute("src", hit);
+          img.removeAttribute("srcset");
+          patched = true;
+        }
+      });
+    }
+
+    return patched
+      ? `<!DOCTYPE html>\n${trDoc.documentElement.outerHTML}`
+      : translatedHtml;
+  } catch {
+    return translatedHtml;
+  }
 }
 
 /**

@@ -273,6 +273,28 @@ body,
   transform: none;
 }
 
+/* 矮视口（如 640px 窗口 + 18pt 大字号）下左侧导航栏紧凑自适应排版兜底 */
+@media (max-height: 700px) {
+  .md-nav-rail {
+    padding-top: 0.35rem;
+    padding-bottom: 0.35rem;
+    gap: 0.35rem;
+  }
+  .md-nav-rail-group {
+    gap: 0.25rem;
+  }
+  .md-nav-rail-primary-btn {
+    min-height: 2.35rem;
+    padding-top: 0.25rem;
+    padding-bottom: 0.2rem;
+  }
+  .md-nav-rail-btn {
+    min-height: 2.05rem;
+    padding-top: 0.15rem;
+    padding-bottom: 0.15rem;
+  }
+}
+
 /* 零重采样高频下拉框 / 右键菜单独立 GPU 合成表面（避免动画帧逐帧重算高斯模糊纹理） */
 .md-popover-surface {
   background-color: var(--md-modal-bg);

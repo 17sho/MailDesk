@@ -12,6 +12,7 @@ import type {
   EnterpriseSettings,
   FulltextSearchHit,
   Group,
+  ICloudHmeWorkspaceSnapshot,
   ImportPreviewRow,
   MailMessageDetail,
   MailMessageSummary,
@@ -607,6 +608,11 @@ export const api = {
       "rename_icloud_hme_account_cmd",
       { accountId, name },
     ),
+  updateICloudHmeForwardTo: (accountId: string, forwardToEmail: string) =>
+    invoke<ICloudHmeWorkspaceSnapshot>("update_icloud_hme_forward_to_cmd", {
+      accountId,
+      forwardToEmail,
+    }),
   removeICloudHmeAccount: (accountId: string) =>
     invoke<import("./types").ICloudHmeWorkspaceSnapshot>(
       "remove_icloud_hme_account_cmd",

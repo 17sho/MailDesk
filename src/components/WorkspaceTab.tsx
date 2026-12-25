@@ -62,6 +62,7 @@ import {
   Sun,
   Tag as TagIcon,
   Trash2,
+  Upload,
   X,
   Zap,
 } from "lucide-react";
@@ -69,6 +70,7 @@ import { api } from "../api";
 import { tr, useLocale } from "../i18n/core";
 import { formatFullLocalTime, formatSmartLocalTime } from "../timeFormat";
 import {
+  type AccountStatus,
   classifyFolderKind,
   computeFontMetrics,
   formatAccountCredentialLine,
@@ -76,6 +78,7 @@ import {
   isOutlookFamilyAccount,
   type OutlookAssistantTab,
   STATUS_COLORS,
+  STATUS_LABELS,
   type EmailAccount,
   type EnterpriseSettings,
   type Group,
@@ -87,7 +90,10 @@ import {
   type ThemeId,
   type TotpLivePreview,
 } from "../types";
-import type { TranslatedMailResult } from "../emailTranslator";
+import {
+  syncHydratedImagesIntoTranslatedHtml,
+  type TranslatedMailResult,
+} from "../emailTranslator";
 import { BrandLogoMark } from "./BrandLogo";
 import { IsolatedEmailFrame } from "./IsolatedEmailFrame";
 import {
@@ -150,6 +156,10 @@ interface WorkspaceTabProps {
   onColumnWidthsChange?: (widths: Record<string, number>) => void;
   externalCheckedIds?: number[] | null;
   onConsumeExternalCheckedIds?: () => void;
+  onAddAccount?: () => void;
+  onImportAccounts?: () => void;
+  onImportPaste?: () => void;
+  onImportFile?: () => void;
   onEditAccount: (account: EmailAccount) => void;
   onBatchEditAccounts?: (accountIds: number[]) => void;
   onComposeForAccounts: (accountIds: number[]) => void;
@@ -371,14 +381,91 @@ export const WorkspaceTab: React.FC<WorkspaceTabProps> = (props) => {
   const [mailListWidth, setMailListWidth] = useState<number>(() =>
     Number(localStorage.getItem("md.mailListW") || 320),
   );
-  const effectiveSidebarWidth = Math.max(
-    sidebarWidth,
-    fontMetrics.minSidebarWidth,
-  );
-  const effectiveMailListWidth = Math.max(
+  const workspaceRootRef = useRef<HTMLDivElement | null>(null);
+  const [workspaceWidth, setWorkspaceWidth] = useState<number>(0);
+
+  useLayoutEffect(() => {
+    const rootEl = workspaceRootRef.current;
+    if (!rootEl) return;
+    const syncWidth = () => {
+      const nextW = rootEl.clientWidth;
+      if (nextW > 0) {
+        setWorkspaceWidth((prev) => (prev === nextW ? prev : nextW));
+      }
+    };
+    syncWidth();
+    if (typeof ResizeObserver === "undefined") return;
+    const ro = new ResizeObserver(() => syncWidth());
+    ro.observe(rootEl);
+    return () => ro.disconnect();
+  }, []);
+
+  const rawSidebarWidth = Math.max(sidebarWidth, fontMetrics.minSidebarWidth);
+  const rawMailListWidth = Math.max(
     mailListWidth,
     fontMetrics.minMailListWidth,
   );
+
+  // 窗口缩小时动态钳制侧栏与邮件列表宽度，确保 总宽 - clampedSidebarW - clampedMailListW >= 300px（预留分隔条后右侧阅读器净宽 >= 300px）
+  const { clampedSidebarW, clampedMailListW } = useMemo(() => {
+    const MIN_READER_W = 300;
+    if (workspaceWidth <= 0) {
+      return {
+        clampedSidebarW: rawSidebarWidth,
+        clampedMailListW: rawMailListWidth,
+      };
+    }
+    const resizerPad = sidebarCollapsed ? 6 : 12;
+    const maxBudget = Math.max(
+      160,
+      workspaceWidth - MIN_READER_W - resizerPad,
+    );
+    if (sidebarCollapsed) {
+      return {
+        clampedSidebarW: rawSidebarWidth,
+        clampedMailListW: Math.max(120, Math.min(rawMailListWidth, maxBudget)),
+      };
+    }
+    if (rawSidebarWidth + rawMailListWidth <= maxBudget) {
+      return {
+        clampedSidebarW: rawSidebarWidth,
+        clampedMailListW: rawMailListWidth,
+      };
+    }
+    const minSideFloor = Math.min(136, Math.floor(maxBudget * 0.36));
+    const minMailFloor = Math.min(176, Math.max(80, maxBudget - minSideFloor));
+    let nextMailW = Math.max(
+      minMailFloor,
+      Math.min(
+        rawMailListWidth,
+        maxBudget - Math.min(rawSidebarWidth, fontMetrics.minSidebarWidth),
+      ),
+    );
+    let nextSideW = Math.min(rawSidebarWidth, maxBudget - nextMailW);
+    if (nextSideW < minSideFloor) {
+      nextSideW = minSideFloor;
+      nextMailW = Math.max(80, maxBudget - nextSideW);
+    }
+    if (nextSideW + nextMailW > maxBudget) {
+      const ratio =
+        maxBudget / Math.max(1, rawSidebarWidth + rawMailListWidth);
+      nextSideW = Math.max(80, Math.floor(rawSidebarWidth * ratio));
+      nextMailW = Math.max(80, maxBudget - nextSideW);
+    }
+    return {
+      clampedSidebarW: nextSideW,
+      clampedMailListW: nextMailW,
+    };
+  }, [
+    workspaceWidth,
+    sidebarCollapsed,
+    rawSidebarWidth,
+    rawMailListWidth,
+    fontMetrics.minSidebarWidth,
+  ]);
+
+  const effectiveSidebarWidth = clampedSidebarW;
+  const effectiveMailListWidth = clampedMailListW;
   const [activeDrag, setActiveDrag] = useState<
     "sidebar" | "vertical" | "maillist" | null
   >(null);
@@ -405,6 +492,19 @@ export const WorkspaceTab: React.FC<WorkspaceTabProps> = (props) => {
   const copiedEmailTimerRef = useRef<number | null>(null);
   const [copiedCredKey, setCopiedCredKey] = useState<string | null>(null);
   const copiedCredTimerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (copiedEmailTimerRef.current !== null) {
+        window.clearTimeout(copiedEmailTimerRef.current);
+        copiedEmailTimerRef.current = null;
+      }
+      if (copiedCredTimerRef.current !== null) {
+        window.clearTimeout(copiedCredTimerRef.current);
+        copiedCredTimerRef.current = null;
+      }
+    };
+  }, []);
 
   const [ctxMenu, setCtxMenu] = useState<{
     x: number;
@@ -500,54 +600,86 @@ export const WorkspaceTab: React.FC<WorkspaceTabProps> = (props) => {
 
   useLayoutEffect(() => {
     if (!mailCtxMenu) return;
-    const el = mailCtxMenuRef.current;
-    const w = el?.offsetWidth || Math.round(248 * fontMetrics.scale);
-    const h = el?.offsetHeight || Math.round(320 * fontMetrics.scale);
-    const pad = 10;
-    const vw = window.innerWidth;
-    const vh = window.innerHeight;
+    const clampMailMenu = () => {
+      const el = mailCtxMenuRef.current;
+      const w = el?.offsetWidth || Math.round(248 * fontMetrics.scale);
+      const h = el?.offsetHeight || Math.round(320 * fontMetrics.scale);
+      const pad = 10;
+      const vw = window.innerWidth;
+      const vh = window.innerHeight;
 
-    let left = mailCtxMenu.x;
-    if (left + w > vw - pad) {
-      left = Math.max(
-        pad,
-        mailCtxMenu.x - w >= pad ? mailCtxMenu.x - w : vw - w - pad,
+      let left = mailCtxMenu.x;
+      if (left + w > vw - pad) {
+        left = Math.max(
+          pad,
+          mailCtxMenu.x - w >= pad ? mailCtxMenu.x - w : vw - w - pad,
+        );
+      }
+      let top = mailCtxMenu.y;
+      if (top + h > vh - pad) {
+        top = Math.max(
+          pad,
+          mailCtxMenu.y - h >= pad ? mailCtxMenu.y - h : vh - h - pad,
+        );
+      }
+      setMailCtxMenuPos((prev) =>
+        prev.top === top && prev.left === left ? prev : { top, left },
       );
-    }
-    let top = mailCtxMenu.y;
-    if (top + h > vh - pad) {
-      top = Math.max(
-        pad,
-        mailCtxMenu.y - h >= pad ? mailCtxMenu.y - h : vh - h - pad,
-      );
-    }
-    setMailCtxMenuPos({ top, left });
+    };
+    clampMailMenu();
+    const el = mailCtxMenuRef.current;
+    const ro =
+      el && typeof ResizeObserver !== "undefined"
+        ? new ResizeObserver(() => clampMailMenu())
+        : null;
+    if (el && ro) ro.observe(el);
+    window.addEventListener("resize", clampMailMenu);
+    return () => {
+      ro?.disconnect();
+      window.removeEventListener("resize", clampMailMenu);
+    };
   }, [mailCtxMenu, fontMetrics.scale]);
 
   useLayoutEffect(() => {
     if (!groupCtxMenu) return;
-    const el = groupCtxMenuRef.current;
-    const w = el?.offsetWidth || Math.round(225 * fontMetrics.scale);
-    const h = el?.offsetHeight || Math.round(285 * fontMetrics.scale);
-    const pad = 10;
-    const vw = window.innerWidth;
-    const vh = window.innerHeight;
+    const clampGroupMenu = () => {
+      const el = groupCtxMenuRef.current;
+      const w = el?.offsetWidth || Math.round(225 * fontMetrics.scale);
+      const h = el?.offsetHeight || Math.round(285 * fontMetrics.scale);
+      const pad = 10;
+      const vw = window.innerWidth;
+      const vh = window.innerHeight;
 
-    let left = groupCtxMenu.x;
-    if (left + w > vw - pad) {
-      left = Math.max(
-        pad,
-        groupCtxMenu.x - w >= pad ? groupCtxMenu.x - w : vw - w - pad,
+      let left = groupCtxMenu.x;
+      if (left + w > vw - pad) {
+        left = Math.max(
+          pad,
+          groupCtxMenu.x - w >= pad ? groupCtxMenu.x - w : vw - w - pad,
+        );
+      }
+      let top = groupCtxMenu.y;
+      if (top + h > vh - pad) {
+        top = Math.max(
+          pad,
+          groupCtxMenu.y - h >= pad ? groupCtxMenu.y - h : vh - h - pad,
+        );
+      }
+      setGroupCtxMenuPos((prev) =>
+        prev.top === top && prev.left === left ? prev : { top, left },
       );
-    }
-    let top = groupCtxMenu.y;
-    if (top + h > vh - pad) {
-      top = Math.max(
-        pad,
-        groupCtxMenu.y - h >= pad ? groupCtxMenu.y - h : vh - h - pad,
-      );
-    }
-    setGroupCtxMenuPos({ top, left });
+    };
+    clampGroupMenu();
+    const el = groupCtxMenuRef.current;
+    const ro =
+      el && typeof ResizeObserver !== "undefined"
+        ? new ResizeObserver(() => clampGroupMenu())
+        : null;
+    if (el && ro) ro.observe(el);
+    window.addEventListener("resize", clampGroupMenu);
+    return () => {
+      ro?.disconnect();
+      window.removeEventListener("resize", clampGroupMenu);
+    };
   }, [groupCtxMenu, fontMetrics.scale]);
 
   const [translatedCache, setTranslatedCache] = useState<{
@@ -608,10 +740,15 @@ export const WorkspaceTab: React.FC<WorkspaceTabProps> = (props) => {
   const [deletingMails, setDeletingMails] = useState<boolean>(false);
 
   useEffect(() => {
-    setSelectedCatchAllSub("");
-    setCheckedMailIds(new Set());
-    lastCheckedMailIdxRef.current = null;
-  }, [selectedAccountId]);
+    lastCheckedIdxRef.current = null;
+  }, [
+    selectedGroupFilter,
+    accountSearch,
+    tagFilter,
+    statusFilter,
+    accountSort.field,
+    accountSort.dir,
+  ]);
 
   useEffect(() => {
     const valid = new Set(
@@ -739,6 +876,30 @@ export const WorkspaceTab: React.FC<WorkspaceTabProps> = (props) => {
         target,
     );
   }, [baseFilteredMessages, selectedCatchAllSub, activeAccount?.email]);
+
+  useEffect(() => {
+    setSelectedCatchAllSub("");
+  }, [selectedAccountId]);
+
+  // 切换邮件目录筛选、搜索词、当前邮箱账号或泛解析子号时：重置 Shift 连选锚点并剔除不在当前视图内的已勾选邮件，杜绝误删隐藏邮件
+  useEffect(() => {
+    lastCheckedMailIdxRef.current = null;
+    const visibleIdSet = new Set(visibleMessages.map((m) => m.messageId));
+    setCheckedMailIds((prev) => {
+      if (prev.size === 0) return prev;
+      let diff = false;
+      const next = new Set<number>();
+      for (const id of prev) {
+        if (visibleIdSet.has(id)) {
+          next.add(id);
+        } else {
+          diff = true;
+        }
+      }
+      return diff ? next : prev;
+    });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [mailViewFilter, messageQuery, selectedAccountId, selectedCatchAllSub]);
 
   const uniqueActionLinksInScope = useMemo(() => {
     const set = new Set<string>();
@@ -933,9 +1094,9 @@ export const WorkspaceTab: React.FC<WorkspaceTabProps> = (props) => {
         true,
       );
       onToast(
-        `⚡ 批量静默激活完成：成功 ${out.succeeded} / ${out.total}${
-          out.failed > 0 ? `，失败 ${out.failed}` : ""
-        }`,
+        out.failed > 0
+          ? `⚡ 批量静默激活完成：成功 ${out.succeeded} / ${out.total}，失败 ${out.failed}`
+          : `⚡ 批量静默激活完成：成功 ${out.succeeded} / ${out.total}`,
       );
     } catch (e) {
       onToast(`批量静默激活异常：${String(e)}`);
@@ -1116,16 +1277,25 @@ export const WorkspaceTab: React.FC<WorkspaceTabProps> = (props) => {
     props,
   ]);
 
-  // 分栏拖拽处理（随当前字号自动伸缩上下限）
+  // 分栏拖拽处理（随当前字号与容器宽度自动伸缩上下限，严格保底右侧阅读器 >= 300px）
   useEffect(() => {
     if (!activeDrag) return;
     const onMove = (e: MouseEvent) => {
       if (activeDrag === "sidebar") {
-        const railW = Math.round(66 * fontMetrics.scale);
-        const maxSide = Math.round(390 * fontMetrics.scale);
+        const rootRect = workspaceRootRef.current?.getBoundingClientRect();
+        const leftEdge = rootRect ? rootRect.left : Math.round(66 * fontMetrics.scale);
+        const totalW = rootRect ? rootRect.width : window.innerWidth - leftEdge;
+        const dynamicCap = Math.max(
+          fontMetrics.minSidebarWidth,
+          totalW - 300 - 12 - Math.min(rawMailListWidth, fontMetrics.minMailListWidth),
+        );
+        const maxSide = Math.min(
+          Math.round(390 * fontMetrics.scale),
+          dynamicCap,
+        );
         const next = Math.min(
           maxSide,
-          Math.max(fontMetrics.minSidebarWidth, e.clientX - railW),
+          Math.max(fontMetrics.minSidebarWidth, e.clientX - leftEdge),
         );
         setSidebarWidth(next);
         localStorage.setItem("md.sidebarW", String(next));
@@ -1137,18 +1307,22 @@ export const WorkspaceTab: React.FC<WorkspaceTabProps> = (props) => {
         localStorage.setItem("md.topRatio", String(Math.round(clamped)));
       } else if (activeDrag === "maillist" && rightColumnRef.current) {
         const rect = rightColumnRef.current.getBoundingClientRect();
-        const minReaderW = Math.round(280 * Math.min(1.18, fontMetrics.scale));
-        const hardLimit = Math.max(
-          fontMetrics.minMailListWidth,
-          rect.width - minReaderW,
+        const minReaderW = Math.max(
+          300,
+          Math.round(280 * Math.min(1.18, fontMetrics.scale)),
         );
+        const hardLimit = Math.max(
+          160,
+          rect.width - minReaderW - 6,
+        );
+        const minMailFloor = Math.min(fontMetrics.minMailListWidth, hardLimit);
         const maxMailW = Math.min(
           Math.round(580 * fontMetrics.scale),
           hardLimit,
         );
         const next = Math.min(
           maxMailW,
-          Math.max(fontMetrics.minMailListWidth, e.clientX - rect.left),
+          Math.max(minMailFloor, e.clientX - rect.left),
         );
         setMailListWidth(next);
         localStorage.setItem("md.mailListW", String(next));
@@ -1161,11 +1335,17 @@ export const WorkspaceTab: React.FC<WorkspaceTabProps> = (props) => {
       window.removeEventListener("mousemove", onMove);
       window.removeEventListener("mouseup", onUp);
     };
-  }, [activeDrag, fontMetrics]);
+  }, [activeDrag, fontMetrics, rawMailListWidth]);
 
   useEffect(() => {
     if (statusFilterExternal) {
-      setStatusFilter(statusFilterExternal);
+      const normalized = statusFilterExternal.trim();
+      if (normalized) {
+        setSelectedGroupFilter("all");
+        setTagFilter("all");
+        setAccountSearch("");
+        setStatusFilter(normalized === "abnormal-zero" ? "abnormal" : normalized);
+      }
       onClearExternalFilter();
     }
   }, [statusFilterExternal, onClearExternalFilter]);
@@ -1181,18 +1361,54 @@ export const WorkspaceTab: React.FC<WorkspaceTabProps> = (props) => {
       setMailCtxMenu(null);
       setGroupCtxMenu(null);
       setShowColumnMenu(false);
+      setReaderPluginMenuOpen(false);
     };
     const onAppLocked = () => {
       close();
       setDraggingAccounts(null);
     };
     window.addEventListener("click", close);
+    window.addEventListener("maildesk-iframe-pointerdown", close);
     window.addEventListener("maildesk-app-locked", onAppLocked);
     return () => {
       window.removeEventListener("click", close);
+      window.removeEventListener("maildesk-iframe-pointerdown", close);
       window.removeEventListener("maildesk-app-locked", onAppLocked);
     };
   }, []);
+
+  // 任一右键菜单或浮层展开时，在捕获阶段拦截 Escape 键立即收起，防止穿透关闭上级浮层
+  useEffect(() => {
+    if (
+      !ctxMenu &&
+      !mailCtxMenu &&
+      !groupCtxMenu &&
+      !showColumnMenu &&
+      !readerPluginMenuOpen
+    ) {
+      return;
+    }
+    const onKeyDownCapture = (e: KeyboardEvent) => {
+      if (e.key !== "Escape") return;
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      setCtxMenu(null);
+      setMailCtxMenu(null);
+      setGroupCtxMenu(null);
+      setShowColumnMenu(false);
+      setReaderPluginMenuOpen(false);
+    };
+    window.addEventListener("keydown", onKeyDownCapture, true);
+    return () => {
+      window.removeEventListener("keydown", onKeyDownCapture, true);
+    };
+  }, [
+    ctxMenu,
+    mailCtxMenu,
+    groupCtxMenu,
+    showColumnMenu,
+    readerPluginMenuOpen,
+  ]);
 
   const descendantMap = useMemo(() => {
     const children = new Map<number | null, number[]>();
@@ -1282,6 +1498,14 @@ export const WorkspaceTab: React.FC<WorkspaceTabProps> = (props) => {
           acc.status !== "network_error" &&
           acc.status !== "config_error" &&
           acc.status !== "unknown_error"
+        ) {
+          return false;
+        }
+      } else if (statusFilter === "pending") {
+        if (
+          acc.status !== "disconnected" &&
+          acc.status !== "connecting" &&
+          acc.status !== "cancelled"
         ) {
           return false;
         }
@@ -1375,6 +1599,11 @@ export const WorkspaceTab: React.FC<WorkspaceTabProps> = (props) => {
             .map((a) => a.accountId!)
             .filter((id) => id != null && checkedIds.has(id)),
     [filteredAccounts, checkedIds],
+  );
+  const checkedVisibleSet = useMemo(() => new Set(checkedList), [checkedList]);
+  const hiddenCheckedAccountCount = Math.max(
+    0,
+    checkedIds.size - checkedList.length,
   );
 
   const allFilteredChecked =
@@ -1540,15 +1769,33 @@ export const WorkspaceTab: React.FC<WorkspaceTabProps> = (props) => {
     }
   };
 
+  const translateTargetLang = props.settings.translationLanguage || "zh-CN";
   const currentMailCacheKey = selectedMessageDetail
-    ? `${selectedMessageDetail.summary.messageId}:${selectedMessageDetail.sanitizedWebHtml.length}`
+    ? `${selectedMessageDetail.summary.messageId}:${translateTargetLang}`
     : "";
-  const activeTranslation =
+  const rawActiveTranslation =
     showingTranslation &&
     translatedCache &&
     translatedCache.cacheKey === currentMailCacheKey
       ? translatedCache.result
       : null;
+  const activeTranslation = useMemo<TranslatedMailResult | null>(() => {
+    if (!rawActiveTranslation) return null;
+    if (!rawActiveTranslation.usesHtml || !selectedMessageDetail) {
+      return rawActiveTranslation;
+    }
+    const syncedHtml = syncHydratedImagesIntoTranslatedHtml(
+      rawActiveTranslation.html,
+      selectedMessageDetail.sanitizedWebHtml,
+    );
+    if (syncedHtml === rawActiveTranslation.html) {
+      return rawActiveTranslation;
+    }
+    return {
+      ...rawActiveTranslation,
+      html: syncedHtml,
+    };
+  }, [rawActiveTranslation, selectedMessageDetail]);
 
   const handleTranslateToggle = async () => {
     if (!selectedMessageDetail) return;
@@ -1724,11 +1971,10 @@ export const WorkspaceTab: React.FC<WorkspaceTabProps> = (props) => {
 
     const cols: string[] = ["2.1rem"];
     let minRem = 2.1;
-    defs.forEach((d, idx) => {
+    defs.forEach((d) => {
       const customPx = colWidths[d.key];
-      const isLast = idx === defs.length - 1;
       if (customPx && customPx > 40) {
-        cols.push(isLast ? `minmax(${customPx}px, 1fr)` : `${customPx}px`);
+        cols.push(`${customPx}px`);
         minRem += customPx / 16;
       } else {
         cols.push(d.defaultTrack);
@@ -1956,6 +2202,79 @@ export const WorkspaceTab: React.FC<WorkspaceTabProps> = (props) => {
     });
   };
 
+  const statusSelectOptions = useMemo(() => {
+    const base = [
+      { value: "all", label: "全部状态" },
+      { value: "abnormal", label: "异常待处理", dotColor: "#f59e0b" },
+      { value: "success", label: "正常在线", dotColor: "#10b981" },
+      { value: "auth_failed", label: "密码/令牌失效", dotColor: "#ef4444" },
+      { value: "blocked_rate", label: "风控 / 限流", dotColor: "#f59e0b" },
+      { value: "net_timeout", label: "超时 / 网络异常", dotColor: "#f97316" },
+      { value: "disconnected", label: "未检测", dotColor: "#94a3b8" },
+      { value: "connecting", label: "正在连接", dotColor: "#3b82f6" },
+    ];
+    if (base.some((opt) => opt.value === statusFilter)) {
+      return base;
+    }
+    if (statusFilter === "pending") {
+      return [
+        ...base,
+        { value: "pending", label: "待检测 / 空闲", dotColor: "#94a3b8" },
+      ];
+    }
+    const knownLabel = STATUS_LABELS[statusFilter as AccountStatus];
+    const knownDot = STATUS_COLORS[statusFilter as AccountStatus]?.dot ?? "#64748b";
+    return [
+      ...base,
+      {
+        value: statusFilter,
+        label: knownLabel || statusFilter,
+        dotColor: knownDot,
+      },
+    ];
+  }, [statusFilter]);
+
+  const handleQuickAddAccount = () => {
+    if (props.onAddAccount) {
+      props.onAddAccount();
+      return;
+    }
+    window.dispatchEvent(
+      new KeyboardEvent("keydown", {
+        key: "n",
+        code: "KeyN",
+        ctrlKey: true,
+        bubbles: true,
+        cancelable: true,
+      }),
+    );
+  };
+
+  const handleQuickBatchImport = () => {
+    if (props.onImportPaste) {
+      props.onImportPaste();
+      return;
+    }
+    if (props.onImportAccounts) {
+      props.onImportAccounts();
+      return;
+    }
+    if (props.onImportFile) {
+      props.onImportFile();
+      return;
+    }
+    window.dispatchEvent(
+      new KeyboardEvent("keydown", {
+        key: "I",
+        code: "KeyI",
+        ctrlKey: true,
+        shiftKey: true,
+        bubbles: true,
+        cancelable: true,
+      }),
+    );
+  };
+
   const hasActiveAccountFilter =
     accountSearch.trim().length > 0 ||
     tagFilter !== "all" ||
@@ -1971,6 +2290,7 @@ export const WorkspaceTab: React.FC<WorkspaceTabProps> = (props) => {
 
   return (
     <div
+      ref={workspaceRootRef}
       className={`md-ambient-bg flex h-full w-full overflow-hidden ${
         activeDrag ? "select-none" : ""
       }`}
@@ -2026,7 +2346,12 @@ export const WorkspaceTab: React.FC<WorkspaceTabProps> = (props) => {
                 </div>
               </div>
 
-            <div className="flex-1 overflow-y-auto p-2 space-y-0.5">
+            <div
+              onScroll={() => {
+                if (groupCtxMenu) setGroupCtxMenu(null);
+              }}
+              className="flex-1 overflow-y-auto p-2 space-y-0.5"
+            >
               <div
                 onClick={() => setSelectedGroupFilter("all")}
                 onContextMenu={(e) =>
@@ -2493,16 +2818,7 @@ export const WorkspaceTab: React.FC<WorkspaceTabProps> = (props) => {
               className="min-w-[8.6rem]"
               value={statusFilter}
               onChange={setStatusFilter}
-              options={[
-                { value: "all", label: "全部状态" },
-                { value: "abnormal", label: "异常待处理", dotColor: "#f59e0b" },
-                { value: "success", label: "正常在线", dotColor: "#10b981" },
-                { value: "auth_failed", label: "密码/令牌失效", dotColor: "#ef4444" },
-                { value: "blocked_rate", label: "风控 / 限流", dotColor: "#f59e0b" },
-                { value: "net_timeout", label: "超时 / 网络异常", dotColor: "#f97316" },
-                { value: "disconnected", label: "未检测", dotColor: "#94a3b8" },
-                { value: "connecting", label: "正在连接", dotColor: "#3b82f6" },
-              ]}
+              options={statusSelectOptions}
             />
 
             {hasActiveAccountFilter && (
@@ -2530,11 +2846,16 @@ export const WorkspaceTab: React.FC<WorkspaceTabProps> = (props) => {
                 className="overflow-hidden border-b border-slate-200/70 dark:border-white/[0.07]"
               >
                 <div className="md-pane-subtle flex flex-wrap items-center justify-between gap-2 px-3.5 py-1.5">
-                  <div className="flex items-center gap-2">
+                  <div className="flex flex-wrap items-center gap-2">
                     <span className="md-active-pill md-text-accent md-fs-xs inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 font-bold">
                       <span className="md-dot-accent h-1.5 w-1.5 rounded-full" />
                       已勾选 {checkedList.length} 个账号
                     </span>
+                    {hiddenCheckedAccountCount > 0 && (
+                      <span className="md-fs-2xs rounded-full border border-amber-500/30 bg-amber-500/10 px-2 py-0.5 font-semibold text-amber-700 dark:text-amber-300">
+                        {`另有 ${hiddenCheckedAccountCount} 个隐藏已选未计入`}
+                      </span>
+                    )}
                     <button
                       type="button"
                       onClick={() => setCheckedIds(new Set())}
@@ -2558,7 +2879,7 @@ export const WorkspaceTab: React.FC<WorkspaceTabProps> = (props) => {
                       accounts.some(
                         (a) =>
                           a.accountId != null &&
-                          checkedIds.has(a.accountId) &&
+                          checkedVisibleSet.has(a.accountId) &&
                           a.hasOauth,
                       ) && (
                         <motion.button
@@ -2582,7 +2903,7 @@ export const WorkspaceTab: React.FC<WorkspaceTabProps> = (props) => {
                       accounts.some(
                         (a) =>
                           a.accountId != null &&
-                          checkedIds.has(a.accountId) &&
+                          checkedVisibleSet.has(a.accountId) &&
                           isOutlookFamilyAccount(a),
                       ) && (
                         <motion.button
@@ -2591,7 +2912,7 @@ export const WorkspaceTab: React.FC<WorkspaceTabProps> = (props) => {
                             const targets = accounts.filter(
                               (a) =>
                                 a.accountId != null &&
-                                checkedIds.has(a.accountId) &&
+                                checkedVisibleSet.has(a.accountId) &&
                                 isOutlookFamilyAccount(a),
                             );
                             props.onOpenOutlookAssistant?.(targets);
@@ -2686,7 +3007,7 @@ export const WorkspaceTab: React.FC<WorkspaceTabProps> = (props) => {
                       accounts.some(
                         (a) =>
                           a.accountId != null &&
-                          checkedIds.has(a.accountId) &&
+                          checkedVisibleSet.has(a.accountId) &&
                           a.protocol === "imap" &&
                           !isICloudHmeAccount(a),
                       ) && (
@@ -2733,7 +3054,7 @@ export const WorkspaceTab: React.FC<WorkspaceTabProps> = (props) => {
                     {accounts.some(
                       (a) =>
                         a.accountId != null &&
-                        checkedIds.has(a.accountId) &&
+                        checkedVisibleSet.has(a.accountId) &&
                         !isICloudHmeAccount(a),
                     ) && (
                       <motion.button
@@ -2750,7 +3071,7 @@ export const WorkspaceTab: React.FC<WorkspaceTabProps> = (props) => {
                       accounts.some(
                         (a) =>
                           a.accountId != null &&
-                          checkedIds.has(a.accountId) &&
+                          checkedVisibleSet.has(a.accountId) &&
                           !isICloudHmeAccount(a),
                       ) && (
                         <motion.button
@@ -2798,15 +3119,20 @@ export const WorkspaceTab: React.FC<WorkspaceTabProps> = (props) => {
                     <motion.button
                       whileTap={{ scale: 0.95 }}
                       onClick={async () => {
+                        const targetDeleteIds = [...checkedList];
                         const ok = await dialog.confirm({
                           title: "删除所选邮箱",
-                          message: `确认永久删除所选的 ${checkedList.length} 个邮箱账号及其本地缓存邮件吗？该操作不可撤销。`,
+                          message: `确认永久删除所选的 ${targetDeleteIds.length} 个邮箱账号及其本地缓存邮件吗？该操作不可撤销。`,
                           confirmLabel: "确认删除",
                           danger: true,
                         });
                         if (ok) {
-                          props.onDeleteAccounts(checkedList);
-                          setCheckedIds(new Set());
+                          props.onDeleteAccounts(targetDeleteIds);
+                          setCheckedIds((prev) => {
+                            const next = new Set(prev);
+                            for (const id of targetDeleteIds) next.delete(id);
+                            return next;
+                          });
                         }
                       }}
                       className="inline-flex items-center gap-1 rounded-xl border border-red-200 dark:border-red-500/25 bg-red-500/8 px-2.5 py-1 text-xs font-semibold text-red-600 dark:text-red-400 hover:bg-red-500/18 transition cursor-pointer whitespace-nowrap"
@@ -2821,7 +3147,14 @@ export const WorkspaceTab: React.FC<WorkspaceTabProps> = (props) => {
           </AnimatePresence>
 
           {/* 共享 CSS Grid 黏性表头 + 虚拟滚动表体（任意字号与任意列宽下 100% 像素级对齐，超宽时平滑横向联动滚动） */}
-          <div ref={tableParentRef} className="flex-1 overflow-auto relative">
+          <div
+            ref={tableParentRef}
+            onScroll={() => {
+              if (ctxMenu) setCtxMenu(null);
+              if (showColumnMenu) setShowColumnMenu(false);
+            }}
+            className="flex-1 overflow-auto relative"
+          >
             <div
               style={{ minWidth: `${accountGridSpec.minWidthRem}rem` }}
               className="min-h-full flex flex-col"
@@ -2949,7 +3282,7 @@ export const WorkspaceTab: React.FC<WorkspaceTabProps> = (props) => {
               {filteredAccounts.length === 0 ? (
                 <div className="flex flex-1 flex-col items-center justify-center py-8 text-xs text-slate-400 gap-1.5">
                   <Inbox className="h-7 w-7 opacity-30" />
-                  <span className="font-medium">
+                  <span className="font-medium text-slate-600 dark:text-slate-300">
                     {hasActiveAccountFilter
                       ? "没有符合当前筛选条件的邮箱账号"
                       : "暂无邮箱账号"}
@@ -2963,9 +3296,33 @@ export const WorkspaceTab: React.FC<WorkspaceTabProps> = (props) => {
                       清除全部筛选条件
                     </button>
                   ) : (
-                    <span className="md-fs-sm opacity-80">
-                      可将 TXT / CSV / JSON 账号文件直接拖入窗口或按 Ctrl+V 粘贴导入
-                    </span>
+                    <>
+                      <span className="md-fs-sm opacity-80">
+                        可将 TXT / CSV / JSON 账号文件直接拖入窗口或按 Ctrl+V 粘贴导入
+                      </span>
+                      {accounts.length === 0 && (
+                        <div className="mt-2 flex flex-wrap items-center justify-center gap-2">
+                          <motion.button
+                            type="button"
+                            whileTap={{ scale: 0.95 }}
+                            onClick={handleQuickAddAccount}
+                            className="md-accent-gradient inline-flex items-center gap-1 rounded-full px-3.5 py-1.5 text-xs font-bold text-white shadow-2xs hover:opacity-92 transition cursor-pointer"
+                          >
+                            <Mail className="h-3.5 w-3.5" />
+                            <span>+ 添加邮箱</span>
+                          </motion.button>
+                          <motion.button
+                            type="button"
+                            whileTap={{ scale: 0.95 }}
+                            onClick={handleQuickBatchImport}
+                            className="md-hover-accent-border inline-flex items-center gap-1.5 rounded-full border border-slate-200/90 dark:border-white/12 bg-white/90 dark:bg-white/[0.05] px-3.5 py-1.5 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-white/10 transition cursor-pointer"
+                          >
+                            <Upload className="h-3.5 w-3.5 md-text-accent" />
+                            <span>批量导入</span>
+                          </motion.button>
+                        </div>
+                      )}
+                    </>
                   )}
                 </div>
               ) : (
@@ -3077,6 +3434,7 @@ export const WorkspaceTab: React.FC<WorkspaceTabProps> = (props) => {
                               }
                               copiedEmailTimerRef.current = window.setTimeout(
                                 () => {
+                                  copiedEmailTimerRef.current = null;
                                   setCopiedEmailId((cur) =>
                                     cur === aid ? null : cur,
                                   );
@@ -3084,26 +3442,50 @@ export const WorkspaceTab: React.FC<WorkspaceTabProps> = (props) => {
                                 1400,
                               );
                             }}
-                            title={`复制邮箱地址：${acc.email}`}
-                            className={`shrink-0 inline-flex items-center gap-1 rounded-md border transition cursor-pointer ${
+                            title={
                               copiedEmailId === aid
-                                ? "md-fs-2xs border-emerald-500/35 bg-emerald-500/15 px-1.5 py-0.5 font-bold leading-none text-emerald-700 dark:text-emerald-300"
-                                : "border-slate-200/80 dark:border-white/10 bg-slate-100/75 dark:bg-white/[0.04] p-1 text-slate-400 opacity-75 group-hover:opacity-100 hover:text-slate-700 dark:hover:text-slate-200 hover:bg-white dark:hover:bg-white/10 md-hover-accent-border"
+                                ? `已复制：${acc.email}`
+                                : `复制邮箱地址：${acc.email}`
+                            }
+                            className={`shrink-0 inline-flex h-[1.35rem] w-[1.35rem] items-center justify-center rounded-md border transition cursor-pointer ${
+                              copiedEmailId === aid
+                                ? "border-emerald-500/45 bg-emerald-500/16 text-emerald-600 dark:text-emerald-300 opacity-100"
+                                : "border-slate-200/80 dark:border-white/10 bg-slate-100/75 dark:bg-white/[0.04] text-slate-400 opacity-75 group-hover:opacity-100 hover:text-slate-700 dark:hover:text-slate-200 hover:bg-white dark:hover:bg-white/10 md-hover-accent-border"
                             }`}
                           >
-                            {copiedEmailId === aid ? (
-                              <motion.span
-                                initial={{ scale: 0.55, opacity: 0, rotate: -18 }}
-                                animate={{ scale: 1, opacity: 1, rotate: 0 }}
-                                transition={{ duration: 0.14, ease: [0.16, 1, 0.3, 1] }}
-                                className="inline-flex items-center gap-0.5"
-                              >
-                                <Check className="h-3 w-3 stroke-[2.75] text-emerald-500" />
-                                <span>已复制</span>
-                              </motion.span>
-                            ) : (
-                              <Copy className="h-3 w-3" />
-                            )}
+                            <AnimatePresence mode="wait" initial={false}>
+                              {copiedEmailId === aid ? (
+                                <motion.span
+                                  key="copied"
+                                  initial={{
+                                    scale: 0.45,
+                                    opacity: 0,
+                                    rotate: -24,
+                                  }}
+                                  animate={{
+                                    scale: 1,
+                                    opacity: 1,
+                                    rotate: 0,
+                                  }}
+                                  exit={{ scale: 0.6, opacity: 0 }}
+                                  transition={SPRING_FAST}
+                                  className="inline-flex items-center justify-center"
+                                >
+                                  <Check className="h-3 w-3 stroke-[2.75] text-emerald-500" />
+                                </motion.span>
+                              ) : (
+                                <motion.span
+                                  key="copy"
+                                  initial={{ scale: 0.75, opacity: 0 }}
+                                  animate={{ scale: 1, opacity: 1 }}
+                                  exit={{ scale: 0.75, opacity: 0 }}
+                                  transition={{ duration: 0.11 }}
+                                  className="inline-flex items-center justify-center"
+                                >
+                                  <Copy className="h-3 w-3" />
+                                </motion.span>
+                              )}
+                            </AnimatePresence>
                           </button>
                           {props.onQuickFetchAccount && (
                             <button
@@ -3149,8 +3531,7 @@ export const WorkspaceTab: React.FC<WorkspaceTabProps> = (props) => {
                                   <TotpCountdownChip
                                     code={tp.code}
                                     remainingSeconds={
-                                      props.totpRemainingSec ??
-                                      tp.remainingSeconds
+                                      props.totpRemainingSec as number
                                     }
                                     period={tp.period}
                                     onCopy={() => props.onCopyTotp(aid)}
@@ -3216,10 +3597,12 @@ export const WorkspaceTab: React.FC<WorkspaceTabProps> = (props) => {
                                         window.clearTimeout(copiedCredTimerRef.current);
                                       }
                                       copiedCredTimerRef.current = window.setTimeout(
-                                        () =>
+                                        () => {
+                                          copiedCredTimerRef.current = null;
                                           setCopiedCredKey((cur) =>
                                             cur === key ? null : cur,
-                                          ),
+                                          );
+                                        },
                                         1400,
                                       );
                                     }}
@@ -3230,18 +3613,48 @@ export const WorkspaceTab: React.FC<WorkspaceTabProps> = (props) => {
                                     }
                                     className={`md-fs-xs inline-flex min-w-0 max-w-[9rem] items-center gap-1 rounded-md border px-1.5 py-0.5 font-mono transition cursor-pointer ${
                                       copiedCredKey === `${aid}:sec`
-                                        ? "border-emerald-500/40 bg-emerald-500/15 text-emerald-700 dark:text-emerald-300"
+                                        ? "border-emerald-500/45 bg-emerald-500/16 text-emerald-700 dark:text-emerald-300"
                                         : "md-hover-accent-border border-slate-200/80 dark:border-white/10 bg-slate-100/80 dark:bg-white/[0.05] text-slate-700 dark:text-slate-200"
                                     }`}
                                   >
                                     <span data-no-i18n="true" className="truncate">
                                       {isRowRevealed ? acc.secret : "••••••"}
                                     </span>
-                                    {copiedCredKey === `${aid}:sec` ? (
-                                      <Check className="h-2.5 w-2.5 shrink-0 stroke-[2.75] text-emerald-500" />
-                                    ) : (
-                                      <Copy className="h-2.5 w-2.5 shrink-0 opacity-60" />
-                                    )}
+                                    <span className="inline-flex h-3 w-3 shrink-0 items-center justify-center">
+                                      <AnimatePresence mode="wait" initial={false}>
+                                        {copiedCredKey === `${aid}:sec` ? (
+                                          <motion.span
+                                            key="copied"
+                                            initial={{
+                                              scale: 0.45,
+                                              opacity: 0,
+                                              rotate: -24,
+                                            }}
+                                            animate={{
+                                              scale: 1,
+                                              opacity: 1,
+                                              rotate: 0,
+                                            }}
+                                            exit={{ scale: 0.6, opacity: 0 }}
+                                            transition={SPRING_FAST}
+                                            className="inline-flex items-center justify-center"
+                                          >
+                                            <Check className="h-2.5 w-2.5 stroke-[2.75] text-emerald-500" />
+                                          </motion.span>
+                                        ) : (
+                                          <motion.span
+                                            key="copy"
+                                            initial={{ scale: 0.75, opacity: 0 }}
+                                            animate={{ scale: 1, opacity: 0.6 }}
+                                            exit={{ scale: 0.75, opacity: 0 }}
+                                            transition={{ duration: 0.11 }}
+                                            className="inline-flex items-center justify-center"
+                                          >
+                                            <Copy className="h-2.5 w-2.5" />
+                                          </motion.span>
+                                        )}
+                                      </AnimatePresence>
+                                    </span>
                                   </button>
                                 ) : null}
 
@@ -3261,10 +3674,12 @@ export const WorkspaceTab: React.FC<WorkspaceTabProps> = (props) => {
                                           window.clearTimeout(copiedCredTimerRef.current);
                                         }
                                         copiedCredTimerRef.current = window.setTimeout(
-                                          () =>
+                                          () => {
+                                            copiedCredTimerRef.current = null;
                                             setCopiedCredKey((cur) =>
                                               cur === key ? null : cur,
-                                            ),
+                                            );
+                                          },
                                           1400,
                                         );
                                       }}
@@ -3278,7 +3693,7 @@ export const WorkspaceTab: React.FC<WorkspaceTabProps> = (props) => {
                                       }
                                       className={`md-fs-xs inline-flex min-w-0 max-w-[9.5rem] items-center gap-1 rounded-md border px-1.5 py-0.5 font-mono transition cursor-pointer ${
                                         copiedCredKey === `${aid}:rt`
-                                          ? "border-emerald-500/40 bg-emerald-500/15 text-emerald-700 dark:text-emerald-300"
+                                          ? "border-emerald-500/45 bg-emerald-500/16 text-emerald-700 dark:text-emerald-300"
                                           : "border-sky-500/25 bg-sky-500/10 text-sky-700 dark:text-sky-300 hover:bg-sky-500/20"
                                       }`}
                                     >
@@ -3290,11 +3705,41 @@ export const WorkspaceTab: React.FC<WorkspaceTabProps> = (props) => {
                                           ? acc.refreshToken
                                           : "••••••"}
                                       </span>
-                                      {copiedCredKey === `${aid}:rt` ? (
-                                        <Check className="h-2.5 w-2.5 shrink-0 stroke-[2.75] text-emerald-500" />
-                                      ) : (
-                                        <Copy className="h-2.5 w-2.5 shrink-0 opacity-70" />
-                                      )}
+                                      <span className="inline-flex h-3 w-3 shrink-0 items-center justify-center">
+                                        <AnimatePresence mode="wait" initial={false}>
+                                          {copiedCredKey === `${aid}:rt` ? (
+                                            <motion.span
+                                              key="copied"
+                                              initial={{
+                                                scale: 0.45,
+                                                opacity: 0,
+                                                rotate: -24,
+                                              }}
+                                              animate={{
+                                                scale: 1,
+                                                opacity: 1,
+                                                rotate: 0,
+                                              }}
+                                              exit={{ scale: 0.6, opacity: 0 }}
+                                              transition={SPRING_FAST}
+                                              className="inline-flex items-center justify-center"
+                                            >
+                                              <Check className="h-2.5 w-2.5 stroke-[2.75] text-emerald-500" />
+                                            </motion.span>
+                                          ) : (
+                                            <motion.span
+                                              key="copy"
+                                              initial={{ scale: 0.75, opacity: 0 }}
+                                              animate={{ scale: 1, opacity: 0.7 }}
+                                              exit={{ scale: 0.75, opacity: 0 }}
+                                              transition={{ duration: 0.11 }}
+                                              className="inline-flex items-center justify-center"
+                                            >
+                                              <Copy className="h-2.5 w-2.5" />
+                                            </motion.span>
+                                          )}
+                                        </AnimatePresence>
+                                      </span>
                                     </button>
                                     {acc.hasOauth && props.onRefreshOauthTokens && (
                                       <button
@@ -3910,6 +4355,9 @@ export const WorkspaceTab: React.FC<WorkspaceTabProps> = (props) => {
 
             <div
               ref={mailListParentRef}
+              onScroll={() => {
+                if (mailCtxMenu) setMailCtxMenu(null);
+              }}
               className="flex-1 overflow-y-auto p-1.5 relative"
             >
               {visibleMessages.length === 0 ? (
@@ -4556,92 +5004,103 @@ export const WorkspaceTab: React.FC<WorkspaceTabProps> = (props) => {
 
                           {props.readerPlugins &&
                             props.readerPlugins.length > 0 &&
-                            props.onRunReaderPlugin && (
-                              <div
-                                className="relative"
-                                onClick={(e) => e.stopPropagation()}
-                              >
-                                <button
-                                  type="button"
-                                  onClick={() => {
-                                    const list = props.readerPlugins || [];
-                                    if (list.length === 1) {
-                                      props.onRunReaderPlugin?.(
-                                        list[0],
-                                        selectedMessageDetail,
-                                      );
-                                    } else {
-                                      setReaderPluginMenuOpen((v) => !v);
-                                    }
-                                  }}
-                                  title={
-                                    props.readerPlugins.length === 1
-                                      ? `运行阅读器插件：${props.readerPlugins[0].manifest.name}`
-                                      : `运行阅读器扩展插件 (${props.readerPlugins.length})`
-                                  }
-                                  className="md-active-pill md-text-accent inline-flex max-w-[9.5rem] items-center gap-1 rounded-lg border px-2 py-1 text-[11px] font-bold hover:opacity-85 transition cursor-pointer"
+                            props.onRunReaderPlugin &&
+                            (() => {
+                              const readerPluginList = props.readerPlugins;
+                              const singleReaderPlugin =
+                                readerPluginList.length === 1
+                                  ? readerPluginList[0]
+                                  : null;
+                              return (
+                                <div
+                                  className="relative"
+                                  onClick={(e) => e.stopPropagation()}
                                 >
-                                  {props.runningReaderPluginId ? (
-                                    <Loader2 className="h-3 w-3 shrink-0 animate-spin" />
-                                  ) : (
-                                    <Puzzle className="h-3 w-3 shrink-0" />
-                                  )}
-                                  <span className="truncate">
-                                    {props.readerPlugins.length === 1
-                                      ? tr(props.readerPlugins[0].manifest.name)
-                                      : `${tr("插件")} (${props.readerPlugins.length})`}
-                                  </span>
-                                </button>
-
-                                <AnimatePresence>
-                                  {readerPluginMenuOpen &&
-                                    props.readerPlugins.length > 1 && (
-                                      <motion.div
-                                        initial={{
-                                          opacity: 0,
-                                          y: 6,
-                                          scale: 0.94,
-                                        }}
-                                        animate={{ opacity: 1, y: 0, scale: 1 }}
-                                        exit={{
-                                          opacity: 0,
-                                          y: 4,
-                                          scale: 0.96,
-                                          transition: TRANSITION_POPOVER_EXIT,
-                                        }}
-                                        transition={TRANSITION_POPOVER}
-                                        className="md-popover-surface absolute right-0 top-[calc(100%+0.35rem)] z-50 w-60 rounded-2xl border border-slate-200/90 dark:border-white/14 p-1.5 text-xs shadow-xl"
-                                      >
-                                        <div className="px-2.5 py-1 text-[10.5px] font-bold text-slate-400">
-                                          已启用的阅读器增强插件
-                                        </div>
-                                        {props.readerPlugins.map((plg) => (
-                                          <button
-                                            key={plg.manifest.id}
-                                            type="button"
-                                            disabled={Boolean(
-                                              props.runningReaderPluginId,
-                                            )}
-                                            onClick={() => {
-                                              setReaderPluginMenuOpen(false);
-                                              props.onRunReaderPlugin?.(
-                                                plg,
-                                                selectedMessageDetail,
-                                              );
-                                            }}
-                                            className="flex w-full items-center justify-between gap-2 rounded-xl px-2.5 py-1.5 text-left font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-100/90 dark:hover:bg-white/[0.07] disabled:opacity-45 transition cursor-pointer"
-                                          >
-                                            <span className="truncate">
-                                              {tr(plg.manifest.name)}
-                                            </span>
-                                            <Play className="h-3 w-3 shrink-0 text-[var(--md-accent)] fill-current" />
-                                          </button>
-                                        ))}
-                                      </motion.div>
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      if (singleReaderPlugin) {
+                                        props.onRunReaderPlugin?.(
+                                          singleReaderPlugin,
+                                          selectedMessageDetail,
+                                        );
+                                      } else {
+                                        setReaderPluginMenuOpen((v) => !v);
+                                      }
+                                    }}
+                                    title={
+                                      singleReaderPlugin
+                                        ? `运行阅读器插件：${tr(singleReaderPlugin.manifest.name)}`
+                                        : `运行阅读器扩展插件 (${readerPluginList.length})`
+                                    }
+                                    className="md-active-pill md-text-accent inline-flex max-w-[9.5rem] items-center gap-1 rounded-lg border px-2 py-1 text-[11px] font-bold hover:opacity-85 transition cursor-pointer"
+                                  >
+                                    {props.runningReaderPluginId ? (
+                                      <Loader2 className="h-3 w-3 shrink-0 animate-spin" />
+                                    ) : (
+                                      <Puzzle className="h-3 w-3 shrink-0" />
                                     )}
-                                </AnimatePresence>
-                              </div>
-                            )}
+                                    <span className="truncate">
+                                      {singleReaderPlugin
+                                        ? tr(singleReaderPlugin.manifest.name)
+                                        : `${tr("插件")} (${readerPluginList.length})`}
+                                    </span>
+                                  </button>
+
+                                  <AnimatePresence>
+                                    {readerPluginMenuOpen &&
+                                      readerPluginList.length > 1 && (
+                                        <motion.div
+                                          initial={{
+                                            opacity: 0,
+                                            y: 6,
+                                            scale: 0.94,
+                                          }}
+                                          animate={{
+                                            opacity: 1,
+                                            y: 0,
+                                            scale: 1,
+                                          }}
+                                          exit={{
+                                            opacity: 0,
+                                            y: 4,
+                                            scale: 0.96,
+                                            transition: TRANSITION_POPOVER_EXIT,
+                                          }}
+                                          transition={TRANSITION_POPOVER}
+                                          className="md-popover-surface absolute right-0 top-[calc(100%+0.35rem)] z-50 w-60 rounded-2xl border border-slate-200/90 dark:border-white/14 p-1.5 text-xs shadow-xl"
+                                        >
+                                          <div className="px-2.5 py-1 text-[10.5px] font-bold text-slate-400">
+                                            已启用的阅读器增强插件
+                                          </div>
+                                          {readerPluginList.map((plg) => (
+                                            <button
+                                              key={plg.manifest.id}
+                                              type="button"
+                                              disabled={Boolean(
+                                                props.runningReaderPluginId,
+                                              )}
+                                              onClick={() => {
+                                                setReaderPluginMenuOpen(false);
+                                                props.onRunReaderPlugin?.(
+                                                  plg,
+                                                  selectedMessageDetail,
+                                                );
+                                              }}
+                                              className="flex w-full items-center justify-between gap-2 rounded-xl px-2.5 py-1.5 text-left font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-100/90 dark:hover:bg-white/[0.07] disabled:opacity-45 transition cursor-pointer"
+                                            >
+                                              <span className="truncate">
+                                                {tr(plg.manifest.name)}
+                                              </span>
+                                              <Play className="h-3 w-3 shrink-0 text-[var(--md-accent)] fill-current" />
+                                            </button>
+                                          ))}
+                                        </motion.div>
+                                      )}
+                                  </AnimatePresence>
+                                </div>
+                              );
+                            })()}
 
                           <button
                             type="button"
@@ -5546,7 +6005,13 @@ export const WorkspaceTab: React.FC<WorkspaceTabProps> = (props) => {
                 disabled={groupCtxMenu.accountIds.length === 0}
                 onClick={() => {
                   const ids = groupCtxMenu.accountIds;
-                  const lbl = `分组「${groupCtxMenu.label}」`;
+                  const isBuiltinGroup =
+                    typeof groupCtxMenu.groupId !== "number" ||
+                    groupCtxMenu.label === "iCloud 隐藏别名";
+                  const resolvedName = isBuiltinGroup
+                    ? tr(groupCtxMenu.label)
+                    : groupCtxMenu.label;
+                  const lbl = `分组「${resolvedName}」`;
                   setGroupCtxMenu(null);
                   if (props.onOpenCredentialExport) {
                     props.onOpenCredentialExport(ids, lbl);

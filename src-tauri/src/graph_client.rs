@@ -8,7 +8,12 @@ use crate::mail_parser::{
     MAX_ATTACHMENT_COUNT, MAX_RAW_MESSAGE_SIZE,
 };
 use crate::net_proxy::build_http_client;
-use crate::oauth::{exchange_refresh_token, OAuthUsage};
+use crate::oauth::{
+    exchange_refresh_token_tracked, get_account_oauth_mutex, get_cached_oauth_token_with_cred,
+    invalidate_cached_oauth_token, oauth_account_lock_key, record_rotated_rt_for_account,
+    resolve_effective_oauth_credentials, store_cached_oauth_token_with_cred, OAuthTokenExchange,
+    OAuthUsage,
+};
 use base64::engine::general_purpose::STANDARD as BASE64_STD;
 use base64::Engine;
 use serde_json::{json, Value};
@@ -107,17 +112,34 @@ pub async fn test_graph_connection(
     account: &EmailAccount,
     proxy: Option<&ProxyConfig>,
 ) -> Result<String, String> {
-    let (token, _) = exchange_refresh_token(account, OAuthUsage::Graph, proxy).await?;
+    let (ex, from_cache) = exchange_refresh_token_tracked(account, OAuthUsage::Graph, proxy).await?;
+    let mut token = ex.access_token;
     let client = build_http_client(proxy, 20)?;
     // 注意：绝不探测 `/me`（需要额外的 `User.Read` 权限，而绝大多数 Outlook 邮件 OAuth 令牌仅授予 `Mail.Read`），
     // 直接对收件箱或邮件文件夹列表做极轻量单字段探测，与真实收件权限 100% 一致
-    match graph_get_json(
+    let mut first_res = graph_get_json(
         &client,
         &token,
         &format!("{GRAPH_ROOT}/me/mailFolders/inbox?$select=id"),
     )
-    .await
-    {
+    .await;
+    if let Err(ref e) = first_res {
+        if e.contains("HTTP 401") {
+            invalidate_cached_oauth_token(account.account_id, &account.email);
+            if from_cache {
+                let (fresh_ex, _) =
+                    exchange_refresh_token_tracked(account, OAuthUsage::Graph, proxy).await?;
+                token = fresh_ex.access_token;
+                first_res = graph_get_json(
+                    &client,
+                    &token,
+                    &format!("{GRAPH_ROOT}/me/mailFolders/inbox?$select=id"),
+                )
+                .await;
+            }
+        }
+    }
+    match first_res {
         Ok(_) => Ok("Microsoft Graph 连接成功".to_string()),
         Err(e) if e.contains("HTTP 404") => {
             graph_get_json(
@@ -193,10 +215,27 @@ pub async fn fetch_graph_account(
     known_ids: &HashSet<(String, String)>,
     proxy: Option<&ProxyConfig>,
 ) -> Result<Vec<ParsedMailMessage>, String> {
-    let (token, _) = exchange_refresh_token(account, OAuthUsage::Graph, proxy).await?;
+    let (ex, mut can_retry_cached_token) =
+        exchange_refresh_token_tracked(account, OAuthUsage::Graph, proxy).await?;
+    let mut token = ex.access_token;
     let client = build_http_client(proxy, 25)?;
 
-    let all_remote_folders = list_graph_folders(&client, &token).await.unwrap_or_default();
+    let all_remote_folders = match list_graph_folders(&client, &token).await {
+        Ok(list) => list,
+        Err(e) if e.contains("HTTP 401") => {
+            invalidate_cached_oauth_token(account.account_id, &account.email);
+            if can_retry_cached_token {
+                can_retry_cached_token = false;
+                let (fresh_ex, _) =
+                    exchange_refresh_token_tracked(account, OAuthUsage::Graph, proxy).await?;
+                token = fresh_ex.access_token;
+                list_graph_folders(&client, &token).await.unwrap_or_default()
+            } else {
+                Vec::new()
+            }
+        }
+        Err(_) => Vec::new(),
+    };
 
     let mut folders: Vec<(String, String)> = if request.folders.is_empty() {
         vec![("inbox".to_string(), "INBOX".to_string())]
@@ -308,12 +347,29 @@ pub async fn fetch_graph_account(
             if !seen_urls.insert(next_url.clone()) {
                 break;
             }
-            let Ok(payload) = graph_get_json(&client, &token, &next_url).await else {
-                // 若某个特殊文件夹不存在或为空导致非 200，不中断其他文件夹
-                if folder_id.eq_ignore_ascii_case("inbox") {
-                    return Err("读取 Graph 收件箱失败".to_string());
+            let mut page_res = graph_get_json(&client, &token, &next_url).await;
+            if let Err(ref e) = page_res {
+                if e.contains("HTTP 401") {
+                    invalidate_cached_oauth_token(account.account_id, &account.email);
+                    if can_retry_cached_token {
+                        can_retry_cached_token = false;
+                        if let Ok((fresh_ex, _)) =
+                            exchange_refresh_token_tracked(account, OAuthUsage::Graph, proxy).await
+                        {
+                            token = fresh_ex.access_token;
+                            page_res = graph_get_json(&client, &token, &next_url).await;
+                        }
+                    }
                 }
-                break;
+            }
+            let payload = match page_res {
+                Ok(p) => p,
+                Err(e) => {
+                    if folder_id.eq_ignore_ascii_case("inbox") || e.contains("HTTP 401") {
+                        return Err(format!("读取 Graph 收件箱失败 ({e})"));
+                    }
+                    break;
+                }
             };
             let mut page_new_count = 0usize;
             let mut page_item_count = 0usize;
@@ -463,8 +519,10 @@ async fn parse_graph_message_item(
                 || hname.eq_ignore_ascii_case("delivered-to")
             {
                 if let Some(val) = h.get("value").and_then(|v| v.as_str()) {
-                    catch_all = val.trim().trim_matches(&['<', '>'][..]).to_lowercase();
-                    break;
+                    if let Some(clean) = crate::mail_parser::extract_clean_header_email(val) {
+                        catch_all = clean;
+                        break;
+                    }
                 }
             }
         }
@@ -699,31 +757,68 @@ pub async fn delete_remote_graph_messages(
     if graph_ids.is_empty() {
         return Ok(0);
     }
-    let (token, _) = exchange_refresh_token(account, OAuthUsage::Graph, proxy).await?;
+    let (ex, mut can_retry_cached_token) =
+        exchange_refresh_token_tracked(account, OAuthUsage::Graph, proxy).await?;
+    let mut token = ex.access_token;
     let client = build_http_client(proxy, 20)?;
     let mut deleted = 0usize;
     let mut forbidden = false;
 
     for chunk in graph_ids.chunks(6) {
+        let mut retry_chunk = false;
         let mut handles = Vec::with_capacity(chunk.len());
         for gid in chunk {
             let c = client.clone();
             let tok = token.clone();
             let encoded_id = encode_graph_path_segment(gid);
-            handles.push(tokio::spawn(async move {
-                c.delete(format!("{GRAPH_ROOT}/me/messages/{encoded_id}"))
-                    .bearer_auth(&tok)
-                    .send()
-                    .await
-            }));
+            handles.push((
+                gid.clone(),
+                tokio::spawn(async move {
+                    c.delete(format!("{GRAPH_ROOT}/me/messages/{encoded_id}"))
+                        .bearer_auth(&tok)
+                        .send()
+                        .await
+                }),
+            ));
         }
-        for h in handles {
+        let mut retry_ids = Vec::new();
+        for (gid, h) in handles {
             if let Ok(Ok(resp)) = h.await {
                 let code = resp.status().as_u16();
                 if (200..300).contains(&code) || code == 404 {
                     deleted += 1;
                 } else if code == 403 {
                     forbidden = true;
+                } else if code == 401 {
+                    invalidate_cached_oauth_token(account.account_id, &account.email);
+                    if can_retry_cached_token {
+                        retry_chunk = true;
+                        retry_ids.push(gid);
+                    }
+                }
+            }
+        }
+        if retry_chunk && can_retry_cached_token {
+            can_retry_cached_token = false;
+            if let Ok((fresh_ex, _)) =
+                exchange_refresh_token_tracked(account, OAuthUsage::Graph, proxy).await
+            {
+                token = fresh_ex.access_token;
+                for gid in retry_ids {
+                    let encoded_id = encode_graph_path_segment(&gid);
+                    if let Ok(resp) = client
+                        .delete(format!("{GRAPH_ROOT}/me/messages/{encoded_id}"))
+                        .bearer_auth(&token)
+                        .send()
+                        .await
+                    {
+                        let code = resp.status().as_u16();
+                        if (200..300).contains(&code) || code == 404 {
+                            deleted += 1;
+                        } else if code == 403 {
+                            forbidden = true;
+                        }
+                    }
                 }
             }
         }
@@ -740,10 +835,11 @@ pub async fn send_via_graph(
     draft: &OutgoingDraft,
     proxy: Option<&ProxyConfig>,
 ) -> (SendStatus, String) {
-    let (token, _) = match exchange_refresh_token(account, OAuthUsage::Graph, proxy).await {
+    let (ex, from_cache) = match exchange_refresh_token_tracked(account, OAuthUsage::Graph, proxy).await {
         Ok(t) => t,
         Err(e) => return (SendStatus::AuthFailed, e),
     };
+    let mut token = ex.access_token;
     let client = match build_http_client(proxy, 25) {
         Ok(c) => c,
         Err(e) => return (SendStatus::NetworkError, e),
@@ -868,7 +964,7 @@ pub async fn send_via_graph(
         "saveToSentItems": true
     });
 
-    let resp = match client
+    let mut resp = match client
         .post(format!("{GRAPH_ROOT}/me/sendMail"))
         .bearer_auth(&token)
         .header("client-request-id", &tracking_id)
@@ -880,6 +976,28 @@ pub async fn send_via_graph(
         Ok(r) => r,
         Err(e) => return (SendStatus::NetworkError, format!("Graph 发件请求失败: {e}")),
     };
+
+    if resp.status().as_u16() == 401 {
+        invalidate_cached_oauth_token(account.account_id, &account.email);
+        if from_cache {
+            if let Ok((fresh_ex, _)) =
+                exchange_refresh_token_tracked(account, OAuthUsage::Graph, proxy).await
+            {
+                token = fresh_ex.access_token;
+                if let Ok(retry_resp) = client
+                    .post(format!("{GRAPH_ROOT}/me/sendMail"))
+                    .bearer_auth(&token)
+                    .header("client-request-id", &tracking_id)
+                    .header("return-client-request-id", "true")
+                    .json(&payload)
+                    .send()
+                    .await
+                {
+                    resp = retry_resp;
+                }
+            }
+        }
+    }
 
     match resp.status().as_u16() {
         200..=299 => (SendStatus::Success, "Graph 邮件发送成功".to_string()),
@@ -927,10 +1045,24 @@ pub async fn rescue_graph_junk_to_inbox_now(
     account: &EmailAccount,
     proxy: Option<&ProxyConfig>,
 ) -> Result<usize, String> {
-    let (token, _) = exchange_refresh_token(account, OAuthUsage::Graph, proxy).await?;
+    let (ex, from_cache) =
+        exchange_refresh_token_tracked(account, OAuthUsage::Graph, proxy).await?;
+    let mut token = ex.access_token;
     let client = build_http_client(proxy, 25)?;
     let url = format!("{GRAPH_ROOT}/me/mailFolders/junkemail/messages?$top=100&$select=id");
-    let payload = graph_get_json(&client, &token, &url).await?;
+    let mut list_res = graph_get_json(&client, &token, &url).await;
+    if let Err(ref e) = list_res {
+        if e.contains("HTTP 401") {
+            invalidate_cached_oauth_token(account.account_id, &account.email);
+            if from_cache {
+                let (fresh_ex, _) =
+                    exchange_refresh_token_tracked(account, OAuthUsage::Graph, proxy).await?;
+                token = fresh_ex.access_token;
+                list_res = graph_get_json(&client, &token, &url).await;
+            }
+        }
+    }
+    let payload = list_res?;
     let mut moved = 0usize;
     if let Some(items) = payload.get("value").and_then(|v| v.as_array()) {
         for item in items {
@@ -952,8 +1084,14 @@ async fn acquire_graph_rules_token(
     account: &EmailAccount,
     write_required: bool,
     proxy: Option<&ProxyConfig>,
-) -> Result<(reqwest::Client, String), (String, String)> {
-    if account.client_id.trim().is_empty() || account.refresh_token.trim().is_empty() {
+) -> Result<(reqwest::Client, String, bool), (String, String)> {
+    let account_key = oauth_account_lock_key(account.account_id, &account.email);
+    let account_mutex = get_account_oauth_mutex(account.account_id, &account.email);
+    let _account_guard = account_mutex.lock().await;
+
+    let (cid_owned, mut active_rt, tenant_owned) = resolve_effective_oauth_credentials(account);
+    let cid = cid_owned.trim();
+    if cid.is_empty() || active_rt.trim().is_empty() {
         return Err((
             "error".to_string(),
             "当前账号未配置 Microsoft OAuth2 令牌，可使用“隔离代理内嵌登录”一键获取完整权限令牌"
@@ -962,11 +1100,36 @@ async fn acquire_graph_rules_token(
     }
     let client = build_http_client(proxy, 20)
         .map_err(|e| ("error".to_string(), format!("初始化网络客户端失败: {e}")))?;
-    let tenant = if account.tenant.trim().is_empty() {
+    let tenant = if tenant_owned.trim().is_empty() {
         "common"
     } else {
-        account.tenant.trim()
+        tenant_owned.trim()
     };
+
+    let primary_tag: &'static str = if write_required {
+        "graph_rules_rw"
+    } else {
+        "graph_rules"
+    };
+    if let Some(cached) =
+        get_cached_oauth_token_with_cred(&account_key, cid, tenant, &active_rt, "graph_rules_rw")
+            .or_else(|| {
+                if !write_required {
+                    get_cached_oauth_token_with_cred(
+                        &account_key,
+                        cid,
+                        tenant,
+                        &active_rt,
+                        "graph_rules",
+                    )
+                } else {
+                    None
+                }
+            })
+    {
+        return Ok((client, cached.access_token, true));
+    }
+
     let encoded_tenant = encode_graph_path_segment(tenant);
     let token_url = format!("https://login.microsoftonline.com/{encoded_tenant}/oauth2/v2.0/token");
 
@@ -985,13 +1148,12 @@ async fn acquire_graph_rules_token(
         ]
     };
 
-    let mut active_rt = account.refresh_token.trim().to_string();
     let mut last_kind = "error".to_string();
     let mut last_msg = "获取 Microsoft Graph 规则令牌失败".to_string();
 
     for scope in candidate_scopes {
         let mut form_vec = vec![
-            ("client_id", account.client_id.as_str()),
+            ("client_id", cid),
             ("refresh_token", active_rt.as_str()),
             ("grant_type", "refresh_token"),
         ];
@@ -1010,6 +1172,7 @@ async fn acquire_graph_rules_token(
             .filter(|s| !s.is_empty())
             .map(str::to_string);
         if let Some(ref new_rt) = rotated_rt {
+            let _ = record_rotated_rt_for_account(account, &active_rt, Some(new_rt.as_str()));
             crate::oauth::notify_token_rotation_hook_raw(
                 account.account_id,
                 Some(new_rt.as_str()),
@@ -1027,7 +1190,31 @@ async fn acquire_graph_rules_token(
                             "microsoft_graph_rules",
                         );
                     }
-                    return Ok((client, tok.to_string()));
+                    let expires_in = payload
+                        .get("expires_in")
+                        .and_then(|v| v.as_u64())
+                        .unwrap_or(3600)
+                        .clamp(60, 86_400);
+                    let ex = OAuthTokenExchange {
+                        access_token: tok.to_string(),
+                        expires_in,
+                        rotated_refresh_token: rotated_rt,
+                        channel: "microsoft_graph_rules",
+                    };
+                    let tag_to_store = if scope.contains("MailboxSettings.ReadWrite") {
+                        "graph_rules_rw"
+                    } else {
+                        primary_tag
+                    };
+                    store_cached_oauth_token_with_cred(
+                        &account_key,
+                        cid,
+                        tenant,
+                        &active_rt,
+                        tag_to_store,
+                        &ex,
+                    );
+                    return Ok((client, tok.to_string(), false));
                 }
                 last_kind = "permission_required".to_string();
                 last_msg = "当前令牌仅具有传统 IMAP 权限，不含 Graph 云端规则权限".to_string();
@@ -1228,8 +1415,8 @@ pub async fn list_outlook_server_rules(
     account: &EmailAccount,
     proxy: Option<&ProxyConfig>,
 ) -> OutlookRulesSnapshot {
-    let (client, token) = match acquire_graph_rules_token(account, false, proxy).await {
-        Ok(pair) => pair,
+    let (client, mut token, from_cache) = match acquire_graph_rules_token(account, false, proxy).await {
+        Ok(triple) => triple,
         Err((kind, message)) => {
             return OutlookRulesSnapshot {
                 kind,
@@ -1240,7 +1427,7 @@ pub async fn list_outlook_server_rules(
         }
     };
 
-    let resp = match client
+    let mut resp = match client
         .get(format!("{GRAPH_ROOT}/me/mailFolders/inbox/messageRules"))
         .bearer_auth(&token)
         .send()
@@ -1256,6 +1443,25 @@ pub async fn list_outlook_server_rules(
             };
         }
     };
+
+    if resp.status().as_u16() == 401 {
+        invalidate_cached_oauth_token(account.account_id, &account.email);
+        if from_cache {
+            if let Ok((retry_client, fresh_token, _)) =
+                acquire_graph_rules_token(account, false, proxy).await
+            {
+                token = fresh_token;
+                if let Ok(retry_resp) = retry_client
+                    .get(format!("{GRAPH_ROOT}/me/mailFolders/inbox/messageRules"))
+                    .bearer_auth(&token)
+                    .send()
+                    .await
+                {
+                    resp = retry_resp;
+                }
+            }
+        }
+    }
 
     match resp.status().as_u16() {
         403 => {
@@ -1323,7 +1529,7 @@ pub async fn create_outlook_server_rule(
     if name.is_empty() {
         return Err("规则名称不能为空".to_string());
     }
-    let (client, token) = acquire_graph_rules_token(account, true, proxy)
+    let (client, mut token, from_cache) = acquire_graph_rules_token(account, true, proxy)
         .await
         .map_err(|(_, msg)| msg)?;
 
@@ -1389,13 +1595,33 @@ pub async fn create_outlook_server_rule(
         "actions": Value::Object(actions),
     });
 
-    let resp = client
+    let mut resp = client
         .post(format!("{GRAPH_ROOT}/me/mailFolders/inbox/messageRules"))
         .bearer_auth(&token)
         .json(&body)
         .send()
         .await
         .map_err(|e| format!("创建云端规则请求失败: {e}"))?;
+
+    if resp.status().as_u16() == 401 {
+        invalidate_cached_oauth_token(account.account_id, &account.email);
+        if from_cache {
+            if let Ok((retry_client, fresh_token, _)) =
+                acquire_graph_rules_token(account, true, proxy).await
+            {
+                token = fresh_token;
+                if let Ok(retry_resp) = retry_client
+                    .post(format!("{GRAPH_ROOT}/me/mailFolders/inbox/messageRules"))
+                    .bearer_auth(&token)
+                    .json(&body)
+                    .send()
+                    .await
+                {
+                    resp = retry_resp;
+                }
+            }
+        }
+    }
 
     let status = resp.status();
     let payload: Value = resp.json().await.unwrap_or_else(|_| json!({}));
@@ -1418,11 +1644,11 @@ pub async fn delete_outlook_server_rule(
     if rule_id.trim().is_empty() {
         return Err("规则 ID 不能为空".to_string());
     }
-    let (client, token) = acquire_graph_rules_token(account, true, proxy)
+    let (client, mut token, from_cache) = acquire_graph_rules_token(account, true, proxy)
         .await
         .map_err(|(_, msg)| msg)?;
     let encoded_id = encode_graph_path_segment(rule_id.trim());
-    let resp = client
+    let mut resp = client
         .delete(format!(
             "{GRAPH_ROOT}/me/mailFolders/inbox/messageRules/{encoded_id}"
         ))
@@ -1430,6 +1656,27 @@ pub async fn delete_outlook_server_rule(
         .send()
         .await
         .map_err(|e| format!("删除云端规则请求失败: {e}"))?;
+
+    if resp.status().as_u16() == 401 {
+        invalidate_cached_oauth_token(account.account_id, &account.email);
+        if from_cache {
+            if let Ok((retry_client, fresh_token, _)) =
+                acquire_graph_rules_token(account, true, proxy).await
+            {
+                token = fresh_token;
+                if let Ok(retry_resp) = retry_client
+                    .delete(format!(
+                        "{GRAPH_ROOT}/me/mailFolders/inbox/messageRules/{encoded_id}"
+                    ))
+                    .bearer_auth(&token)
+                    .send()
+                    .await
+                {
+                    resp = retry_resp;
+                }
+            }
+        }
+    }
 
     if resp.status().is_success() || resp.status().as_u16() == 404 {
         Ok(())

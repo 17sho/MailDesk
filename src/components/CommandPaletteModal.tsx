@@ -36,7 +36,14 @@ import type {
   ThemeId,
   ThemeMode,
 } from "../types";
-import { CopyChip, ModalWarmupContext, TRANSITION_MODAL } from "./UiPrimitives";
+import {
+  CopyChip,
+  isTopModal,
+  ModalWarmupContext,
+  TRANSITION_MODAL,
+  useIsModalWarmup,
+  useRegisterTopModal,
+} from "./UiPrimitives";
 
 interface CommandItem {
   id: string;
@@ -118,8 +125,13 @@ export const CommandPaletteModal: React.FC<CommandPaletteModalProps> = ({
   onSelectThemeMode,
   onToast,
 }) => {
-  const warmupHost = useContext(ModalWarmupContext);
-  const isWarmup = warmupHost !== null;
+  const warmupCtx = useContext(ModalWarmupContext);
+  const isWarmup = useIsModalWarmup();
+  const modalTokenRef = useRef<symbol | null>(null);
+  if (!modalTokenRef.current) {
+    modalTokenRef.current = Symbol("CommandPaletteModal");
+  }
+  useRegisterTopModal(modalTokenRef.current, !isWarmup);
   const localeSnap = useLocaleSnapshot();
   const [query, setQuery] = useState("");
   const [activeIndex, setActiveIndex] = useState(0);
@@ -379,13 +391,14 @@ export const CommandPaletteModal: React.FC<CommandPaletteModalProps> = ({
       },
     ];
 
-    // 跟随系统明暗自动切换 + 8 款主题切换项
+    // 跟随系统明暗自动切换 + 8 款主题切换项（无三元空串词典友好模板）
     items.push({
       id: "theme-mode-system",
       category: "界面主题",
-      title: `切换外观模式：跟随系统明暗自动切换${
-        themeMode === "system" ? "（当前已开启）" : ""
-      }`,
+      title:
+        themeMode === "system"
+          ? "切换外观模式：跟随系统明暗自动切换（当前已开启）"
+          : "切换外观模式：跟随系统明暗自动切换",
       subtitle: "随 Windows 系统浅色 / 深色模式自动在已配对的日夜主题之间实时切换",
       keywords: "theme system auto 跟随系统 自动 黑白 日夜 主题 模式",
       icon: <Monitor className="h-4 w-4 text-emerald-500" />,
@@ -395,12 +408,18 @@ export const CommandPaletteModal: React.FC<CommandPaletteModalProps> = ({
       },
     });
     for (const t of THEMES) {
+      const localizedThemeName = tr(t.name);
+      const modeWord = t.isDark ? tr("深色") : tr("浅色");
+      const localizedSubtitle = tr(t.subtitle);
       items.push({
         id: `theme-${t.id}`,
         category: "界面主题",
-        title: `切换主题：${t.name}${t.id === currentThemeId ? "（当前）" : ""}`,
-        subtitle: `${t.isDark ? "深色" : "浅色"} · ${t.subtitle}`,
-        keywords: `theme 主题 换肤 ${t.name} ${t.subtitle} ${t.id} ${
+        title:
+          t.id === currentThemeId
+            ? `切换主题：${localizedThemeName}（当前）`
+            : `切换主题：${localizedThemeName}`,
+        subtitle: `${modeWord} · ${localizedSubtitle}`,
+        keywords: `theme 主题 换肤 ${t.name} ${localizedThemeName} ${t.subtitle} ${localizedSubtitle} ${t.id} ${
           t.isDark ? "dark 深色 暗黑" : "light 浅色 亮色"
         }`,
         icon: <Palette className="h-4 w-4" style={{ color: t.accentSwatch }} />,
@@ -417,6 +436,7 @@ export const CommandPaletteModal: React.FC<CommandPaletteModalProps> = ({
     currentThemeId,
     themeMode,
     proxyEnabled,
+    localeSnap,
     onClose,
     onNavigateTab,
     onStartFetchAll,
@@ -464,62 +484,6 @@ export const CommandPaletteModal: React.FC<CommandPaletteModalProps> = ({
     return out;
   }, [localeSnap, messages, onClose, onOpenMessage]);
 
-  const hasSearchQuery = query.trim().length > 0;
-
-  // 仅当用户输入检索词时才按需构建 300+ 账号与邮件索引项，确保 Ctrl+K 首帧挂载 < 1ms 零卡顿
-  const searchableEntityItems = useMemo<CommandItem[]>(() => {
-    if (!hasSearchQuery) return [];
-    const items: CommandItem[] = [];
-    for (const acc of accounts.slice(0, 200)) {
-      if (!acc.accountId) continue;
-      items.push({
-        id: `acc-${acc.accountId}`,
-        category: "邮箱账号",
-        title: acc.email,
-        noI18nTitle: true,
-        subtitle: `${acc.provider.toUpperCase()} · ${tr(acc.statusLabel)}${
-          acc.realtimeIdle ? ` · ${tr("⚡ 实时接码")}` : ""
-        }`,
-        noI18nSubtitle: true,
-        keywords: `${acc.email} ${acc.provider} ${acc.statusLabel}`,
-        icon: <Inbox className="h-4 w-4 text-blue-500" />,
-        onExecute: () => {
-          onClose();
-          onNavigateTab("workspace");
-          onSelectAccount(acc.accountId!);
-        },
-      });
-    }
-    for (const m of messages.slice(0, 120)) {
-      const firstCode = m.matchedValues[0];
-      items.push({
-        id: `msg-${m.messageId}`,
-        category: "邮件与验证码",
-        title: m.subject || tr("（无主题）"),
-        noI18nTitle: true,
-        subtitle: `${m.accountEmail} · ${m.senderDisplay || m.sender || tr("未知发件人")}`,
-        noI18nSubtitle: true,
-        keywords: `${m.subject} ${m.accountEmail} ${m.senderDisplay} ${m.matchedValues.join(" ")}`,
-        icon: <Mail className="h-4 w-4 text-indigo-500" />,
-        badgeCode: firstCode,
-        onExecute: () => {
-          onClose();
-          onOpenMessage(m);
-        },
-      });
-    }
-    return items;
-  }, [
-    accounts,
-    hasSearchQuery,
-    localeSnap,
-    messages,
-    onClose,
-    onNavigateTab,
-    onOpenMessage,
-    onSelectAccount,
-  ]);
-
   const ftsCommandItems = useMemo<CommandItem[]>(
     () =>
       ftsHits.map((hit) => ({
@@ -552,43 +516,133 @@ export const CommandPaletteModal: React.FC<CommandPaletteModalProps> = ({
     }
     const terms = q.split(/\s+/).filter(Boolean);
     const ftsMsgIds = new Set(ftsHits.map((h) => `msg-${h.messageId}`));
-    const combinedPool = [...allItems, ...searchableEntityItems];
-    const localMatched = combinedPool
-      .filter((item) => {
-        if (ftsMsgIds.has(item.id)) return false;
-        const hay = `${item.title} ${item.subtitle ?? ""} ${item.keywords}`.toLowerCase();
-        return terms.every((t) => hay.includes(t));
-      })
-      .slice(0, 30);
+    const localMatched: CommandItem[] = [];
+    const MAX_LOCAL_HITS = 60;
+
+    // 1. 匹配快捷命令与主题（纳入多语言译文索引）
+    for (const item of allItems) {
+      if (localMatched.length >= MAX_LOCAL_HITS) break;
+      const hay = [
+        item.title,
+        tr(item.title),
+        item.subtitle ?? "",
+        item.subtitle ? tr(item.subtitle) : "",
+        item.category,
+        tr(item.category),
+        item.keywords,
+      ]
+        .join(" ")
+        .toLowerCase();
+      if (terms.every((t) => hay.includes(t))) {
+        localMatched.push(item);
+      }
+    }
+
+    // 2. 全量遍历全部邮箱账号（无 200 条前置截断，数千账号亦可秒搜第 201+ 个邮箱）
+    const accCatLabel = `邮箱账号 ${tr("邮箱账号")}`.toLowerCase();
+    for (let i = 0; i < accounts.length && localMatched.length < MAX_LOCAL_HITS; i++) {
+      const acc = accounts[i];
+      if (!acc.accountId) continue;
+      const trStatus = tr(acc.statusLabel);
+      const idleLabel = acc.realtimeIdle ? `⚡ 实时接码 ${tr("⚡ 实时接码")}` : "";
+      const hay = `${acc.email} ${acc.provider} ${acc.statusLabel} ${trStatus} ${acc.note ?? ""} ${idleLabel} ${accCatLabel}`.toLowerCase();
+      if (!terms.every((t) => hay.includes(t))) continue;
+      localMatched.push({
+        id: `acc-${acc.accountId}`,
+        category: "邮箱账号",
+        title: acc.email,
+        noI18nTitle: true,
+        subtitle: `${acc.provider.toUpperCase()} · ${trStatus}${
+          acc.realtimeIdle ? ` · ${tr("⚡ 实时接码")}` : ""
+        }`,
+        noI18nSubtitle: true,
+        keywords: "",
+        icon: <Inbox className="h-4 w-4 text-blue-500" />,
+        onExecute: () => {
+          onClose();
+          onNavigateTab("workspace");
+          onSelectAccount(acc.accountId!);
+        },
+      });
+    }
+
+    // 3. 全量遍历内存中全部邮件与验证码（无 120 条前置截断）
+    const msgCatLabel = `邮件与验证码 ${tr("邮件与验证码")}`.toLowerCase();
+    for (let i = 0; i < messages.length && localMatched.length < MAX_LOCAL_HITS; i++) {
+      const m = messages[i];
+      const msgKey = `msg-${m.messageId}`;
+      if (ftsMsgIds.has(msgKey)) continue;
+      const hay = `${m.subject} ${m.accountEmail} ${m.senderDisplay} ${m.sender} ${m.matchedValues.join(" ")} ${m.note ?? ""} ${msgCatLabel}`.toLowerCase();
+      if (!terms.every((t) => hay.includes(t))) continue;
+      localMatched.push({
+        id: msgKey,
+        category: "邮件与验证码",
+        title: m.subject || tr("（无主题）"),
+        noI18nTitle: true,
+        subtitle: `${m.accountEmail} · ${m.senderDisplay || m.sender || tr("未知发件人")}`,
+        noI18nSubtitle: true,
+        keywords: "",
+        icon: <Mail className="h-4 w-4 text-indigo-500" />,
+        badgeCode: m.matchedValues[0],
+        onExecute: () => {
+          onClose();
+          onOpenMessage(m);
+        },
+      });
+    }
+
     return [...ftsCommandItems, ...localMatched];
   }, [
+    accounts,
     allItems,
     ftsCommandItems,
     ftsHits,
+    localeSnap,
+    messages,
+    onClose,
+    onNavigateTab,
+    onOpenMessage,
+    onSelectAccount,
     query,
     recentCodeItems,
-    searchableEntityItems,
   ]);
+
+  const safeActiveIndex =
+    filtered.length > 0
+      ? Math.min(activeIndex, Math.max(0, filtered.length - 1))
+      : 0;
 
   useEffect(() => {
     setActiveIndex(0);
   }, [query]);
 
   useEffect(() => {
+    setActiveIndex((prev) =>
+      filtered.length === 0
+        ? 0
+        : Math.min(prev, Math.max(0, filtered.length - 1)),
+    );
+  }, [filtered.length]);
+
+  useEffect(() => {
     const el = listRef.current?.querySelector(
-      `[data-cmd-idx="${activeIndex}"]`,
+      `[data-cmd-idx="${safeActiveIndex}"]`,
     ) as HTMLElement | null;
     el?.scrollIntoView({ block: "nearest" });
-  }, [activeIndex]);
+  }, [safeActiveIndex]);
 
   useEffect(() => {
     if (isWarmup) return;
+    const token = modalTokenRef.current!;
     const onWinKeyDown = (e: KeyboardEvent) => {
+      if (e.isComposing || e.keyCode === 229) return;
       if (document.documentElement.getAttribute("data-app-locked") === "1") {
         return;
       }
       if (e.key === "Escape") {
+        if (!isTopModal(token)) return;
         e.preventDefault();
+        e.stopPropagation();
         onClose();
       }
     };
@@ -597,17 +651,33 @@ export const CommandPaletteModal: React.FC<CommandPaletteModalProps> = ({
   }, [isWarmup, onClose]);
 
   const handleKeyDown = (e: React.KeyboardEvent) => {
+    if (
+      e.nativeEvent?.isComposing ||
+      (e as unknown as KeyboardEvent).isComposing ||
+      e.keyCode === 229
+    ) {
+      return;
+    }
+    if (e.key === "Escape") {
+      return;
+    }
     if (e.key === "ArrowDown") {
       e.preventDefault();
-      setActiveIndex((i) => (filtered.length > 0 ? (i + 1) % filtered.length : 0));
+      setActiveIndex((i) => {
+        if (filtered.length === 0) return 0;
+        const clamped = Math.min(i, filtered.length - 1);
+        return (clamped + 1) % filtered.length;
+      });
     } else if (e.key === "ArrowUp") {
       e.preventDefault();
-      setActiveIndex((i) =>
-        filtered.length > 0 ? (i - 1 + filtered.length) % filtered.length : 0,
-      );
-    } else if (e.key === "Enter" && filtered[activeIndex]) {
+      setActiveIndex((i) => {
+        if (filtered.length === 0) return 0;
+        const clamped = Math.min(i, filtered.length - 1);
+        return (clamped - 1 + filtered.length) % filtered.length;
+      });
+    } else if (e.key === "Enter" && filtered[safeActiveIndex]) {
       e.preventDefault();
-      filtered[activeIndex].onExecute({
+      filtered[safeActiveIndex].onExecute({
         x: window.innerWidth / 2,
         y: window.innerHeight / 3,
       });
@@ -621,10 +691,11 @@ export const CommandPaletteModal: React.FC<CommandPaletteModalProps> = ({
       animate={{ opacity: 1 }}
       exit={{
         opacity: 0,
-        transition: { duration: 0.14, ease: [0.32, 0, 0.67, 0] },
+        transition: { duration: 0.14, ease: "linear" },
       }}
-      transition={{ duration: 0.15, ease: [0.22, 1, 0.36, 1] }}
+      transition={{ duration: 0.14, ease: "linear" }}
       onMouseDown={(e) => {
+        if (e.button !== 0) return;
         if (e.target === e.currentTarget) onClose();
       }}
       className={
@@ -676,7 +747,7 @@ export const CommandPaletteModal: React.FC<CommandPaletteModalProps> = ({
             </div>
           ) : (
             filtered.map((item, idx) => {
-              const selected = idx === activeIndex;
+              const selected = idx === safeActiveIndex;
               const prevCategory = idx > 0 ? filtered[idx - 1].category : null;
               return (
                 <React.Fragment key={item.id}>
@@ -768,8 +839,10 @@ export const CommandPaletteModal: React.FC<CommandPaletteModalProps> = ({
     </motion.div>
   );
 
-  if (warmupHost) {
-    return createPortal(paletteNode, warmupHost);
+  if (isWarmup) {
+    return warmupCtx instanceof HTMLElement
+      ? createPortal(paletteNode, warmupCtx)
+      : paletteNode;
   }
   return typeof document !== "undefined"
     ? createPortal(paletteNode, document.body)

@@ -148,8 +148,20 @@ pub struct AppState {
     pub icloud_hme: Arc<icloud_hme::ICloudHmeRuntime>,
 }
 
-const TRAY_POPUP_LOGICAL_WIDTH: f64 = 312.0;
+const TRAY_POPUP_LOGICAL_WIDTH: f64 = 340.0;
 const TRAY_POPUP_DEFAULT_HEIGHT: u64 = 398;
+
+fn resolve_tray_popup_logical_width(font_size: u8, locale: &str) -> f64 {
+    let is_cjk = locale.starts_with("zh") || locale.starts_with("ja") || locale.starts_with("ko");
+    let mut w = TRAY_POPUP_LOGICAL_WIDTH;
+    if !is_cjk {
+        w += 14.0;
+    }
+    if font_size > 14 {
+        w += ((font_size.saturating_sub(14)) as f64 * 6.0).min(24.0);
+    }
+    w
+}
 
 #[derive(Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -817,6 +829,8 @@ fn ensure_tray_popup_window_blocking_safe(app: &AppHandle) -> Option<tauri::Webv
         ui.theme_id
     };
     let init_h = st.tray_popup_logical_height.load(Ordering::SeqCst).max(200) as f64;
+    let init_locale = resolve_rust_locale(&ui.language);
+    let init_w = resolve_tray_popup_logical_width(ui.font_size, init_locale);
 
     // 关键：必须设置 `.decorations(false).shadow(false)`，关闭 tao 针对可缩放无边框窗口的 8px 非客户区内缩，
     // 让 WebView2 100% 铺满整个 HWND 客户区（彻底消除顶部左右两侧的经典 Win32 图标与红叉残留），
@@ -827,7 +841,7 @@ fn ensure_tray_popup_window_blocking_safe(app: &AppHandle) -> Option<tauri::Webv
         WebviewUrl::App("index.html?view=tray".into()),
     )
     .title("MailDesk Tray")
-    .inner_size(TRAY_POPUP_LOGICAL_WIDTH, init_h)
+    .inner_size(init_w, init_h)
     .visible(false)
     .focused(false)
     .decorations(false)
@@ -867,6 +881,7 @@ fn present_tray_popup_at_anchor(
     let is_dark = is_dark_theme_id(&payload.theme_id);
     apply_win11_tray_popup_style(win, is_dark);
     let _ = win.set_background_color(Some(theme_native_bg_color(&payload.theme_id)));
+    let logical_w = resolve_tray_popup_logical_width(payload.font_size, &payload.language);
     let logical_h = st
         .tray_popup_logical_height
         .load(Ordering::SeqCst)
@@ -875,28 +890,54 @@ fn present_tray_popup_at_anchor(
         win,
         anchor,
         avoid_flyout,
-        TRAY_POPUP_LOGICAL_WIDTH,
+        logical_w,
         logical_h,
     );
     let _ = app.emit("tray-state-updated", payload);
     show_and_focus_tray_popup(win, is_dark);
 
-    // 焦点保护期结束后二次复核：校验 open_seq 防止快速连点右键把新弹出的浮窗误隐藏
+    // 焦点保护期结束后二次复核：校验 open_seq 防止快速连点右键把新弹出的浮窗误隐藏；
+    // 若 Win32 Foreground Lock 阻止抢焦点但鼠标仍悬停在托盘弹窗矩形内，再次尝试聚焦并保持菜单显示，直到鼠标移出且仍未获焦时才收起
     let ah = app.clone();
     tauri::async_runtime::spawn(async move {
         tokio::time::sleep(Duration::from_millis(210)).await;
-        if ah
-            .state::<AppState>()
-            .tray_popup_open_seq
-            .load(Ordering::SeqCst)
-            != open_seq
-        {
-            return;
-        }
-        if let Some(tw) = ah.get_webview_window("tray_menu") {
-            if tw.is_visible().unwrap_or(false) && !tw.is_focused().unwrap_or(true) {
-                let _ = tw.hide();
+        for tick in 0..60 {
+            if ah
+                .state::<AppState>()
+                .tray_popup_open_seq
+                .load(Ordering::SeqCst)
+                != open_seq
+            {
+                return;
             }
+            let Some(tw) = ah.get_webview_window("tray_menu") else {
+                return;
+            };
+            if !tw.is_visible().unwrap_or(false) || tw.is_focused().unwrap_or(false) {
+                return;
+            }
+            if tick == 0 {
+                let _ = tw.set_focus();
+                #[cfg(windows)]
+                if let Ok(hwnd) = tw.hwnd() {
+                    unsafe {
+                        let _ = windows_sys::Win32::UI::WindowsAndMessaging::SetForegroundWindow(
+                            hwnd.0 as _,
+                        );
+                    }
+                }
+                tokio::time::sleep(Duration::from_millis(35)).await;
+                if tw.is_focused().unwrap_or(false) {
+                    return;
+                }
+            }
+            if win_native::is_cursor_inside_tray_popup(&tw, 28) {
+                let _ = tw.set_focus();
+                tokio::time::sleep(Duration::from_millis(240)).await;
+                continue;
+            }
+            let _ = tw.hide();
+            return;
         }
     });
 }
@@ -938,7 +979,14 @@ fn show_custom_tray_popup(app: &AppHandle, click_pos: Option<(i32, i32)>) {
         };
         if let Some(win) = built {
             tokio::time::sleep(Duration::from_millis(45)).await;
-            present_tray_popup_at_anchor(&ah, &win, anchor, avoid_flyout);
+            // 冷启动预热等待期间用户鼠标可能已移动，重新采样最新鼠标与溢出面板锚点坐标
+            let fresh_anchor = current_cursor_physical_pos()
+                .or(click_pos)
+                .unwrap_or(anchor);
+            let fresh_flyout =
+                tray_overflow_flyout_rect_for_point(fresh_anchor.0, fresh_anchor.1)
+                    .or(avoid_flyout);
+            present_tray_popup_at_anchor(&ah, &win, fresh_anchor, fresh_flyout);
         }
     });
 }
@@ -976,11 +1024,14 @@ fn sync_tray_menu_height_cmd(
                     let pos = current_cursor_physical_pos().unwrap_or((1200, 760));
                     (pos, tray_overflow_flyout_rect_for_point(pos.0, pos.1))
                 });
+            let ui = state.db.load_ui_preferences();
+            let eff_locale = resolve_rust_locale(&ui.language);
+            let logical_w = resolve_tray_popup_logical_width(ui.font_size, eff_locale);
             position_tray_popup_window(
                 &win,
                 anchor,
                 avoid_flyout,
-                TRAY_POPUP_LOGICAL_WIDTH,
+                logical_w,
                 clamped as f64,
             );
         }
@@ -1010,7 +1061,6 @@ fn tray_menu_action_cmd(
             copy_latest_code_and_notify(&app, false);
         }
         "fetch_all" => {
-            state.ensure_unlocked()?;
             let ah = app.clone();
             if state
                 .fetch_running
@@ -1053,7 +1103,6 @@ fn tray_menu_action_cmd(
             }
         }
         "stop_fetch" => {
-            state.ensure_unlocked()?;
             if state.fetch_running.load(Ordering::SeqCst) {
                 state.fetch_cancel.store(true, Ordering::SeqCst);
                 state.emit_log(
@@ -1079,6 +1128,7 @@ fn tray_menu_action_cmd(
             let ent = state.db.load_enterprise_settings();
             if !ent.app_lock_pin_hash.trim().is_empty() {
                 state.app_locked.store(true, Ordering::SeqCst);
+                oauth::clear_all_cached_oauth_tokens();
                 outlook_helper::close_all_auxiliary_webviews(&app);
                 hide_tray();
                 let _ = app.emit("app-lock-state-changed", true);
@@ -1089,9 +1139,7 @@ fn tray_menu_action_cmd(
         "open_settings" => {
             hide_tray();
             wake_and_reveal_main_window(&app);
-            if !is_locked {
-                let _ = app.emit("tray-open-settings", ());
-            }
+            let _ = app.emit("tray-open-settings", ());
         }
         "show_main" => {
             hide_tray();
@@ -1347,6 +1395,7 @@ pub(crate) async fn probe_account_connection_with_self_heal(
         return icloud_hme::probe_hme_alias_alive(db, account, proxy).await;
     }
     let aid = account.account_id.unwrap_or(0);
+    let allow_persist_heal = aid > 0 && !oauth::is_explicit_oauth_cred_mode();
     match account.protocol {
         ProtocolType::Graph => match test_graph_connection(account, proxy).await {
             Ok(msg) => Ok(msg),
@@ -1357,7 +1406,7 @@ pub(crate) async fn probe_account_connection_with_self_heal(
                 let imap_primary = account.with_outlook_imap_defaults(None);
                 match test_imap_connection(&imap_primary, proxy).await {
                     Ok(ok_msg) => {
-                        if aid > 0 {
+                        if allow_persist_heal {
                             let _ = db.heal_account_transport(aid, &imap_primary);
                         }
                         Ok(format!("{ok_msg}（已自动自愈 IMAP OAuth2 通道）"))
@@ -1367,7 +1416,7 @@ pub(crate) async fn probe_account_connection_with_self_heal(
                             account.with_outlook_imap_defaults(Some("imap-mail.outlook.com"));
                         match test_imap_connection(&imap_alt, proxy).await {
                             Ok(ok_msg) => {
-                                if aid > 0 {
+                                if allow_persist_heal {
                                     let _ = db.heal_account_transport(aid, &imap_alt);
                                 }
                                 Ok(format!(
@@ -1390,7 +1439,7 @@ pub(crate) async fn probe_account_connection_with_self_heal(
                 if is_outlook_oauth_protocol_mismatch(&imap_err) {
                     let graph_acc = account.with_outlook_graph_defaults();
                     if let Ok(ok_msg) = test_graph_connection(&graph_acc, proxy).await {
-                        if aid > 0 {
+                        if allow_persist_heal {
                             let _ = db.heal_account_transport(aid, &graph_acc);
                         }
                         return Ok(format!("{ok_msg}（已自动自愈 Microsoft Graph 通道）"));
@@ -1403,7 +1452,7 @@ pub(crate) async fn probe_account_connection_with_self_heal(
                     let imap_alt =
                         account.with_outlook_imap_defaults(Some("imap-mail.outlook.com"));
                     if let Ok(ok_msg) = test_imap_connection(&imap_alt, proxy).await {
-                        if aid > 0 {
+                        if allow_persist_heal {
                             let _ = db.heal_account_transport(aid, &imap_alt);
                         }
                         return Ok(format!(
@@ -1551,6 +1600,17 @@ async fn execute_single_account_fetch_unlocked(
     };
 
     if icloud_hme::is_icloud_hme_alias_account(&account) {
+        if !plugins::is_icloud_hme_plugin_active(db, paths) {
+            return AccountFetchSummary {
+                account_id,
+                email: account.email,
+                status: AccountStatus::Cancelled,
+                status_label: AccountStatus::Cancelled.label().to_string(),
+                detail: "iCloud 隐藏邮件别名插件已停用，已跳过收信".to_string(),
+                fetched_count: 0,
+                inserted_count: 0,
+            };
+        }
         let mailws_res = {
             let _permit = throttle.acquire(&route.identity).await;
             let hme_rt = icloud_hme::global_runtime();
@@ -1863,6 +1923,7 @@ async fn maybe_auto_refresh_dynamic_proxy_pool(
     if !settings.proxy_fetch_enabled || settings.proxy_api_url.trim().is_empty() {
         return;
     }
+    let _refresh_guard = route_resolver.lock_dynamic_refresh().await;
     let enabled_cnt = db
         .list_proxies()
         .map(|v| v.into_iter().filter(|p| p.enabled).count())
@@ -2047,6 +2108,7 @@ async fn run_batch_fetch_job(
             g.insert(aid);
         }
 
+        let app_c = app.clone();
         let tx_c = prog_tx.clone();
         let db_c = db.clone();
         let paths_c = paths.clone();
@@ -2059,6 +2121,17 @@ async fn run_batch_fetch_job(
         let new_c = new_msg_counter.clone();
 
         join_handles.push(tokio::spawn(async move {
+            if rr_c.should_trigger_mid_batch_pool_refresh(&db_c, &acc) {
+                let latest_settings = db_c.load_enterprise_settings();
+                maybe_auto_refresh_dynamic_proxy_pool(
+                    &app_c,
+                    &db_c,
+                    &log_c,
+                    &rr_c,
+                    &latest_settings,
+                )
+                .await;
+            }
             let summary = execute_single_account_fetch(
                 &db_c, &paths_c, &log_c, &rr_c, &thr_c, acc, &req_c,
             )
@@ -2144,7 +2217,7 @@ pub(crate) fn compute_idle_watcher_fingerprint(acc: &EmailAccount, ent: &Enterpr
 }
 
 /// 同步管理所有勾选了「秒级接码模式 (IMAP IDLE)」的后台实时推送长连接协程（支持代理/凭据变更即时重连与退出自清理）
-fn sync_idle_watchers(app: &AppHandle) {
+pub(crate) fn sync_idle_watchers(app: &AppHandle) {
     refresh_tray_dynamic_labels(app);
     let st = app.state::<AppState>();
     let ent = st.db.load_enterprise_settings();
@@ -2413,8 +2486,12 @@ async fn bootstrap_workspace(state: State<'_, AppState>) -> Result<BootstrapSnap
         let hme_active = plugins::is_icloud_hme_plugin_active(&db, &paths);
         let recent_logs = logger.recent_lines();
         let overview = db.dashboard_overview_with_hme(hme_active)?;
-        let accounts = db.list_accounts()?;
-        let groups = db.list_groups()?;
+        let mut accounts = db.list_accounts()?;
+        let mut groups = db.list_groups()?;
+        if !hme_active {
+            accounts.retain(|a| !icloud_hme::is_icloud_hme_alias_account(a));
+            groups.retain(|g| g.name != icloud_hme::ICLOUD_HME_GROUP_NAME);
+        }
         let tags = db.list_tags()?;
         let proxies = db.list_proxies()?;
         let messages = db.list_messages_with_hme(None, 500, hme_active)?;
@@ -2491,7 +2568,12 @@ fn get_dashboard_overview(state: State<'_, AppState>) -> Result<DashboardOvervie
 #[tauri::command]
 fn list_groups(state: State<'_, AppState>) -> Result<Vec<Group>, String> {
     state.ensure_unlocked()?;
-    state.db.list_groups()
+    let hme_active = plugins::is_icloud_hme_plugin_active(&state.db, &state.paths);
+    let mut groups = state.db.list_groups()?;
+    if !hme_active {
+        groups.retain(|g| g.name != icloud_hme::ICLOUD_HME_GROUP_NAME);
+    }
+    Ok(groups)
 }
 
 #[tauri::command]
@@ -2548,10 +2630,12 @@ fn assign_tag_to_accounts(
 #[tauri::command]
 fn list_accounts(state: State<'_, AppState>) -> Result<Vec<EmailAccount>, String> {
     state.ensure_unlocked()?;
+    let hme_active = plugins::is_icloud_hme_plugin_active(&state.db, &state.paths);
     Ok(state
         .db
         .list_accounts()?
         .into_iter()
+        .filter(|a| hme_active || !icloud_hme::is_icloud_hme_alias_account(a))
         .map(EmailAccount::with_hydrated_flags)
         .collect())
 }
@@ -2560,13 +2644,22 @@ fn list_accounts(state: State<'_, AppState>) -> Result<Vec<EmailAccount>, String
 fn add_or_update_account(
     app: AppHandle,
     state: State<'_, AppState>,
-    account: EmailAccount,
+    mut account: EmailAccount,
 ) -> Result<AddAccountsResult, String> {
     state.ensure_unlocked()?;
+    if !account.refresh_token.trim().is_empty() {
+        if let Some(rotated_rt) = oauth::consume_rotated_unsaved_rt(
+            account.account_id,
+            &account.email,
+            &account.refresh_token,
+        ) {
+            account.refresh_token = rotated_rt;
+        }
+    }
     let res = state.db.add_accounts(&[account.clone()])?;
     invalidate_cached_oauth_token(account.account_id, &account.email);
-    if let Ok(all) = state.db.list_accounts() {
-        if let Some(saved) = all.into_iter().find(|a| a.email.eq_ignore_ascii_case(&account.email)) {
+    if let Ok(matched) = state.db.find_accounts_by_email(&account.email) {
+        for saved in matched {
             invalidate_cached_oauth_token(saved.account_id, &saved.email);
         }
     }
@@ -2652,7 +2745,12 @@ async fn test_account_connection_cmd(
     }
     account.validate()?;
     let route = state.route_resolver.resolve(&state.db, &account)?;
-    probe_account_connection_with_self_heal(&state.db, &account, route.proxy.as_ref()).await
+    oauth::with_explicit_oauth_credentials(probe_account_connection_with_self_heal(
+        &state.db,
+        &account,
+        route.proxy.as_ref(),
+    ))
+    .await
 }
 
 #[tauri::command]
@@ -3000,6 +3098,7 @@ async fn fetch_single_account_quick_cmd(
     let request = build_fetch_request_from_settings(&settings);
     let throttle = ComplianceThrottle::new(settings.ip_concurrency, 0, 0);
     let summary = if icloud_hme::is_icloud_hme_alias_account(&acc) {
+        ensure_icloud_hme_plugin_enabled(&state)?;
         let route = match state.route_resolver.resolve(&state.db, &acc) {
             Ok(r) => r,
             Err(e) => {
@@ -3325,12 +3424,25 @@ fn start_batch_alive_check_cmd(
                 drop(permit);
                 break;
             }
+            let app_c = app.clone();
             let db_c = db.clone();
+            let log_c = logger.clone();
             let rr_c = rr.clone();
             let thr_c = throttle.clone();
             let tx_c = tx.clone();
             let cnt_c = done_cnt.clone();
             handles.push(tokio::spawn(async move {
+                if rr_c.should_trigger_mid_batch_pool_refresh(&db_c, &acc) {
+                    let latest_settings = db_c.load_enterprise_settings();
+                    maybe_auto_refresh_dynamic_proxy_pool(
+                        &app_c,
+                        &db_c,
+                        &log_c,
+                        &rr_c,
+                        &latest_settings,
+                    )
+                    .await;
+                }
                 let item = probe_single_account_alive(&db_c, &rr_c, &thr_c, acc).await;
                 drop(permit);
                 let done = cnt_c.fetch_add(1, Ordering::SeqCst) + 1;
@@ -3533,7 +3645,10 @@ fn mark_all_messages_read_cmd(
     account_id: Option<i64>,
 ) -> Result<usize, String> {
     state.ensure_unlocked()?;
-    let n = state.db.mark_all_messages_read(account_id)?;
+    let hme_active = plugins::is_icloud_hme_plugin_active(&state.db, &state.paths);
+    let n = state
+        .db
+        .mark_all_messages_read_with_hme(account_id, hme_active)?;
     refresh_tray_dynamic_labels(&app);
     Ok(n)
 }
@@ -3749,7 +3864,10 @@ fn clear_junk_messages_cmd(
     account_id: Option<i64>,
 ) -> Result<usize, String> {
     state.ensure_unlocked()?;
-    let n = state.db.clear_junk_messages(account_id)?;
+    let hme_active = plugins::is_icloud_hme_plugin_active(&state.db, &state.paths);
+    let n = state
+        .db
+        .clear_junk_messages_with_hme(account_id, hme_active)?;
     if n > 0 {
         refresh_tray_dynamic_labels(&app);
         state.emit_log(&app, "INFO", &format!("已清空 {n} 封本地垃圾箱邮件"));
@@ -3817,10 +3935,14 @@ fn import_encrypted_backup_cmd(
     let next_locked = !restored_ent.app_lock_pin_hash.trim().is_empty();
     state.app_locked.store(next_locked, Ordering::SeqCst);
     if next_locked {
+        oauth::clear_all_cached_oauth_tokens();
         outlook_helper::close_all_auxiliary_webviews(&app);
         if let Some(tw) = app.get_webview_window("tray_menu") {
             let _ = tw.hide();
         }
+        let _ = app.emit("ui-preferences-restored", &restored_ui);
+    } else {
+        let _ = app.emit("ui-preferences-restored", &restored_ui);
     }
     let _ = app.emit("app-lock-state-changed", next_locked);
     let _ = app.emit(
@@ -4540,6 +4662,8 @@ async fn poll_outlook_reauth(
         poll_microsoft_device_code_once(&acc, &device_code, route.proxy.as_ref()).await?
     {
         state.db.update_refresh_token(account_id, &new_rt)?;
+        invalidate_cached_oauth_token(Some(account_id), &acc.email);
+        sync_idle_watchers(&app);
         state.emit_log(&app, "INFO", &format!("{} 已完成 Microsoft 设备码重授权", acc.email));
         Ok(true)
     } else {
@@ -4984,17 +5108,22 @@ fn export_data_bundle(
 ) -> Result<(), String> {
     state.ensure_unlocked()?;
     let p = Path::new(&path);
+    let hme_active = plugins::is_icloud_hme_plugin_active(&state.db, &state.paths);
     let filter_selected = |list: Vec<EmailAccount>| -> Vec<EmailAccount> {
+        let visible: Vec<EmailAccount> = list
+            .into_iter()
+            .filter(|a| hme_active || !icloud_hme::is_icloud_hme_alias_account(a))
+            .collect();
         if let Some(ref ids) = account_ids {
             if !ids.is_empty() {
                 let id_set: HashSet<i64> = ids.iter().copied().collect();
-                return list
+                return visible
                     .into_iter()
                     .filter(|a| a.account_id.map(|id| id_set.contains(&id)).unwrap_or(false))
                     .collect();
             }
         }
-        list
+        visible
     };
     match kind.as_str() {
         "accounts_csv" => {
@@ -5006,7 +5135,9 @@ fn export_data_bundle(
             export_accounts_txt_file(p, &accounts)
         }
         "messages_csv" => {
-            let msgs = state.db.list_messages(account_id, 5000)?;
+            let msgs = state
+                .db
+                .list_messages_with_hme(account_id, 5000, hme_active)?;
             export_messages_csv_file(p, &msgs)
         }
         "audit_zip" => export_audit_report_zip(p, &state.db, &state.logger),
@@ -5136,7 +5267,13 @@ fn render_accounts_export_cmd(
     custom_separator: Option<String>,
 ) -> Result<String, String> {
     state.ensure_unlocked()?;
-    let all = state.db.list_accounts()?;
+    let hme_active = plugins::is_icloud_hme_plugin_active(&state.db, &state.paths);
+    let all: Vec<EmailAccount> = state
+        .db
+        .list_accounts()?
+        .into_iter()
+        .filter(|a| hme_active || !icloud_hme::is_icloud_hme_alias_account(a))
+        .collect();
     let list: Vec<EmailAccount> = match account_ids {
         Some(ref ids) if !ids.is_empty() => {
             let id_set: HashSet<i64> = ids.iter().copied().collect();
@@ -6128,6 +6265,7 @@ fn set_app_locked_cmd(
     }
     if locked {
         state.app_locked.store(true, Ordering::SeqCst);
+        oauth::clear_all_cached_oauth_tokens();
         outlook_helper::close_all_auxiliary_webviews(&app);
         if let Some(tw) = app.get_webview_window("tray_menu") {
             let _ = tw.hide();
@@ -6218,23 +6356,31 @@ async fn download_app_update(
     Ok(path_str)
 }
 
-#[cfg(windows)]
-fn extract_version_from_filename(path: &Path) -> String {
+pub(crate) fn extract_version_from_filename(path: &Path) -> String {
     let raw_fname = path
         .file_name()
         .and_then(|s| s.to_str())
         .unwrap_or("");
     let fname = raw_fname
-        .strip_suffix(".zip")
+        .strip_suffix(".tar.gz")
+        .or_else(|| raw_fname.strip_suffix(".zip"))
         .or_else(|| raw_fname.strip_suffix(".7z"))
         .or_else(|| raw_fname.strip_suffix(".exe"))
         .or_else(|| raw_fname.strip_suffix(".msi"))
+        .or_else(|| raw_fname.strip_suffix(".dmg"))
         .unwrap_or(raw_fname);
-    // 匹配 MailDesk-v1.3.2-... 或 MailDesk-windows-x64-v1.6.2.zip 中的语义化版本号
-    for part in fname.split('-') {
+    // 兼容 `-` 与 `_` 分隔符（如 MailDesk-v1.3.2-...、MailDesk_1.6.3_x64-setup.exe、MailDesk-windows-x64-v1.6.2.zip）
+    for part in fname.split(['-', '_']) {
         let trimmed = part.trim_start_matches(['v', 'V']);
-        if trimmed.chars().next().map(|c| c.is_ascii_digit()).unwrap_or(false)
+        if trimmed
+            .chars()
+            .next()
+            .map(|c| c.is_ascii_digit())
+            .unwrap_or(false)
             && trimmed.contains('.')
+            && trimmed
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || c == '.')
         {
             return trimmed.to_string();
         }
@@ -6278,6 +6424,7 @@ pub(crate) const WINDOWS_PORTABLE_UPDATE_PS_SCRIPT: &str = r#"param(
   [string]$StagedExe,
   [string]$BackupExe,
   [string]$StagedZip,
+  [string]$StagedDllDir,
   [string]$NewVersion,
   [string]$Relaunch
 )
@@ -6287,11 +6434,18 @@ for ($i = 0; $i -lt 60; $i++) {
   Start-Sleep -Milliseconds 250
 }
 $replaced = $false
+$targetDir = Split-Path -Parent $CurrentExe
 for ($try = 0; $try -lt 25; $try++) {
   try {
     if (Test-Path -LiteralPath $BackupExe) { Remove-Item -LiteralPath $BackupExe -Force -ErrorAction SilentlyContinue }
     if (Test-Path -LiteralPath $CurrentExe) { Move-Item -LiteralPath $CurrentExe -Destination $BackupExe -Force }
     Move-Item -LiteralPath $StagedExe -Destination $CurrentExe -Force
+    if ($StagedDllDir -and (Test-Path -LiteralPath $StagedDllDir)) {
+      Get-ChildItem -LiteralPath $StagedDllDir -Filter "*.dll" -File -ErrorAction SilentlyContinue | ForEach-Object {
+        $destDll = Join-Path $targetDir $_.Name
+        Copy-Item -LiteralPath $_.FullName -Destination $destDll -Force -ErrorAction SilentlyContinue
+      }
+    }
     $replaced = $true
     break
   } catch {
@@ -6303,13 +6457,22 @@ for ($try = 0; $try -lt 25; $try++) {
 }
 if ($replaced) {
   Remove-Item -LiteralPath $BackupExe -Force -ErrorAction SilentlyContinue
+  if ($StagedDllDir -and (Test-Path -LiteralPath $StagedDllDir)) {
+    Remove-Item -LiteralPath $StagedDllDir -Recurse -Force -ErrorAction SilentlyContinue
+  }
   if ($StagedZip -and (Test-Path -LiteralPath $StagedZip)) {
     Remove-Item -LiteralPath $StagedZip -Force -ErrorAction SilentlyContinue
   }
   if ($NewVersion) {
-    $regPath = "HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\MailDesk"
-    if (Test-Path -LiteralPath $regPath) {
-      Set-ItemProperty -LiteralPath $regPath -Name "DisplayVersion" -Value $NewVersion -ErrorAction SilentlyContinue
+    $regPaths = @(
+      "HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\MailDesk",
+      "HKLM:\Software\Microsoft\Windows\CurrentVersion\Uninstall\MailDesk",
+      "HKLM:\Software\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall\MailDesk"
+    )
+    foreach ($regPath in $regPaths) {
+      if (Test-Path -LiteralPath $regPath) {
+        Set-ItemProperty -LiteralPath $regPath -Name "DisplayVersion" -Value $NewVersion -ErrorAction SilentlyContinue
+      }
     }
   }
   if ($Relaunch -eq "1") {
@@ -6327,6 +6490,7 @@ pub(crate) const WINDOWS_UAC_ELEVATED_LAUNCHER_PS_SCRIPT: &str = r#"param(
   [string]$StagedExe,
   [string]$BackupExe,
   [string]$StagedZip,
+  [string]$StagedDllDir,
   [string]$NewVersion,
   [string]$Relaunch
 )
@@ -6345,6 +6509,7 @@ $argList = @(
   "-StagedExe", ('"' + $StagedExe + '"'),
   "-BackupExe", ('"' + $BackupExe + '"'),
   "-StagedZip", ('"' + $StagedZip + '"'),
+  "-StagedDllDir", ('"' + $StagedDllDir + '"'),
   "-NewVersion", ('"' + $NewVersion + '"'),
   "-Relaunch", "0"
 )
@@ -6353,7 +6518,42 @@ try {
 } catch {
   # 用户取消 UAC 提权或提权失败：若原请求要求重启，则自动重新拉起原版普通用户进程避免程序消失
 }
+if ($NewVersion -and (-not (Test-Path -LiteralPath $StagedExe)) -and (Test-Path -LiteralPath $CurrentExe)) {
+  $hkcuRegPath = "HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\MailDesk"
+  if (Test-Path -LiteralPath $hkcuRegPath) {
+    Set-ItemProperty -LiteralPath $hkcuRegPath -Name "DisplayVersion" -Value $NewVersion -ErrorAction SilentlyContinue
+  }
+}
 if (($Relaunch -eq "1") -and (Test-Path -LiteralPath $CurrentExe)) {
+  Start-Process -FilePath $CurrentExe
+}
+"#;
+
+pub(crate) const WINDOWS_NSIS_SILENT_UPDATE_PS_SCRIPT: &str = r#"param(
+  [int]$TargetPid,
+  [string]$StagedSetup,
+  [string]$CurrentExe,
+  [string]$Relaunch
+)
+for ($i = 0; $i -lt 60; $i++) {
+  if (-not (Get-Process -Id $TargetPid -ErrorAction SilentlyContinue)) { break }
+  Start-Sleep -Milliseconds 250
+}
+$installOk = $false
+try {
+  $p = Start-Process -FilePath $StagedSetup -ArgumentList @("/UPDATE", "/S") -WindowStyle Hidden -Wait -PassThru -ErrorAction Stop
+  if ($null -ne $p -and $p.ExitCode -eq 0) {
+    $installOk = $true
+  }
+} catch {
+  # UAC 提权被取消或安装器启动失败：保留 $StagedSetup 供后续重试
+}
+if ($installOk) {
+  Remove-Item -LiteralPath $StagedSetup -Force -ErrorAction SilentlyContinue
+  if (($Relaunch -eq "1") -and (Test-Path -LiteralPath $CurrentExe)) {
+    Start-Process -FilePath $CurrentExe
+  }
+} elseif (Test-Path -LiteralPath $CurrentExe) {
   Start-Process -FilePath $CurrentExe
 }
 "#;
@@ -6378,19 +6578,53 @@ pub(crate) fn stage_and_spawn_windows_portable_updater(
     let mut archive = zip::ZipArchive::new(file).map_err(|e| format!("解析更新 ZIP 结构失败: {e}"))?;
 
     let mut exe_bytes: Option<Vec<u8>> = None;
+    let mut exe_zip_dir = String::new();
     for idx in 0..archive.len() {
         let mut entry = archive.by_index(idx).map_err(|e| format!("读取 ZIP 条目失败: {e}"))?;
         if entry.is_dir() {
             continue;
         }
-        let lower = entry.name().to_ascii_lowercase();
+        let norm_name = entry.name().replace('\\', "/");
+        let lower = norm_name.to_ascii_lowercase();
         if lower.ends_with("maildesk.exe") && !lower.contains("unins") && !lower.contains("setup") {
             let mut buf = Vec::with_capacity(entry.size() as usize);
             entry
                 .read_to_end(&mut buf)
                 .map_err(|e| format!("解压新版主程序失败: {e}"))?;
+            exe_zip_dir = norm_name
+                .rsplit_once('/')
+                .map(|(dir, _)| dir.to_string())
+                .unwrap_or_default();
             exe_bytes = Some(buf);
             break;
+        }
+    }
+
+    let mut sibling_dlls: Vec<(String, Vec<u8>)> = Vec::new();
+    for idx in 0..archive.len() {
+        let mut entry = archive.by_index(idx).map_err(|e| format!("读取 ZIP 条目失败: {e}"))?;
+        if entry.is_dir() {
+            continue;
+        }
+        let norm_name = entry.name().replace('\\', "/");
+        let (parent_dir, base_name) = match norm_name.rsplit_once('/') {
+            Some((dir, base)) => (dir, base),
+            None => ("", norm_name.as_str()),
+        };
+        if parent_dir != exe_zip_dir
+            || base_name.is_empty()
+            || base_name.contains("..")
+            || !base_name.to_ascii_lowercase().ends_with(".dll")
+            || entry.size() > 64 * 1024 * 1024
+        {
+            continue;
+        }
+        let mut dll_buf = Vec::with_capacity(entry.size() as usize);
+        if entry.read_to_end(&mut dll_buf).is_ok()
+            && dll_buf.len() >= 1024
+            && &dll_buf[..2] == b"MZ"
+        {
+            sibling_dlls.push((base_name.to_string(), dll_buf));
         }
     }
     drop(archive);
@@ -6401,9 +6635,21 @@ pub(crate) fn stage_and_spawn_windows_portable_updater(
     }
 
     std::fs::create_dir_all(updates_dir).map_err(|e| format!("无法创建更新暂存目录: {e}"))?;
+    enterprise::cleanup_stale_updates_dir(updates_dir, Some(staged_zip));
+
     let staged_exe = updates_dir.join("MailDesk.staged.exe");
     let backup_exe = updates_dir.join("MailDesk.prev.exe");
+    let staged_dll_dir = updates_dir.join("staged-dlls");
     let script_path = updates_dir.join("apply-portable-update.ps1");
+
+    if !sibling_dlls.is_empty() {
+        std::fs::create_dir_all(&staged_dll_dir)
+            .map_err(|e| format!("无法创建更新 DLL 暂存目录: {e}"))?;
+        for (dll_name, dll_bytes) in &sibling_dlls {
+            std::fs::write(staged_dll_dir.join(dll_name), dll_bytes)
+                .map_err(|e| format!("写入暂存组件 {dll_name} 失败: {e}"))?;
+        }
+    }
 
     std::fs::write(&staged_exe, &bytes).map_err(|e| format!("写入暂存新版主程序失败: {e}"))?;
     std::fs::write(
@@ -6414,6 +6660,11 @@ pub(crate) fn stage_and_spawn_windows_portable_updater(
 
     let pid_str = std::process::id().to_string();
     let relaunch_str = if relaunch { "1" } else { "0" };
+    let staged_dll_arg = if sibling_dlls.is_empty() {
+        String::new()
+    } else {
+        staged_dll_dir.to_string_lossy().into_owned()
+    };
 
     if target_writable {
         std::process::Command::new("powershell.exe")
@@ -6436,6 +6687,8 @@ pub(crate) fn stage_and_spawn_windows_portable_updater(
                 &backup_exe.to_string_lossy(),
                 "-StagedZip",
                 &staged_zip.to_string_lossy(),
+                "-StagedDllDir",
+                &staged_dll_arg,
                 "-NewVersion",
                 &new_version,
                 "-Relaunch",
@@ -6474,6 +6727,8 @@ pub(crate) fn stage_and_spawn_windows_portable_updater(
                 &backup_exe.to_string_lossy(),
                 "-StagedZip",
                 &staged_zip.to_string_lossy(),
+                "-StagedDllDir",
+                &staged_dll_arg,
                 "-NewVersion",
                 &new_version,
                 "-Relaunch",
@@ -6497,28 +6752,15 @@ fn stage_and_spawn_windows_nsis_updater(
 
     let current_exe = std::env::current_exe().map_err(|e| format!("无法获取当前程序路径: {e}"))?;
     std::fs::create_dir_all(updates_dir).map_err(|e| format!("无法创建更新暂存目录: {e}"))?;
+    enterprise::cleanup_stale_updates_dir(updates_dir, Some(staged_setup));
     let script_path = updates_dir.join("apply-nsis-silent-update.ps1");
 
-    // 等待旧版进程完全退出后以 /UPDATE /S 全静默无窗口模式直接覆盖升级（跳过卸载向导与所有确认弹窗）
-    let ps_script = r#"param(
-  [int]$TargetPid,
-  [string]$StagedSetup,
-  [string]$CurrentExe,
-  [string]$Relaunch
-)
-for ($i = 0; $i -lt 60; $i++) {
-  if (-not (Get-Process -Id $TargetPid -ErrorAction SilentlyContinue)) { break }
-  Start-Sleep -Milliseconds 250
-}
-$p = Start-Process -FilePath $StagedSetup -ArgumentList @("/UPDATE", "/S") -WindowStyle Hidden -Wait -PassThru
-Remove-Item -LiteralPath $StagedSetup -Force -ErrorAction SilentlyContinue
-if (($Relaunch -eq "1") -and (Test-Path -LiteralPath $CurrentExe)) {
-  Start-Process -FilePath $CurrentExe
-}
-"#;
-
-    std::fs::write(&script_path, encode_powershell_utf8_bom(ps_script))
-        .map_err(|e| format!("写入 NSIS 静默升级脚本失败: {e}"))?;
+    // 等待旧版进程完全退出后以 /UPDATE /S 全静默无窗口模式直接覆盖升级（仅在 ExitCode == 0 时清理安装包）
+    std::fs::write(
+        &script_path,
+        encode_powershell_utf8_bom(WINDOWS_NSIS_SILENT_UPDATE_PS_SCRIPT),
+    )
+    .map_err(|e| format!("写入 NSIS 静默升级脚本失败: {e}"))?;
 
     std::process::Command::new("powershell.exe")
         .args([
@@ -7176,11 +7418,22 @@ fn open_plugins_directory_cmd(state: State<'_, AppState>, exports: bool) -> Resu
 
 // ======================== iCloud 隐藏邮件别名 (HME) 旗舰插件专属 IPC 接口 ========================
 
+fn ensure_icloud_hme_plugin_enabled(state: &AppState) -> Result<(), String> {
+    if !plugins::is_icloud_hme_plugin_active(&state.db, &state.paths) {
+        return Err(
+            "「iCloud 隐藏邮件别名套件」插件当前未安装或已停用，请先在插件中心启用后再执行此操作"
+                .to_string(),
+        );
+    }
+    Ok(())
+}
+
 #[tauri::command]
 fn get_icloud_hme_workspace_cmd(
     state: State<'_, AppState>,
 ) -> Result<icloud_hme::ICloudHmeWorkspaceSnapshot, String> {
     state.ensure_unlocked()?;
+    ensure_icloud_hme_plugin_enabled(&state)?;
     Ok(icloud_hme::get_icloud_hme_workspace(
         &state.db,
         &state.icloud_hme,
@@ -7196,6 +7449,7 @@ async fn login_icloud_hme_webview_cmd(
     target_account_id: Option<String>,
 ) -> Result<icloud_hme::ICloudHmeUpsertOutcome, String> {
     state.ensure_unlocked()?;
+    ensure_icloud_hme_plugin_enabled(&state)?;
     let outcome = icloud_hme::login_icloud_hme_webview(
         app.clone(),
         state.paths.clone(),
@@ -7223,6 +7477,7 @@ async fn upsert_icloud_hme_cookie_cmd(
     target_account_id: Option<String>,
 ) -> Result<icloud_hme::ICloudHmeUpsertOutcome, String> {
     state.ensure_unlocked()?;
+    ensure_icloud_hme_plugin_enabled(&state)?;
     let outcome = icloud_hme::upsert_icloud_hme_cookie(
         &state.db,
         &state.icloud_hme,
@@ -7246,6 +7501,7 @@ async fn validate_icloud_hme_account_cmd(
     account_id: String,
 ) -> Result<icloud_hme::ICloudHmeWorkspaceSnapshot, String> {
     state.ensure_unlocked()?;
+    ensure_icloud_hme_plugin_enabled(&state)?;
     let snap = icloud_hme::validate_icloud_hme_account(
         &state.db,
         &state.icloud_hme,
@@ -7267,6 +7523,7 @@ async fn sync_all_icloud_hme_aliases_cmd(
     state: State<'_, AppState>,
     ) -> Result<icloud_hme::ICloudHmeWorkspaceSnapshot, String> {
     state.ensure_unlocked()?;
+    ensure_icloud_hme_plugin_enabled(&state)?;
     let snap =
         icloud_hme::sync_all_icloud_hme_aliases(&state.db, &state.icloud_hme, &state.logger)
             .await?;
@@ -7282,7 +7539,32 @@ fn rename_icloud_hme_account_cmd(
     name: String,
 ) -> Result<icloud_hme::ICloudHmeWorkspaceSnapshot, String> {
     state.ensure_unlocked()?;
+    ensure_icloud_hme_plugin_enabled(&state)?;
     icloud_hme::rename_icloud_hme_account(&state.db, &state.icloud_hme, &account_id, &name)
+}
+
+#[tauri::command]
+async fn update_icloud_hme_forward_to_cmd(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    account_id: String,
+    forward_to_email: String,
+) -> Result<icloud_hme::ICloudHmeWorkspaceSnapshot, String> {
+    state.ensure_unlocked()?;
+    ensure_icloud_hme_plugin_enabled(&state)?;
+    let _ = icloud_hme::update_icloud_hme_forward_to(
+        &state.db,
+        &state.icloud_hme,
+        &state.logger,
+        &account_id,
+        &forward_to_email,
+    )
+    .await?;
+    let _ = icloud_hme::reconcile_icloud_hme_to_maildesk_accounts(&state.db, &state.paths);
+    let snap = icloud_hme::get_icloud_hme_workspace(&state.db, &state.icloud_hme);
+    let _ = app.emit("icloud-hme-updated", ());
+    let _ = app.emit("accounts-updated", ());
+    Ok(snap)
 }
 
 #[tauri::command]
@@ -7292,6 +7574,7 @@ fn remove_icloud_hme_account_cmd(
     account_id: String,
 ) -> Result<icloud_hme::ICloudHmeWorkspaceSnapshot, String> {
     state.ensure_unlocked()?;
+    ensure_icloud_hme_plugin_enabled(&state)?;
     let snap = icloud_hme::remove_icloud_hme_account(
         &state.paths,
         &state.db,
@@ -7313,6 +7596,7 @@ async fn create_icloud_hme_aliases_batch_cmd(
     interval_ms: u64,
 ) -> Result<icloud_hme::ICloudHmeBatchCreateOutcome, String> {
     state.ensure_unlocked()?;
+    ensure_icloud_hme_plugin_enabled(&state)?;
     let outcome = icloud_hme::create_icloud_hme_aliases_batch(
         &state.db,
         &state.icloud_hme,
@@ -7339,6 +7623,7 @@ async fn toggle_icloud_hme_alias_active_cmd(
     active: bool,
 ) -> Result<icloud_hme::ICloudHmeWorkspaceSnapshot, String> {
     state.ensure_unlocked()?;
+    ensure_icloud_hme_plugin_enabled(&state)?;
     let snap = icloud_hme::toggle_icloud_hme_alias_active(
         &state.db,
         &state.icloud_hme,
@@ -7363,6 +7648,7 @@ async fn delete_icloud_hme_alias_cmd(
     email: String,
 ) -> Result<icloud_hme::ICloudHmeWorkspaceSnapshot, String> {
     state.ensure_unlocked()?;
+    ensure_icloud_hme_plugin_enabled(&state)?;
     let snap = icloud_hme::delete_icloud_hme_alias(
         &state.db,
         &state.icloud_hme,
@@ -7384,6 +7670,7 @@ async fn refresh_icloud_hme_mails_cmd(
     account_id: Option<String>,
 ) -> Result<(usize, icloud_hme::ICloudHmeWorkspaceSnapshot), String> {
     state.ensure_unlocked()?;
+    ensure_icloud_hme_plugin_enabled(&state)?;
     let (inserted, snap) = icloud_hme::refresh_icloud_hme_mails(
         &state.db,
         &state.paths,
@@ -7404,6 +7691,7 @@ fn list_icloud_hme_alias_messages_cmd(
     limit: usize,
 ) -> Result<Vec<icloud_hme::ICloudHmeAliasMailItem>, String> {
     state.ensure_unlocked()?;
+    ensure_icloud_hme_plugin_enabled(&state)?;
     icloud_hme::list_icloud_hme_alias_messages(&state.db, &alias_email, limit)
 }
 
@@ -7416,6 +7704,7 @@ async fn bind_icloud_hme_imap_to_maildesk_cmd(
     app_password: String,
 ) -> Result<icloud_hme::ICloudHmeWorkspaceSnapshot, String> {
     state.ensure_unlocked()?;
+    ensure_icloud_hme_plugin_enabled(&state)?;
     let (_acc_id, snapshot) = icloud_hme::bind_icloud_hme_imap_to_maildesk(
         &state.db,
         &state.icloud_hme,
@@ -7440,6 +7729,7 @@ fn export_icloud_hme_aliases_file_cmd(
     filter_account_id: Option<String>,
 ) -> Result<usize, String> {
     state.ensure_unlocked()?;
+    ensure_icloud_hme_plugin_enabled(&state)?;
     icloud_hme::export_icloud_hme_aliases_file(
         &state.db,
         &state.icloud_hme,
@@ -7457,6 +7747,7 @@ fn configure_icloud_hme_scheduler_cmd(
     config: icloud_hme::ICloudHmeSchedulerConfig,
 ) -> Result<icloud_hme::ICloudHmeWorkspaceSnapshot, String> {
     state.ensure_unlocked()?;
+    ensure_icloud_hme_plugin_enabled(&state)?;
     icloud_hme::configure_icloud_hme_scheduler(
         app,
         state.db.clone(),
@@ -7472,6 +7763,7 @@ async fn run_icloud_hme_scheduler_round_now_cmd(
     state: State<'_, AppState>,
 ) -> Result<icloud_hme::ICloudHmeBatchCreateOutcome, String> {
     state.ensure_unlocked()?;
+    ensure_icloud_hme_plugin_enabled(&state)?;
     let out = icloud_hme::run_one_scheduler_round(
         Some(&app),
         &state.db,
@@ -7907,17 +8199,9 @@ pub fn run() {
                         copy_latest_code_and_notify(app_handle, true);
                     }
                     "fetch_all_now" => {
-                        let st_now = app_handle.state::<AppState>();
-                        if st_now.is_effectively_locked() {
-                            wake_and_reveal_main_window(app_handle);
-                            return;
-                        }
                         let ah = app_handle.clone();
                         tauri::async_runtime::spawn(async move {
                             let st = ah.state::<AppState>();
-                            if st.is_effectively_locked() {
-                                return;
-                            }
                             if st
                                 .fetch_running
                                 .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
@@ -8451,6 +8735,7 @@ pub fn run() {
             validate_icloud_hme_account_cmd,
             sync_all_icloud_hme_aliases_cmd,
             rename_icloud_hme_account_cmd,
+            update_icloud_hme_forward_to_cmd,
             remove_icloud_hme_account_cmd,
             create_icloud_hme_aliases_batch_cmd,
             toggle_icloud_hme_alias_active_cmd,

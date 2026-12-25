@@ -6,6 +6,7 @@ import {
   ArrowUpRight,
   Bolt,
   CheckCircle2,
+  FileUp,
   Filter,
   Globe,
   Mail,
@@ -117,6 +118,8 @@ export const DashboardTab: React.FC<DashboardTabProps> = ({
 }) => {
   useLocale();
   const [hoveredSlice, setHoveredSlice] = useState<{
+    matchStatuses: string[];
+    rowKey: string;
     label: string;
     count: number;
     pct: string;
@@ -216,11 +219,37 @@ export const DashboardTab: React.FC<DashboardTabProps> = ({
     };
   });
 
+  const mapStatusToWorkspaceAction = (st: string): string => {
+    if (st === "success") return "status:success";
+    if (st === "auth_failed") return "status:auth_failed";
+    if (st === "blocked" || st === "rate_limited") return "status:blocked_rate";
+    if (
+      st === "timeout" ||
+      st === "network_error" ||
+      st === "config_error" ||
+      st === "unknown_error"
+    ) {
+      return "status:net_timeout";
+    }
+    if (st === "connecting") return "status:connecting";
+    if (st === "disconnected" || st === "cancelled") {
+      return "status:disconnected";
+    }
+    return "status:abnormal";
+  };
+
   // 构建状态分布展示行（即使所有账号均为单一健康状态，也保持 3 行结构化进度条呈现，避免右侧大面积留白）
   const statusCountsMap = overview?.statusCounts ?? {};
   const healthyCnt = statusCountsMap.success ?? 0;
-  const idlePendingCnt =
-    (statusCountsMap.disconnected ?? 0) + (statusCountsMap.connecting ?? 0);
+  const disconnectedCnt = statusCountsMap.disconnected ?? 0;
+  const connectingCnt = statusCountsMap.connecting ?? 0;
+  const idlePendingCnt = disconnectedCnt + connectingCnt;
+  const pendingAction =
+    disconnectedCnt > 0
+      ? "status:disconnected"
+      : connectingCnt > 0
+        ? "status:connecting"
+        : "status:disconnected";
   const abnormalSegments = donutSegments.filter(
     (s) => s.st !== "success" && s.st !== "disconnected" && s.st !== "connecting",
   );
@@ -231,7 +260,14 @@ export const DashboardTab: React.FC<DashboardTabProps> = ({
     frac: number;
     pct: string;
     color: string;
-    hoverTarget?: { label: string; count: number; pct: string };
+    quickAction?: string;
+    hoverTarget?: {
+      matchStatuses: string[];
+      rowKey: string;
+      label: string;
+      count: number;
+      pct: string;
+    };
   }> = [
     {
       key: "healthy",
@@ -240,9 +276,12 @@ export const DashboardTab: React.FC<DashboardTabProps> = ({
       frac: sumStatus > 0 ? healthyCnt / sumStatus : 0,
       pct: `${sumStatus > 0 ? Math.round((healthyCnt / sumStatus) * 100) : 0}%`,
       color: STATUS_COLORS.success?.dot ?? "#10b981",
+      quickAction: healthyCnt > 0 ? "status:success" : undefined,
       hoverTarget:
         healthyCnt > 0
           ? {
+              matchStatuses: ["success"],
+              rowKey: "healthy",
               label: STATUS_LABELS.success ?? "正常",
               count: healthyCnt,
               pct: `${Math.round((healthyCnt / sumStatus) * 100)}%`,
@@ -257,7 +296,10 @@ export const DashboardTab: React.FC<DashboardTabProps> = ({
           frac: sumStatus > 0 ? seg.count / sumStatus : 0,
           pct: seg.pct,
           color: seg.color,
+          quickAction: mapStatusToWorkspaceAction(seg.st),
           hoverTarget: {
+            matchStatuses: [seg.st],
+            rowKey: seg.st,
             label: seg.label,
             count: seg.count,
             pct: seg.pct,
@@ -280,9 +322,12 @@ export const DashboardTab: React.FC<DashboardTabProps> = ({
       frac: sumStatus > 0 ? idlePendingCnt / sumStatus : 0,
       pct: `${sumStatus > 0 ? Math.round((idlePendingCnt / sumStatus) * 100) : 0}%`,
       color: STATUS_COLORS.disconnected?.dot ?? "#94a3b8",
+      quickAction: idlePendingCnt > 0 ? pendingAction : undefined,
       hoverTarget:
         idlePendingCnt > 0
           ? {
+              matchStatuses: ["disconnected", "connecting"],
+              rowKey: "pending",
               label: "未连接 / 待检",
               count: idlePendingCnt,
               pct: `${Math.round((idlePendingCnt / sumStatus) * 100)}%`,
@@ -329,7 +374,7 @@ export const DashboardTab: React.FC<DashboardTabProps> = ({
   const chartH = 160;
   const leftPad = 32;
   const rightPad = 16;
-  const topPad = 18;
+  const topPad = 28;
   const bottomPad = 24;
   const baselineY = chartH - bottomPad;
   const plotW = chartW - leftPad - rightPad;
@@ -686,10 +731,46 @@ export const DashboardTab: React.FC<DashboardTabProps> = ({
           </div>
 
           {recentMessages.length === 0 ? (
-            <div className="flex flex-1 flex-col items-center justify-center py-10 text-xs text-slate-400 gap-1">
-              <Mail className="h-6 w-6 opacity-35 mb-1" />
-              <span>暂无本地邮件，点击上方“并发取件”开始同步</span>
-            </div>
+            totalAccounts === 0 ? (
+              <div className="flex flex-1 flex-col items-center justify-center py-9 text-xs text-slate-400 gap-2.5">
+                <MailPlus className="h-6 w-6 opacity-35" />
+                <span>添加或批量导入邮箱账号</span>
+                <div className="flex flex-wrap items-center justify-center gap-2 pt-0.5">
+                  <motion.button
+                    type="button"
+                    whileTap={{ scale: 0.96 }}
+                    onClick={() => onQuickAction("add_account")}
+                    className="md-accent-gradient inline-flex items-center gap-1.5 rounded-full px-3.5 py-1.5 text-xs font-semibold text-white shadow-2xs transition hover:opacity-92 cursor-pointer"
+                  >
+                    <MailPlus className="h-3.5 w-3.5 shrink-0" />
+                    <span>添加邮箱</span>
+                  </motion.button>
+                  <motion.button
+                    type="button"
+                    whileTap={{ scale: 0.96 }}
+                    onClick={() => onQuickAction("import_paste")}
+                    className="md-hover-accent-border inline-flex items-center gap-1.5 rounded-full border border-slate-200/85 dark:border-white/12 bg-white/90 dark:bg-white/[0.045] px-3.5 py-1.5 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-white/[0.08] transition cursor-pointer"
+                  >
+                    <FileUp className="h-3.5 w-3.5 shrink-0 text-indigo-500" />
+                    <span>批量导入</span>
+                  </motion.button>
+                </div>
+              </div>
+            ) : (
+              <div className="flex flex-1 flex-col items-center justify-center py-9 text-xs text-slate-400 gap-2.5">
+                <Mail className="h-6 w-6 opacity-35" />
+                <span>暂无本地邮件，点击上方“并发取件”开始同步</span>
+                <motion.button
+                  type="button"
+                  whileTap={{ scale: 0.96 }}
+                  onClick={() => onQuickAction("fetch")}
+                  className="md-active-pill md-text-accent inline-flex items-center gap-1.5 rounded-full border px-3.5 py-1.5 text-xs font-bold hover:opacity-88 transition cursor-pointer"
+                >
+                  <Bolt className="h-3.5 w-3.5 shrink-0" />
+                  <span>并发取件</span>
+                </motion.button>
+              </div>
+            )
           ) : (
             <div className="space-y-1">
               {recentMessages.map((msg) => (
@@ -841,7 +922,15 @@ export const DashboardTab: React.FC<DashboardTabProps> = ({
                   strokeWidth="15"
                 />
                 {donutSegments.map((seg) => {
-                  const isHov = hoveredSlice?.label === seg.label;
+                  const isHov = Boolean(
+                    hoveredSlice?.matchStatuses.includes(seg.st),
+                  );
+                  const segRowKey =
+                    seg.st === "success"
+                      ? "healthy"
+                      : seg.st === "disconnected" || seg.st === "connecting"
+                        ? "pending"
+                        : seg.st;
                   return (
                     <motion.circle
                       key={seg.st}
@@ -860,8 +949,13 @@ export const DashboardTab: React.FC<DashboardTabProps> = ({
                       strokeDashoffset={seg.offset}
                       transform="rotate(-90 76 76)"
                       className="cursor-pointer"
+                      onClick={() =>
+                        onQuickAction(mapStatusToWorkspaceAction(seg.st))
+                      }
                       onMouseEnter={() =>
                         setHoveredSlice({
+                          matchStatuses: [seg.st],
+                          rowKey: segRowKey,
                           label: seg.label,
                           count: seg.count,
                           pct: seg.pct,
@@ -895,19 +989,28 @@ export const DashboardTab: React.FC<DashboardTabProps> = ({
 
               <div className="flex-1 w-full min-w-0 space-y-2.5">
                 <div className="space-y-2">
-                  {statusProgressRows.map((row) => (
-                    <div
-                      key={row.key}
-                      onMouseEnter={() =>
-                        row.hoverTarget && setHoveredSlice(row.hoverTarget)
-                      }
-                      onMouseLeave={() => setHoveredSlice(null)}
-                      className={`rounded-xl px-2.5 py-1.5 transition ${
-                        row.hoverTarget
-                          ? "hover:bg-slate-100/80 dark:hover:bg-white/[0.05] cursor-pointer"
-                          : "opacity-65"
-                      }`}
-                    >
+                  {statusProgressRows.map((row) => {
+                    const isRowHov = hoveredSlice?.rowKey === row.key;
+                    return (
+                      <div
+                        key={row.key}
+                        onClick={() =>
+                          row.quickAction && onQuickAction(row.quickAction)
+                        }
+                        onMouseEnter={() =>
+                          row.hoverTarget && setHoveredSlice(row.hoverTarget)
+                        }
+                        onMouseLeave={() => setHoveredSlice(null)}
+                        className={`rounded-xl px-2.5 py-1.5 transition ${
+                          row.hoverTarget
+                            ? `hover:bg-slate-100/80 dark:hover:bg-white/[0.05] cursor-pointer ${
+                                isRowHov
+                                  ? "bg-slate-100/80 dark:bg-white/[0.05]"
+                                  : ""
+                              }`
+                            : "opacity-65"
+                        }`}
+                      >
                       <div className="flex items-center justify-between gap-3 text-xs">
                         <div className="flex items-center gap-2 min-w-0">
                           <span
@@ -938,8 +1041,9 @@ export const DashboardTab: React.FC<DashboardTabProps> = ({
                           style={{ backgroundColor: row.color }}
                         />
                       </div>
-                    </div>
-                  ))}
+                      </div>
+                    );
+                  })}
                 </div>
 
                 {accounts.length > 0 && (
@@ -1005,7 +1109,30 @@ export const DashboardTab: React.FC<DashboardTabProps> = ({
           ) : (
             <svg
               viewBox={`0 0 ${chartW} ${chartH}`}
-              className="w-full h-44 overflow-visible"
+              className="w-full h-44 overflow-visible cursor-crosshair"
+              onMouseMove={(e) => {
+                if (polyCoords.length === 0) return;
+                if (polyCoords.length === 1) {
+                  if (hoveredPointIdx !== 0) setHoveredPointIdx(0);
+                  return;
+                }
+                const rect = e.currentTarget.getBoundingClientRect();
+                if (rect.width <= 0) return;
+                const svgX = ((e.clientX - rect.left) / rect.width) * chartW;
+                let nearestIdx = 0;
+                let bestDist = Math.abs(polyCoords[0].x - svgX);
+                for (let i = 1; i < polyCoords.length; i++) {
+                  const d = Math.abs(polyCoords[i].x - svgX);
+                  if (d < bestDist) {
+                    bestDist = d;
+                    nearestIdx = i;
+                  }
+                }
+                if (hoveredPointIdx !== nearestIdx) {
+                  setHoveredPointIdx(nearestIdx);
+                }
+              }}
+              onMouseLeave={() => setHoveredPointIdx(null)}
             >
               <defs>
                 <linearGradient id="mdAreaGrad" x1="0" y1="0" x2="0" y2="1">
@@ -1141,7 +1268,6 @@ export const DashboardTab: React.FC<DashboardTabProps> = ({
                     key={c.pt.hour}
                     className="cursor-pointer"
                     onMouseEnter={() => setHoveredPointIdx(idx)}
-                    onMouseLeave={() => setHoveredPointIdx(null)}
                   >
                     <circle cx={c.x} cy={c.y} r="13" fill="transparent" />
                     <circle
@@ -1150,7 +1276,7 @@ export const DashboardTab: React.FC<DashboardTabProps> = ({
                       r={active ? 5.2 : isLast ? 4.2 : 3.1}
                       className="transition-all"
                       fill={active ? "var(--md-accent-2)" : "var(--md-accent)"}
-                      stroke="#ffffff"
+                      stroke="var(--md-card-bg)"
                       strokeWidth="1.6"
                     />
                     {xTickIndices.has(idx) && (
@@ -1176,7 +1302,7 @@ export const DashboardTab: React.FC<DashboardTabProps> = ({
                 );
               })}
 
-              {/* 悬停数据点跟随浮动胶囊气泡 */}
+              {/* 悬停数据点跟随浮动胶囊气泡（高位峰值点自动侧向/下方避让，绝不遮盖最高圆点） */}
               {hoveredPointIdx !== null &&
                 polyCoords[hoveredPointIdx] &&
                 (() => {
@@ -1192,11 +1318,26 @@ export const DashboardTab: React.FC<DashboardTabProps> = ({
                   }
                   const pillW = Math.max(108, Math.ceil(units + 24));
                   const pillH = 20;
-                  const pillX = Math.max(
+                  let pillX = Math.max(
                     8,
                     Math.min(hp.x - pillW / 2, chartW - pillW - 8),
                   );
-                  const pillY = Math.max(2, hp.y - pillH - 9);
+                  let pillY = hp.y - pillH - 9;
+                  if (hp.y < 32 || pillY < 2) {
+                    const sideY = Math.max(
+                      4,
+                      Math.min(hp.y - pillH / 2, baselineY - pillH - 4),
+                    );
+                    if (hp.x + 12 + pillW <= chartW - 6) {
+                      pillX = hp.x + 12;
+                      pillY = sideY;
+                    } else if (hp.x - 12 - pillW >= 6) {
+                      pillX = hp.x - 12 - pillW;
+                      pillY = sideY;
+                    } else {
+                      pillY = Math.min(baselineY - pillH - 2, hp.y + 11);
+                    }
+                  }
                   return (
                     <g className="pointer-events-none">
                       <rect

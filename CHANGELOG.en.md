@@ -6,6 +6,25 @@ This document tracks all new features, UI/UX refinements, and security fixes acr
 
 ---
 
+## [v1.6.9] - 2026-12-26
+
+### 🚀 Big-Data Performance Leap & Per-Locale Lazy Code Splitting
+- **7 Independent Per-Locale Bundles + `O(1)` Template Prefix Short-Circuit**: Split the monolithic `935 KB` dictionary into 7 on-demand per-locale chunks (`zh-TW / en / ja / ko / ru / es / fr`, only `67–81 KB` gzipped each) so the main and tray WebViews load only the active language (~80% memory & parse reduction). Added static prefix/suffix `O(1)` short-circuiting before regex matching and seamless fallback retention during first-time cross-locale switches to eliminate 1-frame Chinese flashes.
+- **Full Virtualization Across Batch Modals & Isolated 2FA Ticker**: Virtualized **Bulk Import Preview**, **Batch Alive Check** (eliminating `O(N^2)` streaming progress Map allocations in favor of in-place incremental refs + 80ms throttled flushes), and **Content Filter Studio** via `@tanstack/react-virtual` for 120fps scrolling across **5,000+ rows**; moved the 1Hz `2FA TOTP` countdown ticker down into visible `TotpCountdownChip` micro-components (`0%` background CPU when hidden or on other tabs).
+- **Indexed Single-Account SQLite Lookup, `reqwest` HTTP/2 Pool Reuse & 24/7 Resource Pruning**: Added indexed `find_accounts_by_email` (avoiding full-table AES-GCM decryption on `/api/v1/code` polling), added global message timestamp & `catch_all_recipient` indexes with single-pass `dashboard_overview` SQL aggregation, introduced a bounded LRU `reqwest::Client` cache to reuse HTTP/2 Keep-Alive TLS connections per proxy route, added mid-batch dynamic proxy pool auto-refill to Batch Alive Check, and auto-pruned idle lock maps and `audit_events` rows.
+
+### ✨ Workflow Completion, Sandbox Hardening & 8-Language Official Plugins
+- **1-Click iCloud Hide My Email Forwarding Target Switcher**: Extracted all verified `forwardToEmails` candidates from Apple `/v2/hme/list` and wired `/v1/hme/updateForwardTo` into a viewport-aware `Portal` dropdown right on each iCloud+ account card.
+- **8-Language Official JS Plugin Reports & Automatic Built-In Script Hot-Sync**: Passed active `ctx.locale` into the Web Worker sandbox so all 4 official executable plugins (Security & Phishing Inspector, Body Asset Harvester, Clean Markdown Converter, and Domain Health Auditor) generate reports in all 8 UI languages, while automatically syncing installed `official.*` scripts on disk to the latest built-in version.
+- **Lock-Screen Boundary Closure, Sandboxed Compose HTML Preview & Light-Paper Reader Fix**: Prevented offscreen modal warmup from decrypting credentials, blocked `Ctrl+F` focus bypasses while locked, added high-contrast window controls to the lock screen (`CloseWindowModal` elevated to `z-[235]`), moved Compose HTML preview into an offline-CSP `IsolatedEmailFrame` (with eye-care dark toggle, `180px–420px` auto-height, and hidden-alive `<textarea>` preserving `Ctrl+Z` undo history), and fixed white-on-white text when viewing unstyled HTML emails in Original White Paper mode under dark themes.
+
+### 🛠️ OAuth2 Resilience, Lossless `.mdbak` Restore & Desktop Micro-Polish
+- **RT-Fingerprinted OAuth2 Cache, `401` Self-Healing Retry & Test-Then-Save Rotation Continuity**: Wired cloud rule token acquisition into per-account mutexes, keyed `OAUTH_ACCESS_TOKEN_CACHE` by Refresh Token fingerprint, added automatic 1x cache-invalidation + force-refresh retry on `401 / XOAUTH2` failures across `Graph / IMAP / SMTP`, preserved rotated Refresh Tokens when testing new credentials on both new and existing accounts before saving, and supported in-place protocol/email edits on existing accounts.
+- **Lossless `.mdbak` Webhook/Schedule Restore & Multipart HTML OTP Fallback**: Preserved Webhooks, foreign-key-linked automation rules, and per-group sync schedules across `.mdbak` restores while cleaning orphan plugins and smoothly locking PIN-protected backups; extracted HTML OTP codes when `multipart/alternative` `text/plain` parts contain only placeholder text; preserved active email translations across async remote image hydration; parsed `user/pass` fields in JSON proxy APIs; and added `Transfer-Encoding: chunked` support to the local REST API.
+- **Tactile Desktop Ergonomics**: Eliminated the 4px top Fitts's-Law dead zone above maximized window control buttons and prevented accidental maximized drag-tearing inside content cards; supported dropping multiple `.txt / .csv` files at once for merged import preview; made inline email/TOTP copy feedback zero-shift (`0px` layout jitter); added nearest-X snapping on the 24h trend chart and click-to-filter on status donut segments; removed the 8px hover gap between expanded toasts with in-place duplicate refresh; added `IME` composition guards, `Esc`/scroll menu dismissal, and atomic `SettingsModal` live-preview rollback across all close paths.
+
+---
+
 ## [v1.6.8] - 2026-12-25
 
 ### ✨ Built-In Interactive User Guide & Minimalist Plugin Center Redesign

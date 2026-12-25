@@ -16,6 +16,7 @@ use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::ops::{Deref, DerefMut};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 use uuid::Uuid;
 
@@ -78,6 +79,7 @@ CREATE TABLE IF NOT EXISTS accounts (
 );
 CREATE INDEX IF NOT EXISTS idx_accounts_group ON accounts(group_id);
 CREATE INDEX IF NOT EXISTS idx_accounts_status ON accounts(status);
+CREATE INDEX IF NOT EXISTS idx_accounts_email_nocase ON accounts(email COLLATE NOCASE);
 
 CREATE TABLE IF NOT EXISTS tags (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -116,6 +118,10 @@ CREATE TABLE IF NOT EXISTS messages (
 );
 CREATE INDEX IF NOT EXISTS idx_messages_account_time
     ON messages(account_id, COALESCE(received_at, created_at) DESC, id DESC);
+CREATE INDEX IF NOT EXISTS idx_messages_global_time
+    ON messages(COALESCE(received_at, created_at) DESC, id DESC);
+CREATE INDEX IF NOT EXISTS idx_messages_catch_all
+    ON messages(LOWER(catch_all_recipient));
 CREATE INDEX IF NOT EXISTS idx_messages_transport
     ON messages(account_id, folder, transport_id);
 
@@ -219,6 +225,7 @@ CREATE TABLE IF NOT EXISTS audit_events (
     detail_redacted TEXT NOT NULL DEFAULT ''
 );
 CREATE INDEX IF NOT EXISTS idx_audit_events_time ON audit_events(id DESC);
+CREATE INDEX IF NOT EXISTS idx_audit_action_outcome ON audit_events(action, outcome);
 
 CREATE TABLE IF NOT EXISTS settings (
     key TEXT PRIMARY KEY,
@@ -236,6 +243,8 @@ pub struct Database {
     writer: Arc<Mutex<Option<Connection>>>,
     /// 只读查询连接池（多并发查询与后台批量写库完全零阻塞并行）
     readers: Arc<Mutex<Vec<Connection>>>,
+    /// 审计日志累计写入计数器（每满 256 次自动执行一次轻量裁剪保留最新 20,000 条）
+    audit_write_counter: Arc<AtomicUsize>,
 }
 
 pub struct WriteConnGuard<'a> {
@@ -298,6 +307,7 @@ impl Database {
             cipher,
             writer: Arc::new(Mutex::new(None)),
             readers: Arc::new(Mutex::new(Vec::with_capacity(MAX_READ_POOL_SIZE))),
+            audit_write_counter: Arc::new(AtomicUsize::new(0)),
         }
     }
 
@@ -451,7 +461,7 @@ impl Database {
             let v: i32 = conn
                 .query_row("PRAGMA user_version", [], |r| r.get(0))
                 .unwrap_or(0);
-            conn.execute_batch("PRAGMA user_version = 21;")
+            conn.execute_batch("PRAGMA user_version = 22;")
                 .map_err(|e| format!("写入数据库版本失败: {e}"))?;
             v
         };
@@ -858,13 +868,33 @@ impl Database {
             acc.email = acc.email.trim().to_lowercase();
             acc.validate()?;
             let now = now_iso();
-            let username = if acc.username.trim().is_empty() {
+            let mut username = if acc.username.trim().is_empty() {
                 acc.email.clone()
             } else {
                 acc.username.trim().to_string()
             };
 
-            let mut existing_id: Option<i64> = tx
+            let edit_target_id: Option<i64> = if let Some(aid) = acc.account_id.filter(|&id| id > 0)
+            {
+                let exists: bool = tx
+                    .query_row(
+                        "SELECT 1 FROM accounts WHERE id = ?1",
+                        params![aid],
+                        |_| Ok(true),
+                    )
+                    .optional()
+                    .map_err(|e| e.to_string())?
+                    .unwrap_or(false);
+                if exists {
+                    Some(aid)
+                } else {
+                    None
+                }
+            } else {
+                None
+            };
+
+            let conflict_id: Option<i64> = tx
                 .query_row(
                     "SELECT id FROM accounts WHERE email = ?1 AND protocol = ?2",
                     params![acc.email, acc.protocol.as_str()],
@@ -872,6 +902,21 @@ impl Database {
                 )
                 .optional()
                 .map_err(|e| e.to_string())?;
+
+            let mut existing_id: Option<i64> = if let Some(aid) = edit_target_id {
+                match conflict_id {
+                    Some(other_id) if other_id != aid => {
+                        return Err(format!(
+                            "邮箱 {} ({}) 已被账号列表中另一条目占用，无法重复修改为相同账号",
+                            acc.email,
+                            acc.protocol.as_str()
+                        ));
+                    }
+                    _ => Some(aid),
+                }
+            } else {
+                conflict_id
+            };
 
             // Outlook 遗留 IMAP (UUID secret) 升级为 GRAPH 的兼容覆盖
             if existing_id.is_none() && acc.protocol == ProtocolType::Graph {
@@ -896,6 +941,12 @@ impl Database {
 
             if let Some(eid) = existing_id {
                 let existing = self.read_account_by_id(&tx, eid)?;
+                if edit_target_id == Some(eid)
+                    && existing.email != acc.email
+                    && username.eq_ignore_ascii_case(&existing.email)
+                {
+                    username = acc.email.clone();
+                }
                 let expected_totp = if acc.totp_secret.is_empty() {
                     existing.totp_secret.clone()
                 } else {
@@ -909,7 +960,8 @@ impl Database {
                     existing.note.clone()
                 };
 
-                let same = existing.provider == acc.provider
+                let same = existing.email == acc.email
+                    && existing.provider == acc.provider
                     && existing.protocol == acc.protocol
                     && existing.host == acc.host
                     && existing.port == acc.port
@@ -940,7 +992,7 @@ impl Database {
                             smtp_port = ?13, smtp_security = ?14, proxy_id = ?15, web_auth_status = ?16,
                             totp_ciphertext = ?17, group_id = ?18, status = 'disconnected',
                             status_detail = '配置已更新，等待重新连接', updated_at = ?19,
-                            realtime_idle = ?21, note = ?22
+                            realtime_idle = ?21, note = ?22, email = ?23
                          WHERE id = ?20",
                         params![
                             acc.provider,
@@ -965,6 +1017,7 @@ impl Database {
                             eid,
                             acc.realtime_idle as i32,
                             expected_note,
+                            acc.email,
                         ],
                     )
                     .map_err(|e| format!("更新邮箱账号配置失败: {e}"))?;
@@ -1164,6 +1217,58 @@ impl Database {
             return Ok(None);
         }
         self.read_account_by_id(&conn, account_id).map(Some)
+    }
+
+    /// 按邮箱地址精确索引查询 (`email = ?1 COLLATE NOCASE`)，仅查询并 AES-GCM 解密命中的 1~2 行账号及其标签，绝不全表遍历解密千级账号
+    pub fn find_accounts_by_email(&self, email: &str) -> Result<Vec<EmailAccount>, String> {
+        let clean = email.trim();
+        if clean.is_empty() {
+            return Ok(Vec::new());
+        }
+        let conn = self.read_conn()?;
+        let mut stmt = conn
+            .prepare(
+                "SELECT id, email, provider, protocol, host, port, security, username,
+                        secret_ciphertext, refresh_token_ciphertext, client_id, tenant,
+                        oauth_provider, smtp_host, smtp_port, smtp_security, proxy_id,
+                        web_auth_status, totp_ciphertext, group_id, status, status_detail,
+                        last_fetch_at, created_at, updated_at, COALESCE(realtime_idle, 0),
+                        token_refreshed_at, COALESCE(note, '')
+                 FROM accounts
+                 WHERE email = ?1 COLLATE NOCASE
+                 ORDER BY id ASC",
+            )
+            .map_err(|e| e.to_string())?;
+        let mapped = stmt
+            .query_map(params![clean], |row| self.row_to_account(row))
+            .map_err(|e| e.to_string())?;
+        let mut tag_stmt = conn
+            .prepare(
+                "SELECT t.id, t.name, t.color
+                 FROM tags t JOIN account_tags at ON at.tag_id = t.id
+                 WHERE at.account_id = ?1 ORDER BY t.name ASC",
+            )
+            .map_err(|e| e.to_string())?;
+        let mut out = Vec::new();
+        for item in mapped {
+            let mut acc = item.map_err(|e| e.to_string())??;
+            if let Some(aid) = acc.account_id {
+                let tags = tag_stmt
+                    .query_map(params![aid], |r| {
+                        Ok(Tag {
+                            tag_id: Some(r.get(0)?),
+                            name: r.get(1)?,
+                            color: r.get(2)?,
+                        })
+                    })
+                    .map_err(|e| e.to_string())?
+                    .collect::<Result<Vec<_>, _>>()
+                    .map_err(|e| e.to_string())?;
+                acc.tags = tags;
+            }
+            out.push(acc);
+        }
+        Ok(out)
     }
 
     pub fn list_accounts(&self) -> Result<Vec<EmailAccount>, String> {
@@ -2199,10 +2304,46 @@ impl Database {
         Ok(())
     }
 
+    /// 根据当前数据库与同级 `plugins/` 目录推断 `official.icloud-hme-suite` 插件是否处于激活态
+    pub fn is_icloud_hme_plugin_active_for_db(&self) -> bool {
+        const HME_ID: &str = "official.icloud-hme-suite";
+        let Ok(Some(st_val)) = self.get_setting::<serde_json::Value>("plugin_manager_state_v1")
+        else {
+            return false;
+        };
+        let Some(rec) = st_val.get("installed").and_then(|i| i.get(HME_ID)) else {
+            return false;
+        };
+        let enabled = rec.get("enabled").and_then(|v| v.as_bool()).unwrap_or(false);
+        let source = rec.get("source").and_then(|v| v.as_str()).unwrap_or("");
+        if !enabled || source != "official" {
+            return false;
+        }
+        if let Some(root) = self.path.parent() {
+            root.join("plugins")
+                .join(HME_ID)
+                .join("manifest.json")
+                .is_file()
+        } else {
+            true
+        }
+    }
+
     pub fn mark_all_messages_read(&self, account_id: Option<i64>) -> Result<usize, String> {
+        self.mark_all_messages_read_with_hme(account_id, self.is_icloud_hme_plugin_active_for_db())
+    }
+
+    pub fn mark_all_messages_read_with_hme(
+        &self,
+        account_id: Option<i64>,
+        include_hme: bool,
+    ) -> Result<usize, String> {
         let mut conn = self.write_conn()?;
         if let Some(aid) = account_id {
             if let Some(alias_email) = Self::resolve_icloud_hme_alias_email(&conn, aid) {
+                if !include_hme {
+                    return Ok(0);
+                }
                 let like_pat = Self::escape_sql_like_contains(&alias_email);
                 let target_ids: Vec<i64> = {
                     let mut stmt = conn
@@ -2267,9 +2408,19 @@ impl Database {
                 params![aid],
             )
             .map_err(|e| e.to_string())
-        } else {
+        } else if include_hme {
             conn.execute("UPDATE messages SET is_read = 1 WHERE is_read = 0", [])
                 .map_err(|e| e.to_string())
+        } else {
+            conn.execute(
+                "UPDATE messages SET is_read = 1
+                 WHERE is_read = 0
+                   AND account_id NOT IN (
+                       SELECT id FROM accounts WHERE LOWER(TRIM(COALESCE(oauth_provider, ''))) = 'icloud_hme'
+                   )",
+                [],
+            )
+            .map_err(|e| e.to_string())
         }
     }
 
@@ -2512,11 +2663,22 @@ impl Database {
 
     /// 一键清空本地垃圾箱邮件（可限定单个邮箱或全局垃圾箱，兼容跨账号归集的 iCloud HME 虚拟别名）
     pub fn clear_junk_messages(&self, account_id: Option<i64>) -> Result<usize, String> {
+        self.clear_junk_messages_with_hme(account_id, self.is_icloud_hme_plugin_active_for_db())
+    }
+
+    pub fn clear_junk_messages_with_hme(
+        &self,
+        account_id: Option<i64>,
+        include_hme: bool,
+    ) -> Result<usize, String> {
         let ids: Vec<i64> = {
             let conn = self.read_conn()?;
             let mut out = Vec::new();
             if let Some(aid) = account_id {
                 if let Some(alias_email) = Self::resolve_icloud_hme_alias_email(&conn, aid) {
+                    if !include_hme {
+                        return Ok(0);
+                    }
                     let like_pat = Self::escape_sql_like_contains(&alias_email);
                     let mut stmt = conn
                         .prepare(
@@ -2575,9 +2737,15 @@ impl Database {
                     }
                 }
             } else {
-                let mut stmt = conn
-                    .prepare("SELECT id, folder FROM messages")
-                    .map_err(|e| e.to_string())?;
+                let sql = if include_hme {
+                    "SELECT id, folder FROM messages"
+                } else {
+                    "SELECT m.id, m.folder
+                     FROM messages m
+                     JOIN accounts a ON a.id = m.account_id
+                     WHERE LOWER(TRIM(COALESCE(a.oauth_provider, ''))) != 'icloud_hme'"
+                };
+                let mut stmt = conn.prepare(sql).map_err(|e| e.to_string())?;
                 let rows = stmt
                     .query_map([], |r| {
                         Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?))
@@ -2868,6 +3036,9 @@ impl Database {
                         JOIN accounts a ON a.id = m.account_id";
         if let Some(aid) = account_id {
             if let Some(alias_email) = Self::resolve_icloud_hme_alias_email(&conn, aid) {
+                if !include_hme {
+                    return Ok(Vec::new());
+                }
                 let like_pat = format!(
                     "%{}%",
                     alias_email
@@ -2955,6 +3126,9 @@ impl Database {
         let virtual_alias = account_id.and_then(|aid| {
             Self::resolve_icloud_hme_alias_email(&conn, aid).map(|em| (aid, em))
         });
+        if !include_hme && virtual_alias.is_some() {
+            return Ok(Vec::new());
+        }
 
         // 1. 优先命中 SQLite FTS5 全文倒排索引（针对英文品牌、域名、订单号、数字验证码毫秒级直出）
         if virtual_alias.is_none() {
@@ -3378,6 +3552,19 @@ impl Database {
         account_id: Option<i64>,
         limit: usize,
     ) -> Result<Vec<(MailMessageSummary, String, String)>, String> {
+        self.iter_messages_for_filter_with_hme(
+            account_id,
+            limit,
+            self.is_icloud_hme_plugin_active_for_db(),
+        )
+    }
+
+    pub fn iter_messages_for_filter_with_hme(
+        &self,
+        account_id: Option<i64>,
+        limit: usize,
+        include_hme: bool,
+    ) -> Result<Vec<(MailMessageSummary, String, String)>, String> {
         let bounded = limit.clamp(1, 10_000) as i64;
         let conn = self.read_conn()?;
         let base = "SELECT m.id, m.account_id, a.email, m.provider_message_id, m.transport_id,
@@ -3393,6 +3580,9 @@ impl Database {
         let mut out = Vec::new();
         if let Some(aid) = account_id {
             if let Some(alias_email) = Self::resolve_icloud_hme_alias_email(&conn, aid) {
+                if !include_hme {
+                    return Ok(Vec::new());
+                }
                 let like_pat = Self::escape_sql_like_contains(&alias_email);
                 let sql = format!(
                     "{base} WHERE (
@@ -3440,8 +3630,13 @@ impl Database {
                 out.push(r.map_err(|e| e.to_string())?);
             }
         } else {
+            let hme_where = if include_hme {
+                ""
+            } else {
+                " WHERE LOWER(TRIM(COALESCE(a.oauth_provider, ''))) != 'icloud_hme'"
+            };
             let sql = format!(
-                "{base} ORDER BY COALESCE(m.received_at, m.created_at) DESC, m.id DESC LIMIT ?1"
+                "{base}{hme_where} ORDER BY COALESCE(m.received_at, m.created_at) DESC, m.id DESC LIMIT ?1"
             );
             let mut stmt = conn.prepare(&sql).map_err(|e| e.to_string())?;
             let rows = stmt
@@ -3587,6 +3782,7 @@ impl Database {
             params![enabled as i32, proxy_id],
         )
         .map_err(|e| e.to_string())?;
+        crate::net_proxy::clear_http_client_cache();
         Ok(())
     }
 
@@ -3602,11 +3798,16 @@ impl Database {
 
     pub fn disable_dead_proxies(&self) -> Result<usize, String> {
         let conn = self.write_conn()?;
-        conn.execute(
-            "UPDATE proxies SET enabled = 0 WHERE enabled = 1 AND last_checked_at IS NOT NULL AND latency_ms IS NULL",
-            [],
-        )
-        .map_err(|e| e.to_string())
+        let affected = conn
+            .execute(
+                "UPDATE proxies SET enabled = 0 WHERE enabled = 1 AND last_checked_at IS NOT NULL AND latency_ms IS NULL",
+                [],
+            )
+            .map_err(|e| e.to_string())?;
+        if affected > 0 {
+            crate::net_proxy::clear_http_client_cache();
+        }
+        Ok(affected)
     }
 
     pub fn set_default_proxy(&self, proxy_id: i64) -> Result<(), String> {
@@ -3626,17 +3827,21 @@ impl Database {
         let conn = self.write_conn()?;
         conn.execute("DELETE FROM proxies WHERE id = ?1", params![proxy_id])
             .map_err(|e| e.to_string())?;
+        crate::net_proxy::clear_http_client_cache();
         Ok(())
     }
 
     /// 清理未绑定固定邮箱账号的动态池代理（用于动态代理 API 自动换池时保留用户固定绑定的专线代理）
     pub fn clear_unbound_pool_proxies(&self) -> Result<usize, String> {
         let conn = self.write_conn()?;
-        conn.execute(
-            "DELETE FROM proxies WHERE id NOT IN (SELECT DISTINCT proxy_id FROM accounts WHERE proxy_id IS NOT NULL)",
-            [],
-        )
-        .map_err(|e| e.to_string())
+        let removed = conn
+            .execute(
+                "DELETE FROM proxies WHERE id NOT IN (SELECT DISTINCT proxy_id FROM accounts WHERE proxy_id IS NOT NULL)",
+                [],
+            )
+            .map_err(|e| e.to_string())?;
+        crate::net_proxy::clear_http_client_cache();
+        Ok(removed)
     }
 
     // ======================== Webhooks, Rules & Schedules ========================
@@ -3701,36 +3906,46 @@ impl Database {
                 p
             }
         };
-        let sec_ct = if wh.secret.trim().is_empty() {
+        let raw_secret = wh.secret.trim();
+        let clear_secret = raw_secret == "__CLEAR__";
+        let sec_ct = if clear_secret || raw_secret.is_empty() {
             String::new()
         } else {
-            self.cipher.encrypt_text(wh.secret.trim())?
+            self.cipher.encrypt_text(raw_secret)?
         };
         let conn = self.write_conn()?;
         if let Some(id) = wh.webhook_id.filter(|&v| v > 0) {
-            conn.execute(
-                "UPDATE webhooks SET
-                     name = ?1,
-                     platform = ?2,
-                     url = ?3,
-                     chat_id = ?4,
-                     secret_ciphertext = CASE WHEN ?5 <> '' THEN ?5 ELSE secret_ciphertext END,
-                     push_all_codes = ?6,
-                     enabled = ?7
-                 WHERE id = ?8",
-                params![
-                    name,
-                    platform,
-                    wh.url.trim(),
-                    wh.chat_id.trim(),
-                    sec_ct,
-                    wh.push_all_codes as i32,
-                    wh.enabled as i32,
-                    id,
-                ],
-            )
-            .map_err(|e| format!("更新推送通道失败: {e}"))?;
-            return Ok(id);
+            let affected = conn
+                .execute(
+                    "UPDATE webhooks SET
+                         name = ?1,
+                         platform = ?2,
+                         url = ?3,
+                         chat_id = ?4,
+                         secret_ciphertext = CASE
+                             WHEN ?9 = 1 THEN ''
+                             WHEN ?5 <> '' THEN ?5
+                             ELSE secret_ciphertext
+                         END,
+                         push_all_codes = ?6,
+                         enabled = ?7
+                     WHERE id = ?8",
+                    params![
+                        name,
+                        platform,
+                        wh.url.trim(),
+                        wh.chat_id.trim(),
+                        sec_ct,
+                        wh.push_all_codes as i32,
+                        wh.enabled as i32,
+                        id,
+                        clear_secret as i32,
+                    ],
+                )
+                .map_err(|e| format!("更新推送通道失败: {e}"))?;
+            if affected > 0 {
+                return Ok(id);
+            }
         }
         conn.execute(
             "INSERT INTO webhooks(name, platform, url, chat_id, secret_ciphertext, push_all_codes, enabled, created_at)
@@ -3739,7 +3954,11 @@ impl Database {
                  platform = excluded.platform,
                  url = excluded.url,
                  chat_id = excluded.chat_id,
-                 secret_ciphertext = CASE WHEN excluded.secret_ciphertext <> '' THEN excluded.secret_ciphertext ELSE webhooks.secret_ciphertext END,
+                 secret_ciphertext = CASE
+                     WHEN ?9 = 1 THEN ''
+                     WHEN excluded.secret_ciphertext <> '' THEN excluded.secret_ciphertext
+                     ELSE webhooks.secret_ciphertext
+                 END,
                  push_all_codes = excluded.push_all_codes,
                  enabled = excluded.enabled",
             params![
@@ -3751,6 +3970,7 @@ impl Database {
                 wh.push_all_codes as i32,
                 wh.enabled as i32,
                 now_iso(),
+                clear_secret as i32,
             ],
         )
         .map_err(|e| format!("保存推送通道失败: {e}"))?;
@@ -3900,6 +4120,29 @@ impl Database {
         Ok(())
     }
 
+    pub fn list_schedules(&self) -> Result<Vec<ScheduleConfig>, String> {
+        let conn = self.read_conn()?;
+        let mut stmt = conn
+            .prepare(
+                "SELECT id, group_id, interval_minutes, enabled, last_run_at, next_run_at
+                 FROM schedules ORDER BY id ASC",
+            )
+            .map_err(|e| e.to_string())?;
+        let rows = stmt
+            .query_map([], |r| {
+                Ok(ScheduleConfig {
+                    schedule_id: Some(r.get(0)?),
+                    group_id: r.get(1)?,
+                    interval_minutes: r.get(2)?,
+                    enabled: r.get::<_, i32>(3)? != 0,
+                    last_run_at: r.get(4)?,
+                    next_run_at: r.get(5)?,
+                })
+            })
+            .map_err(|e| e.to_string())?;
+        rows.collect::<Result<Vec<_>, _>>().map_err(|e| e.to_string())
+    }
+
     pub fn due_schedules(&self) -> Result<Vec<ScheduleConfig>, String> {
         let now = now_iso();
         let conn = self.read_conn()?;
@@ -3947,19 +4190,34 @@ impl Database {
     ) {
         if let Ok(conn) = self.write_conn() {
             let clean = truncate_chars(&redact_text(detail), 1000);
-            let _ = conn.execute(
-                "INSERT INTO audit_events(occurred_at, action, account_id, outcome, detail_redacted)
-                 VALUES (?1, ?2, ?3, ?4, ?5)",
-                params_from_iter([
-                    rusqlite::types::Value::Text(now_iso()),
-                    rusqlite::types::Value::Text(action.to_string()),
-                    account_id
-                        .map(rusqlite::types::Value::Integer)
-                        .unwrap_or(rusqlite::types::Value::Null),
-                    rusqlite::types::Value::Text(outcome.to_string()),
-                    rusqlite::types::Value::Text(clean),
-                ]),
-            );
+            if conn
+                .execute(
+                    "INSERT INTO audit_events(occurred_at, action, account_id, outcome, detail_redacted)
+                     VALUES (?1, ?2, ?3, ?4, ?5)",
+                    params_from_iter([
+                        rusqlite::types::Value::Text(now_iso()),
+                        rusqlite::types::Value::Text(action.to_string()),
+                        account_id
+                            .map(rusqlite::types::Value::Integer)
+                            .unwrap_or(rusqlite::types::Value::Null),
+                        rusqlite::types::Value::Text(outcome.to_string()),
+                        rusqlite::types::Value::Text(clean),
+                    ]),
+                )
+                .is_ok()
+            {
+                let seq = self.audit_write_counter.fetch_add(1, Ordering::Relaxed) + 1;
+                if seq % 256 == 0 {
+                    let _ = conn.execute(
+                        "DELETE FROM audit_events
+                         WHERE id <= COALESCE(
+                             (SELECT id FROM audit_events ORDER BY id DESC LIMIT 1 OFFSET 20000),
+                             0
+                         )",
+                        [],
+                    );
+                }
+            }
         }
     }
 
@@ -4023,51 +4281,48 @@ impl Database {
 
         let hme_msg_filter = "account_id NOT IN (SELECT id FROM accounts WHERE LOWER(COALESCE(oauth_provider, '')) = 'icloud_hme')";
 
-        let total_messages_sql = if include_hme {
-            "SELECT COUNT(*) FROM messages".to_string()
-        } else {
-            format!("SELECT COUNT(*) FROM messages WHERE {hme_msg_filter}")
-        };
-        let total_messages: usize = conn
-            .query_row(&total_messages_sql, [], |r| r.get::<_, i64>(0))
-            .map(|n| n.max(0) as usize)
-            .unwrap_or(0);
-
-        let unread_messages_sql = if include_hme {
-            "SELECT COUNT(*) FROM messages WHERE COALESCE(is_read, 0) = 0".to_string()
-        } else {
-            format!("SELECT COUNT(*) FROM messages WHERE COALESCE(is_read, 0) = 0 AND {hme_msg_filter}")
-        };
-        let unread_messages: usize = conn
-            .query_row(&unread_messages_sql, [], |r| r.get::<_, i64>(0))
-            .map(|n| n.max(0) as usize)
-            .unwrap_or(0);
-
-        let starred_messages_sql = if include_hme {
-            "SELECT COUNT(*) FROM messages WHERE COALESCE(is_starred, 0) = 1".to_string()
-        } else {
-            format!("SELECT COUNT(*) FROM messages WHERE COALESCE(is_starred, 0) = 1 AND {hme_msg_filter}")
-        };
-        let starred_messages: usize = conn
-            .query_row(&starred_messages_sql, [], |r| r.get::<_, i64>(0))
-            .map(|n| n.max(0) as usize)
-            .unwrap_or(0);
-
+        let mut total_messages = 0usize;
+        let mut unread_messages = 0usize;
+        let mut starred_messages = 0usize;
         let mut special_folder_messages = 0usize;
         let mut sent_messages = 0usize;
         {
-            let folder_sql = if include_hme {
-                "SELECT folder, COUNT(*) FROM messages GROUP BY folder".to_string()
+            let msg_agg_sql = if include_hme {
+                "SELECT folder,
+                        COUNT(*),
+                        COALESCE(SUM(CASE WHEN COALESCE(is_read, 0) = 0 THEN 1 ELSE 0 END), 0),
+                        COALESCE(SUM(CASE WHEN COALESCE(is_starred, 0) = 1 THEN 1 ELSE 0 END), 0)
+                 FROM messages
+                 GROUP BY folder"
+                    .to_string()
             } else {
-                format!("SELECT folder, COUNT(*) FROM messages WHERE {hme_msg_filter} GROUP BY folder")
+                format!(
+                    "SELECT folder,
+                            COUNT(*),
+                            COALESCE(SUM(CASE WHEN COALESCE(is_read, 0) = 0 THEN 1 ELSE 0 END), 0),
+                            COALESCE(SUM(CASE WHEN COALESCE(is_starred, 0) = 1 THEN 1 ELSE 0 END), 0)
+                     FROM messages
+                     WHERE {hme_msg_filter}
+                     GROUP BY folder"
+                )
             };
-            let mut f_stmt = conn.prepare(&folder_sql).map_err(|e| e.to_string())?;
+            let mut f_stmt = conn.prepare(&msg_agg_sql).map_err(|e| e.to_string())?;
             let f_rows = f_stmt
-                .query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?)))
+                .query_map([], |r| {
+                    Ok((
+                        r.get::<_, String>(0)?,
+                        r.get::<_, i64>(1)?,
+                        r.get::<_, i64>(2)?,
+                        r.get::<_, i64>(3)?,
+                    ))
+                })
                 .map_err(|e| e.to_string())?;
             for item in f_rows {
-                let (fname, cnt) = item.map_err(|e| e.to_string())?;
+                let (fname, cnt, unread_cnt, starred_cnt) = item.map_err(|e| e.to_string())?;
                 let c = cnt.max(0) as usize;
+                total_messages += c;
+                unread_messages += unread_cnt.max(0) as usize;
+                starred_messages += starred_cnt.max(0) as usize;
                 match crate::domain::classify_folder_kind(&fname) {
                     "junk" => special_folder_messages += c,
                     "sent" => sent_messages += c,
@@ -4076,25 +4331,21 @@ impl Database {
             }
         }
 
-        let outbound_sent_ok: usize = conn
+        let (outbound_sent_ok, outbound_sent_failed): (usize, usize) = conn
             .query_row(
-                "SELECT COUNT(*) FROM audit_events
-                 WHERE action = 'send' AND outcome IN ('success', 'partial_success')",
+                "SELECT COALESCE(SUM(CASE WHEN outcome IN ('success', 'partial_success') THEN 1 ELSE 0 END), 0),
+                        COALESCE(SUM(CASE WHEN outcome NOT IN ('success', 'partial_success') THEN 1 ELSE 0 END), 0)
+                 FROM audit_events
+                 WHERE action = 'send'",
                 [],
-                |r| r.get::<_, i64>(0),
+                |r| {
+                    Ok((
+                        r.get::<_, i64>(0)?.max(0) as usize,
+                        r.get::<_, i64>(1)?.max(0) as usize,
+                    ))
+                },
             )
-            .map(|n| n.max(0) as usize)
-            .unwrap_or(0);
-
-        let outbound_sent_failed: usize = conn
-            .query_row(
-                "SELECT COUNT(*) FROM audit_events
-                 WHERE action = 'send' AND outcome NOT IN ('success', 'partial_success')",
-                [],
-                |r| r.get::<_, i64>(0),
-            )
-            .map(|n| n.max(0) as usize)
-            .unwrap_or(0);
+            .unwrap_or((0, 0));
 
         let enabled_proxies: usize = conn
             .query_row(

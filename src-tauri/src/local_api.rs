@@ -190,6 +190,8 @@ impl LocalApiController {
                 }
             };
 
+            let conn_sem = std::sync::Arc::new(tokio::sync::Semaphore::new(64));
+
             loop {
                 tokio::select! {
                     biased;
@@ -198,10 +200,14 @@ impl LocalApiController {
                             break;
                         }
                     }
-                    accept_res = listener.accept() => {
-                        if let Ok((stream, _peer)) = accept_res {
+                    accepted = async {
+                        let permit = conn_sem.clone().acquire_owned().await.ok()?;
+                        listener.accept().await.ok().map(|(s, _)| (s, permit))
+                    } => {
+                        if let Some((stream, permit)) = accepted {
                             let req_app = app_c.clone();
                             tokio::spawn(async move {
+                                let _permit = permit;
                                 let _ = handle_http_connection(stream, req_app).await;
                             });
                         }
@@ -212,15 +218,131 @@ impl LocalApiController {
     }
 }
 
-struct ParsedHttpReq {
-    method: String,
-    path: String,
-    query: HashMap<String, String>,
-    headers: HashMap<String, String>,
-    body: Vec<u8>,
+pub(crate) const MAX_LOCAL_API_BODY_BYTES: usize = 512 * 1024;
+
+#[derive(Debug)]
+pub(crate) struct ParsedHttpReq {
+    pub(crate) method: String,
+    pub(crate) path: String,
+    pub(crate) query: HashMap<String, String>,
+    pub(crate) headers: HashMap<String, String>,
+    pub(crate) body: Vec<u8>,
 }
 
-async fn read_http_request(stream: &mut TcpStream) -> Result<ParsedHttpReq, String> {
+async fn read_more_before_deadline(
+    stream: &mut TcpStream,
+    dst: &mut Vec<u8>,
+    deadline: tokio::time::Instant,
+    err_on_eof: &str,
+) -> Result<(), String> {
+    let mut tmp = [0u8; 8192];
+    let remain = deadline.saturating_duration_since(tokio::time::Instant::now());
+    if remain.is_zero() {
+        return Err("读取请求体超时".to_string());
+    }
+    let n = tokio::time::timeout(remain, stream.read(&mut tmp))
+        .await
+        .map_err(|_| "读取请求体超时".to_string())?
+        .map_err(|e| e.to_string())?;
+    if n == 0 {
+        return Err(err_on_eof.to_string());
+    }
+    dst.extend_from_slice(&tmp[..n]);
+    Ok(())
+}
+
+async fn decode_chunked_http_body(
+    stream: &mut TcpStream,
+    mut raw_buf: Vec<u8>,
+    deadline: tokio::time::Instant,
+) -> Result<Vec<u8>, String> {
+    let mut cursor = 0usize;
+    let mut decoded = Vec::new();
+
+    loop {
+        let line_rel_end = loop {
+            if let Some(pos) = raw_buf[cursor..].windows(2).position(|w| w == b"\r\n") {
+                break pos;
+            }
+            if raw_buf.len().saturating_sub(cursor) > 1024 {
+                return Err("分块传输头部行过长".to_string());
+            }
+            read_more_before_deadline(
+                stream,
+                &mut raw_buf,
+                deadline,
+                "分块传输请求体在块长度处意外截断",
+            )
+            .await?;
+        };
+        let line_bytes = &raw_buf[cursor..cursor + line_rel_end];
+        let line_str = std::str::from_utf8(line_bytes)
+            .map_err(|_| "分块传输长度包含非 UTF-8 字符".to_string())?;
+        let size_hex = line_str.split(';').next().unwrap_or("").trim();
+        if size_hex.is_empty() {
+            return Err("分块传输缺少十六进制块大小".to_string());
+        }
+        let chunk_size = usize::from_str_radix(size_hex, 16)
+            .map_err(|_| format!("无效的 chunked 分块大小: {size_hex}"))?;
+        cursor += line_rel_end + 2;
+
+        if chunk_size == 0 {
+            loop {
+                let tail = &raw_buf[cursor..];
+                if tail.starts_with(b"\r\n") {
+                    break;
+                }
+                if tail.windows(4).any(|w| w == b"\r\n\r\n") {
+                    break;
+                }
+                if tail.len() > 16 * 1024 {
+                    return Err("分块传输 Trailer 头部超过 16 KB 上限".to_string());
+                }
+                read_more_before_deadline(
+                    stream,
+                    &mut raw_buf,
+                    deadline,
+                    "分块传输缺少结束 CRLF",
+                )
+                .await?;
+            }
+            break;
+        }
+
+        if decoded
+            .len()
+            .checked_add(chunk_size)
+            .map(|tot| tot > MAX_LOCAL_API_BODY_BYTES)
+            .unwrap_or(true)
+        {
+            return Err("请求体超过 512 KB 安全上限".to_string());
+        }
+
+        while raw_buf.len().saturating_sub(cursor) < chunk_size + 2 {
+            read_more_before_deadline(
+                stream,
+                &mut raw_buf,
+                deadline,
+                "分块传输数据流未完整送达",
+            )
+            .await?;
+        }
+        if &raw_buf[cursor + chunk_size..cursor + chunk_size + 2] != b"\r\n" {
+            return Err("分块传输数据块末尾缺少 CRLF".to_string());
+        }
+        decoded.extend_from_slice(&raw_buf[cursor..cursor + chunk_size]);
+        cursor += chunk_size + 2;
+
+        if cursor >= 16 * 1024 {
+            raw_buf.drain(..cursor);
+            cursor = 0;
+        }
+    }
+
+    Ok(decoded)
+}
+
+pub(crate) async fn read_http_request(stream: &mut TcpStream) -> Result<ParsedHttpReq, String> {
     let mut buf = Vec::with_capacity(4096);
     let mut header_end = None;
     let deadline = tokio::time::Instant::now() + Duration::from_secs(12);
@@ -260,29 +382,55 @@ async fn read_http_request(stream: &mut TcpStream) -> Result<ParsedHttpReq, Stri
         }
     }
 
-    let content_len: usize = headers
-        .get("content-length")
-        .and_then(|v| v.parse().ok())
-        .unwrap_or(0);
-    if content_len > 512 * 1024 {
-        return Err("请求体超过 512 KB 安全上限".to_string());
-    }
-
     let body_start = hdr_idx + 4;
-    let mut body = buf[body_start..].to_vec();
-    while body.len() < content_len {
-        let mut tmp = [0u8; 8192];
-        let remain = deadline.saturating_duration_since(tokio::time::Instant::now());
-        let n = tokio::time::timeout(remain, stream.read(&mut tmp))
-            .await
-            .map_err(|_| "读取请求体超时".to_string())?
-            .map_err(|e| e.to_string())?;
-        if n == 0 {
-            break;
+    let initial_body = buf[body_start..].to_vec();
+    let is_chunked = headers
+        .get("transfer-encoding")
+        .map(|v| {
+            v.split(',')
+                .any(|tok| tok.trim().eq_ignore_ascii_case("chunked"))
+        })
+        .unwrap_or(false);
+
+    let body = if is_chunked {
+        decode_chunked_http_body(stream, initial_body, deadline).await?
+    } else {
+        let content_len: usize = match headers.get("content-length") {
+            Some(raw_cl) => raw_cl
+                .trim()
+                .parse::<usize>()
+                .map_err(|_| "无效的 Content-Length 请求头".to_string())?,
+            None => 0,
+        };
+        if content_len > MAX_LOCAL_API_BODY_BYTES {
+            return Err("请求体超过 512 KB 安全上限".to_string());
         }
-        body.extend_from_slice(&tmp[..n]);
-    }
-    body.truncate(content_len);
+        let mut body = initial_body;
+        while body.len() < content_len {
+            let mut tmp = [0u8; 8192];
+            let remain = deadline.saturating_duration_since(tokio::time::Instant::now());
+            if remain.is_zero() {
+                return Err("读取请求体超时".to_string());
+            }
+            let n = tokio::time::timeout(remain, stream.read(&mut tmp))
+                .await
+                .map_err(|_| "读取请求体超时".to_string())?
+                .map_err(|e| e.to_string())?;
+            if n == 0 {
+                break;
+            }
+            body.extend_from_slice(&tmp[..n]);
+        }
+        if body.len() < content_len {
+            return Err(format!(
+                "请求体流提前截断：声明 Content-Length 为 {} 字节，实际仅收到 {} 字节",
+                content_len,
+                body.len()
+            ));
+        }
+        body.truncate(content_len);
+        body
+    };
 
     let (path, query_str) = match raw_target.split_once('?') {
         Some((p, q)) => (p.to_string(), q),
@@ -450,7 +598,21 @@ pub(crate) fn build_locked_api_response(method: &str, path: &str) -> (u16, Value
 }
 
 async fn handle_http_connection(mut stream: TcpStream, app: AppHandle) -> Result<(), String> {
-    let req = read_http_request(&mut stream).await?;
+    let req = match read_http_request(&mut stream).await {
+        Ok(r) => r,
+        Err(e) => {
+            if e != "连接已关闭" {
+                let _ = write_json_response(
+                    &mut stream,
+                    400,
+                    json!({ "ok": false, "error": e }),
+                    None,
+                )
+                .await;
+            }
+            return Err(e);
+        }
+    };
     let origin_header = req.headers.get("origin").cloned();
     let origin_opt = origin_header.as_deref();
     // 若请求携带浏览器 Origin 头但非本机环回来源，直接拒绝跨域探测（不影响无 Origin 头的 Python/curl/Node 脚本）
@@ -584,10 +746,10 @@ async fn handle_http_connection(mut stream: TcpStream, app: AppHandle) -> Result
             }
             let acc_opt = st
                 .db
-                .list_accounts()
+                .find_accounts_by_email(&email)
                 .unwrap_or_default()
                 .into_iter()
-                .find(|a| a.email.to_lowercase() == email);
+                .find(|a| hme_active || !crate::icloud_hme::is_icloud_hme_alias_account(a));
             let Some(acc) = acc_opt else {
                 return write_json_response(
                     &mut stream,
@@ -657,29 +819,34 @@ async fn handle_http_connection(mut stream: TcpStream, app: AppHandle) -> Result
                 .map(|s| s.to_ascii_lowercase())
                 .unwrap_or_else(|| "json".to_string());
 
-            let all_accs = st.db.list_accounts().unwrap_or_default();
             let matched_acc: Option<EmailAccount> = if !email_q.is_empty() {
-                all_accs
-                    .iter()
-                    .find(|a| a.email.to_lowercase() == email_q)
-                    .cloned()
+                st.db
+                    .find_accounts_by_email(&email_q)
+                    .unwrap_or_default()
+                    .into_iter()
+                    .find(|a| hme_active || !crate::icloud_hme::is_icloud_hme_alias_account(a))
             } else if !to_sub.is_empty() {
-                // 优先精确匹配主邮箱本身，未命中时再按同域名匹配泛解析代收主邮箱
-                all_accs
-                    .iter()
-                    .find(|a| a.email.to_lowercase() == to_sub)
-                    .cloned()
+                // 优先单行直查精确匹配主邮箱本身，未命中时再按同域名匹配泛解析代收主邮箱
+                st.db
+                    .find_accounts_by_email(&to_sub)
+                    .unwrap_or_default()
+                    .into_iter()
+                    .find(|a| hme_active || !crate::icloud_hme::is_icloud_hme_alias_account(a))
                     .or_else(|| {
                         let sub_domain = to_sub.rsplit_once('@').map(|(_, d)| d).unwrap_or("");
-                        all_accs
-                            .iter()
+                        st.db
+                            .list_accounts()
+                            .unwrap_or_default()
+                            .into_iter()
+                            .filter(|a| {
+                                hme_active || !crate::icloud_hme::is_icloud_hme_alias_account(a)
+                            })
                             .find(|a| {
                                 a.email
                                     .rsplit_once('@')
                                     .map(|(_, d)| d.eq_ignore_ascii_case(sub_domain))
                                     .unwrap_or(false)
                             })
-                            .cloned()
                     })
             } else {
                 None
@@ -708,7 +875,10 @@ async fn handle_http_connection(mut stream: TcpStream, app: AppHandle) -> Result
                 .await;
             }
 
-            let rows = st.db.iter_messages_for_filter(target_aid, 300).unwrap_or_default();
+            let rows = st
+                .db
+                .iter_messages_for_filter_with_hme(target_aid, 300, hme_active)
+                .unwrap_or_default();
             let mut found_payload: Option<(String, Value)> = None;
 
             for (sum, text_body, _html) in rows {
@@ -821,10 +991,10 @@ async fn handle_http_connection(mut stream: TcpStream, app: AppHandle) -> Result
             let aid = if !email_q.is_empty() {
                 let found_aid = st
                     .db
-                    .list_accounts()
+                    .find_accounts_by_email(&email_q)
                     .unwrap_or_default()
                     .into_iter()
-                    .find(|a| a.email.to_lowercase() == email_q)
+                    .find(|a| hme_active || !crate::icloud_hme::is_icloud_hme_alias_account(a))
                     .and_then(|a| a.account_id);
                 if found_aid.is_none() {
                     return write_json_response(
@@ -931,6 +1101,8 @@ async fn handle_http_connection(mut stream: TcpStream, app: AppHandle) -> Result
                             .collect();
                         let _ = st.db.archive_accounts_to_named_group(&group_name, &ids);
                     }
+                    crate::oauth::clear_all_cached_oauth_tokens();
+                    crate::sync_idle_watchers(&app);
                     let _ = app.emit("local-api-mutated", ());
                     write_json_response(
                         &mut stream,
@@ -958,8 +1130,32 @@ async fn handle_http_connection(mut stream: TcpStream, app: AppHandle) -> Result
         }
 
         ("POST", "/api/v1/fetch") => {
-            let body_json: Value =
-                serde_json::from_slice(&req.body).unwrap_or_else(|_| json!({}));
+            let body_is_blank = req.body.iter().all(|b| b.is_ascii_whitespace());
+            let body_json: Value = if body_is_blank {
+                json!({})
+            } else {
+                match serde_json::from_slice::<Value>(&req.body) {
+                    Ok(v) if v.is_object() => v,
+                    Ok(_) => {
+                        return write_json_response(
+                            &mut stream,
+                            400,
+                            json!({ "ok": false, "error": "请求体 JSON 必须为对象格式" }),
+                            origin_opt,
+                        )
+                        .await;
+                    }
+                    Err(e) => {
+                        return write_json_response(
+                            &mut stream,
+                            400,
+                            json!({ "ok": false, "error": format!("请求体 JSON 解析失败: {e}") }),
+                            origin_opt,
+                        )
+                        .await;
+                    }
+                }
+            };
             let email_q = body_json
                 .get("email")
                 .and_then(|s| s.as_str())
@@ -969,11 +1165,37 @@ async fn handle_http_connection(mut stream: TcpStream, app: AppHandle) -> Result
                 .to_lowercase();
             let id_q = body_json.get("accountId").and_then(|n| n.as_i64());
 
-            let all_accs = st.db.list_accounts().unwrap_or_default();
-            let target_opt = all_accs.into_iter().find(|a| {
-                (!email_q.is_empty() && a.email.to_lowercase() == email_q)
-                    || (id_q.is_some() && a.account_id == id_q)
-            });
+            if email_q.is_empty() && id_q.is_none() {
+                return write_json_response(
+                    &mut stream,
+                    400,
+                    json!({ "ok": false, "error": "缺少 email 或 accountId 参数" }),
+                    origin_opt,
+                )
+                .await;
+            }
+
+            let target_opt = if !email_q.is_empty() {
+                st.db
+                    .find_accounts_by_email(&email_q)
+                    .unwrap_or_default()
+                    .into_iter()
+                    .find(|a| hme_active || !crate::icloud_hme::is_icloud_hme_alias_account(a))
+                    .or_else(|| {
+                        id_q.and_then(|aid| st.db.get_account(aid).ok().flatten())
+                            .filter(|a| {
+                                hme_active || !crate::icloud_hme::is_icloud_hme_alias_account(a)
+                            })
+                    })
+            } else if let Some(aid) = id_q {
+                st.db
+                    .get_account(aid)
+                    .ok()
+                    .flatten()
+                    .filter(|a| hme_active || !crate::icloud_hme::is_icloud_hme_alias_account(a))
+            } else {
+                None
+            };
             let Some(acc) = target_opt else {
                 return write_json_response(
                     &mut stream,

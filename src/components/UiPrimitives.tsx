@@ -52,12 +52,17 @@ export const TRANSITION_MODAL_EXIT = {
   ease: [0.32, 0, 0.67, 0] as const,
 };
 
-/** 空闲后台离屏 V8 JIT 预渲染宿主上下文：非 null 时弹窗直接挂载于隐藏预热容器，不抢焦点、不拦截 Esc、不入模态栈 */
-export const ModalWarmupContext = createContext<HTMLElement | null>(null);
+/** 空闲后台离屏 V8 JIT 预渲染宿主上下文：为 true（或非 null）时弹窗直接原地挂载于隐藏预热容器，不抢焦点、不拦截 Esc、不入模态栈 */
+export const ModalWarmupContext = createContext<boolean | HTMLElement | null>(
+  false,
+);
 
 export function useIsModalWarmup(): boolean {
-  return useContext(ModalWarmupContext) !== null;
+  return Boolean(useContext(ModalWarmupContext));
 }
+
+/** 特殊系统级顶层弹窗（如锁屏态关闭窗口确认框）层级覆写上下文 */
+export const ModalZIndexOverrideContext = createContext<string | null>(null);
 
 /** 锚点展开式微弹簧下拉框 / 右键菜单 GPU 曲线（ζ ≈ 0.88 清脆跟手） */
 export const TRANSITION_POPOVER = {
@@ -75,14 +80,48 @@ export const TRANSITION_POPOVER_EXIT = {
 
 // ======================== 统一毛玻璃动画弹窗容器 ========================
 
-// 全局模态弹窗层级栈：确保多层叠放（如设置页/养护页上方弹出 Confirm/Prompt 二级确认框）时，按 Esc 仅关闭最顶层弹窗
-const activeModalStack: symbol[] = [];
+export type ModalStackId = symbol | string;
 
-export function isTopMostModal(id: symbol): boolean {
+// 全局模态弹窗层级栈：确保多层叠放（如设置页/养护页/命令面板上方弹出 Confirm/Prompt 二级确认框）时，按 Esc 仅关闭最顶层弹窗，且前序弹窗退场卸载后新弹窗遮罩深度实时恢复
+const activeModalStack: ModalStackId[] = [];
+const modalStackListeners = new Set<() => void>();
+
+function notifyModalStackListeners(): void {
+  modalStackListeners.forEach((fn) => fn());
+}
+
+function subscribeModalStack(cb: () => void): () => void {
+  modalStackListeners.add(cb);
+  return () => {
+    modalStackListeners.delete(cb);
+  };
+}
+
+export function isTopModal(id: ModalStackId): boolean {
   return (
     activeModalStack.length > 0 &&
     activeModalStack[activeModalStack.length - 1] === id
   );
+}
+
+export const isTopMostModal = isTopModal;
+
+export function useRegisterTopModal(
+  id: ModalStackId,
+  enabled: boolean = true,
+): void {
+  useEffect(() => {
+    if (!enabled) return;
+    activeModalStack.push(id);
+    notifyModalStackListeners();
+    return () => {
+      const idx = activeModalStack.lastIndexOf(id);
+      if (idx >= 0) {
+        activeModalStack.splice(idx, 1);
+        notifyModalStackListeners();
+      }
+    };
+  }, [id, enabled]);
 }
 
 const MODAL_MAX_WIDTH_MAP: Record<string, number> = {
@@ -112,41 +151,68 @@ export const ModalShell: React.FC<{
   zIndexClass = "z-50",
   children,
 }) => {
-  const warmupHost = useContext(ModalWarmupContext);
-  const isWarmup = warmupHost !== null;
+  const warmupCtx = useContext(ModalWarmupContext);
+  const isWarmup = Boolean(warmupCtx);
+  const zIndexOverride = useContext(ModalZIndexOverrideContext);
+  const effectiveZIndexClass = zIndexOverride || zIndexClass;
   const modalTokenRef = useRef<symbol | null>(null);
   if (!modalTokenRef.current) {
     modalTokenRef.current = Symbol("ModalShell");
   }
+  const token = modalTokenRef.current;
+  const isStackedOverlay = React.useSyncExternalStore(
+    subscribeModalStack,
+    () => {
+      if (isWarmup) return false;
+      const idx = activeModalStack.indexOf(token);
+      return idx >= 0 ? idx > 0 : activeModalStack.length > 0;
+    },
+    () => false,
+  );
+  const [isAppLocked, setIsAppLocked] = useState(
+    () =>
+      typeof document !== "undefined" &&
+      document.documentElement.getAttribute("data-app-locked") === "1",
+  );
 
   useEffect(() => {
     if (isWarmup) return;
-    const token = modalTokenRef.current!;
-    activeModalStack.push(token);
+    const syncLock = () => {
+      setIsAppLocked(
+        document.documentElement.getAttribute("data-app-locked") === "1",
+      );
+    };
+    syncLock();
+    window.addEventListener("maildesk-app-locked", syncLock);
+    window.addEventListener("maildesk-app-unlocked", syncLock);
     return () => {
-      const idx = activeModalStack.lastIndexOf(token);
-      if (idx >= 0) {
-        activeModalStack.splice(idx, 1);
-      }
+      window.removeEventListener("maildesk-app-locked", syncLock);
+      window.removeEventListener("maildesk-app-unlocked", syncLock);
     };
   }, [isWarmup]);
+
+  useRegisterTopModal(modalTokenRef.current, !isWarmup);
 
   useEffect(() => {
     if (isWarmup || !onClose) return;
     const token = modalTokenRef.current!;
     const onKey = (e: KeyboardEvent) => {
+      if (e.isComposing || e.keyCode === 229) return;
       if (e.key === "Escape") {
-        if (document.documentElement.getAttribute("data-app-locked") === "1") {
+        if (
+          !zIndexOverride &&
+          document.documentElement.getAttribute("data-app-locked") === "1"
+        ) {
           return;
         }
-        if (!isTopMostModal(token)) return;
+        if (!isTopModal(token)) return;
         e.stopPropagation();
         onClose();
       }
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [isWarmup, onClose]);
+  }, [isWarmup, onClose, zIndexOverride]);
 
   const resolvedMaxW =
     maxWidthPx ??
@@ -156,22 +222,35 @@ export const ModalShell: React.FC<{
       return m ? Number(m[1]) : 540;
     })();
 
-  const modalNode = isWarmup ? (
-    <div className={`w-full ${heightClass} flex flex-col`}>{children}</div>
-  ) : (
+  if (isWarmup) {
+    const warmupNode = (
+      <div className={`w-full ${heightClass} flex flex-col`}>{children}</div>
+    );
+    return warmupCtx instanceof HTMLElement
+      ? createPortal(warmupNode, warmupCtx)
+      : warmupNode;
+  }
+
+  const modalNode = (
     <motion.div
       data-no-drag
+      inert={!zIndexOverride && isAppLocked ? true : undefined}
       initial={{ opacity: 0 }}
       animate={{ opacity: 1 }}
       exit={{
         opacity: 0,
-        transition: { duration: 0.14, ease: [0.32, 0, 0.67, 0] },
+        transition: { duration: 0.14, ease: "linear" },
       }}
-      transition={{ duration: 0.15, ease: [0.22, 1, 0.36, 1] }}
+      transition={{ duration: 0.14, ease: "linear" }}
       onMouseDown={(e) => {
+        if (e.button !== 0) return;
         if (e.target === e.currentTarget && onClose) onClose();
       }}
-      className={`md-modal-backdrop fixed inset-0 ${zIndexClass} flex items-center justify-center bg-slate-950/48 dark:bg-black/64 p-4`}
+      className={`md-modal-backdrop fixed inset-0 ${effectiveZIndexClass} flex items-center justify-center transition-colors duration-150 ${
+        isStackedOverlay
+          ? "bg-slate-950/28 dark:bg-black/38"
+          : "bg-slate-950/48 dark:bg-black/64"
+      } p-4`}
     >
       <motion.div
         initial={{ opacity: 0, scale: 0.955, y: 10 }}
@@ -195,9 +274,6 @@ export const ModalShell: React.FC<{
     </motion.div>
   );
 
-  if (warmupHost) {
-    return createPortal(modalNode, warmupHost);
-  }
   return typeof document !== "undefined"
     ? createPortal(modalNode, document.body)
     : modalNode;
@@ -275,6 +351,79 @@ export const DialogProvider: React.FC<{ children: React.ReactNode }> = ({
     canCut: boolean;
     canPaste: boolean;
   } | null>(null);
+  const editMenuRef = useRef<HTMLDivElement | null>(null);
+  const [editMenuPos, setEditMenuPos] = useState<{
+    left: number;
+    top: number;
+  } | null>(null);
+
+  const clampEditMenuPosition = useCallback((rawX: number, rawY: number) => {
+    const pad = 8;
+    const el = editMenuRef.current;
+    const menuW = el ? el.offsetWidth : 168;
+    const menuH = el ? el.offsetHeight : 148;
+    const left = Math.max(
+      pad,
+      Math.min(rawX, Math.max(pad, window.innerWidth - menuW - pad)),
+    );
+    const top = Math.max(
+      pad,
+      Math.min(rawY, Math.max(pad, window.innerHeight - menuH - pad)),
+    );
+    setEditMenuPos((prev) =>
+      prev && prev.left === left && prev.top === top ? prev : { left, top },
+    );
+  }, []);
+
+  useLayoutEffect(() => {
+    if (!editMenu) {
+      setEditMenuPos(null);
+      return;
+    }
+    clampEditMenuPosition(editMenu.x, editMenu.y);
+    const el = editMenuRef.current;
+    if (!el || typeof ResizeObserver === "undefined") return;
+    const ro = new ResizeObserver(() => {
+      clampEditMenuPosition(editMenu.x, editMenu.y);
+    });
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [clampEditMenuPosition, editMenu]);
+
+  useEffect(() => {
+    if (!editMenu) return;
+    const onCaptureEscape = (ev: KeyboardEvent) => {
+      if (ev.key === "Escape") {
+        ev.preventDefault();
+        ev.stopPropagation();
+        ev.stopImmediatePropagation();
+        setEditMenu(null);
+      }
+    };
+    const onDismiss = () => setEditMenu(null);
+    const onCaptureScroll = (ev: Event) => {
+      if (
+        editMenuRef.current &&
+        ev.target instanceof Node &&
+        editMenuRef.current.contains(ev.target)
+      ) {
+        return;
+      }
+      setEditMenu(null);
+    };
+    window.addEventListener("keydown", onCaptureEscape, true);
+    window.addEventListener("scroll", onCaptureScroll, true);
+    window.addEventListener("resize", onDismiss);
+    window.addEventListener("blur", onDismiss);
+    window.addEventListener("maildesk-iframe-pointerdown", onDismiss);
+    return () => {
+      window.removeEventListener("keydown", onCaptureEscape, true);
+      window.removeEventListener("scroll", onCaptureScroll, true);
+      window.removeEventListener("resize", onDismiss);
+      window.removeEventListener("blur", onDismiss);
+      window.removeEventListener("maildesk-iframe-pointerdown", onDismiss);
+    };
+  }, [editMenu]);
 
   // 彻底屏蔽 WebView2 浏览器默认右键菜单与网页快捷键，对输入框/选中文本提供原生级毛玻璃编辑菜单
   useEffect(() => {
@@ -320,8 +469,8 @@ export const DialogProvider: React.FC<{ children: React.ReactNode }> = ({
                 sel = domSelBeforeFocus;
               }
             } catch {
-              // Chromium 在 type="email" / type="number" 上访问 selectionStart 会抛 InvalidStateError，回退读取真实 DOM 选区
-              if (domSelBeforeFocus) {
+              // Chromium 在 type="email" / type="number" 上访问 selectionStart 会抛 InvalidStateError，仅在原已聚焦该输入框时回退读取真实 DOM 选区
+              if (wasFocused && domSelBeforeFocus) {
                 sel = domSelBeforeFocus;
               }
             }
@@ -372,33 +521,49 @@ export const DialogProvider: React.FC<{ children: React.ReactNode }> = ({
           doc: Document;
         }>
       ).detail;
-      if (!detail) return;
-      if (detail.selectedText.trim()) {
-        setEditMenu({
-          x: detail.x,
-          y: detail.y,
-          inputEl: null,
-          iframeDoc: detail.doc,
-          selectedText: detail.selectedText,
-          canCut: false,
-          canPaste: false,
-        });
-      } else {
+      if (!detail || !detail.doc) {
         setEditMenu(null);
+        return;
       }
+      const cleanSel = detail.selectedText?.trim() ? detail.selectedText : "";
+      setEditMenu({
+        x: detail.x,
+        y: detail.y,
+        inputEl: null,
+        iframeDoc: detail.doc,
+        selectedText: cleanSel,
+        canCut: false,
+        canPaste: false,
+      });
     };
 
     const onKeyDown = (e: KeyboardEvent) => {
       const key = e.key.toLowerCase();
-      // Ctrl+F / F3 转交应用内原生搜索框，杜绝弹出 Edge 白色浏览器查找条
+      // Ctrl+F / F3 转交应用内原生搜索框，杜绝弹出 Edge 白色浏览器查找条；锁屏或任意模态弹窗打开时严禁焦点穿透抢到底层
       if (e.key === "F3" || ((e.ctrlKey || e.metaKey) && key === "f")) {
         e.preventDefault();
-        const searchEl = document.querySelector<HTMLInputElement>(
-          "[data-md-primary-search]",
+        if (
+          document.documentElement.getAttribute("data-app-locked") === "1" ||
+          activeModalStack.length > 0 ||
+          Boolean(document.querySelector(".md-modal-backdrop"))
+        ) {
+          return;
+        }
+        const candidates = Array.from(
+          document.querySelectorAll<HTMLInputElement>(
+            "[data-md-primary-search]",
+          ),
         );
-        if (searchEl) {
-          searchEl.focus();
-          searchEl.select();
+        const visibleSearchEl =
+          candidates.find(
+            (el) =>
+              el.offsetParent !== null &&
+              window.getComputedStyle(el).visibility !== "hidden" &&
+              !el.closest("[aria-hidden='true'], [inert]"),
+          ) ?? null;
+        if (visibleSearchEl) {
+          visibleSearchEl.focus();
+          visibleSearchEl.select();
         }
         return;
       }
@@ -467,6 +632,7 @@ export const DialogProvider: React.FC<{ children: React.ReactNode }> = ({
       <AnimatePresence>
         {editMenu && (
           <motion.div
+            ref={editMenuRef}
             initial={{ opacity: 0, scale: 0.91, y: 6 }}
             animate={{ opacity: 1, scale: 1, y: 0 }}
             exit={{
@@ -478,8 +644,12 @@ export const DialogProvider: React.FC<{ children: React.ReactNode }> = ({
             transition={TRANSITION_POPOVER}
             style={{
               position: "fixed",
-              top: Math.max(8, Math.min(editMenu.y, window.innerHeight - 170)),
-              left: Math.max(8, Math.min(editMenu.x, window.innerWidth - 196)),
+              top:
+                editMenuPos?.top ??
+                Math.max(8, Math.min(editMenu.y, window.innerHeight - 170)),
+              left:
+                editMenuPos?.left ??
+                Math.max(8, Math.min(editMenu.x, window.innerWidth - 196)),
               transformOrigin: "top left",
               zIndex: 140,
             }}
@@ -488,7 +658,7 @@ export const DialogProvider: React.FC<{ children: React.ReactNode }> = ({
               e.stopPropagation();
             }}
             onClick={(e) => e.stopPropagation()}
-            className="md-popover-surface min-w-[9.25rem] w-max max-w-[16.5rem] rounded-xl border border-slate-200/90 dark:border-white/14 p-1 text-xs text-slate-700 dark:text-slate-200 select-none whitespace-nowrap"
+            className="md-popover-surface min-w-[9.25rem] w-max max-w-[min(22rem,calc(100vw-16px))] rounded-xl border border-slate-200/90 dark:border-white/14 p-1 text-xs text-slate-700 dark:text-slate-200 select-none whitespace-nowrap"
           >
             {editMenu.selectedText && (
               <button
@@ -592,9 +762,19 @@ export const DialogProvider: React.FC<{ children: React.ReactNode }> = ({
                         const s = el.selectionStart;
                         const end = el.selectionEnd;
                         if (s !== null && end !== null) {
+                          let effectiveClip = clip;
+                          if (el.maxLength > 0) {
+                            const remain = Math.max(
+                              0,
+                              el.maxLength - (el.value.length - (end - s)),
+                            );
+                            effectiveClip = effectiveClip.slice(0, remain);
+                          }
                           const nextVal =
-                            el.value.slice(0, s) + clip + el.value.slice(end);
-                          const caretPos = s + clip.length;
+                            el.value.slice(0, s) +
+                            effectiveClip +
+                            el.value.slice(end);
+                          const caretPos = s + effectiveClip.length;
                           const setter = Object.getOwnPropertyDescriptor(
                             el instanceof HTMLTextAreaElement
                               ? window.HTMLTextAreaElement.prototype
@@ -615,20 +795,32 @@ export const DialogProvider: React.FC<{ children: React.ReactNode }> = ({
                         const prevVal = el.value;
                         let execOk = false;
                         try {
+                          const maxAllow =
+                            el.maxLength > 0
+                              ? Math.max(
+                                  0,
+                                  el.maxLength -
+                                    (prevVal.length -
+                                      editMenu.selectedText.length),
+                                )
+                              : clip.length;
                           execOk = document.execCommand(
                             "insertText",
                             false,
-                            clip,
+                            clip.slice(0, maxAllow),
                           );
                         } catch {
                           execOk = false;
                         }
                         if (!execOk && el.value === prevVal) {
-                          const nextVal =
+                          let nextVal =
                             editMenu.selectedText &&
                             prevVal.includes(editMenu.selectedText)
                               ? prevVal.replace(editMenu.selectedText, clip)
                               : prevVal + clip;
+                          if (el.maxLength > 0 && nextVal.length > el.maxLength) {
+                            nextVal = nextVal.slice(0, el.maxLength);
+                          }
                           const setter = Object.getOwnPropertyDescriptor(
                             el instanceof HTMLTextAreaElement
                               ? window.HTMLTextAreaElement.prototype
@@ -660,7 +852,8 @@ export const DialogProvider: React.FC<{ children: React.ReactNode }> = ({
                   if (editMenu.inputEl) {
                     editMenu.inputEl.focus();
                     editMenu.inputEl.select();
-                  } else if (editMenu.iframeDoc) {
+                  } else if (editMenu.iframeDoc?.body) {
+                    editMenu.iframeDoc.defaultView?.focus();
                     const sel = editMenu.iframeDoc.getSelection();
                     const range = editMenu.iframeDoc.createRange();
                     range.selectNodeContents(editMenu.iframeDoc.body);
@@ -782,6 +975,7 @@ export const DialogProvider: React.FC<{ children: React.ReactNode }> = ({
                 value={promptVal}
                 onChange={(e) => setPromptVal(e.target.value)}
                 onKeyDown={(e) => {
+                  if (e.nativeEvent.isComposing || e.keyCode === 229) return;
                   if (e.key === "Enter" && promptVal.trim()) {
                     promptState.resolve({
                       value: promptVal.trim(),
@@ -1138,17 +1332,181 @@ export const ActionLinkChip: React.FC<{
   );
 };
 
-// ======================== 2FA TOTP 6 位实时动态码 + 30 秒倒计时圆环 (TotpCountdownChip) ========================
+// ======================== 2FA TOTP 6 位实时动态码 + 30 秒倒计时圆环 (TotpCountdownChip · 模块级共享单一定时器按需零开销停启) ========================
+
+const totpClockListeners = new Set<() => void>();
+const totpSubscriberGetters = new Map<() => void, () => HTMLElement | null>();
+let totpClockTimer: number | null = null;
+let totpNowSecSnapshot = Math.floor(Date.now() / 1000);
+let totpAttrObserver: MutationObserver | null = null;
+let totpVisBound = false;
+
+function hasAnyVisibleTotpSubscriber(): boolean {
+  if (totpClockListeners.size === 0) return false;
+  for (const cb of totpClockListeners) {
+    const getEl = totpSubscriberGetters.get(cb);
+    const el = getEl ? getEl() : null;
+    // 初次提交尚未绑定 ref 或真实位于可见非隐藏树中时视为活跃订阅者
+    if (!el || !el.closest("[aria-hidden='true'], [inert]")) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function canRunTotpClock(): boolean {
+  if (typeof document === "undefined") return false;
+  if (totpClockListeners.size === 0) return false;
+  if (document.hidden) return false;
+  const root = document.documentElement;
+  if (
+    root.getAttribute("data-hibernated") === "1" ||
+    root.getAttribute("data-app-locked") === "1"
+  ) {
+    return false;
+  }
+  return hasAnyVisibleTotpSubscriber();
+}
+
+function tickTotpClock(): void {
+  if (!canRunTotpClock()) {
+    if (totpClockTimer !== null && typeof window !== "undefined") {
+      window.clearInterval(totpClockTimer);
+      totpClockTimer = null;
+    }
+    return;
+  }
+  const nextSec = Math.floor(Date.now() / 1000);
+  if (nextSec !== totpNowSecSnapshot) {
+    totpNowSecSnapshot = nextSec;
+    totpClockListeners.forEach((cb) => {
+      const getEl = totpSubscriberGetters.get(cb);
+      const el = getEl ? getEl() : null;
+      if (!el || !el.closest("[aria-hidden='true'], [inert]")) {
+        cb();
+      }
+    });
+  }
+}
+
+function syncTotpClockRunning(): void {
+  if (typeof window === "undefined" || typeof document === "undefined") return;
+  if (canRunTotpClock()) {
+    const freshSec = Math.floor(Date.now() / 1000);
+    const changed = freshSec !== totpNowSecSnapshot;
+    totpNowSecSnapshot = freshSec;
+    if (totpClockTimer === null) {
+      totpClockTimer = window.setInterval(tickTotpClock, 1000);
+    }
+    if (changed) {
+      totpClockListeners.forEach((cb) => {
+        const getEl = totpSubscriberGetters.get(cb);
+        const el = getEl ? getEl() : null;
+        if (!el || !el.closest("[aria-hidden='true'], [inert]")) {
+          cb();
+        }
+      });
+    }
+  } else if (totpClockTimer !== null) {
+    window.clearInterval(totpClockTimer);
+    totpClockTimer = null;
+  }
+}
+
+function ensureTotpEnvWatchers(): void {
+  if (typeof document === "undefined") return;
+  if (!totpVisBound) {
+    totpVisBound = true;
+    document.addEventListener("visibilitychange", syncTotpClockRunning);
+  }
+  if (!totpAttrObserver && typeof MutationObserver !== "undefined") {
+    totpAttrObserver = new MutationObserver(() => {
+      syncTotpClockRunning();
+    });
+    totpAttrObserver.observe(document.documentElement, {
+      attributes: true,
+      subtree: true,
+      attributeFilter: [
+        "data-hibernated",
+        "data-app-locked",
+        "aria-hidden",
+        "inert",
+      ],
+    });
+  }
+}
+
+function teardownTotpEnvWatchersIfIdle(): void {
+  if (totpClockListeners.size > 0) return;
+  if (totpClockTimer !== null && typeof window !== "undefined") {
+    window.clearInterval(totpClockTimer);
+    totpClockTimer = null;
+  }
+  if (totpVisBound && typeof document !== "undefined") {
+    totpVisBound = false;
+    document.removeEventListener("visibilitychange", syncTotpClockRunning);
+  }
+  if (totpAttrObserver) {
+    totpAttrObserver.disconnect();
+    totpAttrObserver = null;
+  }
+}
+
+const NOOP_TOTP_SUBSCRIBE = () => () => {};
+
+function getTotpNowSecSnapshot(): number {
+  return totpNowSecSnapshot;
+}
 
 export const TotpCountdownChip: React.FC<{
   code: string;
-  remainingSeconds: number;
+  remainingSeconds?: number;
   period?: number;
   onCopy: () => void | Promise<void>;
 }> = ({ code, remainingSeconds, period = 30, onCopy }) => {
   const [copied, setCopied] = useState(false);
+  const chipRef = useRef<HTMLButtonElement | null>(null);
+  const copyTimerRef = useRef<number | null>(null);
+
+  const subscribeSelf = useCallback((onStoreChange: () => void) => {
+    totpClockListeners.add(onStoreChange);
+    totpSubscriberGetters.set(onStoreChange, () => chipRef.current);
+    ensureTotpEnvWatchers();
+    syncTotpClockRunning();
+    return () => {
+      totpClockListeners.delete(onStoreChange);
+      totpSubscriberGetters.delete(onStoreChange);
+      syncTotpClockRunning();
+      teardownTotpEnvWatchersIfIdle();
+    };
+  }, []);
+
+  const nowSec = React.useSyncExternalStore(
+    remainingSeconds === undefined ? subscribeSelf : NOOP_TOTP_SUBSCRIBE,
+    getTotpNowSecSnapshot,
+    getTotpNowSecSnapshot,
+  );
+
+  useEffect(() => {
+    if (remainingSeconds === undefined) {
+      syncTotpClockRunning();
+    }
+  }, [remainingSeconds]);
+
+  useEffect(() => {
+    return () => {
+      if (copyTimerRef.current !== null) {
+        window.clearTimeout(copyTimerRef.current);
+      }
+    };
+  }, []);
+
   const safePeriod = Math.max(1, period);
-  const clampedRem = Math.max(0, Math.min(safePeriod, remainingSeconds));
+  const effectiveRem =
+    remainingSeconds !== undefined
+      ? remainingSeconds
+      : safePeriod - (nowSec % safePeriod);
+  const clampedRem = Math.max(0, Math.min(safePeriod, effectiveRem));
   const urgent = clampedRem <= 5;
   const formatted =
     code.length === 6 ? `${code.slice(0, 3)} ${code.slice(3)}` : code || "------";
@@ -1160,11 +1518,18 @@ export const TotpCountdownChip: React.FC<{
     e.stopPropagation();
     await onCopy();
     setCopied(true);
-    window.setTimeout(() => setCopied(false), 1400);
+    if (copyTimerRef.current !== null) {
+      window.clearTimeout(copyTimerRef.current);
+    }
+    copyTimerRef.current = window.setTimeout(() => {
+      copyTimerRef.current = null;
+      setCopied(false);
+    }, 1400);
   };
 
   return (
     <motion.button
+      ref={chipRef}
       type="button"
       whileTap={{ scale: 0.94 }}
       onClick={handleClick}
@@ -1206,22 +1571,43 @@ export const TotpCountdownChip: React.FC<{
           style={{ transition: "stroke-dashoffset 0.35s linear" }}
         />
       </svg>
-      <span className="tracking-tight">{formatted}</span>
-      {copied ? (
-        <motion.span
-          initial={{ scale: 0.6, opacity: 0 }}
-          animate={{ scale: 1, opacity: 1 }}
-          transition={{ duration: 0.14, ease: [0.16, 1, 0.3, 1] }}
-          className="inline-flex items-center gap-0.5 font-sans text-[10px] font-extrabold"
-        >
-          <Check className="h-2.5 w-2.5 stroke-[2.75]" />
-          已复制
-        </motion.span>
-      ) : (
-        <span className="font-sans text-[10px] opacity-70 tabular-nums">
-          {clampedRem}s
+      <span data-no-i18n="true" className="tracking-tight">
+        {formatted}
+      </span>
+      {/* 恒定等宽原位反馈区：以隐形 "30s" 锁定固定列宽，原地弹簧切入绿色对勾 0px 不撑宽不挤位 */}
+      <span
+        data-no-i18n="true"
+        className="relative inline-grid place-items-center font-sans text-[10px] tabular-nums"
+      >
+        <span aria-hidden="true" className="invisible col-start-1 row-start-1">
+          {`${safePeriod}s`}
         </span>
-      )}
+        <AnimatePresence mode="wait" initial={false}>
+          {copied ? (
+            <motion.span
+              key="copied"
+              initial={{ scale: 0.45, opacity: 0, rotate: -22 }}
+              animate={{ scale: 1, opacity: 1, rotate: 0 }}
+              exit={{ scale: 0.6, opacity: 0 }}
+              transition={SPRING_FAST}
+              className="col-start-1 row-start-1 inline-flex items-center justify-center text-emerald-600 dark:text-emerald-300"
+            >
+              <Check className="h-3 w-3 stroke-[2.85]" />
+            </motion.span>
+          ) : (
+            <motion.span
+              key="countdown"
+              initial={{ scale: 0.85, opacity: 0 }}
+              animate={{ scale: 1, opacity: 0.72 }}
+              exit={{ scale: 0.85, opacity: 0 }}
+              transition={{ duration: 0.11 }}
+              className="col-start-1 row-start-1 justify-self-end"
+            >
+              {`${clampedRem}s`}
+            </motion.span>
+          )}
+        </AnimatePresence>
+      </span>
     </motion.button>
   );
 };
@@ -1383,6 +1769,7 @@ export const UiSelect: React.FC<UiSelectProps> = ({
     if (!el) return null;
     const rect = el.getBoundingClientRect();
     const minW = Math.max(rect.width, menuMinWidth ?? 148);
+    const measuredW = menuRef.current?.offsetWidth || minW;
     const spaceBelow = window.innerHeight - rect.bottom - 12;
     const spaceAbove = rect.top - 12;
     const flipUp = spaceBelow < 190 && spaceAbove > spaceBelow;
@@ -1390,8 +1777,11 @@ export const UiSelect: React.FC<UiSelectProps> = ({
       120,
       Math.min(272, (flipUp ? spaceAbove : spaceBelow) - 8),
     );
-    let left = align === "right" ? rect.right - minW : rect.left;
-    left = Math.max(10, Math.min(left, window.innerWidth - minW - 10));
+    let left = align === "right" ? rect.right - measuredW : rect.left;
+    left = Math.max(
+      10,
+      Math.min(left, Math.max(10, window.innerWidth - measuredW - 10)),
+    );
 
     if (flipUp) {
       return {
@@ -1413,24 +1803,32 @@ export const UiSelect: React.FC<UiSelectProps> = ({
 
   const updatePosition = useCallback(() => {
     const next = computePosition();
-    if (next) setPos(next);
+    if (next) {
+      setPos((prev) =>
+        prev &&
+        prev.top === next.top &&
+        prev.bottom === next.bottom &&
+        prev.left === next.left &&
+        prev.minWidth === next.minWidth &&
+        prev.maxHeight === next.maxHeight &&
+        prev.placement === next.placement
+          ? prev
+          : next,
+      );
+    }
   }, [computePosition]);
 
   useLayoutEffect(() => {
     if (!open) return;
-    if (!pos) {
-      updatePosition();
-      return;
-    }
+    updatePosition();
     const menuEl = menuRef.current;
-    if (menuEl) {
-      const actualW = menuEl.offsetWidth;
-      const maxLeft = Math.max(10, window.innerWidth - actualW - 10);
-      if (pos.left > maxLeft) {
-        setPos((prev) => (prev ? { ...prev, left: maxLeft } : prev));
-      }
-    }
-  }, [open, options.length, pos, updatePosition]);
+    if (!menuEl || typeof ResizeObserver === "undefined") return;
+    const ro = new ResizeObserver(() => {
+      updatePosition();
+    });
+    ro.observe(menuEl);
+    return () => ro.disconnect();
+  }, [align, open, options.length, updatePosition]);
 
   useEffect(() => {
     if (!open) return;
@@ -1443,28 +1841,71 @@ export const UiSelect: React.FC<UiSelectProps> = ({
     };
     const onKey = (ev: KeyboardEvent) => {
       if (ev.key === "Escape") {
+        ev.preventDefault();
         ev.stopPropagation();
+        ev.stopImmediatePropagation();
         setOpen(false);
       }
     };
-    const onResizeOrScroll = (ev: Event) => {
-      if (menuRef.current && ev.target instanceof Node && menuRef.current.contains(ev.target)) {
+    const onResize = () => {
+      updatePosition();
+    };
+    const onScroll = (ev: Event) => {
+      if (
+        menuRef.current &&
+        ev.target instanceof Node &&
+        menuRef.current.contains(ev.target)
+      ) {
         return;
+      }
+      const triggerEl = triggerRef.current;
+      if (!triggerEl) {
+        setOpen(false);
+        return;
+      }
+      const tRect = triggerEl.getBoundingClientRect();
+      if (
+        tRect.bottom <= 4 ||
+        tRect.top >= window.innerHeight - 4 ||
+        tRect.right <= 4 ||
+        tRect.left >= window.innerWidth - 4
+      ) {
+        setOpen(false);
+        return;
+      }
+      if (
+        ev.target instanceof HTMLElement &&
+        ev.target !== document.documentElement &&
+        ev.target !== document.body &&
+        ev.target.contains(triggerEl)
+      ) {
+        const cRect = ev.target.getBoundingClientRect();
+        if (
+          tRect.bottom <= cRect.top + 4 ||
+          tRect.top >= cRect.bottom - 4 ||
+          tRect.right <= cRect.left + 4 ||
+          tRect.left >= cRect.right - 4
+        ) {
+          setOpen(false);
+          return;
+        }
       }
       updatePosition();
     };
-    const onAppLocked = () => setOpen(false);
+    const closeSelect = () => setOpen(false);
     window.addEventListener("mousedown", onPointerDown, true);
     window.addEventListener("keydown", onKey, true);
-    window.addEventListener("resize", onResizeOrScroll);
-    window.addEventListener("scroll", onResizeOrScroll, true);
-    window.addEventListener("maildesk-app-locked", onAppLocked);
+    window.addEventListener("resize", onResize);
+    window.addEventListener("scroll", onScroll, true);
+    window.addEventListener("maildesk-app-locked", closeSelect);
+    window.addEventListener("maildesk-iframe-pointerdown", closeSelect);
     return () => {
       window.removeEventListener("mousedown", onPointerDown, true);
       window.removeEventListener("keydown", onKey, true);
-      window.removeEventListener("resize", onResizeOrScroll);
-      window.removeEventListener("scroll", onResizeOrScroll, true);
-      window.removeEventListener("maildesk-app-locked", onAppLocked);
+      window.removeEventListener("resize", onResize);
+      window.removeEventListener("scroll", onScroll, true);
+      window.removeEventListener("maildesk-app-locked", closeSelect);
+      window.removeEventListener("maildesk-iframe-pointerdown", closeSelect);
     };
   }, [open, updatePosition]);
 
@@ -1705,6 +2146,7 @@ export interface ToastItem {
   actionLabel?: string;
   onAction?: () => void;
   durationMs?: number;
+  resetSeq?: number;
 }
 
 function inferToastTone(item: ToastItem): ToastTone {
@@ -1763,26 +2205,57 @@ const ToastCard: React.FC<{
   onDismiss: (id: string) => void;
 }> = ({ item, idx, expanded, onDismiss }) => {
   const totalMs = item.durationMs ?? 3800;
+  const resetSeq = item.resetSeq ?? 0;
   const remainingRef = useRef(totalMs);
   const startedAtRef = useRef(performance.now());
+  const prevResetSeqRef = useRef(resetSeq);
   const onDismissRef = useRef(onDismiss);
   onDismissRef.current = onDismiss;
+
+  // 每次悬停恢复或同内容通知原地刷新时重锚定 CSS 进度动画相位，确保 CSS 动画与 JS 剩余毫秒数严格同步
+  const [barSync, setBarSync] = useState<{
+    epoch: number;
+    elapsedMs: number;
+  }>({ epoch: 0, elapsedMs: 0 });
+
+  if (prevResetSeqRef.current !== resetSeq) {
+    prevResetSeqRef.current = resetSeq;
+    remainingRef.current = totalMs;
+    startedAtRef.current = performance.now();
+  }
+
+  useEffect(() => {
+    setBarSync((prev) => ({
+      epoch: prev.epoch + 1,
+      elapsedMs: Math.max(0, Math.min(totalMs, totalMs - remainingRef.current)),
+    }));
+  }, [resetSeq, totalMs]);
 
   useEffect(() => {
     if (expanded) {
       return;
     }
+    const rem = Math.max(0, remainingRef.current);
+    if (rem <= 16) {
+      const immediateTimer = window.setTimeout(() => {
+        onDismissRef.current(item.id);
+      }, 16);
+      return () => window.clearTimeout(immediateTimer);
+    }
     startedAtRef.current = performance.now();
-    const waitMs = Math.max(120, remainingRef.current);
+    setBarSync((prev) => ({
+      epoch: prev.epoch + 1,
+      elapsedMs: Math.max(0, Math.min(totalMs, totalMs - rem)),
+    }));
     const timer = window.setTimeout(() => {
       onDismissRef.current(item.id);
-    }, waitMs);
+    }, rem);
     return () => {
       window.clearTimeout(timer);
       const elapsed = performance.now() - startedAtRef.current;
-      remainingRef.current = Math.max(180, remainingRef.current - elapsed);
+      remainingRef.current = Math.max(0, remainingRef.current - elapsed);
     };
-  }, [expanded, item.id]);
+  }, [expanded, item.id, resetSeq, totalMs]);
 
   const tone = inferToastTone(item);
   const toneStyle = TOAST_TONE_STYLES[tone];
@@ -1803,53 +2276,68 @@ const ToastCard: React.FC<{
       transition={SPRING_FAST}
       style={{
         zIndex: 50 - idx,
-        marginTop: expanded ? "0.5rem" : idx === 0 ? 0 : "-2.9rem",
+        marginTop: expanded ? 0 : idx === 0 ? 0 : "-2.9rem",
       }}
-      className="md-modal-surface pointer-events-auto relative w-full overflow-hidden rounded-2xl border border-slate-200/85 dark:border-white/12 px-3.5 py-2.5 shadow-xl backdrop-blur-xl"
+      className={`pointer-events-auto relative w-full ${
+        expanded ? "pt-2" : ""
+      }`}
     >
-      <div className="flex items-center gap-2.5">
-        <span
-          className={`h-2 w-2 shrink-0 rounded-full ${toneStyle.dotCls}`}
-        />
-        <div className="min-w-0 flex-1 text-xs font-medium text-slate-800 dark:text-slate-100 leading-snug break-words">
-          {item.message}
-        </div>
+      <motion.div
+        key={`pulse-${resetSeq}`}
+        initial={resetSeq > 0 ? { scale: 0.972 } : false}
+        animate={{ scale: 1 }}
+        transition={SPRING_FAST}
+        className="md-modal-surface relative w-full overflow-hidden rounded-2xl border border-slate-200/85 dark:border-white/12 px-3.5 py-2.5 shadow-xl backdrop-blur-xl"
+      >
+        <div className="flex items-center gap-2.5">
+          <span
+            className={`h-2 w-2 shrink-0 rounded-full ${toneStyle.dotCls}`}
+          />
+          <div className="min-w-0 flex-1 text-xs font-medium text-slate-800 dark:text-slate-100 leading-snug break-words">
+            {item.message}
+          </div>
 
-        {item.code && <CopyChip compact value={item.code} />}
+          {item.code && <CopyChip compact value={item.code} />}
 
-        {item.actionLabel && item.onAction && (
+          {item.actionLabel && item.onAction && (
+            <button
+              type="button"
+              onClick={() => {
+                item.onAction?.();
+                onDismiss(item.id);
+              }}
+              className="md-active-pill md-text-accent md-fs-sm shrink-0 rounded-lg border px-2 py-1 font-bold transition hover:opacity-85 cursor-pointer"
+            >
+              {item.actionLabel}
+            </button>
+          )}
+
           <button
             type="button"
-            onClick={() => {
-              item.onAction?.();
-              onDismiss(item.id);
-            }}
-            className="md-active-pill md-text-accent md-fs-sm shrink-0 rounded-lg border px-2 py-1 font-bold transition hover:opacity-85 cursor-pointer"
+            onClick={() => onDismiss(item.id)}
+            className="shrink-0 rounded-md p-1 text-slate-400 hover:bg-slate-200/60 dark:hover:bg-white/10 hover:text-slate-600 dark:hover:text-slate-200 transition cursor-pointer"
+            title="关闭通知"
           >
-            {item.actionLabel}
+            <X className="h-3.5 w-3.5" />
           </button>
-        )}
+        </div>
 
-        <button
-          type="button"
-          onClick={() => onDismiss(item.id)}
-          className="shrink-0 rounded-md p-1 text-slate-400 hover:bg-slate-200/60 dark:hover:bg-white/10 hover:text-slate-600 dark:hover:text-slate-200 transition cursor-pointer"
-          title="关闭通知"
-        >
-          <X className="h-3.5 w-3.5" />
-        </button>
-      </div>
-
-      {/* 底部倒计时收缩进度细线（鼠标悬停展开堆栈时自动冻结暂停） */}
-      <div
-        style={{
-          transformOrigin: "left",
-          background: toneStyle.barBg,
-          animation: `md-toast-countdown ${totalMs}ms linear forwards`,
-          animationPlayState: expanded ? "paused" : "running",
-        }}
-        className="absolute inset-x-0 bottom-0 h-[2px] opacity-80"
-      />
+        {/* 底部倒计时收缩进度细线（鼠标悬停展开堆栈时自动冻结暂停，恢复及原地刷新时与 JS 剩余毫秒严格对齐） */}
+        <div
+          key={`bar-${resetSeq}-${barSync.epoch}`}
+          style={{
+            transformOrigin: "left",
+            background: toneStyle.barBg,
+            animationName: "md-toast-countdown",
+            animationDuration: `${totalMs}ms`,
+            animationTimingFunction: "linear",
+            animationFillMode: "forwards",
+            animationDelay: `-${Math.round(barSync.elapsedMs)}ms`,
+            animationPlayState: expanded ? "paused" : "running",
+          }}
+          className="absolute inset-x-0 bottom-0 h-[2px] opacity-80"
+        />
+      </motion.div>
     </motion.div>
   );
 };
@@ -1861,11 +2349,21 @@ export const ToastStack: React.FC<{
   const [expanded, setExpanded] = useState(false);
   const visible = toasts.slice(-4).reverse(); // index 0 为最新通知
 
+  useEffect(() => {
+    if (toasts.length === 0 && expanded) {
+      setExpanded(false);
+    }
+  }, [expanded, toasts.length]);
+
   return (
     <div
       onMouseEnter={() => setExpanded(true)}
       onMouseLeave={() => setExpanded(false)}
-      className="fixed bottom-5 right-5 z-[75] flex w-[min(24rem,calc(100vw-2rem))] flex-col-reverse items-end pointer-events-none"
+      className={`fixed bottom-5 right-5 z-[75] flex w-[min(24rem,calc(100vw-2rem))] flex-col-reverse items-end ${
+        expanded && visible.length > 0
+          ? "pointer-events-auto"
+          : "pointer-events-none"
+      }`}
     >
       <AnimatePresence initial={false}>
         {visible.map((item, idx) => (
@@ -2136,7 +2634,7 @@ export const DeleteMessagesModal: React.FC<{
         <div className="text-slate-600 dark:text-slate-300 leading-relaxed">
           {scopeLabel ? (
             <>
-              确认删除 <b className="text-slate-900 dark:text-white">{scopeLabel}</b> 吗？
+              确认删除 <b data-no-i18n="true" className="text-slate-900 dark:text-white">{tr(scopeLabel)}</b> 吗？
             </>
           ) : count > 1 ? (
             <>

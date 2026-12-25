@@ -1,14 +1,14 @@
 import React, { createContext, useContext } from "react";
-import type { LocaleTuple7 } from "./dictionaries";
+import {
+  loadLocaleBundle,
+  type NonZhCnLocale,
+  type SingleLocaleBundle,
+} from "./dictionaries";
 
-interface LoadedDictionaries {
-  EXACT_DICT: Record<string, LocaleTuple7>;
-  TEMPLATE_DICT: Record<string, LocaleTuple7>;
-  JSX_COMPOSITE_DICT: Record<string, LocaleTuple7>;
-}
-
-let loadedDicts: LoadedDictionaries | null = null;
-let loadingDictsPromise: Promise<void> | null = null;
+const loadedBundles: Partial<Record<NonZhCnLocale, SingleLocaleBundle>> = {};
+const loadingBundlePromises: Partial<
+  Record<NonZhCnLocale, Promise<SingleLocaleBundle | null>>
+> = {};
 
 export type AppLanguage =
   | "system"
@@ -21,15 +21,7 @@ export type AppLanguage =
   | "es"
   | "fr";
 
-export type ResolvedLocale =
-  | "zh-CN"
-  | "zh-TW"
-  | "en"
-  | "ja"
-  | "ko"
-  | "ru"
-  | "es"
-  | "fr";
+export type ResolvedLocale = "zh-CN" | NonZhCnLocale;
 
 export const SUPPORTED_LOCALES: readonly ResolvedLocale[] = [
   "zh-CN",
@@ -52,16 +44,6 @@ export const LOCALE_NATIVE_LABELS: Record<ResolvedLocale, string> = {
   ru: "Русский",
   es: "Español",
   fr: "Français",
-};
-
-const TUPLE_IDX: Record<Exclude<ResolvedLocale, "zh-CN">, number> = {
-  "zh-TW": 0,
-  en: 1,
-  ja: 2,
-  ko: 3,
-  ru: 4,
-  es: 5,
-  fr: 6,
 };
 
 export const HAS_CJK_RE = /[\u4e00-\u9fff]/;
@@ -113,27 +95,58 @@ export function resolveAppLocale(lang?: string | null): ResolvedLocale {
   return detectSystemLocale();
 }
 
-let activeResolvedLocale: ResolvedLocale = detectSystemLocale();
+let requestedLocale: ResolvedLocale = detectSystemLocale();
+let activeResolvedLocale: ResolvedLocale = requestedLocale;
+let fallbackLoadedLocale: NonZhCnLocale | null = null;
+let localeSwitchSeq = 0;
 let dictReadySeq = 0;
 const localeListeners = new Set<() => void>();
 
-function ensureDictionariesLoaded(): void {
-  if (loadedDicts || loadingDictsPromise) return;
-  loadingDictsPromise = import("./dictionaries")
+function syncDocumentLang(locale: ResolvedLocale): void {
+  if (
+    typeof document !== "undefined" &&
+    document.documentElement.lang !== locale
+  ) {
+    document.documentElement.lang = locale;
+  }
+}
+
+function ensureLocaleBundleLoaded(
+  locale: NonZhCnLocale,
+): Promise<SingleLocaleBundle | null> {
+  if (loadedBundles[locale]) {
+    return Promise.resolve(loadedBundles[locale]!);
+  }
+  if (loadingBundlePromises[locale]) {
+    return loadingBundlePromises[locale]!;
+  }
+  const p = loadLocaleBundle(locale)
     .then((mod) => {
-      loadedDicts = {
+      delete loadingBundlePromises[locale];
+      loadedBundles[locale] = {
         EXACT_DICT: mod.EXACT_DICT,
         TEMPLATE_DICT: mod.TEMPLATE_DICT,
         JSX_COMPOSITE_DICT: mod.JSX_COMPOSITE_DICT,
       };
-      compiledTemplates = null;
-      translationCache.clear();
-      dictReadySeq += 1;
-      localeListeners.forEach((fn) => fn());
+      delete compiledTemplatesByLocale[locale];
+      if (fallbackLoadedLocale === null) {
+        fallbackLoadedLocale = locale;
+      }
+      // 仅当当前最新目标语种仍是该分包（如冷启动首包到达且尚未经 setCurrentLocale 挂接序号回调）时刷新渲染；
+      // 快速连切 en -> ja -> ko 时的旧分包仅静默入库，绝不清空当前有效缓存或惊群重绘
+      if (requestedLocale === locale && activeResolvedLocale === locale) {
+        syncDocumentLang(locale);
+        dictReadySeq += 1;
+        localeListeners.forEach((fn) => fn());
+      }
+      return loadedBundles[locale]!;
     })
     .catch(() => {
-      loadingDictsPromise = null;
+      delete loadingBundlePromises[locale];
+      return null;
     });
+  loadingBundlePromises[locale] = p;
+  return p;
 }
 
 export function getCurrentLocale(): ResolvedLocale {
@@ -144,44 +157,105 @@ export function setCurrentLocale(
   locale: ResolvedLocale,
   notify: boolean = false,
 ): void {
-  const changed = activeResolvedLocale !== locale;
-  activeResolvedLocale = locale;
-  if (locale !== "zh-CN" && !loadedDicts) {
-    ensureDictionariesLoaded();
+  const reqChanged = requestedLocale !== locale;
+  requestedLocale = locale;
+
+  if (locale === "zh-CN") {
+    if (reqChanged) {
+      localeSwitchSeq += 1;
+    }
+    const activeChanged = activeResolvedLocale !== "zh-CN";
+    activeResolvedLocale = "zh-CN";
+    syncDocumentLang("zh-CN");
+    if (activeChanged && notify) {
+      dictReadySeq += 1;
+      localeListeners.forEach((fn) => fn());
+    }
+    return;
   }
-  if (typeof document !== "undefined" && document.documentElement.lang !== locale) {
-    document.documentElement.lang = locale;
+
+  // 目标外语分包已在内存就绪：零异步等待，立即原子切换
+  if (loadedBundles[locale]) {
+    if (reqChanged) {
+      localeSwitchSeq += 1;
+    }
+    fallbackLoadedLocale = locale;
+    const activeChanged = activeResolvedLocale !== locale;
+    activeResolvedLocale = locale;
+    syncDocumentLang(locale);
+    if (activeChanged && notify) {
+      dictReadySeq += 1;
+      localeListeners.forEach((fn) => fn());
+    }
+    return;
   }
-  if (changed && notify) {
-    localeListeners.forEach((fn) => fn());
+
+  // 目标外语分包尚未加载：
+  // 若当前已处于另一门已加载的非中文语种（或已有 fallbackLoadedLocale 且当前并非简中），
+  // 在新分包异步 resolve 前保持上一门已加载外语渲染，彻底杜绝切换瞬间“闪回 1 帧简体中文”
+  const switchSeq = reqChanged ? ++localeSwitchSeq : localeSwitchSeq;
+  if (
+    activeResolvedLocale !== "zh-CN" &&
+    !loadedBundles[activeResolvedLocale] &&
+    fallbackLoadedLocale &&
+    loadedBundles[fallbackLoadedLocale]
+  ) {
+    activeResolvedLocale = fallbackLoadedLocale;
+  } else if (
+    activeResolvedLocale === "zh-CN" &&
+    fallbackLoadedLocale === null
+  ) {
+    // 首次从简中或冷启动切入尚未加载的外语：保持当前简中直至目标语种分包一步到位切换
+    syncDocumentLang("zh-CN");
   }
+
+  ensureLocaleBundleLoaded(locale).then((bundle) => {
+    if (!bundle || switchSeq !== localeSwitchSeq || requestedLocale !== locale) {
+      return;
+    }
+    const needNotify = activeResolvedLocale !== locale;
+    fallbackLoadedLocale = locale;
+    activeResolvedLocale = locale;
+    syncDocumentLang(locale);
+    if (needNotify) {
+      dictReadySeq += 1;
+      localeListeners.forEach((fn) => fn());
+    }
+  });
 }
 
 export function notifyLocaleSubscribers(): void {
   localeListeners.forEach((fn) => fn());
 }
 
-/** 空闲阶段预编译非中文词典与参数化模板正则，避免首次打开大型二级弹窗时同步编译阻塞首帧 */
+/** 空闲阶段预编译当前选定非中文单语种词典与参数化模板正则，避免首次打开大型二级弹窗时同步编译阻塞首帧 */
 export function prewarmI18nEngine(): void {
-  if (activeResolvedLocale === "zh-CN") return;
-  if (loadedDicts) {
-    getCompiledTemplates();
+  const targetLocale = requestedLocale;
+  if (targetLocale === "zh-CN") return;
+  const existing = loadedBundles[targetLocale];
+  if (existing) {
+    getCompiledTemplates(targetLocale, existing);
     return;
   }
-  ensureDictionariesLoaded();
-  loadingDictsPromise?.then(() => {
-    getCompiledTemplates();
+  ensureLocaleBundleLoaded(targetLocale).then((bundle) => {
+    if (bundle) {
+      getCompiledTemplates(targetLocale, bundle);
+    }
   });
 }
 
 interface CompiledTemplate {
   re: RegExp;
+  prefix: string;
+  suffix: string;
   slots: number[];
   rawSlots: Set<number>;
-  tuple: LocaleTuple7;
+  targetTpl: string;
 }
 
-let compiledTemplates: CompiledTemplate[] | null = null;
+const compiledTemplatesByLocale: Partial<
+  Record<NonZhCnLocale, CompiledTemplate[]>
+> = {};
 
 function escapeRegexLiteral(s: string): string {
   return s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
@@ -203,19 +277,53 @@ const RAW_USER_VALUE_PREFIXES = [
   "未找到包含",
 ];
 
-function getCompiledTemplates(): CompiledTemplate[] {
-  if (!loadedDicts) return [];
-  if (compiledTemplates) return compiledTemplates;
-  const entries = Object.entries(loadedDicts.TEMPLATE_DICT);
-  // 静态特征越长优先级越高，避免宽泛模板抢先匹配具体模板
+function getLiteralSpecificity(skel: string): {
+  nonSpaceLiteralLen: number;
+  rawLiteralLen: number;
+  cjkLiteralLen: number;
+  slotCount: number;
+} {
+  const withoutSlots = skel.replace(/\{\d+\}/g, "");
+  const nonSpace = withoutSlots.replace(/\s+/g, "");
+  const cjkMatches = nonSpace.match(/[\u4e00-\u9fff]/g);
+  const slotMatches = skel.match(/\{\d+\}/g);
+  return {
+    nonSpaceLiteralLen: nonSpace.length,
+    rawLiteralLen: withoutSlots.length,
+    cjkLiteralLen: cjkMatches ? cjkMatches.length : 0,
+    slotCount: slotMatches ? slotMatches.length : 0,
+  };
+}
+
+function getCompiledTemplates(
+  locale: NonZhCnLocale,
+  bundle: SingleLocaleBundle,
+): CompiledTemplate[] {
+  const cached = compiledTemplatesByLocale[locale];
+  if (cached) return cached;
+
+  const entries = Object.entries(bundle.TEMPLATE_DICT);
+  // 按固定字面量字符长度降序排序模板正则，使具体长句模板永远优先于宽泛短模板（如 "已复制 {0}"）
   entries.sort((a, b) => {
-    const lenA = a[0].replace(/\{\d+\}/g, "").length;
-    const lenB = b[0].replace(/\{\d+\}/g, "").length;
-    return lenB - lenA;
+    const specA = getLiteralSpecificity(a[0]);
+    const specB = getLiteralSpecificity(b[0]);
+    if (specB.nonSpaceLiteralLen !== specA.nonSpaceLiteralLen) {
+      return specB.nonSpaceLiteralLen - specA.nonSpaceLiteralLen;
+    }
+    if (specB.cjkLiteralLen !== specA.cjkLiteralLen) {
+      return specB.cjkLiteralLen - specA.cjkLiteralLen;
+    }
+    if (specB.rawLiteralLen !== specA.rawLiteralLen) {
+      return specB.rawLiteralLen - specA.rawLiteralLen;
+    }
+    if (specA.slotCount !== specB.slotCount) {
+      return specA.slotCount - specB.slotCount;
+    }
+    return b[0].length - a[0].length;
   });
 
   const list: CompiledTemplate[] = [];
-  for (const [skel, tuple] of entries) {
+  for (const [skel, targetTpl] of entries) {
     // 过滤包含连续无分隔槽位（如 "{0}{1}"）的模板，防止跨行劫持篡改邮件主题或未命中文本
     if (skel.includes("}{")) continue;
     const staticClean = skel.replace(/\{\d+\}/g, "").replace(/\s+/g, "");
@@ -230,6 +338,21 @@ function getCompiledTemplates(): CompiledTemplate[] {
     }
 
     const parts = skel.split(/(\{\d+\})/);
+    const firstSlotPartIdx = parts.findIndex((p) => /^\{\d+\}$/.test(p));
+    let lastSlotPartIdx = -1;
+    for (let j = parts.length - 1; j >= 0; j--) {
+      if (/^\{\d+\}$/.test(parts[j])) {
+        lastSlotPartIdx = j;
+        break;
+      }
+    }
+    const prefix =
+      firstSlotPartIdx > 0 ? parts.slice(0, firstSlotPartIdx).join("") : "";
+    const suffix =
+      lastSlotPartIdx >= 0 && lastSlotPartIdx < parts.length - 1
+        ? parts.slice(lastSlotPartIdx + 1).join("")
+        : "";
+
     const slots: number[] = [];
     let pattern = "^";
     for (let i = 0; i < parts.length; i++) {
@@ -251,6 +374,13 @@ function getCompiledTemplates(): CompiledTemplate[] {
         } else if (isShortStatic) {
           // 静态骨架 <= 2 字的量词短模板（如 "{0}分"、"{0} 个"、"{0} 封"、"收件 {0}"）严格仅匹配数字/计数表达，彻底杜绝篡改 "信用评分" 等用户文本
           pattern += "(\\d[\\d,./\\s%+−-]*)";
+        } else if (
+          (skel === "Token 刷新完成：成功 {0}/{1}（更新新 RT {2} 个{3}）" &&
+            slotIdx === 3) ||
+          (skel === "⚡ {0} 新收 {1} 封邮件{2}" && slotIdx === 2)
+        ) {
+          // 兼容无后缀与带后缀双分支匹配兜底
+          pattern += isLast ? "([\\s\\S]*)" : "([\\s\\S]*?)";
         } else {
           pattern += isLast ? "([\\s\\S]+)" : "([\\s\\S]+?)";
         }
@@ -260,12 +390,19 @@ function getCompiledTemplates(): CompiledTemplate[] {
     }
     pattern += "$";
     try {
-      list.push({ re: new RegExp(pattern), slots, rawSlots, tuple });
+      list.push({
+        re: new RegExp(pattern),
+        prefix,
+        suffix,
+        slots,
+        rawSlots,
+        targetTpl,
+      });
     } catch {
       // ignore malformed regex
     }
   }
-  compiledTemplates = list;
+  compiledTemplatesByLocale[locale] = list;
   return list;
 }
 
@@ -273,8 +410,12 @@ const LRU_LIMIT = 2400;
 const translationCache = new Map<string, string | null>();
 const emittedOutputsByLocale = new Map<ResolvedLocale, Set<string>>();
 
-function rememberEmitted(locale: ResolvedLocale, out: string): void {
-  if (!loadedDicts || !HAS_CJK_RE.test(out) || loadedDicts.EXACT_DICT[out]) return;
+function rememberEmitted(
+  locale: NonZhCnLocale,
+  bundle: SingleLocaleBundle,
+  out: string,
+): void {
+  if (!HAS_CJK_RE.test(out) || bundle.EXACT_DICT[out]) return;
   let set = emittedOutputsByLocale.get(locale);
   if (!set) {
     set = new Set<string>();
@@ -290,71 +431,112 @@ function leadAndTrailIdentity(raw: string): string {
   return raw;
 }
 
+function tryTranslateTemplate(
+  rawInput: string,
+  locale: NonZhCnLocale,
+  bundle: SingleLocaleBundle,
+  depth: number,
+): string | null {
+  const raw = rawInput.includes("\r")
+    ? rawInput.replace(/\r\n?/g, "\n")
+    : rawInput;
+  for (const tpl of getCompiledTemplates(locale, bundle)) {
+    if (tpl.prefix && !raw.startsWith(tpl.prefix)) continue;
+    if (tpl.suffix && !raw.endsWith(tpl.suffix)) continue;
+    const m = tpl.re.exec(raw);
+    if (m) {
+      const slotMap = new Map<number, string>();
+      for (let i = 0; i < tpl.slots.length; i++) {
+        const slotIdx = tpl.slots[i];
+        const val = m[i + 1] ?? "";
+        let sub = val;
+        if (HAS_CJK_RE.test(val)) {
+          if (tpl.rawSlots.has(slotIdx)) {
+            const trimmedVal = val.trim();
+            const exactSlotHit = trimmedVal
+              ? bundle.EXACT_DICT[trimmedVal]
+              : undefined;
+            if (exactSlotHit) {
+              const vLeadLen = val.indexOf(trimmedVal);
+              sub =
+                val.slice(0, vLeadLen) +
+                exactSlotHit +
+                val.slice(vLeadLen + trimmedVal.length);
+            }
+          } else if (depth < 2) {
+            sub = tryTranslateUi(val, locale, depth + 1) ?? val;
+          }
+        }
+        slotMap.set(slotIdx, sub);
+      }
+      return tpl.targetTpl.replace(/\{(\d+)\}/g, (_, d) => {
+        const n = Number(d);
+        return slotMap.has(n) ? slotMap.get(n)! : `{${d}}`;
+      });
+    }
+  }
+  return null;
+}
+
 /**
- * 尝试翻译已知 MailDesk 界面文案；简体中文模式下零词库加载、零开销直返 null；非中文模式下按需加载八国词库。
+ * 尝试翻译已知 MailDesk 界面文案；简体中文模式下零词库加载、零开销直返 null；非中文模式下仅按需加载对应单语种分包。
  */
 export function tryTranslateUi(
-  raw: string,
+  rawInput: string,
   locale: ResolvedLocale = activeResolvedLocale,
   depth = 0,
 ): string | null {
-  if (locale === "zh-CN" || !raw || !HAS_CJK_RE.test(raw)) return null;
-  if (!loadedDicts) {
-    ensureDictionariesLoaded();
+  if (locale === "zh-CN" || !rawInput || !HAS_CJK_RE.test(rawInput)) {
     return null;
+  }
+  const raw = rawInput.includes("\r")
+    ? rawInput.replace(/\r\n?/g, "\n")
+    : rawInput;
+
+  let targetLocale: NonZhCnLocale = locale;
+  let bundle = loadedBundles[locale];
+  if (!bundle) {
+    ensureLocaleBundleLoaded(locale);
+    const fb =
+      activeResolvedLocale !== "zh-CN" && fallbackLoadedLocale
+        ? loadedBundles[fallbackLoadedLocale]
+        : undefined;
+    if (fb && fallbackLoadedLocale) {
+      targetLocale = fallbackLoadedLocale;
+      bundle = fb;
+    } else {
+      return null;
+    }
   }
 
   const trimmed = raw.trim();
   if (!trimmed) return null;
 
   // 幂等保护：若该字符串已是当前语言刚刚产出的译文（如自定义组件属性透传至子 DOM 节点），直接原样保留避免二次跳变
-  if (emittedOutputsByLocale.get(locale)?.has(trimmed)) {
+  if (emittedOutputsByLocale.get(targetLocale)?.has(trimmed)) {
     return leadAndTrailIdentity(raw);
   }
 
-  const idx = TUPLE_IDX[locale];
   const leadLen = raw.indexOf(trimmed);
   const lead = raw.slice(0, leadLen);
   const trail = raw.slice(leadLen + trimmed.length);
 
   // 1. O(1) 精确词库命中
-  const exact = loadedDicts.EXACT_DICT[trimmed];
+  const exact = bundle.EXACT_DICT[trimmed];
   if (exact) {
-    const out = exact[idx];
-    rememberEmitted(locale, out);
-    return lead + out + trail;
+    rememberEmitted(targetLocale, bundle, exact);
+    return lead + exact + trail;
   }
 
   // 2. LRU 缓存命中
-  const cacheKey = `${locale}\0${trimmed}`;
+  const cacheKey = `${targetLocale}\0${trimmed}`;
   if (translationCache.has(cacheKey)) {
     const hit = translationCache.get(cacheKey)!;
     return hit === null ? null : lead + hit + trail;
   }
 
-  let resolved: string | null = null;
-
-  // 3. 参数化模板骨架匹配
-  for (const item of getCompiledTemplates()) {
-    const m = item.re.exec(trimmed);
-    if (m) {
-      const slotMap = new Map<number, string>();
-      for (let i = 0; i < item.slots.length; i++) {
-        const slotIdx = item.slots[i];
-        const val = m[i + 1] ?? "";
-        const sub =
-          !item.rawSlots.has(slotIdx) && depth < 2 && HAS_CJK_RE.test(val)
-            ? (tryTranslateUi(val, locale, depth + 1) ?? val)
-            : val;
-        slotMap.set(slotIdx, sub);
-      }
-      resolved = item.tuple[idx].replace(/\{(\d+)\}/g, (_, d) => {
-        const n = Number(d);
-        return slotMap.has(n) ? slotMap.get(n)! : `{${d}}`;
-      });
-      break;
-    }
-  }
+  // 3. 参数化模板骨架匹配（含 O(1) prefix / suffix 短路过滤）
+  let resolved = tryTranslateTemplate(trimmed, targetLocale, bundle, depth);
 
   // 4. 前缀图标/Emoji 剥离匹配（如 "⚡ 测试推送" / "✓ 已复制"）
   if (resolved === null && depth < 2) {
@@ -362,7 +544,7 @@ export function tryTranslateUi(
     if (symMatch && symMatch[0].length < trimmed.length) {
       const rest = trimmed.slice(symMatch[0].length);
       if (HAS_CJK_RE.test(rest)) {
-        const sub = tryTranslateUi(rest, locale, depth + 1);
+        const sub = tryTranslateUi(rest, targetLocale, depth + 1);
         if (sub !== null) {
           resolved = `${symMatch[1]} ${sub.trimStart()}`;
         }
@@ -378,7 +560,7 @@ export function tryTranslateUi(
       let allCjkMatched = true;
       const mapped = segs.map((seg) => {
         if (!HAS_CJK_RE.test(seg)) return seg;
-        const t = tryTranslateUi(seg, locale, depth + 1);
+        const t = tryTranslateUi(seg, targetLocale, depth + 1);
         if (t !== null) {
           anyTranslated = true;
           return t;
@@ -398,7 +580,7 @@ export function tryTranslateUi(
   }
   translationCache.set(cacheKey, resolved);
   if (resolved !== null) {
-    rememberEmitted(locale, resolved);
+    rememberEmitted(targetLocale, bundle, resolved);
   }
 
   return resolved === null ? null : lead + resolved + trail;
@@ -420,14 +602,23 @@ export function tryTranslateJsxComposite(
   locale: ResolvedLocale = activeResolvedLocale,
 ): unknown[] | null {
   if (locale === "zh-CN") return null;
-  if (!loadedDicts) {
-    ensureDictionariesLoaded();
-    return null;
+  let bundle = loadedBundles[locale];
+  if (!bundle) {
+    ensureLocaleBundleLoaded(locale);
+    const fb =
+      activeResolvedLocale !== "zh-CN" && fallbackLoadedLocale
+        ? loadedBundles[fallbackLoadedLocale]
+        : undefined;
+    if (fb) {
+      bundle = fb;
+    } else {
+      return null;
+    }
   }
-  const hit = loadedDicts.JSX_COMPOSITE_DICT[skeleton];
-  if (!hit) return null;
-  const idx = TUPLE_IDX[locale];
-  const tpl = hit[idx];
+  const tpl =
+    bundle.JSX_COMPOSITE_DICT[skeleton] ??
+    bundle.JSX_COMPOSITE_DICT[skeleton.replace(/(\{\d+\})\s+/g, "$1")];
+  if (!tpl) return null;
   const parts = tpl.split(/(\{\d+\})/);
   const out: unknown[] = [];
   for (const p of parts) {

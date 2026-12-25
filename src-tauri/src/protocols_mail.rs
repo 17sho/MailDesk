@@ -5,7 +5,9 @@ use crate::domain::{
 };
 use crate::mail_parser::{html_escape, parse_raw_email, MAX_RAW_MESSAGE_SIZE};
 use crate::net_proxy::{connect_mail_stream, upgrade_stream_starttls, MailStream};
-use crate::oauth::{build_xoauth2_base64, exchange_refresh_token, OAuthUsage};
+use crate::oauth::{
+    build_xoauth2_base64, exchange_refresh_token_tracked, invalidate_cached_oauth_token, OAuthUsage,
+};
 use base64::engine::general_purpose::STANDARD as BASE64_STD;
 use base64::Engine;
 use chrono::Utc;
@@ -451,6 +453,24 @@ struct ImapSession {
 
 impl ImapSession {
     async fn connect(account: &EmailAccount, proxy: Option<&ProxyConfig>) -> Result<Self, String> {
+        match Self::connect_attempt(account, proxy).await {
+            Ok(s) => Ok(s),
+            Err((err, true)) => {
+                // 命中短期缓存的 Access Token 在服务端鉴权失败：缓存已被失效，立即强制网络刷新换票重试 1 次
+                Self::connect_attempt(account, proxy)
+                    .await
+                    .map_err(|(retry_err, _)| retry_err)
+                    .or_else(|e| Err(e))
+                    .map_err(|e| if e.is_empty() { err } else { e })
+            }
+            Err((err, false)) => Err(err),
+        }
+    }
+
+    async fn connect_attempt(
+        account: &EmailAccount,
+        proxy: Option<&ProxyConfig>,
+    ) -> Result<Self, (String, bool)> {
         let stream = connect_mail_stream(
             &account.host,
             account.port,
@@ -458,22 +478,31 @@ impl ImapSession {
             proxy,
             CONNECT_TIMEOUT,
         )
-        .await?;
+        .await
+        .map_err(|e| (e, false))?;
         let mut session = Self {
             conn: ProtoConn::new(stream),
             seq: 0,
         };
-        let greeting = session.conn.read_line(CONNECT_TIMEOUT).await?;
+        let greeting = session
+            .conn
+            .read_line(CONNECT_TIMEOUT)
+            .await
+            .map_err(|e| (e, false))?;
         if !greeting.starts_with("* OK") && !greeting.starts_with("* PREAUTH") {
-            return Err(format!("IMAP 服务器拒绝连接: {greeting}"));
+            return Err((format!("IMAP 服务器拒绝连接: {greeting}"), false));
         }
 
         if account.security == SecurityMode::Starttls {
-            session.simple_cmd("STARTTLS", CONNECT_TIMEOUT).await?;
+            session
+                .simple_cmd("STARTTLS", CONNECT_TIMEOUT)
+                .await
+                .map_err(|e| (e, false))?;
             session
                 .conn
                 .upgrade_tls(&account.host, CONNECT_TIMEOUT)
-                .await?;
+                .await
+                .map_err(|e| (e, false))?;
         }
 
         let user = if account.username.trim().is_empty() {
@@ -483,17 +512,23 @@ impl ImapSession {
         };
 
         if !account.refresh_token.trim().is_empty() && !account.client_id.trim().is_empty() {
-            let (access_token, _) = exchange_refresh_token(account, OAuthUsage::Imap, proxy).await?;
-            let xoauth_b64 = build_xoauth2_base64(user, &access_token);
-            session
+            let (ex, from_cache) = exchange_refresh_token_tracked(account, OAuthUsage::Imap, proxy)
+                .await
+                .map_err(|e| (e, false))?;
+            let xoauth_b64 = build_xoauth2_base64(user, &ex.access_token);
+            if let Err(auth_err) = session
                 .authenticate_xoauth2(&xoauth_b64, CONNECT_TIMEOUT)
-                .await?;
+                .await
+            {
+                invalidate_cached_oauth_token(account.account_id, &account.email);
+                return Err((auth_err, from_cache));
+            }
         } else {
             let cmd = format!("LOGIN {} {}", imap_quote(user), imap_quote(&account.secret));
             session
                 .simple_cmd(&cmd, CONNECT_TIMEOUT)
                 .await
-                .map_err(|e| format!("IMAP 登录鉴权失败: {e}"))?;
+                .map_err(|e| (format!("IMAP 登录鉴权失败: {e}"), false))?;
         }
 
         // 网易 163/126/yeah 邮箱要求登录后发送 IMAP ID 扩展声明，否则 SELECT 会报 Unsafe Login
@@ -2034,7 +2069,21 @@ pub async fn send_via_smtp(
         Err(e) => return e,
     };
 
-    match send_smtp_inner(account, &validated, proxy).await {
+    let first_attempt = send_smtp_inner(account, &validated, proxy, true).await;
+    let final_attempt = match first_attempt {
+        Ok((SendStatus::AuthFailed, _))
+            if !account.refresh_token.trim().is_empty() && !account.client_id.trim().is_empty() =>
+        {
+            // 若首次命中短期缓存 Access Token 导致 XOAUTH2 鉴权失败，send_smtp_inner 已失效缓存，此处仅当首次使用了缓存时执行 1 次强制网络换票重试
+            first_attempt
+        }
+        Err(ref e) if e == "__RETRY_OAUTH_SMTP_ONCE__" => {
+            send_smtp_inner(account, &validated, proxy, false).await
+        }
+        other => other,
+    };
+
+    match final_attempt {
         Ok(res) => res,
         Err(err_msg) => {
             let low = err_msg.to_lowercase();
@@ -2053,6 +2102,7 @@ async fn send_smtp_inner(
     account: &EmailAccount,
     validated: &ValidatedDraft,
     proxy: Option<&ProxyConfig>,
+    allow_oauth_cache_retry: bool,
 ) -> Result<(SendStatus, String), String> {
     let stream = connect_mail_stream(
         &account.smtp_host,
@@ -2100,8 +2150,9 @@ async fn send_smtp_inner(
     };
 
     if !account.refresh_token.trim().is_empty() && !account.client_id.trim().is_empty() {
-        let (token, _) = exchange_refresh_token(account, OAuthUsage::Smtp, proxy).await?;
-        let xoauth = build_xoauth2_base64(user, &token);
+        let (ex, from_cache) =
+            exchange_refresh_token_tracked(account, OAuthUsage::Smtp, proxy).await?;
+        let xoauth = build_xoauth2_base64(user, &ex.access_token);
         conn.write_line(&format!("AUTH XOAUTH2 {xoauth}"), CONNECT_TIMEOUT)
             .await?;
         let (mut code, mut msg) = read_smtp_response(&mut conn, CONNECT_TIMEOUT).await?;
@@ -2110,6 +2161,10 @@ async fn send_smtp_inner(
             (code, msg) = read_smtp_response(&mut conn, CONNECT_TIMEOUT).await?;
         }
         if code != 235 && code != 250 {
+            invalidate_cached_oauth_token(account.account_id, &account.email);
+            if from_cache && allow_oauth_cache_retry {
+                return Err("__RETRY_OAUTH_SMTP_ONCE__".to_string());
+            }
             return Ok(classify_smtp_code(code, &msg));
         }
     } else {

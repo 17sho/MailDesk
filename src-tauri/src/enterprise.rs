@@ -3512,6 +3512,34 @@ pub async fn check_github_update(is_packaged: bool) -> Result<UpdateCheckOutcome
     })
 }
 
+/// 清理 `updates_dir` 下的历史残留更新包与临时脚本（可通过 `keep_file` 保留当前待安装的安装包/压缩包）
+pub(crate) fn cleanup_stale_updates_dir(updates_dir: &Path, keep_file: Option<&Path>) {
+    let Ok(entries) = fs::read_dir(updates_dir) else {
+        return;
+    };
+    let keep_canon = keep_file.and_then(|p| fs::canonicalize(p).ok());
+    let keep_name = keep_file.and_then(|p| p.file_name());
+    for entry in entries.flatten() {
+        let p = entry.path();
+        if let Some(ref kc) = keep_canon {
+            if fs::canonicalize(&p).ok().as_ref() == Some(kc) {
+                continue;
+            }
+        } else if let Some(kn) = keep_name {
+            if p.file_name() == Some(kn) {
+                continue;
+            }
+        }
+        if let Ok(meta) = fs::symlink_metadata(&p) {
+            if meta.file_type().is_symlink() || meta.is_file() {
+                let _ = fs::remove_file(&p);
+            } else if meta.is_dir() {
+                let _ = fs::remove_dir_all(&p);
+            }
+        }
+    }
+}
+
 pub async fn download_verified_update<F>(
     updates_dir: &Path,
     asset_name: &str,
@@ -3524,6 +3552,7 @@ where
     F: FnMut(u64, u64),
 {
     fs::create_dir_all(updates_dir).map_err(|e| format!("无法创建更新目录: {e}"))?;
+    cleanup_stale_updates_dir(updates_dir, None);
     let safe_name = asset_name
         .rsplit(['/', '\\'])
         .next()
@@ -3785,6 +3814,17 @@ pub fn sync_windows_autostart(enabled: bool, start_minimized: bool) -> Result<()
 
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
+struct PortableGroupSchedule {
+    #[serde(default)]
+    group_id: Option<i64>,
+    #[serde(default)]
+    group_name: Option<String>,
+    interval_minutes: u32,
+    enabled: bool,
+}
+
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
 struct PortableBackupArchive {
     version: String,
     exported_at: String,
@@ -3797,6 +3837,8 @@ struct PortableBackupArchive {
     accounts: Vec<EmailAccount>,
     webhooks: Vec<WebhookConfig>,
     automation_rules: Vec<AutomationRule>,
+    #[serde(default)]
+    group_schedules: Vec<PortableGroupSchedule>,
     #[serde(default)]
     icloud_hme_portable_json: Option<String>,
     #[serde(default)]
@@ -3820,23 +3862,43 @@ pub fn export_encrypted_backup_file_with_paths(
     paths: Option<&crate::config::AppPaths>,
 ) -> Result<usize, String> {
     let accounts = db.list_accounts()?;
+    let groups = db.list_groups()?;
+    let group_name_by_id: HashMap<i64, String> = groups
+        .iter()
+        .filter_map(|g| g.group_id.map(|id| (id, g.name.clone())))
+        .collect();
+    let group_schedules: Vec<PortableGroupSchedule> = db
+        .list_schedules()
+        .unwrap_or_default()
+        .into_iter()
+        .filter_map(|s| {
+            let gid = s.group_id?;
+            Some(PortableGroupSchedule {
+                group_id: Some(gid),
+                group_name: group_name_by_id.get(&gid).cloned(),
+                interval_minutes: s.interval_minutes,
+                enabled: s.enabled,
+            })
+        })
+        .collect();
     let icloud_hme_portable_json = crate::icloud_hme::export_portable_state_json(db)?;
     let (plugin_manager_portable_json, plugin_bundles) =
         crate::plugins::export_portable_plugin_state(db, paths)?;
     let archive = PortableBackupArchive {
-        version: "1.3.0".to_string(),
+        version: "1.4.0".to_string(),
         exported_at: Utc::now().to_rfc3339(),
         enterprise_settings: db.load_enterprise_settings(),
         ui_preferences: db.load_ui_preferences(),
         hidden_columns: db
             .get_setting::<Vec<String>>("hidden_account_columns")?
             .unwrap_or_default(),
-        groups: db.list_groups()?,
+        groups,
         tags: db.list_tags()?,
         proxies: db.list_proxies()?,
         accounts: accounts.clone(),
         webhooks: db.list_webhooks()?,
         automation_rules: db.list_automation_rules()?,
+        group_schedules,
         icloud_hme_portable_json,
         plugin_manager_portable_json,
         plugin_bundles,
@@ -3972,7 +4034,7 @@ pub fn import_encrypted_backup_file_with_paths(
         }
     }
 
-    // 5. 恢复系统设置、外观偏好、Webhook 与自动化规则
+    // 5. 恢复系统设置、外观偏好、全局与分组定时计划、Webhook 及自动化规则
     let _ = db.save_enterprise_settings(&archive.enterprise_settings);
     let _ = db.save_ui_preferences(&archive.ui_preferences);
     let _ = db.set_setting("hidden_account_columns", &archive.hidden_columns);
@@ -3982,16 +4044,46 @@ pub fn import_encrypted_backup_file_with_paths(
         archive.enterprise_settings.schedule_enabled,
     );
 
+    let group_name_map: HashMap<String, i64> = db
+        .list_groups()
+        .unwrap_or_default()
+        .into_iter()
+        .filter_map(|g| g.group_id.map(|id| (g.name, id)))
+        .collect();
+    for gs in &archive.group_schedules {
+        let target_gid = gs
+            .group_name
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .and_then(|gname| {
+                // 若同时提供了 old group_id 且映射后名称一致则优先精确匹配，否则按 group_name 查找新库分组 ID
+                gs.group_id
+                    .and_then(|old_id| group_id_map.get(&old_id).copied())
+                    .or_else(|| group_name_map.get(gname).copied())
+            })
+            .or_else(|| gs.group_id.and_then(|old_id| group_id_map.get(&old_id).copied()));
+        if let Some(new_gid) = target_gid {
+            let _ = db.upsert_schedule(Some(new_gid), gs.interval_minutes, gs.enabled);
+        }
+    }
+
     let mut webhook_id_map: HashMap<i64, i64> = HashMap::new();
-    for wh in &archive.webhooks {
-        if let Ok(new_wid) = db.upsert_webhook(wh) {
-            if let Some(old_wid) = wh.webhook_id {
-                webhook_id_map.insert(old_wid, new_wid);
+    for mut wh in archive.webhooks {
+        let old_wid = wh.webhook_id;
+        wh.webhook_id = None;
+        if wh.secret.trim().is_empty() && !wh.has_secret {
+            wh.secret = "__CLEAR__".to_string();
+        }
+        if let Ok(new_wid) = db.upsert_webhook(&wh) {
+            if let Some(oid) = old_wid {
+                webhook_id_map.insert(oid, new_wid);
             }
         }
     }
     let mut rules_restored = 0usize;
     for mut rule in archive.automation_rules {
+        rule.rule_id = None;
         rule.webhook_id = rule
             .webhook_id
             .and_then(|wid| webhook_id_map.get(&wid).copied());
@@ -4000,17 +4092,40 @@ pub fn import_encrypted_backup_file_with_paths(
         }
     }
 
-    // 6. 恢复 iCloud HME 母号状态（目标机 cipher 重加密）与已安装插件状态/磁盘包
-    if let Some(ref hme_json) = archive.icloud_hme_portable_json {
-        crate::icloud_hme::import_portable_state_json(db, hme_json)?;
+    // 6. 恢复 iCloud HME 母号状态与插件状态；若备份包为纯净无 HME / 无插件备份则清空目标机旧残留状态
+    let archive_emails: HashSet<String> = remapped_accounts
+        .iter()
+        .map(|a| a.email.trim().to_ascii_lowercase())
+        .collect();
+    match archive
+        .icloud_hme_portable_json
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        Some(hme_json) => {
+            crate::icloud_hme::import_portable_state_json(db, hme_json)?;
+        }
+        None => {
+            crate::icloud_hme::clear_all_hme_state(db, paths, &archive_emails)?;
+        }
     }
-    if archive.plugin_manager_portable_json.is_some() || !archive.plugin_bundles.is_empty() {
+
+    let has_plugin_state = archive
+        .plugin_manager_portable_json
+        .as_deref()
+        .map(|s| !s.trim().is_empty())
+        .unwrap_or(false)
+        || !archive.plugin_bundles.is_empty();
+    if has_plugin_state {
         crate::plugins::import_portable_plugin_state(
             db,
             paths,
             archive.plugin_manager_portable_json.as_deref(),
             &archive.plugin_bundles,
         )?;
+    } else {
+        crate::plugins::clear_all_plugin_state(db, paths)?;
     }
     if let Some(p) = paths {
         let _ = crate::icloud_hme::reconcile_icloud_hme_to_maildesk_accounts(db, p);

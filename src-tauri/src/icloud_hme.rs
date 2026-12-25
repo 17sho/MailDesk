@@ -86,6 +86,8 @@ pub struct StoredHmeAccount {
     pub icloud_email: String,
     #[serde(default)]
     pub forward_to_email: String,
+    #[serde(default)]
+    pub forward_to_emails: Vec<String>,
     #[serde(default = "default_icloud_host")]
     pub host: String,
     /// 使用 MailDesk DPAPI + AES-256-GCM 加密的 Cookie JSON 字典
@@ -179,6 +181,7 @@ pub struct ICloudHmeAccountView {
     pub real_email: String,
     pub icloud_email: String,
     pub forward_to_email: String,
+    pub forward_to_emails: Vec<String>,
     pub host: String,
     pub status: String,
     pub alias_total: usize,
@@ -370,6 +373,9 @@ impl ICloudHmeRuntime {
                     return false;
                 }
             }
+            if guard.len() >= 64 {
+                guard.retain(|_, ts| now.duration_since(*ts) < Duration::from_secs(15));
+            }
             guard.insert(real_account_id, now);
             return true;
         }
@@ -378,6 +384,9 @@ impl ICloudHmeRuntime {
 
     pub fn account_mailws_lock(&self, hme_account_id: &str) -> Arc<tokio::sync::Mutex<()>> {
         let mut guard = self.mailws_locks.lock().unwrap();
+        if !guard.contains_key(hme_account_id) && guard.len() >= 64 {
+            guard.retain(|_, arc| Arc::strong_count(arc) > 1);
+        }
         guard
             .entry(hme_account_id.to_string())
             .or_insert_with(|| Arc::new(tokio::sync::Mutex::new(())))
@@ -873,19 +882,41 @@ impl ICloudHmeClient {
     }
 
     pub async fn list_aliases(&mut self) -> Result<Vec<StoredHmeAlias>, String> {
-        let (aliases, _fwd, _ic) = self.list_aliases_with_meta().await?;
+        let (aliases, _fwd, _fwd_list, _ic) = self.list_aliases_with_meta().await?;
         Ok(aliases)
     }
 
     pub async fn list_aliases_with_meta(
         &mut self,
-    ) -> Result<(Vec<StoredHmeAlias>, String, Option<String>), String> {
+    ) -> Result<(Vec<StoredHmeAlias>, String, Vec<String>, Option<String>), String> {
         let base = self.ensure_service_url().await?;
         let url = format!("{base}/v2/hme/list");
         let resp = self.request_json(Method::GET, &url, None, 3).await?;
         let aliases = parse_apple_alias_list(&resp);
-        let (forward_to, discovered_icloud) = parse_apple_forward_meta(&resp);
-        Ok((aliases, forward_to, discovered_icloud))
+        let (forward_to, forward_to_emails, discovered_icloud) = parse_apple_forward_meta(&resp);
+        Ok((aliases, forward_to, forward_to_emails, discovered_icloud))
+    }
+
+    pub async fn update_forward_to(&mut self, forward_to_email: &str) -> Result<(), String> {
+        let target = forward_to_email.trim();
+        if target.is_empty() || !target.contains('@') {
+            return Err("目标转发邮箱地址格式无效".to_string());
+        }
+        let base = self.ensure_service_url().await?;
+        let url = format!("{base}/v1/hme/updateForwardTo");
+        let resp = self
+            .request_json(
+                Method::POST,
+                &url,
+                Some(json!({ "forwardToEmail": target })),
+                2,
+            )
+            .await?;
+        if resp.get("success").and_then(Value::as_bool) != Some(true) {
+            let err_msg = extract_apple_error(&resp);
+            return Err(format!("切换隐藏邮件别名转发邮箱失败: {err_msg}"));
+        }
+        Ok(())
     }
 
     pub async fn generate_candidate(&mut self) -> Result<String, String> {
@@ -1527,10 +1558,27 @@ pub fn parse_apple_alias_list(resp: &Value) -> Vec<StoredHmeAlias> {
     out
 }
 
-/// 从 Apple `/v2/hme/list` 响应中提取当前隐藏别名的目标转发邮箱 (`forwardToEmail` / `selectedForwardTo`) 与可用的 `@icloud.com` 主邮箱
-pub fn parse_apple_forward_meta(resp: &Value) -> (String, Option<String>) {
+fn normalize_forward_to_candidates(candidates: &[String], active_forward_to: &str) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    for raw in candidates {
+        let clean = raw.trim().to_ascii_lowercase();
+        if !clean.is_empty() && clean.contains('@') && !out.contains(&clean) {
+            out.push(clean);
+        }
+    }
+    let active_clean = active_forward_to.trim().to_ascii_lowercase();
+    if !active_clean.is_empty() && active_clean.contains('@') && !out.contains(&active_clean) {
+        out.push(active_clean);
+    }
+    out
+}
+
+/// 从 Apple `/v2/hme/list` 响应中提取当前隐藏别名的目标转发邮箱 (`forwardToEmail` / `selectedForwardTo`)、
+/// 完整候选转发邮箱数组 (`forwardToEmails`，去重保序且确保非空 `forward_to` 包含在其中) 与可用的 `@icloud.com` 主邮箱
+pub fn parse_apple_forward_meta(resp: &Value) -> (String, Vec<String>, Option<String>) {
     let result_obj = resp.get("result").and_then(Value::as_object).or_else(|| resp.as_object());
     let mut forward_to = String::new();
+    let mut forward_to_emails: Vec<String> = Vec::new();
     let mut discovered_icloud: Option<String> = None;
 
     if let Some(obj) = result_obj {
@@ -1543,6 +1591,28 @@ pub fn parse_apple_forward_meta(resp: &Value) -> (String, Option<String>) {
                 }
             }
         }
+        if let Some(arr) = obj
+            .get("forwardToEmails")
+            .or_else(|| obj.get("forwardToEmailList"))
+            .and_then(Value::as_array)
+        {
+            for item in arr {
+                let cand = match item {
+                    Value::String(s) => s.trim().to_ascii_lowercase(),
+                    Value::Object(m) => {
+                        first_json_str(m, &["email", "address", "value", "id"])
+                            .to_ascii_lowercase()
+                    }
+                    _ => String::new(),
+                };
+                if !cand.is_empty() && cand.contains('@') && !forward_to_emails.contains(&cand) {
+                    forward_to_emails.push(cand);
+                }
+            }
+        }
+        if !forward_to.is_empty() && !forward_to_emails.contains(&forward_to) {
+            forward_to_emails.push(forward_to.clone());
+        }
         if !forward_to.is_empty()
             && (forward_to.ends_with("@icloud.com")
                 || forward_to.ends_with("@me.com")
@@ -1551,27 +1621,18 @@ pub fn parse_apple_forward_meta(resp: &Value) -> (String, Option<String>) {
             discovered_icloud = Some(forward_to.clone());
         }
         if discovered_icloud.is_none() {
-            if let Some(arr) = obj.get("forwardToEmails").and_then(Value::as_array) {
-                for item in arr {
-                    let cand = match item {
-                        Value::String(s) => s.trim().to_ascii_lowercase(),
-                        Value::Object(m) => {
-                            first_json_str(m, &["email", "address", "value"]).to_ascii_lowercase()
-                        }
-                        _ => String::new(),
-                    };
-                    if cand.ends_with("@icloud.com")
-                        || cand.ends_with("@me.com")
-                        || cand.ends_with("@mac.com")
-                    {
-                        discovered_icloud = Some(cand);
-                        break;
-                    }
+            for cand in &forward_to_emails {
+                if cand.ends_with("@icloud.com")
+                    || cand.ends_with("@me.com")
+                    || cand.ends_with("@mac.com")
+                {
+                    discovered_icloud = Some(cand.clone());
+                    break;
                 }
             }
         }
     }
-    (forward_to, discovered_icloud)
+    (forward_to, forward_to_emails, discovered_icloud)
 }
 
 // ======================== 状态读写与邮件聚合 ========================
@@ -1740,6 +1801,10 @@ fn build_account_view(
         real_email: acc.real_email.clone(),
         icloud_email: acc.icloud_email.clone(),
         forward_to_email: acc.forward_to_email.clone(),
+        forward_to_emails: normalize_forward_to_candidates(
+            &acc.forward_to_emails,
+            &acc.forward_to_email,
+        ),
         host: acc.host.clone(),
         status: acc.status.clone(),
         alias_total: acc.alias_total,
@@ -1864,6 +1929,7 @@ async fn persist_validated_account(
     identity: ValidatedICloudIdentity,
     fetched_aliases: Vec<StoredHmeAlias>,
     forward_to_email: String,
+    forward_to_emails: Vec<String>,
     discovered_icloud_email: Option<String>,
     target_account_id: Option<&str>,
     webview_profile_id: Option<String>,
@@ -1937,6 +2003,17 @@ async fn persist_validated_account(
                 if !forward_to_email.trim().is_empty() {
                     acc.forward_to_email = forward_to_email;
                 }
+                if !forward_to_emails.is_empty() {
+                    acc.forward_to_emails = normalize_forward_to_candidates(
+                        &forward_to_emails,
+                        &acc.forward_to_email,
+                    );
+                } else {
+                    acc.forward_to_emails = normalize_forward_to_candidates(
+                        &acc.forward_to_emails,
+                        &acc.forward_to_email,
+                    );
+                }
                 acc.host = normalized_host;
                 acc.encrypted_cookies = encrypted_cookies;
                 acc.cookie_count = cookie_count;
@@ -1985,12 +2062,15 @@ async fn persist_validated_account(
                 .filter(|s| !s.is_empty())
                 .unwrap_or_else(|| format!("prof_{}", &Uuid::new_v4().simple().to_string()[..8]));
 
+            let normalized_fwd_list =
+                normalize_forward_to_candidates(&forward_to_emails, &forward_to_email);
             let record = StoredHmeAccount {
                 id: new_id.clone(),
                 name: final_name,
                 real_email: real_email.clone(),
                 icloud_email,
                 forward_to_email,
+                forward_to_emails: normalized_fwd_list,
                 host: normalized_host,
                 encrypted_cookies,
                 cookie_count,
@@ -2081,7 +2161,7 @@ pub async fn upsert_icloud_hme_cookie(
         }
     };
 
-    let (aliases, forward_to, discovered_ic) =
+    let (aliases, forward_to, forward_to_emails, discovered_ic) =
         client.list_aliases_with_meta().await.unwrap_or_default();
     persist_validated_account(
         db,
@@ -2093,6 +2173,7 @@ pub async fn upsert_icloud_hme_cookie(
         identity,
         aliases,
         forward_to,
+        forward_to_emails,
         discovered_ic,
         target_account_id,
         None,
@@ -2358,7 +2439,7 @@ pub async fn login_icloud_hme_webview(
             };
 
             if let Some((final_host, identity, mut ok_client)) = validated {
-                let (aliases, forward_to, discovered_ic) =
+                let (aliases, forward_to, forward_to_emails, discovered_ic) =
                     ok_client.list_aliases_with_meta().await.unwrap_or_default();
                 let _ = win.close();
                 return persist_validated_account(
@@ -2371,6 +2452,7 @@ pub async fn login_icloud_hme_webview(
                     identity,
                     aliases,
                     forward_to,
+                    forward_to_emails,
                     discovered_ic,
                     target_account_id.as_deref(),
                     Some(profile_id.clone()),
@@ -2411,7 +2493,7 @@ pub async fn validate_icloud_hme_account(
 
     match client.validate_session().await {
         Ok(identity) => {
-            let (aliases, forward_to, discovered_ic) =
+            let (aliases, forward_to, forward_to_emails, discovered_ic) =
                 client.list_aliases_with_meta().await.unwrap_or_default();
             let encrypted_cookies = encrypt_cookies_map(db, &client.cookies)?;
             let cookie_count = client.cookies.len();
@@ -2445,6 +2527,17 @@ pub async fn validate_icloud_hme_account(
                 }
                 if !forward_to.is_empty() {
                     acc.forward_to_email = forward_to;
+                }
+                if !forward_to_emails.is_empty() {
+                    acc.forward_to_emails = normalize_forward_to_candidates(
+                        &forward_to_emails,
+                        &acc.forward_to_email,
+                    );
+                } else {
+                    acc.forward_to_emails = normalize_forward_to_candidates(
+                        &acc.forward_to_emails,
+                        &acc.forward_to_email,
+                    );
                 }
                 acc.encrypted_cookies = encrypted_cookies;
                 acc.cookie_count = cookie_count;
@@ -2541,6 +2634,66 @@ pub fn rename_icloud_hme_account(
         .ok_or_else(|| "找不到指定的 iCloud 账号".to_string())?;
     acc.name = trimmed.to_string();
     save_hme_state(db, &state)?;
+    Ok(get_icloud_hme_workspace(db, runtime))
+}
+
+pub async fn update_icloud_hme_forward_to(
+    db: &Database,
+    runtime: &ICloudHmeRuntime,
+    logger: &AppLogger,
+    account_id: &str,
+    forward_to_email: &str,
+) -> Result<ICloudHmeWorkspaceSnapshot, String> {
+    let raw_trimmed = forward_to_email.trim();
+    if raw_trimmed.is_empty() || !raw_trimmed.contains('@') {
+        return Err("请选择或输入有效的目标转发邮箱地址".to_string());
+    }
+    let clean_target = raw_trimmed.to_ascii_lowercase();
+
+    let (host, cookies, snapshot_updated_at) = {
+        let state = load_hme_state(db);
+        let acc = state
+            .accounts
+            .get(account_id)
+            .ok_or_else(|| "找不到指定的 iCloud 账号".to_string())?;
+        let cookies = decrypt_cookies_map(db, &acc.encrypted_cookies)?;
+        (acc.host.clone(), cookies, acc.updated_at.clone())
+    };
+
+    let proxy = resolve_hme_proxy(db);
+    let mut client = ICloudHmeClient::new(cookies, &host, proxy.as_ref())?;
+    client.update_forward_to(raw_trimmed).await?;
+
+    merge_and_persist_rotated_hme_cookies(
+        db,
+        runtime,
+        account_id,
+        snapshot_updated_at.as_deref(),
+        &client.cookies,
+        true,
+    );
+
+    {
+        let _guard = runtime
+            .state_lock
+            .lock()
+            .map_err(|_| "状态锁异常".to_string())?;
+        let mut state = load_hme_state(db);
+        let acc = state
+            .accounts
+            .get_mut(account_id)
+            .ok_or_else(|| "找不到指定的 iCloud 账号".to_string())?;
+        acc.forward_to_email = clean_target.clone();
+        acc.forward_to_emails =
+            normalize_forward_to_candidates(&acc.forward_to_emails, &clean_target);
+        acc.updated_at = Some(Utc::now().to_rfc3339());
+        save_hme_state(db, &state)?;
+    }
+
+    runtime.push_log(
+        logger,
+        &format!("已将隐藏邮件别名转发目标切换至: {clean_target}"),
+    );
     Ok(get_icloud_hme_workspace(db, runtime))
 }
 
@@ -3069,9 +3222,9 @@ pub async fn bind_icloud_hme_imap_to_maildesk(
     // add_accounts 内置 ON CONFLICT(email, protocol) DO UPDATE，已有同邮箱账号会自动更新凭据
     let _ = db.add_accounts(&[candidate])?;
     let maildesk_acc_id = db
-        .list_accounts()?
+        .find_accounts_by_email(&clean_email)?
         .into_iter()
-        .find(|a| a.email.eq_ignore_ascii_case(&clean_email))
+        .find(|a| !is_icloud_hme_alias_account(a))
         .and_then(|a| a.account_id)
         .ok_or_else(|| "写入 MailDesk 邮箱列表失败".to_string())?;
     let _ = db.set_account_realtime_idle(maildesk_acc_id, true);
@@ -3134,10 +3287,14 @@ pub fn export_icloud_hme_aliases_file(
         "csv" => {
             let mut out = String::from("\u{FEFF}隐藏别名邮箱,状态,备注标签,所属iCloud账号,创建时间,收件总数,最新验证码\r\n");
             let esc = |s: &str| -> String {
-                let safe = if matches!(s.chars().next(), Some('=' | '+' | '-' | '@')) {
-                    format!("'{s}")
+                let single_line = s
+                    .replace("\r\n", " ")
+                    .replace(['\r', '\n', '\t'], " ");
+                let cleaned = single_line.trim();
+                let safe = if matches!(cleaned.chars().next(), Some('=' | '+' | '-' | '@')) {
+                    format!("'{cleaned}")
                 } else {
-                    s.to_string()
+                    cleaned.to_string()
                 };
                 format!("\"{}\"", safe.replace('"', "\"\""))
             };
@@ -3348,6 +3505,8 @@ struct PortableHmeAccount {
     pub icloud_email: String,
     #[serde(default)]
     pub forward_to_email: String,
+    #[serde(default)]
+    pub forward_to_emails: Vec<String>,
     #[serde(default = "default_icloud_host")]
     pub host: String,
     #[serde(default)]
@@ -3421,6 +3580,7 @@ pub fn export_portable_state_json(db: &Database) -> Result<Option<String>, Strin
                 real_email: acc.real_email,
                 icloud_email: acc.icloud_email,
                 forward_to_email: acc.forward_to_email,
+                forward_to_emails: acc.forward_to_emails,
                 host: acc.host,
                 cookies,
                 cookie_count,
@@ -3466,6 +3626,8 @@ pub fn import_portable_state_json(db: &Database, raw_json: &str) -> Result<(), S
             let enc = encrypt_cookies_map(db, &p_acc.cookies)?;
             (enc, p_acc.cookies.len())
         };
+        let normalized_fwd_emails =
+            normalize_forward_to_candidates(&p_acc.forward_to_emails, &p_acc.forward_to_email);
         restored_accounts.insert(
             id,
             StoredHmeAccount {
@@ -3474,6 +3636,7 @@ pub fn import_portable_state_json(db: &Database, raw_json: &str) -> Result<(), S
                 real_email: p_acc.real_email,
                 icloud_email: p_acc.icloud_email,
                 forward_to_email: p_acc.forward_to_email,
+                forward_to_emails: normalized_fwd_emails,
                 host: p_acc.host,
                 encrypted_cookies,
                 cookie_count,
@@ -3510,6 +3673,58 @@ pub fn import_portable_state_json(db: &Database, raw_json: &str) -> Result<(), S
     }
     if let Ok(mut sync_cache) = rt.mailws_recent_sync.lock() {
         sync_cache.clear();
+    }
+    if let Ok(mut seen_guids) = rt.seen_non_alias_guids.lock() {
+        seen_guids.clear();
+    }
+    if let Ok(mut fwd_sync) = rt.fwd_recent_sync.lock() {
+        fwd_sync.clear();
+    }
+    Ok(())
+}
+
+/// 当还原不含 HME 会话数据的纯净 `.mdbak` 备份包时，清空目标机旧 HME 会话与残留虚拟别名账号
+pub fn clear_all_hme_state(
+    db: &Database,
+    paths: Option<&AppPaths>,
+    keep_emails: &HashSet<String>,
+) -> Result<(), String> {
+    let rt = global_runtime();
+    rt.stop_scheduler();
+    {
+        let _guard = rt
+            .state_lock
+            .lock()
+            .unwrap_or_else(|p| p.into_inner());
+        save_hme_state(db, &PersistedHmeState::default())?;
+    }
+    if let Ok(mut cache) = rt.alive_recent_probe.lock() {
+        cache.clear();
+    }
+    if let Ok(mut sync_cache) = rt.mailws_recent_sync.lock() {
+        sync_cache.clear();
+    }
+    if let Ok(mut seen_guids) = rt.seen_non_alias_guids.lock() {
+        seen_guids.clear();
+    }
+    if let Ok(mut fwd_sync) = rt.fwd_recent_sync.lock() {
+        fwd_sync.clear();
+    }
+    if let Some(p) = paths {
+        if let Ok(existing) = db.list_accounts() {
+            let stale_ids: Vec<i64> = existing
+                .into_iter()
+                .filter(|a| {
+                    is_icloud_hme_alias_account(a)
+                        && !keep_emails.contains(&a.email.trim().to_ascii_lowercase())
+                })
+                .filter_map(|a| a.account_id)
+                .collect();
+            if !stale_ids.is_empty() {
+                let _ = db.delete_accounts(&stale_ids, &p.eml_dir);
+            }
+        }
+        let _ = cleanup_empty_icloud_hme_group(db);
     }
     Ok(())
 }
@@ -3700,12 +3915,11 @@ pub fn resolve_bound_forwarding_account(
         return None;
     }
 
-    let all_accounts = db.list_accounts().ok()?;
     for cand in &candidates {
-        if let Some(real_acc) = all_accounts.iter().find(|m| {
-            !is_icloud_hme_alias_account(m) && m.email.trim().eq_ignore_ascii_case(cand)
-        }) {
-            return Some(real_acc.clone());
+        if let Ok(found) = db.find_accounts_by_email(cand) {
+            if let Some(real_acc) = found.into_iter().find(|m| !is_icloud_hme_alias_account(m)) {
+                return Some(real_acc);
+            }
         }
     }
     None
@@ -4615,6 +4829,11 @@ pub async fn sync_icloud_hme_mailws_for_hme_account(
     proxy_override: Option<&ProxyConfig>,
     force_fresh: bool,
 ) -> Result<(usize, usize, String), String> {
+    if !plugins::is_icloud_hme_plugin_active(db, paths) {
+        return Err(
+            "「iCloud 隐藏邮件别名套件」插件当前未安装或已停用，已拦截云端收信请求".to_string(),
+        );
+    }
     let lock = runtime.account_mailws_lock(hme_account_id);
     let _sync_guard = lock.lock().await;
 
@@ -4689,7 +4908,8 @@ pub async fn sync_icloud_hme_mailws_for_hme_account(
 
     // 若之前尚未记录过 forward_to_email，顺带刷新一次 /v2/hme/list 元信息与最新云端别名
     if acc_forward_to.is_empty() || force_fresh {
-        if let Ok((cloud_aliases, fwd, disc_ic)) = client.list_aliases_with_meta().await {
+        if let Ok((cloud_aliases, fwd, fwd_emails, disc_ic)) = client.list_aliases_with_meta().await
+        {
             if !fwd.is_empty() {
                 acc_forward_to = fwd.clone();
             }
@@ -4698,7 +4918,7 @@ pub async fn sync_icloud_hme_mailws_for_hme_account(
                     acc_icloud_email = ic;
                 }
             }
-            if !cloud_aliases.is_empty() {
+            if !cloud_aliases.is_empty() || !fwd_emails.is_empty() {
                 for ca in &cloud_aliases {
                     alias_emails_set.insert(ca.email.trim().to_ascii_lowercase());
                 }
@@ -4709,7 +4929,11 @@ pub async fn sync_icloud_hme_mailws_for_hme_account(
                         .get(hme_account_id)
                         .cloned()
                         .unwrap_or_default();
-                    let merged = merge_cloud_and_local_aliases(cloud_aliases, &prev);
+                    let merged = if cloud_aliases.is_empty() {
+                        prev
+                    } else {
+                        merge_cloud_and_local_aliases(cloud_aliases, &prev)
+                    };
                     let total_c = merged.len();
                     let active_c = merged.iter().filter(|x| x.active).count();
                     if let Some(a) = st.accounts.get_mut(hme_account_id) {
@@ -4717,6 +4941,17 @@ pub async fn sync_icloud_hme_mailws_for_hme_account(
                         a.alias_active = active_c;
                         if !acc_forward_to.is_empty() {
                             a.forward_to_email = acc_forward_to.clone();
+                        }
+                        if !fwd_emails.is_empty() {
+                            a.forward_to_emails = normalize_forward_to_candidates(
+                                &fwd_emails,
+                                &a.forward_to_email,
+                            );
+                        } else {
+                            a.forward_to_emails = normalize_forward_to_candidates(
+                                &a.forward_to_emails,
+                                &a.forward_to_email,
+                            );
                         }
                         if a.icloud_email.is_empty() && !acc_icloud_email.is_empty() {
                             a.icloud_email = acc_icloud_email.clone();
@@ -4741,10 +4976,11 @@ pub async fn sync_icloud_hme_mailws_for_hme_account(
             // 若该 Apple ID 未开启 @icloud.com 邮箱，而是将所有隐藏别名直接转发到外部邮箱（如 QQ/Gmail/Outlook）
             if is_external_forward && err.contains("尚未在 iCloud 中开启邮件收件箱") {
                 let _ = reconcile_icloud_hme_to_maildesk_accounts(db, paths);
-                let all_accs = db.list_accounts().unwrap_or_default();
-                let fwd_in_maildesk = all_accs
+                let fwd_in_maildesk = db
+                    .find_accounts_by_email(&acc_forward_to)
+                    .unwrap_or_default()
                     .iter()
-                    .any(|a| !is_icloud_hme_alias_account(a) && a.email.trim().eq_ignore_ascii_case(&acc_forward_to));
+                    .any(|a| !is_icloud_hme_alias_account(a));
                 let hint = if fwd_in_maildesk {
                     format!("隐藏别名已关联转发邮箱 {acc_forward_to}，收取该邮箱即可自动归集")
                 } else {
@@ -5303,6 +5539,9 @@ pub async fn sync_icloud_hme_mailws_for_hme_account(
     };
 
     if let Ok(mut guard) = runtime.mailws_recent_sync.lock() {
+        if guard.len() >= 64 {
+            guard.retain(|_, v| v.synced_at.elapsed() < Duration::from_secs(30));
+        }
         guard.insert(
             hme_account_id.to_string(),
             RecentMailwsSyncEntry {
@@ -5440,6 +5679,9 @@ pub async fn probe_hme_alias_alive(
     };
 
     if let Ok(mut cache) = runtime.alive_recent_probe.lock() {
+        if cache.len() >= 64 {
+            cache.retain(|_, (ts, _)| ts.elapsed() < Duration::from_secs(15));
+        }
         cache.insert(cache_key, (Instant::now(), probe_res.clone()));
     }
     probe_res
@@ -5559,12 +5801,19 @@ mod tests {
             "success": true,
             "result": {
                 "forwardToEmail": "2912345@qq.com",
-                "forwardToEmails": ["2912345@qq.com", "owner_box@icloud.com"],
+                "forwardToEmails": ["2912345@qq.com", "owner_box@icloud.com", "2912345@QQ.com"],
                 "hmeEmails": []
             }
         });
-        let (fwd, ic) = parse_apple_forward_meta(&resp);
+        let (fwd, fwd_list, ic) = parse_apple_forward_meta(&resp);
         assert_eq!(fwd, "2912345@qq.com");
+        assert_eq!(
+            fwd_list,
+            vec![
+                "2912345@qq.com".to_string(),
+                "owner_box@icloud.com".to_string()
+            ]
+        );
         assert_eq!(ic.as_deref(), Some("owner_box@icloud.com"));
     }
 }

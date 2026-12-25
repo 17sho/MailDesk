@@ -2450,6 +2450,9 @@ async fn test_outlook_exclusive_suite_rules_maintenance_and_socks5_bridge() {
 
 #[test]
 fn test_local_api_loopback_cors_and_upstream_proxy_fallback() {
+    let _proxy_guard = UPSTREAM_PROXY_GLOBAL_TEST_LOCK
+        .lock()
+        .unwrap_or_else(|p| p.into_inner());
     use crate::domain::ProxyType;
     use crate::local_api::is_trusted_loopback_origin;
     use crate::net_proxy::{
@@ -4431,8 +4434,14 @@ Content-Type: text/html; charset=utf-8\r\n\r\n\
     );
 }
 
+static OAUTH_GLOBAL_STATE_TEST_LOCK: std::sync::LazyLock<tokio::sync::Mutex<()>> =
+    std::sync::LazyLock::new(|| tokio::sync::Mutex::new(()));
+static UPSTREAM_PROXY_GLOBAL_TEST_LOCK: std::sync::LazyLock<std::sync::Mutex<()>> =
+    std::sync::LazyLock::new(|| std::sync::Mutex::new(()));
+
 #[tokio::test]
 async fn round2_oauth_mutex_latest_db_rt_reload_and_idle_fingerprint_stability() {
+    let _oauth_guard = OAUTH_GLOBAL_STATE_TEST_LOCK.lock().await;
     use crate::compute_idle_watcher_fingerprint;
     use crate::crypto::CredentialCipher;
     use crate::db::Database;
@@ -4722,4 +4731,1369 @@ async fn round2_socks5_bridge_callback_port_allowlist_and_protocol_helpers() {
     assert!(WINDOWS_UAC_ELEVATED_LAUNCHER_PS_SCRIPT.contains("Test-Path -LiteralPath $CurrentExe"));
     let tmp = tempfile::tempdir().unwrap();
     assert!(is_directory_writable_probe(tmp.path()));
+}
+
+#[test]
+fn round3_mdbak_restore_webhooks_rules_group_schedules_and_orphan_cleanup() {
+    use crate::config::AppPaths;
+    use crate::crypto::CredentialCipher;
+    use crate::db::Database;
+    use crate::domain::{AutomationRule, PostAction, WebhookConfig};
+    use crate::enterprise::{
+        export_encrypted_backup_file_with_paths, import_encrypted_backup_file_with_paths,
+    };
+    use crate::{icloud_hme, plugins};
+    use std::collections::HashSet;
+
+    let tmp = tempfile::tempdir().unwrap();
+    let paths_src = AppPaths::from_root(
+        tmp.path().join("src_node"),
+        tmp.path().join("src_updates"),
+        false,
+    );
+    paths_src.ensure().unwrap();
+    let db_src = Database::new(
+        paths_src.database.clone(),
+        CredentialCipher::from_raw_key([51u8; 32]),
+    );
+    db_src.initialize().unwrap();
+
+    // 1. 验证 upsert_webhook：不存在的 Some(id) 自动回退插入，空 secret 保留旧密钥，"__CLEAR__" 清空密钥
+    let fallback_wid = db_src
+        .upsert_webhook(&WebhookConfig {
+            webhook_id: Some(8888),
+            name: "Temp Hook".into(),
+            platform: "custom".into(),
+            url: "https://hooks.example.com/temp".into(),
+            chat_id: String::new(),
+            secret: "init_sec".into(),
+            has_secret: true,
+            push_all_codes: true,
+            enabled: true,
+        })
+        .unwrap();
+    assert!(fallback_wid > 0 && fallback_wid != 8888);
+
+    // 空 secret 更新开关状态时保留原密钥
+    db_src
+        .upsert_webhook(&WebhookConfig {
+            webhook_id: Some(fallback_wid),
+            name: "Temp Hook".into(),
+            platform: "custom".into(),
+            url: "https://hooks.example.com/temp".into(),
+            chat_id: String::new(),
+            secret: String::new(),
+            has_secret: true,
+            push_all_codes: true,
+            enabled: false,
+        })
+        .unwrap();
+    let after_toggle = db_src
+        .list_webhooks()
+        .unwrap()
+        .into_iter()
+        .find(|w| w.webhook_id == Some(fallback_wid))
+        .unwrap();
+    assert_eq!(after_toggle.secret, "init_sec");
+    assert!(after_toggle.has_secret);
+
+    // "__CLEAR__" 显式清除已有密钥
+    db_src
+        .upsert_webhook(&WebhookConfig {
+            webhook_id: Some(fallback_wid),
+            name: "Temp Hook".into(),
+            platform: "custom".into(),
+            url: "https://hooks.example.com/temp".into(),
+            chat_id: String::new(),
+            secret: "__CLEAR__".into(),
+            has_secret: false,
+            push_all_codes: true,
+            enabled: true,
+        })
+        .unwrap();
+    let after_clear = db_src
+        .list_webhooks()
+        .unwrap()
+        .into_iter()
+        .find(|w| w.webhook_id == Some(fallback_wid))
+        .unwrap();
+    assert_eq!(after_clear.secret, "");
+    assert!(!after_clear.has_secret);
+    db_src.delete_webhook(fallback_wid).unwrap();
+
+    // 2. 构造源库：使真实 Webhook 主键 > 1，关联自动化规则，并配置按分组定时收件计划
+    let src_gid = db_src.create_group("VIP 接码分组", None).unwrap();
+    db_src.upsert_schedule(Some(src_gid), 25, true).unwrap();
+
+    let src_wid = db_src
+        .upsert_webhook(&WebhookConfig {
+            webhook_id: None,
+            name: "Feishu OTP Bot".into(),
+            platform: "feishu".into(),
+            url: "https://open.feishu.cn/open-apis/bot/v2/hook/demo".into(),
+            chat_id: String::new(),
+            secret: "feishu_sign_secret_2026".into(),
+            has_secret: true,
+            push_all_codes: true,
+            enabled: true,
+        })
+        .unwrap();
+    assert!(src_wid > 1, "源库 Webhook ID 应大于 1 以模拟跨库主键偏移");
+
+    db_src
+        .upsert_automation_rule(&AutomationRule {
+            rule_id: None,
+            name: "转发 OpenAI 验证码".into(),
+            pattern: r"\b\d{6}\b".into(),
+            sender_filter: "openai.com".into(),
+            subject_filter: String::new(),
+            extract_before: String::new(),
+            extract_after: String::new(),
+            auto_visit_links: false,
+            set_message_note: "已推送飞书".into(),
+            action: PostAction::MarkRead,
+            target_folder: String::new(),
+            webhook_id: Some(src_wid),
+            forward_to: String::new(),
+            enabled: true,
+        })
+        .unwrap();
+
+    let mdbak_path = tmp.path().join("clean_migration.mdbak");
+    let passphrase = "StrongBackupPass!2026";
+    export_encrypted_backup_file_with_paths(&mdbak_path, passphrase, &db_src, Some(&paths_src))
+        .unwrap();
+
+    // 3. 构造目标机（不同加密主密钥 + 预先存在偏移分组 + 孤儿本地插件目录 + 旧 HME 会话与内存缓存）
+    let paths_dst = AppPaths::from_root(
+        tmp.path().join("dst_node"),
+        tmp.path().join("dst_updates"),
+        false,
+    );
+    paths_dst.ensure().unwrap();
+    let db_dst = Database::new(
+        paths_dst.database.clone(),
+        CredentialCipher::from_raw_key([92u8; 32]),
+    );
+    db_dst.initialize().unwrap();
+    let _pre_gid1 = db_dst.create_group("目标机旧分组A", None).unwrap();
+    let _pre_gid2 = db_dst.create_group("目标机旧分组B", None).unwrap();
+
+    let orphan_plugin_dir = paths_dst.plugins_dir.join("community.orphan-plugin");
+    std::fs::create_dir_all(&orphan_plugin_dir).unwrap();
+    std::fs::write(
+        orphan_plugin_dir.join("manifest.json"),
+        r#"{"id":"community.orphan-plugin","name":"Orphan","version":"1.0.0","kind":"extractor","entry":"main.js"}"#,
+    )
+    .unwrap();
+    std::fs::write(
+        orphan_plugin_dir.join("main.js"),
+        "function extract() { return []; }",
+    )
+    .unwrap();
+
+    db_dst
+        .set_setting(
+            "icloud_hme_state_v1",
+            &serde_json::json!({
+                "accounts": {
+                    "hme_stale": {
+                        "id": "hme_stale",
+                        "name": "残留母号",
+                        "encryptedCookies": "",
+                        "createdAt": "2026-01-01T00:00:00Z"
+                    }
+                }
+            }),
+        )
+        .unwrap();
+    let hme_rt = icloud_hme::global_runtime();
+    let _ = hme_rt.try_claim_forwarding_sync(777);
+
+    let outcome = import_encrypted_backup_file_with_paths(
+        &mdbak_path,
+        passphrase,
+        &db_dst,
+        Some(&paths_dst),
+    )
+    .unwrap();
+    assert_eq!(outcome.rules_restored, 1);
+
+    // 验证 Webhook 已插入新库且自动化规则外键已重映射到新库主键
+    let dst_webhooks = db_dst.list_webhooks().unwrap();
+    assert_eq!(dst_webhooks.len(), 1);
+    let dst_wh = &dst_webhooks[0];
+    let dst_wid = dst_wh.webhook_id.unwrap();
+    assert_ne!(dst_wid, src_wid);
+    assert_eq!(dst_wh.secret, "feishu_sign_secret_2026");
+
+    let dst_rules = db_dst.list_automation_rules().unwrap();
+    assert_eq!(dst_rules.len(), 1);
+    assert_eq!(dst_rules[0].webhook_id, Some(dst_wid));
+
+    // 验证按分组配置的定时任务按 group_name -> new_group_id 无损还原
+    let dst_vip_gid = db_dst
+        .list_groups()
+        .unwrap()
+        .into_iter()
+        .find(|g| g.name == "VIP 接码分组")
+        .and_then(|g| g.group_id)
+        .expect("VIP group restored");
+    assert_ne!(dst_vip_gid, src_gid);
+    let dst_schedules = db_dst.list_schedules().unwrap();
+    let vip_sched = dst_schedules
+        .iter()
+        .find(|s| s.group_id == Some(dst_vip_gid))
+        .expect("group schedule restored with new group_id");
+    assert_eq!(vip_sched.interval_minutes, 25);
+    assert!(vip_sched.enabled);
+
+    // 验证孤儿插件目录与旧 HME 状态被彻底清空，不会复活
+    assert!(!orphan_plugin_dir.exists());
+    let plugin_snap = plugins::get_plugin_workspace_snapshot(&db_dst, &paths_dst).unwrap();
+    assert!(plugin_snap.installed.is_empty());
+    assert!(icloud_hme::export_portable_state_json(&db_dst)
+        .unwrap()
+        .is_none());
+    assert!(hme_rt.fwd_recent_sync.lock().unwrap().is_empty());
+
+    // 同时验证 import_portable_state_json 会清空 fwd_recent_sync
+    let _ = hme_rt.try_claim_forwarding_sync(888);
+    assert!(!hme_rt.fwd_recent_sync.lock().unwrap().is_empty());
+    icloud_hme::import_portable_state_json(
+        &db_dst,
+        r#"{"accounts":{},"aliasesByAccount":{},"schedulerConfig":{"enabled":false,"intervalMinutes":65,"countPerAccount":4,"labelPrefix":""},"schedulerTotalCreated":0,"schedulerLastSummary":""}"#,
+    )
+    .unwrap();
+    assert!(hme_rt.fwd_recent_sync.lock().unwrap().is_empty());
+    let _ = HashSet::<String>::new();
+}
+
+#[tokio::test]
+async fn round3_oauth_cache_fingerprint_explicit_test_mode_unsaved_rt_and_inplace_edit() {
+    let _oauth_guard = OAUTH_GLOBAL_STATE_TEST_LOCK.lock().await;
+    use crate::crypto::CredentialCipher;
+    use crate::db::Database;
+    use crate::domain::{
+        AccountStatus, EmailAccount, ParsedMailMessage, ProtocolType, SecurityMode,
+    };
+    use crate::oauth::{
+        clear_all_cached_oauth_tokens, consume_rotated_unsaved_rt,
+        get_cached_oauth_token_with_cred, has_unsaved_rotated_rt_entry, oauth_account_lock_key,
+        record_rotated_rt_for_account, register_latest_oauth_cred_loader,
+        resolve_effective_oauth_credentials, store_cached_oauth_token_with_cred,
+        with_explicit_oauth_credentials, OAuthTokenExchange, OAuthUsage,
+    };
+    use std::sync::Arc;
+
+    clear_all_cached_oauth_tokens();
+    let tmp = tempfile::tempdir().unwrap();
+    let db = Database::new(
+        tmp.path().join("oauth_round3.db"),
+        CredentialCipher::from_raw_key([63u8; 32]),
+    );
+    db.initialize().unwrap();
+
+    let acc = EmailAccount {
+        account_id: None,
+        email: "typo_user@outlok.com".into(),
+        provider: "outlook".into(),
+        protocol: ProtocolType::Imap,
+        host: "outlook.office365.com".into(),
+        port: 993,
+        security: SecurityMode::Ssl,
+        username: "typo_user@outlok.com".into(),
+        secret: String::new(),
+        refresh_token: "RT_DB_OLD_V1".into(),
+        client_id: "9e5f94bc-e8a4-4e73-b8be-63364c29d753".into(),
+        tenant: "common".into(),
+        oauth_provider: "microsoft".into(),
+        smtp_host: "smtp.office365.com".into(),
+        smtp_port: 587,
+        smtp_security: SecurityMode::Starttls,
+        proxy_id: None,
+        web_auth_status: "authorized".into(),
+        totp_secret: String::new(),
+        has_totp: false,
+        has_oauth: true,
+        realtime_idle: false,
+        note: "初始备注".into(),
+        group_id: None,
+        tags: vec![],
+        status: AccountStatus::Success,
+        status_label: String::new(),
+        status_detail: String::new(),
+        last_fetch_at: None,
+        token_refreshed_at: None,
+        created_at: None,
+        updated_at: None,
+    };
+    db.add_accounts(std::slice::from_ref(&acc)).unwrap();
+    let saved = db.list_accounts().unwrap().remove(0);
+    let aid = saved.account_id.unwrap();
+
+    // 1. OAuth 缓存键包含 (account_key, client_id, tenant, rt_hash_prefix, usage_tag)：修改 RT / ClientID / Tenant 绝不串用旧缓存
+    let acc_key = oauth_account_lock_key(Some(aid), &saved.email);
+    store_cached_oauth_token_with_cred(
+        &acc_key,
+        &saved.client_id,
+        "common",
+        "RT_DB_OLD_V1",
+        OAuthUsage::Graph.cache_tag(),
+        &OAuthTokenExchange {
+            access_token: "AT_FOR_OLD_RT".into(),
+            expires_in: 3600,
+            rotated_refresh_token: None,
+            channel: "microsoft_graph",
+        },
+    );
+    assert_eq!(
+        get_cached_oauth_token_with_cred(
+            &acc_key,
+            &saved.client_id,
+            "common",
+            "RT_DB_OLD_V1",
+            OAuthUsage::Graph.cache_tag(),
+        )
+        .unwrap()
+        .access_token,
+        "AT_FOR_OLD_RT"
+    );
+    assert!(get_cached_oauth_token_with_cred(
+        &acc_key,
+        &saved.client_id,
+        "common",
+        "RT_EDITED_NEW_V2",
+        OAuthUsage::Graph.cache_tag(),
+    )
+    .is_none());
+    assert!(get_cached_oauth_token_with_cred(
+        &acc_key,
+        "other-client-id",
+        "common",
+        "RT_DB_OLD_V1",
+        OAuthUsage::Graph.cache_tag(),
+    )
+    .is_none());
+    assert!(get_cached_oauth_token_with_cred(
+        &acc_key,
+        &saved.client_id,
+        "consumers",
+        "RT_DB_OLD_V1",
+        OAuthUsage::Graph.cache_tag(),
+    )
+    .is_none());
+
+    // 2. 显式凭据测试模式下不让数据库旧 RT 覆盖编辑表单新 RT；常规模式下数据库清空 RT 后立即同步为空
+    let db_hook = db.clone();
+    register_latest_oauth_cred_loader(Arc::new(move |q_aid| {
+        db_hook
+            .get_account(q_aid)
+            .ok()
+            .flatten()
+            .map(|a| (a.client_id, a.refresh_token, a.tenant))
+    }));
+
+    let mut edited_in_modal = saved.clone();
+    edited_in_modal.refresh_token = "RT_FORM_FRESH_INPUT".into();
+    let (_, rt_normal_mode, _) = resolve_effective_oauth_credentials(&edited_in_modal);
+    assert_eq!(rt_normal_mode, "RT_DB_OLD_V1");
+
+    let (_, rt_explicit_test_mode, _) = with_explicit_oauth_credentials(async {
+        resolve_effective_oauth_credentials(&edited_in_modal)
+    })
+    .await;
+    assert_eq!(
+        rt_explicit_test_mode, "RT_FORM_FRESH_INPUT",
+        "测试连接显式模式下绝不能用数据库旧 RT 覆盖用户刚修改的新 RT"
+    );
+
+    // 3. ROTATED_UNSAVED_RT_CACHE 仅记录 account_id == None 的账号，落库前 consume_rotated_unsaved_rt 自动升级 RT
+    let _ = record_rotated_rt_for_account(&saved, "RT_DB_OLD_V1", Some("RT_SHOULD_NOT_CACHE"));
+    assert!(
+        !has_unsaved_rotated_rt_entry(Some(aid), &saved.email),
+        "已落库账号不得向 ROTATED_UNSAVED_RT_CACHE 堆积明文 RT"
+    );
+
+    let mut unsaved_new_acc = acc.clone();
+    unsaved_new_acc.account_id = None;
+    unsaved_new_acc.email = "brandnew@outlook.com".into();
+    unsaved_new_acc.refresh_token = "RT_INIT_0".into();
+    let _ = record_rotated_rt_for_account(&unsaved_new_acc, "RT_INIT_0", Some("RT_ROTATED_1"));
+    let _ = record_rotated_rt_for_account(&unsaved_new_acc, "RT_ROTATED_1", Some("RT_ROTATED_2"));
+    assert!(has_unsaved_rotated_rt_entry(None, "brandnew@outlook.com"));
+    let upgraded = consume_rotated_unsaved_rt(None, "brandnew@outlook.com", "RT_INIT_0")
+        .expect("should consume rotated RT");
+    assert_eq!(upgraded, "RT_ROTATED_2");
+    assert!(!has_unsaved_rotated_rt_entry(None, "brandnew@outlook.com"));
+
+    // 4. 编辑已有账号原位修改邮箱拼写与协议（保留历史邮件、标签与备注，绝不插入第二条重复账号）
+    let tag_id = db.create_tag("主力号", "#3b82f6").unwrap();
+    db.assign_tag(&[aid], tag_id, true).unwrap();
+    db.save_messages(
+        aid,
+        &[ParsedMailMessage {
+            provider_message_id: "<keep-history-1@outlook.com>".into(),
+            transport_id: "101".into(),
+            folder: "INBOX".into(),
+            subject: "重要历史邮件".into(),
+            sender: "team@github.com".into(),
+            sender_name: "GitHub".into(),
+            recipients: vec!["typo_user@outlok.com".into()],
+            catch_all_recipient: "typo_user@outlok.com".into(),
+            received_at: Some("2026-12-25T08:00:00Z".into()),
+            text_body: "History body".into(),
+            html_body: String::new(),
+            web_html_body: String::new(),
+            matched_values: vec![],
+            action_links: vec![],
+            attachments: vec![],
+            eml_path: String::new(),
+            raw_eml: Vec::new(),
+        }],
+    )
+    .unwrap();
+
+    let mut inplace_edit = db.get_account(aid).unwrap().unwrap();
+    inplace_edit.email = "fixed_user@outlook.com".into();
+    inplace_edit.protocol = ProtocolType::Graph;
+    inplace_edit.host = "graph.microsoft.com".into();
+    inplace_edit.port = 443;
+    inplace_edit.note = "原位修正拼写并切到 Graph".into();
+    let edit_res = db.add_accounts(&[inplace_edit]).unwrap();
+    assert_eq!(edit_res.inserted, 0);
+    assert_eq!(edit_res.updated, 1);
+
+    let all_after = db.list_accounts().unwrap();
+    assert_eq!(all_after.len(), 1, "原位编辑协议与邮箱不得新增第二条重复记录");
+    assert_eq!(all_after[0].account_id, Some(aid));
+    assert_eq!(all_after[0].email, "fixed_user@outlook.com");
+    assert_eq!(all_after[0].username, "fixed_user@outlook.com");
+    assert_eq!(all_after[0].protocol, ProtocolType::Graph);
+    assert_eq!(all_after[0].tags.len(), 1);
+    assert_eq!(all_after[0].note, "原位修正拼写并切到 Graph");
+    let kept_msgs = db.list_messages(Some(aid), 10).unwrap();
+    assert_eq!(kept_msgs.len(), 1);
+    assert_eq!(kept_msgs[0].account_email, "fixed_user@outlook.com");
+}
+
+#[test]
+fn round3_mime_multipart_html_otp_sandbox_css_escape_and_disabled_hme_guards() {
+    use crate::config::AppPaths;
+    use crate::crypto::CredentialCipher;
+    use crate::db::Database;
+    use crate::domain::{
+        AccountStatus, EmailAccount, ParsedMailMessage, ProtocolType, SecurityMode,
+    };
+    use crate::mail_parser::{
+        extract_clean_header_email, parse_raw_email, prepare_email_web_document,
+    };
+    use crate::{icloud_hme, plugins};
+    use std::collections::HashMap;
+
+    // 1. multipart/alternative 纯文本为无码占位提示时自动从 HTML 分支补提验证码，并清洗 X-Original-To 注释/显示名/折叠空白
+    let raw_mime = concat!(
+        "From: Discord <noreply@discord.com>\r\n",
+        "To: user@example.com\r\n",
+        "X-Original-To: \"Fake <trap@evil.org>\" (routing\r\n\t comment) <Catch.Sub+09@Example.COM> (Postfix)\r\n",
+        "Subject: Login Verification\r\n",
+        "MIME-Version: 1.0\r\n",
+        "Content-Type: multipart/alternative; boundary=\"alt-bound-2026\"\r\n",
+        "\r\n",
+        "--alt-bound-2026\r\n",
+        "Content-Type: text/plain; charset=\"utf-8\"\r\n",
+        "\r\n",
+        "Please view this email in a modern HTML-capable email client.\r\n",
+        "--alt-bound-2026\r\n",
+        "Content-Type: text/html; charset=\"utf-8\"\r\n",
+        "\r\n",
+        "<html><body><div>Your security verification code is: <b>749205</b></div></body></html>\r\n",
+        "--alt-bound-2026--\r\n"
+    );
+    let parsed = parse_raw_email(raw_mime.as_bytes(), "INBOX", &[], "", false).unwrap();
+    assert_eq!(
+        parsed.matched_values,
+        vec!["749205".to_string()],
+        "multipart/alternative 占位纯文本不应阻断 HTML 正文验证码提取"
+    );
+    assert_eq!(parsed.catch_all_recipient, "catch.sub+09@example.com");
+    assert_eq!(
+        extract_clean_header_email("  (Delivered)  alice_box@sub.domain.io (local) "),
+        Some("alice_box@sub.domain.io".to_string())
+    );
+
+    // 2. 邮件 Web 沙箱：阻断 url('data:image/...') 双引号/反斜杠逃逸，保留合法折行 base64，并在 <img style="..."> html_unescape 后再次清洗实体编码 CSS 外联
+    let malicious_html = concat!(
+        "<style>.bad1 { background-image: url('data:image/png;base64,AAAA\" ); background: url(https://leak1.evil.test/x'); }",
+        " .bad2 { background-image: url('data:image/png;base64,BBBB\\'); } .ok { background: url('data:image/gif;base64,R0lGODlh\r\nAQABAAAA'); }</style>",
+        r#"<img src="data:image/gif;base64,R0lGODlhAQABAIAAAP///wAAACH5BAEAAAAALAAAAAABAAEAAAICRAEAOw==" "#,
+        r#"style="background:&#x75;&#x72;&#x6c;(https://leak2.evil.test/track); width:&#x65;xpression(alert(1)); &#64;import 'https://leak3.evil.test/a.css'">"#
+    );
+    let doc = prepare_email_web_document(malicious_html, &HashMap::new(), &HashMap::new());
+    assert!(!doc.contains("leak1.evil.test"));
+    assert!(!doc.contains("leak2.evil.test"));
+    assert!(!doc.contains("leak3.evil.test"));
+    assert!(!doc.contains("BBBB\\"));
+    assert!(!doc.to_ascii_lowercase().contains("expression("));
+    assert!(!doc.to_ascii_lowercase().contains("@import"));
+    assert!(doc.contains("url(\"data:image/gif;base64,R0lGODlhAQABAAAA\")"));
+
+    // 3. 停用 official.icloud-hme-suite 时的数据库门禁与 HME CSV 备注换行清洗
+    let tmp = tempfile::tempdir().unwrap();
+    let paths = AppPaths::from_root(
+        tmp.path().to_path_buf(),
+        tmp.path().join("updates"),
+        false,
+    );
+    paths.ensure().unwrap();
+    let db = Database::new(
+        paths.database.clone(),
+        CredentialCipher::from_raw_key([77u8; 32]),
+    );
+    db.initialize().unwrap();
+    plugins::install_marketplace_plugin(&db, &paths, "official.icloud-hme-suite").unwrap();
+    db.set_setting(
+        "icloud_hme_state_v1",
+        &serde_json::json!({
+            "accounts": {
+                "hme_p1": {
+                    "id": "hme_p1",
+                    "name": "主号",
+                    "realEmail": "owner@icloud.com",
+                    "icloudEmail": "owner@icloud.com",
+                    "forwardToEmail": "normal@qq.com",
+                    "host": "icloud.com",
+                    "encryptedCookies": "",
+                    "status": "active",
+                    "createdAt": "2026-12-25T00:00:00Z"
+                }
+            },
+            "aliasesByAccount": {
+                "hme_p1": [
+                    {
+                        "email": "guard.alias@icloud.com",
+                        "anonymousId": "anon_1",
+                        "label": "首行备注\r\n第二行\n=公式注入测试",
+                        "active": true,
+                        "createdAt": "2026-12-25T00:00:00Z"
+                    }
+                ]
+            }
+        }),
+    )
+    .unwrap();
+    icloud_hme::reconcile_icloud_hme_to_maildesk_accounts(&db, &paths).unwrap();
+
+    // 验证 HME 别名 CSV 导出清洗 \r / \n 防止破行
+    let csv_out_path = tmp.path().join("aliases.csv");
+    icloud_hme::export_icloud_hme_aliases_file(
+        &db,
+        &icloud_hme::global_runtime(),
+        csv_out_path.to_str().unwrap(),
+        "csv",
+        false,
+        None,
+    )
+    .unwrap();
+    let csv_raw = std::fs::read_to_string(&csv_out_path).unwrap();
+    assert_eq!(
+        csv_raw.lines().count(),
+        2,
+        "带换行符的 label 导出 CSV 后必须保持单行记录不破行"
+    );
+
+    // 插入一个普通邮箱账号与各自未读/垃圾箱邮件
+    db.add_accounts(&[EmailAccount {
+        account_id: None,
+        email: "normal@qq.com".into(),
+        provider: "qq".into(),
+        protocol: ProtocolType::Imap,
+        host: "imap.qq.com".into(),
+        port: 993,
+        security: SecurityMode::Ssl,
+        username: "normal@qq.com".into(),
+        secret: "app_pwd".into(),
+        refresh_token: String::new(),
+        client_id: String::new(),
+        tenant: "common".into(),
+        oauth_provider: String::new(),
+        smtp_host: "smtp.qq.com".into(),
+        smtp_port: 465,
+        smtp_security: SecurityMode::Ssl,
+        proxy_id: None,
+        web_auth_status: "unknown".into(),
+        totp_secret: String::new(),
+        has_totp: false,
+        has_oauth: false,
+        realtime_idle: false,
+        note: String::new(),
+        group_id: None,
+        tags: vec![],
+        status: AccountStatus::Success,
+        status_label: String::new(),
+        status_detail: String::new(),
+        last_fetch_at: None,
+        token_refreshed_at: None,
+        created_at: None,
+        updated_at: None,
+    }])
+    .unwrap();
+
+    let all_accs = db.list_accounts().unwrap();
+    let hme_aid = all_accs
+        .iter()
+        .find(|a| a.email == "guard.alias@icloud.com")
+        .and_then(|a| a.account_id)
+        .unwrap();
+    let normal_aid = all_accs
+        .iter()
+        .find(|a| a.email == "normal@qq.com")
+        .and_then(|a| a.account_id)
+        .unwrap();
+
+    let make_msg = |pmid: &str, folder: &str, to_addr: &str| ParsedMailMessage {
+        provider_message_id: pmid.into(),
+        transport_id: pmid.into(),
+        folder: folder.into(),
+        subject: format!("Subj {pmid}"),
+        sender: "bot@service.com".into(),
+        sender_name: "Bot".into(),
+        recipients: vec![to_addr.into()],
+        catch_all_recipient: to_addr.into(),
+        received_at: Some("2026-12-25T10:00:00Z".into()),
+        text_body: "Code is 334455".into(),
+        html_body: String::new(),
+        web_html_body: String::new(),
+        matched_values: vec!["334455".into()],
+        action_links: vec![],
+        attachments: vec![],
+        eml_path: String::new(),
+        raw_eml: Vec::new(),
+    };
+    db.save_messages(
+        hme_aid,
+        &[
+            make_msg("<hme-u1>", "INBOX", "guard.alias@icloud.com"),
+            make_msg("<hme-j1>", "Junk", "guard.alias@icloud.com"),
+        ],
+    )
+    .unwrap();
+    db.save_messages(
+        normal_aid,
+        &[
+            make_msg("<norm-u1>", "INBOX", "normal@qq.com"),
+            make_msg("<norm-j1>", "Junk", "normal@qq.com"),
+        ],
+    )
+    .unwrap();
+
+    // 停用插件后校验全链路过滤
+    plugins::toggle_installed_plugin(&db, &paths, "official.icloud-hme-suite", false).unwrap();
+    assert!(!plugins::is_icloud_hme_plugin_active(&db, &paths));
+    assert!(db
+        .list_messages_with_hme(Some(hme_aid), 50, false)
+        .unwrap()
+        .is_empty());
+    assert!(db
+        .iter_messages_for_filter(Some(hme_aid), 50)
+        .unwrap()
+        .is_empty());
+    assert_eq!(db.iter_messages_for_filter(None, 50).unwrap().len(), 2);
+
+    let marked_global = db.mark_all_messages_read(None).unwrap();
+    assert_eq!(marked_global, 2, "停用 HME 插件时全局一键已读不得触碰 HME 专属邮件");
+    let cleared_global_junk = db.clear_junk_messages(None).unwrap();
+    assert_eq!(
+        cleared_global_junk, 1,
+        "停用 HME 插件时全局清空垃圾箱不得误删 HME 专属邮件"
+    );
+
+    // 重新启用插件后，原 HME 专属未读与垃圾箱邮件仍完好如初
+    plugins::toggle_installed_plugin(&db, &paths, "official.icloud-hme-suite", true).unwrap();
+    let hme_preserved = db.list_messages_with_hme(Some(hme_aid), 50, true).unwrap();
+    assert_eq!(hme_preserved.len(), 2);
+    assert!(hme_preserved.iter().all(|m| !m.is_read));
+}
+
+#[tokio::test]
+async fn round3_local_api_chunked_decoding_json_proxy_auth_and_updater_helpers() {
+    use crate::domain::ProxyType;
+    use crate::enterprise::cleanup_stale_updates_dir;
+    use crate::local_api::read_http_request;
+    use crate::net_proxy::parse_proxies_from_api_body;
+    use crate::{
+        extract_version_from_filename, WINDOWS_NSIS_SILENT_UPDATE_PS_SCRIPT,
+        WINDOWS_PORTABLE_UPDATE_PS_SCRIPT,
+    };
+    use std::path::Path;
+    use tokio::io::AsyncWriteExt;
+    use tokio::net::{TcpListener, TcpStream};
+
+    // 1. Local API Transfer-Encoding: chunked 分片解码与 Content-Length 半截断检测
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let client_task = tokio::spawn(async move {
+        let mut cli = TcpStream::connect(addr).await.unwrap();
+        cli.write_all(
+            b"POST /api/v1/fetch?format=json HTTP/1.1\r\nHost: 127.0.0.1\r\nTransfer-Encoding: chunked\r\n\r\n7;ext=1\r\n{\"email\r\n",
+        )
+        .await
+        .unwrap();
+        tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        cli.write_all(b"15\r\n\":\"demo@outlook.com\"}\r\n0\r\n\r\n")
+            .await
+            .unwrap();
+    });
+    let (mut srv_stream, _) = listener.accept().await.unwrap();
+    let parsed_req = read_http_request(&mut srv_stream).await.unwrap();
+    client_task.await.unwrap();
+    assert_eq!(parsed_req.method, "POST");
+    assert_eq!(parsed_req.path, "/api/v1/fetch");
+    assert_eq!(
+        String::from_utf8(parsed_req.body).unwrap(),
+        r#"{"email":"demo@outlook.com"}"#
+    );
+
+    // Content-Length 声明 80 字节但仅发送 10 字节即关闭流：必须明确报错拒绝半截数据
+    let trunc_task = tokio::spawn(async move {
+        let mut cli = TcpStream::connect(addr).await.unwrap();
+        cli.write_all(
+            b"POST /api/v1/fetch HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Length: 80\r\n\r\n{\"email\":",
+        )
+        .await
+        .unwrap();
+    });
+    let (mut srv_trunc, _) = listener.accept().await.unwrap();
+    let trunc_err = read_http_request(&mut srv_trunc).await.unwrap_err();
+    trunc_task.await.unwrap();
+    assert!(trunc_err.contains("提前截断"));
+
+    // 2. 动态代理 API JSON 账密字段解析（user/pass, username/password, account/pwd）
+    let json_api_resp = r#"{
+        "code": 0,
+        "data": [
+            { "ip": "198.51.100.11", "port": 1080, "user": "u1", "pass": "p1" },
+            { "host": "198.51.100.12", "port": "8080", "username": "u2", "password": "p2" },
+            { "server": "198.51.100.13", "port": 9000, "account": "u3", "pwd": "p3" },
+            { "ip": "198.51.100.14", "port": 3128 }
+        ]
+    }"#;
+    let proxies = parse_proxies_from_api_body(json_api_resp, ProxyType::Socks5).unwrap();
+    assert_eq!(proxies.len(), 4);
+    assert_eq!(proxies[0].username, "u1");
+    assert_eq!(proxies[0].password, "p1");
+    assert!(proxies[0].has_auth);
+    assert_eq!(proxies[1].username, "u2");
+    assert_eq!(proxies[1].password, "p2");
+    assert_eq!(proxies[2].username, "u3");
+    assert_eq!(proxies[2].password, "p3");
+    assert!(!proxies[3].has_auth);
+
+    // 3. Windows 自更新器版本号提取（兼容 - 与 _）、历史临时包清理与脚本安全断言
+    assert_eq!(
+        extract_version_from_filename(Path::new("MailDesk_1.6.5_x64-setup.exe")),
+        "1.6.5"
+    );
+    assert_eq!(
+        extract_version_from_filename(Path::new("MailDesk-windows-x64-v1.7.2.zip")),
+        "1.7.2"
+    );
+    assert!(WINDOWS_NSIS_SILENT_UPDATE_PS_SCRIPT.contains("$p.ExitCode -eq 0"));
+    assert!(WINDOWS_PORTABLE_UPDATE_PS_SCRIPT.contains("$StagedDllDir"));
+    assert!(WINDOWS_PORTABLE_UPDATE_PS_SCRIPT.contains("HKLM:\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\MailDesk"));
+
+    let upd_tmp = tempfile::tempdir().unwrap();
+    let stale_file = upd_tmp.path().join("old_1.5.0.zip.part");
+    let keep_file = upd_tmp.path().join("MailDesk_1.6.5_x64-setup.exe");
+    std::fs::write(&stale_file, b"stale").unwrap();
+    std::fs::write(&keep_file, b"keep").unwrap();
+    cleanup_stale_updates_dir(upd_tmp.path(), Some(&keep_file));
+    assert!(!stale_file.exists());
+    assert!(keep_file.exists());
+}
+
+#[tokio::test]
+async fn round4_existing_account_test_then_save_rt_rotation_and_lru_client_pool() {
+    let _oauth_guard = OAUTH_GLOBAL_STATE_TEST_LOCK.lock().await;
+    use crate::crypto::CredentialCipher;
+    use crate::db::Database;
+    use crate::domain::{
+        AccountStatus, EmailAccount, ProtocolType, ProxyConfig, ProxyType, SecurityMode,
+    };
+    use crate::net_proxy::{
+        build_http_client_with_options, clear_http_client_cache, http_client_cache_len,
+        set_global_upstream_proxy,
+    };
+    use crate::oauth::{
+        clear_all_cached_oauth_tokens, consume_rotated_unsaved_rt, has_unsaved_rotated_rt_entry,
+        record_rotated_rt_for_account, register_latest_oauth_cred_loader,
+        resolve_effective_oauth_credentials, with_explicit_oauth_credentials,
+    };
+    use std::sync::Arc;
+
+    clear_all_cached_oauth_tokens();
+    let tmp = tempfile::tempdir().unwrap();
+    let db = Database::new(
+        tmp.path().join("round4_oauth_existing.db"),
+        CredentialCipher::from_raw_key([81u8; 32]),
+    );
+    db.initialize().unwrap();
+
+    let base_acc = EmailAccount {
+        account_id: None,
+        email: "edit_rt_user@outlook.com".into(),
+        provider: "outlook".into(),
+        protocol: ProtocolType::Graph,
+        host: "graph.microsoft.com".into(),
+        port: 443,
+        security: SecurityMode::Ssl,
+        username: "edit_rt_user@outlook.com".into(),
+        secret: String::new(),
+        refresh_token: "RT_OLD_IN_DB".into(),
+        client_id: "9e5f94bc-e8a4-4e73-b8be-63364c29d753".into(),
+        tenant: "common".into(),
+        oauth_provider: "microsoft".into(),
+        smtp_host: "smtp.office365.com".into(),
+        smtp_port: 587,
+        smtp_security: SecurityMode::Starttls,
+        proxy_id: None,
+        web_auth_status: "authorized".into(),
+        totp_secret: String::new(),
+        has_totp: false,
+        has_oauth: true,
+        realtime_idle: false,
+        note: String::new(),
+        group_id: None,
+        tags: vec![],
+        status: AccountStatus::Success,
+        status_label: String::new(),
+        status_detail: String::new(),
+        last_fetch_at: None,
+        token_refreshed_at: None,
+        created_at: None,
+        updated_at: None,
+    };
+    db.add_accounts(std::slice::from_ref(&base_acc)).unwrap();
+    let saved = db
+        .find_accounts_by_email("edit_rt_user@outlook.com")
+        .unwrap()
+        .remove(0);
+    let aid = saved.account_id.unwrap();
+
+    let db_loader = db.clone();
+    register_latest_oauth_cred_loader(Arc::new(move |q_aid| {
+        db_loader
+            .get_account(q_aid)
+            .ok()
+            .flatten()
+            .map(|a| (a.client_id, a.refresh_token, a.tenant))
+    }));
+
+    // 模拟用户在编辑弹窗中为已有账号 Some(aid) 填入全新 RT_NEW_0 并点击「测试连接」触发两跳滚动换票
+    let mut modal_acc = saved.clone();
+    modal_acc.refresh_token = "RT_NEW_0".into();
+
+    with_explicit_oauth_credentials(async {
+        let _ = record_rotated_rt_for_account(&modal_acc, "RT_NEW_0", Some("RT_NEW_1"));
+        let _ = record_rotated_rt_for_account(&modal_acc, "RT_NEW_1", Some("RT_NEW_2"));
+    })
+    .await;
+
+    // 尚未点击保存前，数据库内旧票不被污染，且 id:{aid} 与 email:{lower} 两个缓存键均已就绪
+    assert_eq!(
+        db.get_account(aid).unwrap().unwrap().refresh_token,
+        "RT_OLD_IN_DB"
+    );
+    assert!(has_unsaved_rotated_rt_entry(Some(aid), &saved.email));
+    assert!(has_unsaved_rotated_rt_entry(None, &saved.email));
+
+    // 若用户未关闭弹窗再次点击「测试连接」，新会话也能沿着 ROTATED_UNSAVED_RT_CACHE 自动衔接最新票 RT_NEW_2
+    let (_, second_test_rt, _) = with_explicit_oauth_credentials(async {
+        resolve_effective_oauth_credentials(&modal_acc)
+    })
+    .await;
+    assert_eq!(second_test_rt, "RT_NEW_2");
+
+    // 模拟用户顺带在弹窗修改了邮箱大小写/新邮箱并点击「保存」：按 Some(aid) 同样可消费最新票 RT_NEW_2 落库
+    modal_acc.email = "Edit_RT_User@Outlook.COM".into();
+    if !modal_acc.refresh_token.trim().is_empty() {
+        if let Some(rot) = consume_rotated_unsaved_rt(
+            modal_acc.account_id,
+            &modal_acc.email,
+            &modal_acc.refresh_token,
+        ) {
+            modal_acc.refresh_token = rot;
+        }
+    }
+    assert_eq!(modal_acc.refresh_token, "RT_NEW_2");
+    assert!(!has_unsaved_rotated_rt_entry(Some(aid), "edit_rt_user@outlook.com"));
+    assert!(!has_unsaved_rotated_rt_entry(None, "edit_rt_user@outlook.com"));
+
+    let save_res = db.add_accounts(std::slice::from_ref(&modal_acc)).unwrap();
+    assert_eq!(save_res.updated, 1);
+    let persisted = db.get_account(aid).unwrap().unwrap();
+    assert_eq!(persisted.refresh_token, "RT_NEW_2");
+
+    // 验证有界 64 容量 LRU reqwest::Client 连接池缓存与前置代理/代理池变更自动清空
+    {
+        let _proxy_guard = UPSTREAM_PROXY_GLOBAL_TEST_LOCK
+            .lock()
+            .unwrap_or_else(|p| p.into_inner());
+        set_global_upstream_proxy(false, "");
+        clear_http_client_cache();
+        assert_eq!(http_client_cache_len(), 0);
+        for i in 0..80u16 {
+            let px = ProxyConfig {
+                proxy_id: Some(i as i64 + 1),
+                name: format!("p{i}"),
+                proxy_type: ProxyType::Http,
+                host: "127.0.0.1".into(),
+                port: 10000 + i,
+                has_auth: false,
+                username: String::new(),
+                password: String::new(),
+                enabled: true,
+                is_default: false,
+                latency_ms: None,
+                last_checked_at: None,
+            };
+            let _ = build_http_client_with_options(Some(&px), 20, false, None).unwrap();
+        }
+        assert_eq!(
+            http_client_cache_len(),
+            64,
+            "HTTP Client LRU 缓存池容量必须严格受限于 64"
+        );
+        set_global_upstream_proxy(false, "");
+        assert_eq!(
+            http_client_cache_len(),
+            0,
+            "更新全局前置代理后必须清空 Client 缓存池"
+        );
+    }
+}
+
+#[test]
+fn round4_single_row_find_by_email_single_pass_dashboard_and_audit_auto_trim() {
+    use crate::config::AppPaths;
+    use crate::crypto::CredentialCipher;
+    use crate::db::Database;
+    use crate::domain::{
+        AccountStatus, EmailAccount, ParsedMailMessage, ProtocolType, SecurityMode,
+    };
+    use crate::{icloud_hme, plugins};
+
+    let tmp = tempfile::tempdir().unwrap();
+    let paths = AppPaths::from_root(
+        tmp.path().to_path_buf(),
+        tmp.path().join("updates"),
+        false,
+    );
+    paths.ensure().unwrap();
+    let db = Database::new(
+        paths.database.clone(),
+        CredentialCipher::from_raw_key([82u8; 32]),
+    );
+    db.initialize().unwrap();
+
+    // 1. 校验三个新增索引与 email COLLATE NOCASE 索引已全部创建就绪
+    {
+        let conn = db.read_conn().unwrap();
+        let mut stmt = conn
+            .prepare("SELECT name FROM sqlite_master WHERE type = 'index'")
+            .unwrap();
+        let idx_names: Vec<String> = stmt
+            .query_map([], |r| r.get::<_, String>(0))
+            .unwrap()
+            .flatten()
+            .collect();
+        for expected in [
+            "idx_messages_global_time",
+            "idx_messages_catch_all",
+            "idx_audit_action_outcome",
+            "idx_accounts_email_nocase",
+        ] {
+            assert!(
+                idx_names.iter().any(|n| n == expected),
+                "缺少关键索引 {expected}"
+            );
+        }
+    }
+
+    let make_acc = |email: &str, proto: ProtocolType, status: AccountStatus, oauth_prov: &str| EmailAccount {
+        account_id: None,
+        email: email.into(),
+        provider: "outlook".into(),
+        protocol: proto,
+        host: "outlook.office365.com".into(),
+        port: 993,
+        security: SecurityMode::Ssl,
+        username: email.into(),
+        secret: "sec_123".into(),
+        refresh_token: String::new(),
+        client_id: String::new(),
+        tenant: "common".into(),
+        oauth_provider: oauth_prov.into(),
+        smtp_host: "smtp.office365.com".into(),
+        smtp_port: 587,
+        smtp_security: SecurityMode::Starttls,
+        proxy_id: None,
+        web_auth_status: "unknown".into(),
+        totp_secret: "JBSWY3DPEHPK3PXP".into(),
+        has_totp: true,
+        has_oauth: false,
+        realtime_idle: false,
+        note: "单行直查账号".into(),
+        group_id: None,
+        tags: vec![],
+        status,
+        status_label: String::new(),
+        status_detail: String::new(),
+        last_fetch_at: None,
+        token_refreshed_at: None,
+        created_at: None,
+        updated_at: None,
+    };
+
+    db.add_accounts(&[
+        make_acc("fast.lookup@outlook.com", ProtocolType::Imap, AccountStatus::Success, ""),
+        make_acc("other.unrelated@outlook.com", ProtocolType::Imap, AccountStatus::AuthFailed, ""),
+    ])
+    .unwrap();
+    let target_aid = db
+        .find_accounts_by_email("FAST.LOOKUP@OUTLOOK.COM")
+        .unwrap()
+        .remove(0)
+        .account_id
+        .unwrap();
+    let other_aid = db
+        .find_accounts_by_email("other.unrelated@outlook.com")
+        .unwrap()
+        .remove(0)
+        .account_id
+        .unwrap();
+    let tag_id = db.create_tag("VIP秒查", "#10b981").unwrap();
+    db.assign_tag(&[target_aid], tag_id, true).unwrap();
+
+    // 故意破坏无关账号行的密文：若全表扫描解密必然报错，而 find_accounts_by_email 单行直查仅解密命中行因此 100% 成功！
+    {
+        let wconn = db.write_conn().unwrap();
+        wconn
+            .execute(
+                "UPDATE accounts SET secret_ciphertext = 'corrupted_not_valid_base64!!!' WHERE id = ?1",
+                rusqlite::params![other_aid],
+            )
+            .unwrap();
+    }
+    assert!(
+        db.list_accounts().is_err(),
+        "全表解密在存在损坏无关行时应当失败"
+    );
+    let direct_hits = db.find_accounts_by_email("  Fast.Lookup@Outlook.COM ").unwrap();
+    assert_eq!(direct_hits.len(), 1);
+    assert_eq!(direct_hits[0].account_id, Some(target_aid));
+    assert_eq!(direct_hits[0].totp_secret, "JBSWY3DPEHPK3PXP");
+    assert_eq!(direct_hits[0].tags.len(), 1);
+    assert_eq!(direct_hits[0].tags[0].name, "VIP秒查");
+
+    // 恢复无关账号合法密文并加入一个 HME 虚拟账号验证单趟聚合 dashboard_overview_with_hme
+    {
+        let ok_ct = db.cipher().encrypt_text("fixed").unwrap();
+        let wconn = db.write_conn().unwrap();
+        wconn
+            .execute(
+                "UPDATE accounts SET secret_ciphertext = ?1 WHERE id = ?2",
+                rusqlite::params![ok_ct, other_aid],
+            )
+            .unwrap();
+    }
+    plugins::install_marketplace_plugin(&db, &paths, "official.icloud-hme-suite").unwrap();
+    db.set_setting(
+        "icloud_hme_state_v1",
+        &serde_json::json!({
+            "accounts": {
+                "hme_d1": {
+                    "id": "hme_d1",
+                    "name": "主号",
+                    "realEmail": "owner@icloud.com",
+                    "icloudEmail": "owner@icloud.com",
+                    "forwardToEmail": "fast.lookup@outlook.com",
+                    "host": "icloud.com",
+                    "encryptedCookies": "",
+                    "status": "active",
+                    "createdAt": "2026-12-25T00:00:00Z"
+                }
+            },
+            "aliasesByAccount": {
+                "hme_d1": [{
+                    "email": "dash.alias@icloud.com",
+                    "anonymousId": "a1",
+                    "label": "测试",
+                    "active": true,
+                    "createdAt": "2026-12-25T00:00:00Z"
+                }]
+            }
+        }),
+    )
+    .unwrap();
+    icloud_hme::reconcile_icloud_hme_to_maildesk_accounts(&db, &paths).unwrap();
+    let hme_aid = db
+        .find_accounts_by_email("dash.alias@icloud.com")
+        .unwrap()
+        .remove(0)
+        .account_id
+        .unwrap();
+
+    let mk_msg = |id: &str, folder: &str| ParsedMailMessage {
+        provider_message_id: id.into(),
+        transport_id: id.into(),
+        folder: folder.into(),
+        subject: format!("Msg {id}"),
+        sender: "no-reply@github.com".into(),
+        sender_name: "GitHub".into(),
+        recipients: vec!["fast.lookup@outlook.com".into()],
+        catch_all_recipient: "fast.lookup@outlook.com".into(),
+        received_at: Some("2026-12-25T12:00:00Z".into()),
+        text_body: "OTP 918273".into(),
+        html_body: String::new(),
+        web_html_body: String::new(),
+        matched_values: vec!["918273".into()],
+        action_links: vec![],
+        attachments: vec![],
+        eml_path: String::new(),
+        raw_eml: Vec::new(),
+    };
+    db.save_messages(
+        target_aid,
+        &[
+            mk_msg("<m1>", "INBOX"),
+            mk_msg("<m2>", "Junk"),
+            mk_msg("<m3>", "Sent Items"),
+        ],
+    )
+    .unwrap();
+    db.save_messages(hme_aid, &[mk_msg("<hme_m1>", "Junk")]).unwrap();
+
+    let msgs_norm = db.list_messages(Some(target_aid), 10).unwrap();
+    db.set_message_read(msgs_norm[0].message_id, true).unwrap();
+    db.set_message_starred(msgs_norm[1].message_id, true).unwrap();
+
+    db.record_audit("send", "success", "ok 1", Some(target_aid));
+    db.record_audit("send", "partial_success", "ok 2", Some(target_aid));
+    db.record_audit("send", "failed", "err 1", Some(target_aid));
+
+    let ov_with_hme = db.dashboard_overview_with_hme(true).unwrap();
+    assert_eq!(ov_with_hme.total_messages, 4);
+    assert_eq!(ov_with_hme.unread_messages, 3);
+    assert_eq!(ov_with_hme.starred_messages, 1);
+    assert_eq!(ov_with_hme.special_folder_messages, 2);
+    assert_eq!(ov_with_hme.sent_messages, 1);
+    assert_eq!(ov_with_hme.outbound_sent_ok, 2);
+    assert_eq!(ov_with_hme.outbound_sent_failed, 1);
+
+    let ov_no_hme = db.dashboard_overview_with_hme(false).unwrap();
+    assert_eq!(ov_no_hme.total_messages, 3);
+    assert_eq!(ov_no_hme.unread_messages, 2);
+    assert_eq!(ov_no_hme.starred_messages, 1);
+    assert_eq!(ov_no_hme.special_folder_messages, 1);
+    assert_eq!(ov_no_hme.sent_messages, 1);
+
+    // 验证 record_audit 每 256 次自动轻量裁剪保留最新 20,000 条
+    {
+        let mut wconn = db.write_conn().unwrap();
+        let tx = wconn.transaction().unwrap();
+        for i in 0..20_100 {
+            tx.execute(
+                "INSERT INTO audit_events(occurred_at, action, account_id, outcome, detail_redacted)
+                 VALUES ('2026-12-25T00:00:00Z', 'fetch', NULL, 'success', ?1)",
+                rusqlite::params![format!("bulk_{i}")],
+            )
+            .unwrap();
+        }
+        tx.commit().unwrap();
+    }
+    for _ in 0..256 {
+        db.record_audit("fetch", "success", "trigger_trim", None);
+    }
+    let remaining_audits: i64 = db
+        .read_conn()
+        .unwrap()
+        .query_row("SELECT COUNT(*) FROM audit_events", [], |r| r.get(0))
+        .unwrap();
+    assert!(
+        remaining_audits <= 20_255 && remaining_audits >= 20_000,
+        "audit_events 应被自动裁剪至约 20,000 条以内，实际为 {remaining_audits}"
+    );
+}
+
+#[test]
+fn round4_icloud_hme_forward_to_candidates_and_plugin_hot_sync_8_locales() {
+    use crate::config::AppPaths;
+    use crate::crypto::CredentialCipher;
+    use crate::db::Database;
+    use crate::{icloud_hme, plugins};
+    use serde_json::json;
+
+    // 1. parse_apple_forward_meta 完整提取 forwardToEmails（去重保序、兼容字符串与对象元素，并确保非空 selectedForwardTo 包含在其中）
+    let apple_list_payload = json!({
+        "success": true,
+        "result": {
+            "selectedForwardTo": "Selected_Extra@Outlook.COM",
+            "forwardToEmails": [
+                "First_Box@gmail.com",
+                { "email": "primary_owner@icloud.com" },
+                "FIRST_BOX@GMAIL.COM",
+                { "address": "backup@qq.com" }
+            ],
+            "hmeEmails": []
+        }
+    });
+    let (fwd, fwd_emails, disc_ic) = icloud_hme::parse_apple_forward_meta(&apple_list_payload);
+    assert_eq!(fwd, "selected_extra@outlook.com");
+    assert_eq!(
+        fwd_emails,
+        vec![
+            "first_box@gmail.com".to_string(),
+            "primary_owner@icloud.com".to_string(),
+            "backup@qq.com".to_string(),
+            "selected_extra@outlook.com".to_string(),
+        ]
+    );
+    assert_eq!(disc_ic.as_deref(), Some("primary_owner@icloud.com"));
+
+    // 验证 StoredHmeAccount #[serde(default)] 兼容老状态与 ICloudHmeAccountView camelCase forwardToEmails 输出
+    let tmp = tempfile::tempdir().unwrap();
+    let paths = AppPaths::from_root(
+        tmp.path().to_path_buf(),
+        tmp.path().join("updates"),
+        false,
+    );
+    paths.ensure().unwrap();
+    let db = Database::new(
+        paths.database.clone(),
+        CredentialCipher::from_raw_key([83u8; 32]),
+    );
+    db.initialize().unwrap();
+
+    db.set_setting(
+        "icloud_hme_state_v1",
+        &json!({
+            "accounts": {
+                "hme_fwd_1": {
+                    "id": "hme_fwd_1",
+                    "name": "测试母号",
+                    "realEmail": "primary_owner@icloud.com",
+                    "icloudEmail": "primary_owner@icloud.com",
+                    "forwardToEmail": "selected_extra@outlook.com",
+                    "forwardToEmails": ["first_box@gmail.com", "primary_owner@icloud.com"],
+                    "host": "icloud.com",
+                    "encryptedCookies": "",
+                    "status": "active",
+                    "createdAt": "2026-12-25T00:00:00Z"
+                }
+            },
+            "aliasesByAccount": {}
+        }),
+    )
+    .unwrap();
+    let hme_ws = icloud_hme::get_icloud_hme_workspace(&db, &icloud_hme::global_runtime());
+    assert_eq!(hme_ws.accounts.len(), 1);
+    assert_eq!(
+        hme_ws.accounts[0].forward_to_emails,
+        vec![
+            "first_box@gmail.com".to_string(),
+            "primary_owner@icloud.com".to_string(),
+            "selected_extra@outlook.com".to_string(),
+        ]
+    );
+    let view_json = serde_json::to_value(&hme_ws.accounts[0]).unwrap();
+    assert!(
+        view_json.get("forwardToEmails").and_then(|v| v.as_array()).is_some(),
+        "ICloudHmeAccountView 必须按 camelCase 序列化为 forwardToEmails"
+    );
+
+    // 2. 校验 4 款内置官方 JS 插件脚本全部支持 ctx.locale 与完整 8 国语言字典
+    let catalog = plugins::builtin_official_marketplace();
+    let target_script_ids = [
+        "official.reader-phishing-inspector",
+        "official.reader-asset-harvester",
+        "official.reader-clean-markdown",
+        "official.batch-domain-health-report",
+    ];
+    let required_locales = ["zh-CN", "zh-TW", "en", "ja", "ko", "ru", "es", "fr"];
+    for pid in target_script_ids {
+        let mf = catalog
+            .iter()
+            .find(|m| m.id == pid)
+            .unwrap_or_else(|| panic!("missing builtin plugin {pid}"));
+        assert!(
+            mf.script_code.contains("ctx.locale"),
+            "插件 {pid} 脚本必须读取 ctx.locale"
+        );
+        for loc in required_locales {
+            assert!(
+                mf.script_code.contains(&format!("\"{loc}\"")),
+                "插件 {pid} 脚本缺少语种 {loc} 字典定义"
+            );
+        }
+    }
+
+    // 3. 验证已安装官方插件磁盘旧版 main.js 与旧版 manifest.json 自动静默热同步
+    plugins::install_marketplace_plugin(&db, &paths, "official.reader-phishing-inspector").unwrap();
+    let mut custom_settings = std::collections::HashMap::new();
+    custom_settings.insert("strictShortUrl".to_string(), json!(false));
+    plugins::save_installed_plugin_settings(
+        &db,
+        &paths,
+        "official.reader-phishing-inspector",
+        custom_settings,
+    )
+    .unwrap();
+
+    let installed_dir = paths.plugins_dir.join("official.reader-phishing-inspector");
+    let main_js_path = installed_dir.join("main.js");
+    let manifest_path = installed_dir.join("manifest.json");
+
+    // 模拟老用户升级前磁盘残留的旧版单语言脚本与旧版版本号 1.0.0
+    std::fs::write(&main_js_path, "// legacy single-locale script\nfunction run(ctx) { return { title: 'legacy' }; }").unwrap();
+    let mut old_mf: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(&manifest_path).unwrap()).unwrap();
+    old_mf["version"] = json!("1.0.0");
+    std::fs::write(
+        &manifest_path,
+        serde_json::to_string_pretty(&old_mf).unwrap(),
+    )
+    .unwrap();
+
+    // 加载工作台快照时自动静默热同步落盘文件，并完整保留用户原有设置
+    let synced_snap = plugins::get_plugin_workspace_snapshot(&db, &paths).unwrap();
+    let synced_view = synced_snap
+        .installed
+        .iter()
+        .find(|p| p.manifest.id == "official.reader-phishing-inspector")
+        .expect("installed official plugin present");
+    assert_eq!(synced_view.manifest.version, "1.2.0");
+    assert!(!synced_view.has_update);
+    assert!(synced_view.manifest.script_code.contains("ctx.locale"));
+    assert_eq!(
+        synced_view
+            .settings
+            .get("strictShortUrl")
+            .and_then(|v| v.as_bool()),
+        Some(false),
+        "自动热同步官方脚本时不得丢失用户已保存的插件配置"
+    );
+
+    let disk_js_after = std::fs::read_to_string(&main_js_path).unwrap();
+    assert!(
+        disk_js_after.contains("ctx.locale") && disk_js_after.contains("\"ru\"") && disk_js_after.contains("\"fr\""),
+        "磁盘 main.js 必须已被自动热同步覆写为最新 8 语脚本"
+    );
+    let disk_mf_after: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(&manifest_path).unwrap()).unwrap();
+    assert_eq!(
+        disk_mf_after.get("version").and_then(|v| v.as_str()),
+        Some("1.2.0"),
+        "磁盘 manifest.json 版本号必须已自动同步至最新内置版本"
+    );
 }

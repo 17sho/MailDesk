@@ -1,5 +1,5 @@
 import { api } from "./api";
-import { tr } from "./i18n/core";
+import { getCurrentLocale, tr } from "./i18n/core";
 import type {
   EmailAccount,
   InstalledPluginView,
@@ -324,6 +324,7 @@ self.onmessage = async function(ev) {
       worker.postMessage({
         pluginId: plugin.manifest.id,
         pluginName: plugin.manifest.name,
+        locale: getCurrentLocale(),
         settings: plugin.settings || {},
         message: safeMessage,
         accounts: safeAccounts,

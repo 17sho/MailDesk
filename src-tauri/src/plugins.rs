@@ -961,7 +961,7 @@ pub fn builtin_official_marketplace() -> Vec<PluginManifest> {
         PluginManifest {
             id: "official.reader-phishing-inspector".to_string(),
             name: "邮件安全与钓鱼伪造深度鉴定".to_string(),
-            version: "1.1.0".to_string(),
+            version: "1.2.0".to_string(),
             author: "MailDesk 官方安全组".to_string(),
             description: "在邮件阅读器工具栏添加「安全鉴定」按钮，一键检测发件人显示名冒充、超链接与锚文本域名背离、Punycode 同形异义域名、明文 HTTP 表单与诱导话术。".to_string(),
             category: "reader_action".to_string(),
@@ -990,7 +990,7 @@ pub fn builtin_official_marketplace() -> Vec<PluginManifest> {
         PluginManifest {
             id: "official.reader-asset-harvester".to_string(),
             name: "正文网址 / 邮箱 / 卡密令牌全提取器".to_string(),
-            version: "1.2.0".to_string(),
+            version: "1.3.0".to_string(),
             author: "MailDesk 官方团队".to_string(),
             description: "在邮件阅读器内一键提取当前邮件包含的全部网址链接、邮箱地址、兑换码/序列号 (XXXX-XXXX-XXXX) 与 IPv4 地址，支持去跟踪参数与一键复制。".to_string(),
             category: "reader_action".to_string(),
@@ -1019,7 +1019,7 @@ pub fn builtin_official_marketplace() -> Vec<PluginManifest> {
         PluginManifest {
             id: "official.reader-clean-markdown".to_string(),
             name: "净化追踪器并导出纯净 Markdown".to_string(),
-            version: "1.0.3".to_string(),
+            version: "1.1.0".to_string(),
             author: "MailDesk 官方团队".to_string(),
             description: "剥离 HTML 邮件中的隐形追踪像素、冗余嵌套表格与广告样式，将当前邮件整理为带元信息头的干净 Markdown 笔记，方便粘贴至 Notion / Obsidian。".to_string(),
             category: "reader_action".to_string(),
@@ -1048,7 +1048,7 @@ pub fn builtin_official_marketplace() -> Vec<PluginManifest> {
         PluginManifest {
             id: "official.batch-domain-health-report".to_string(),
             name: "邮箱资产域名分布与健康度诊断报表".to_string(),
-            version: "1.1.0".to_string(),
+            version: "1.2.0".to_string(),
             author: "MailDesk 官方团队".to_string(),
             description: "一键盘点工作台全部邮箱账号，按域名后缀、收信协议 (Graph/IMAP/POP3)、OAuth2 覆盖率、健康存活率与收码产出量生成完整分析报表及异常号清单。".to_string(),
             category: "batch_tool".to_string(),
@@ -1080,11 +1080,234 @@ pub fn builtin_official_marketplace() -> Vec<PluginManifest> {
     ]
 }
 
-const SCRIPT_PHISHING_INSPECTOR: &str = r######"// MailDesk 官方阅读器安全鉴定插件 (运行于隔离 Web Worker 沙箱)
+const SCRIPT_PHISHING_INSPECTOR: &str = r######"// MailDesk 官方阅读器安全鉴定插件 (运行于隔离 Web Worker 沙箱，支持 8 国语言自适应)
+function pickLocale(ctx) {
+  const raw = String((ctx && ctx.locale) || "zh-CN").trim();
+  if (raw === "zh-TW" || raw === "zh-HK" || raw === "zh-MO") return "zh-TW";
+  if (raw === "zh-CN" || raw === "en" || raw === "ja" || raw === "ko" || raw === "ru" || raw === "es" || raw === "fr") return raw;
+  const low = raw.toLowerCase();
+  if (low.startsWith("zh-tw") || low.startsWith("zh-hk") || low.includes("hant")) return "zh-TW";
+  if (low.startsWith("zh")) return "zh-CN";
+  if (low.startsWith("ja")) return "ja";
+  if (low.startsWith("ko")) return "ko";
+  if (low.startsWith("ru")) return "ru";
+  if (low.startsWith("es")) return "es";
+  if (low.startsWith("fr")) return "fr";
+  if (low.startsWith("en")) return "en";
+  return "zh-CN";
+}
+
+function getDict(loc) {
+  const dicts = {
+    "zh-CN": {
+      unknown: "未知",
+      punyLabel: "Punycode 同形域名",
+      ipLabel: "裸 IP 直连链接",
+      shortLabel: "短网址跳转",
+      badgeHigh: "高危",
+      badgeWarn: "注意",
+      lvlSafe: "安全可信",
+      lvlSuspect: "存在疑点",
+      lvlDanger: "高危预警",
+      spoof: (fake, real) => "⚠️ **显示名伪造警告**：发件人显示名中包含 `" + fake + "`，但真实发件域名为 `" + real + "`",
+      puny: (n) => "🚨 发现 **" + n + "** 个 `xn--` Punycode 同形异义伪装域名链接",
+      ip: (n) => "🚨 发现 **" + n + "** 个直接使用裸 IPv4 地址的可疑链接",
+      http: (n) => "⚠️ 包含 **" + n + "** 个未加密的明文 `http://` 链接",
+      short: (n) => "⚠️ 包含 **" + n + "** 个隐藏真实落地页的短网址链接",
+      form: "🚨 邮件 HTML 内嵌 `<form>` 表单提交标签，切勿在邮件内直接输入密码",
+      urgent: "⚠️ 检测到紧迫性恐吓/诱导点击特征词，请核对官方域名",
+      clean: (dom, n) => "✅ 发件域名 `" + dom + "` 与正文 `" + n + "` 条链接未发现伪造或钓鱼特征。",
+      mdTitle: "### 🛡️ 邮件安全深度鉴定报告",
+      mdScore: (s, l) => "- **综合安全评分**：**" + s + " / 100**（" + l + "）",
+      mdSender: (a) => "- **真实发件地址**：`" + a + "`",
+      mdLinks: (n) => "- **扫描外部链接**：共 `" + n + "` 条",
+      mdFindings: "#### 检测结论",
+      title: (s, l) => "安全评分 " + s + "/100 · " + l,
+    },
+    "zh-TW": {
+      unknown: "未知",
+      punyLabel: "Punycode 同形網域",
+      ipLabel: "裸 IP 直連連結",
+      shortLabel: "短網址跳轉",
+      badgeHigh: "高危",
+      badgeWarn: "注意",
+      lvlSafe: "安全可信",
+      lvlSuspect: "存在疑點",
+      lvlDanger: "高危預警",
+      spoof: (fake, real) => "⚠️ **顯示名稱偽造警告**：寄件者顯示名稱包含 `" + fake + "`，但真實寄件網域為 `" + real + "`",
+      puny: (n) => "🚨 發現 **" + n + "** 個 `xn--` Punycode 同形異義偽裝網域連結",
+      ip: (n) => "🚨 發現 **" + n + "** 個直接使用裸 IPv4 位址的可疑連結",
+      http: (n) => "⚠️ 包含 **" + n + "** 個未加密的明文 `http://` 連結",
+      short: (n) => "⚠️ 包含 **" + n + "** 個隱藏真實目標頁的短網址連結",
+      form: "🚨 郵件 HTML 內嵌 `<form>` 表單提交標籤，切勿在郵件內直接輸入密碼",
+      urgent: "⚠️ 偵測到緊迫性恐嚇／誘導點擊特徵詞，請核對官方網域",
+      clean: (dom, n) => "✅ 寄件網域 `" + dom + "` 與內文 `" + n + "` 條連結未發現偽造或釣魚特徵。",
+      mdTitle: "### 🛡️ 郵件安全深度鑑定報告",
+      mdScore: (s, l) => "- **綜合安全評分**：**" + s + " / 100**（" + l + "）",
+      mdSender: (a) => "- **真實寄件位址**：`" + a + "`",
+      mdLinks: (n) => "- **掃描外部連結**：共 `" + n + "` 條",
+      mdFindings: "#### 檢測結論",
+      title: (s, l) => "安全評分 " + s + "/100 · " + l,
+    },
+    "en": {
+      unknown: "unknown",
+      punyLabel: "Punycode Homograph Domain",
+      ipLabel: "Direct IP URL",
+      shortLabel: "Shortened URL",
+      badgeHigh: "HIGH",
+      badgeWarn: "WARN",
+      lvlSafe: "Trusted",
+      lvlSuspect: "Suspicious",
+      lvlDanger: "High Risk",
+      spoof: (fake, real) => "⚠️ **Display Name Spoofing**: Display name contains `" + fake + "`, while actual sender domain is `" + real + "`",
+      puny: (n) => "🚨 Detected **" + n + "** `xn--` Punycode homograph domain link(s)",
+      ip: (n) => "🚨 Detected **" + n + "** suspicious raw IPv4 link(s)",
+      http: (n) => "⚠️ Contains **" + n + "** unencrypted `http://` link(s)",
+      short: (n) => "⚠️ Contains **" + n + "** shortened URL(s) hiding final destination",
+      form: "🚨 Embedded HTML `<form>` detected — never enter passwords directly inside an email",
+      urgent: "⚠️ Urgent or coercive phishing phrasing detected; verify the official domain carefully",
+      clean: (dom, n) => "✅ No spoofing or phishing indicators found across sender domain `" + dom + "` and `" + n + "` link(s).",
+      mdTitle: "### 🛡️ Email Security & Phishing Inspection Report",
+      mdScore: (s, l) => "- **Security Score**: **" + s + " / 100** (" + l + ")",
+      mdSender: (a) => "- **Actual Sender**: `" + a + "`",
+      mdLinks: (n) => "- **External Links Scanned**: `" + n + "`",
+      mdFindings: "#### Findings",
+      title: (s, l) => "Security Score " + s + "/100 · " + l,
+    },
+    "ja": {
+      unknown: "不明",
+      punyLabel: "Punycode 同形ドメイン",
+      ipLabel: "生 IP アドレス URL",
+      shortLabel: "短縮 URL",
+      badgeHigh: "高危険",
+      badgeWarn: "注意",
+      lvlSafe: "安全",
+      lvlSuspect: "要注意",
+      lvlDanger: "高リスク警告",
+      spoof: (fake, real) => "⚠️ **表示名なりすまし警告**：表示名に `" + fake + "` が含まれていますが、実際の送信元ドメインは `" + real + "` です",
+      puny: (n) => "🚨 **" + n + "** 件の `xn--` Punycode 偽装ドメインリンクを検出",
+      ip: (n) => "🚨 **" + n + "** 件の直接 IPv4 アドレスを使用した不審なリンクを検出",
+      http: (n) => "⚠️ **" + n + "** 件の暗号化されていない `http://` リンクが含まれています",
+      short: (n) => "⚠️ **" + n + "** 件の遷移先を隠蔽する短縮 URL が含まれています",
+      form: "🚨 HTML 内に `<form>` タグが埋め込まれています。メール内でパスワードを入力しないでください",
+      urgent: "⚠️ 緊急性を煽るフィッシング特有の誘導表現を検出しました。公式ドメインをご確認ください",
+      clean: (dom, n) => "✅ 送信元ドメイン `" + dom + "` および本文内のリンク `" + n + "` 件にフィッシングの兆候は見つかりませんでした。",
+      mdTitle: "### 🛡️ メールセキュリティ・フィッシング詳細検査レポート",
+      mdScore: (s, l) => "- **総合セキュリティスコア**：**" + s + " / 100**（" + l + "）",
+      mdSender: (a) => "- **実際の送信元アドレス**：`" + a + "`",
+      mdLinks: (n) => "- **スキャン済み外部リンク**：計 `" + n + "` 件",
+      mdFindings: "#### 検査結果",
+      title: (s, l) => "安全スコア " + s + "/100 · " + l,
+    },
+    "ko": {
+      unknown: "알 수 없음",
+      punyLabel: "Punycode 동형 도메인",
+      ipLabel: "직접 IP 링크",
+      shortLabel: "단축 URL",
+      badgeHigh: "고위험",
+      badgeWarn: "주의",
+      lvlSafe: "안전함",
+      lvlSuspect: "의심됨",
+      lvlDanger: "고위험 경고",
+      spoof: (fake, real) => "⚠️ **표시 이름 위조 경고**: 표시 이름에 `" + fake + "` 이(가) 포함되어 있으나 실제 발신 도메인은 `" + real + "` 입니다",
+      puny: (n) => "🚨 **" + n + "**개의 `xn--` Punycode 위장 도메인 링크 발견",
+      ip: (n) => "🚨 **" + n + "**개의 원시 IPv4 주소를 사용하는 의심스러운 링크 발견",
+      http: (n) => "⚠️ **" + n + "**개의 암호화되지 않은 `http://` 링크 포함",
+      short: (n) => "⚠️ **" + n + "**개의 실제 목적지를 숨기는 단축 URL 포함",
+      form: "🚨 메일 HTML에 `<form>` 태그가 포함되어 있습니다. 메일 내에서 비밀번호를 직접 입력하지 마세요",
+      urgent: "⚠️ 긴급성을 강조하는 피싱 유도 문구가 감지되었습니다. 공식 도메인을 확인하세요",
+      clean: (dom, n) => "✅ 발신 도메인 `" + dom + "` 및 본문 링크 `" + n + "`개에서 위조나 피싱 징후가 발견되지 않았습니다.",
+      mdTitle: "### 🛡️ 이메일 보안 및 피싱 정밀 진단 보고서",
+      mdScore: (s, l) => "- **종합 보안 점수**: **" + s + " / 100** (" + l + ")",
+      mdSender: (a) => "- **실제 발신 주소**: `" + a + "`",
+      mdLinks: (n) => "- **검사한 외부 링크**: 총 `" + n + "`개",
+      mdFindings: "#### 진단 결론",
+      title: (s, l) => "보안 점수 " + s + "/100 · " + l,
+    },
+    "ru": {
+      unknown: "неизвестно",
+      punyLabel: "Punycode-домен",
+      ipLabel: "Прямая IP-ссылка",
+      shortLabel: "Короткая ссылка",
+      badgeHigh: "ОПАСНО",
+      badgeWarn: "ВНИМ.",
+      lvlSafe: "Безопасно",
+      lvlSuspect: "Подозрительно",
+      lvlDanger: "Высокий риск",
+      spoof: (fake, real) => "⚠️ **Подмена имени отправителя**: отображаемое имя содержит `" + fake + "`, но реальный домен — `" + real + "`",
+      puny: (n) => "🚨 Обнаружено **" + n + "** ссылок с Punycode-доменами (`xn--`)",
+      ip: (n) => "🚨 Обнаружено **" + n + "** подозрительных ссылок с прямым IPv4-адресом",
+      http: (n) => "⚠️ Содержит **" + n + "** незашифрованных ссылок `http://`",
+      short: (n) => "⚠️ Содержит **" + n + "** сокращённых ссылок, скрывающих конечный адрес",
+      form: "🚨 В HTML письма встроена форма `<form>` — никогда не вводите пароли прямо в письме",
+      urgent: "⚠️ Обнаружены тревожные/принуждающие фишинговые фразы; проверьте официальный домен",
+      clean: (dom, n) => "✅ Признаков подделки или фишинга для домена `" + dom + "` и `" + n + "` ссылок не обнаружено.",
+      mdTitle: "### 🛡️ Отчёт проверки безопасности и антифишинга",
+      mdScore: (s, l) => "- **Оценка безопасности**: **" + s + " / 100** (" + l + ")",
+      mdSender: (a) => "- **Реальный отправитель**: `" + a + "`",
+      mdLinks: (n) => "- **Проверено внешних ссылок**: `" + n + "`",
+      mdFindings: "#### Результаты проверки",
+      title: (s, l) => "Безопасность " + s + "/100 · " + l,
+    },
+    "es": {
+      unknown: "desconocido",
+      punyLabel: "Dominio homógrafo Punycode",
+      ipLabel: "Enlace IP directo",
+      shortLabel: "URL acortada",
+      badgeHigh: "ALTO",
+      badgeWarn: "AVISO",
+      lvlSafe: "Seguro",
+      lvlSuspect: "Sospechoso",
+      lvlDanger: "Alto riesgo",
+      spoof: (fake, real) => "⚠️ **Suplantación de nombre**: el nombre visible incluye `" + fake + "`, pero el dominio real es `" + real + "`",
+      puny: (n) => "🚨 Se detectaron **" + n + "** enlace(s) con dominio homógrafo Punycode (`xn--`)",
+      ip: (n) => "🚨 Se detectaron **" + n + "** enlace(s) sospechosos con dirección IPv4 directa",
+      http: (n) => "⚠️ Contiene **" + n + "** enlace(s) `http://` sin cifrar",
+      short: (n) => "⚠️ Contiene **" + n + "** URL(s) acortadas que ocultan el destino real",
+      form: "🚨 Etiqueta `<form>` incrustada en el HTML — nunca introduzca contraseñas dentro del correo",
+      urgent: "⚠️ Se detectó lenguaje urgente o coercitivo típico de phishing; verifique el dominio oficial",
+      clean: (dom, n) => "✅ Sin indicios de phishing en el dominio `" + dom + "` ni en `" + n + "` enlace(s).",
+      mdTitle: "### 🛡️ Informe de inspección de seguridad y phishing",
+      mdScore: (s, l) => "- **Puntuación de seguridad**: **" + s + " / 100** (" + l + ")",
+      mdSender: (a) => "- **Remitente real**: `" + a + "`",
+      mdLinks: (n) => "- **Enlaces externos analizados**: `" + n + "`",
+      mdFindings: "#### Conclusiones",
+      title: (s, l) => "Seguridad " + s + "/100 · " + l,
+    },
+    "fr": {
+      unknown: "inconnu",
+      punyLabel: "Domaine homographe Punycode",
+      ipLabel: "Lien IP direct",
+      shortLabel: "URL raccourcie",
+      badgeHigh: "ÉLEVÉ",
+      badgeWarn: "INFO",
+      lvlSafe: "Fiable",
+      lvlSuspect: "Suspect",
+      lvlDanger: "Risque élevé",
+      spoof: (fake, real) => "⚠️ **Usurpation du nom d'affichage** : le nom contient `" + fake + "`, mais le domaine réel est `" + real + "`",
+      puny: (n) => "🚨 **" + n + "** lien(s) de domaine homographe Punycode (`xn--`) détecté(s)",
+      ip: (n) => "🚨 **" + n + "** lien(s) suspect(s) utilisant une adresse IPv4 brute détecté(s)",
+      http: (n) => "⚠️ Contient **" + n + "** lien(s) `http://` non chiffré(s)",
+      short: (n) => "⚠️ Contient **" + n + "** URL raccourcie(s) masquant la destination finale",
+      form: "🚨 Balise `<form>` intégrée dans le HTML — ne saisissez jamais de mot de passe dans un e-mail",
+      urgent: "⚠️ Formulation d'urgence typique d'hameçonnage détectée ; vérifiez le domaine officiel",
+      clean: (dom, n) => "✅ Aucun indice d'hameçonnage détecté sur le domaine `" + dom + "` et `" + n + "` lien(s).",
+      mdTitle: "### 🛡️ Rapport d'inspection de sécurité et anti-phishing",
+      mdScore: (s, l) => "- **Score de sécurité** : **" + s + " / 100** (" + l + ")",
+      mdSender: (a) => "- **Expéditeur réel** : `" + a + "`",
+      mdLinks: (n) => "- **Liens externes analysés** : `" + n + "`",
+      mdFindings: "#### Conclusions",
+      title: (s, l) => "Score sécurité " + s + "/100 · " + l,
+    },
+  };
+  return dicts[loc] || dicts["zh-CN"];
+}
+
 function run(ctx) {
-  const msg = ctx.message || {};
+  const t = getDict(pickLocale(ctx));
+  const msg = (ctx && ctx.message) || {};
   const summary = msg.summary || {};
-  const settings = ctx.settings || {};
+  const settings = (ctx && ctx.settings) || {};
   const senderAddr = String(summary.sender || "").trim().toLowerCase();
   const senderName = String(summary.senderName || "").trim();
   const subject = String(summary.subject || "");
@@ -1099,7 +1322,7 @@ function run(ctx) {
   const emailInDisplayName = senderName.match(/[a-z0-9._%+-]+@([a-z0-9.-]+\.[a-z]{2,})/i);
   if (emailInDisplayName && emailInDisplayName[1].toLowerCase() !== senderDomain) {
     score -= 35;
-    findings.push("⚠️ **显示名伪造警告**：发件人显示名中包含 `" + emailInDisplayName[0] + "`，但真实发件域名为 `" + (senderDomain || "未知") + "`");
+    findings.push(t.spoof(emailInDisplayName[0], senderDomain || t.unknown));
   }
 
   const urlRe = /https?:\/\/[^\s"'<>)\]]+/gi;
@@ -1118,62 +1341,62 @@ function run(ctx) {
       if (u.protocol === "http:") httpCount++;
       if (h.includes("xn--")) {
         punyCount++;
-        items.push({ label: "Punycode 同形域名", value: u.origin, badge: "高危" });
+        items.push({ label: t.punyLabel, value: u.origin, badge: t.badgeHigh });
       }
       if (/^\d{1,3}(\.\d{1,3}){3}$/.test(h)) {
         ipUrlCount++;
-        items.push({ label: "裸 IP 直连链接", value: raw.slice(0, 120), badge: "高危" });
+        items.push({ label: t.ipLabel, value: raw.slice(0, 120), badge: t.badgeHigh });
       }
       if (settings.strictShortUrl !== false && shortHosts.has(h)) {
         shortCount++;
-        items.push({ label: "短网址跳转", value: raw.slice(0, 120), badge: "注意" });
+        items.push({ label: t.shortLabel, value: raw.slice(0, 120), badge: t.badgeWarn });
       }
     } catch (_) {}
   }
 
   if (punyCount > 0) {
     score -= 30;
-    findings.push("🚨 发现 **" + punyCount + "** 个 `xn--` Punycode 同形异义伪装域名链接");
+    findings.push(t.puny(punyCount));
   }
   if (ipUrlCount > 0) {
     score -= 25;
-    findings.push("🚨 发现 **" + ipUrlCount + "** 个直接使用裸 IPv4 地址的可疑链接");
+    findings.push(t.ip(ipUrlCount));
   }
   if (httpCount > 0) {
     score -= 10;
-    findings.push("⚠️ 包含 **" + httpCount + "** 个未加密的明文 `http://` 链接");
+    findings.push(t.http(httpCount));
   }
   if (shortCount > 0) {
     score -= 12;
-    findings.push("⚠️ 包含 **" + shortCount + "** 个隐藏真实落地页的短网址链接");
+    findings.push(t.short(shortCount));
   }
   if (/<form\b/i.test(html)) {
     score -= 25;
-    findings.push("🚨 邮件 HTML 内嵌 `<form>` 表单提交标签，切勿在邮件内直接输入密码");
+    findings.push(t.form);
   }
-  if (/(urgent|suspended|verify your account immediately|账号异常冻结|立即验证否则停用)/i.test(subject + " " + text)) {
+  if (/(urgent|suspended|verify your account immediately|账号异常冻结|立即验证否则停用|帳號異常凍結|アカウントが停止|계정이 정지)/i.test(subject + " " + text)) {
     score -= 12;
-    findings.push("⚠️ 检测到紧迫性恐吓/诱导点击特征词，请核对官方域名");
+    findings.push(t.urgent);
   }
 
   score = Math.max(0, Math.min(100, score));
-  const level = score >= 85 ? "安全可信" : score >= 60 ? "存在疑点" : "高危预警";
+  const level = score >= 85 ? t.lvlSafe : score >= 60 ? t.lvlSuspect : t.lvlDanger;
   if (findings.length === 0) {
-    findings.push("✅ 发件域名 `" + (senderDomain || "未知") + "` 与正文 `" + rawUrls.length + "` 条链接未发现伪造或钓鱼特征。");
+    findings.push(t.clean(senderDomain || t.unknown, rawUrls.length));
   }
 
   const md = [
-    "### 🛡️ 邮件安全深度鉴定报告",
-    "- **综合安全评分**：**" + score + " / 100**（" + level + "）",
-    "- **真实发件地址**：`" + (senderAddr || "未知") + "`",
-    "- **扫描外部链接**：共 `" + rawUrls.length + "` 条",
+    t.mdTitle,
+    t.mdScore(score, level),
+    t.mdSender(senderAddr || t.unknown),
+    t.mdLinks(rawUrls.length),
     "",
-    "#### 检测结论",
+    t.mdFindings,
     ...findings.map((f) => "- " + f),
   ].join("\n");
 
   return {
-    title: "安全评分 " + score + "/100 · " + level,
+    title: t.title(score, level),
     badge: level,
     summary: findings[0].replace(/\*\*/g, ""),
     markdown: md,
@@ -1183,7 +1406,109 @@ function run(ctx) {
 }
 "######;
 
-const SCRIPT_ASSET_HARVESTER: &str = r######"// MailDesk 官方正文资产全提取器 (运行于隔离 Web Worker 沙箱)
+const SCRIPT_ASSET_HARVESTER: &str = r######"// MailDesk 官方正文资产全提取器 (运行于隔离 Web Worker 沙箱，支持 8 国语言自适应)
+function pickLocale(ctx) {
+  const raw = String((ctx && ctx.locale) || "zh-CN").trim();
+  if (raw === "zh-TW" || raw === "zh-HK" || raw === "zh-MO") return "zh-TW";
+  if (raw === "zh-CN" || raw === "en" || raw === "ja" || raw === "ko" || raw === "ru" || raw === "es" || raw === "fr") return raw;
+  const low = raw.toLowerCase();
+  if (low.startsWith("zh-tw") || low.startsWith("zh-hk") || low.includes("hant")) return "zh-TW";
+  if (low.startsWith("zh")) return "zh-CN";
+  if (low.startsWith("ja")) return "ja";
+  if (low.startsWith("ko")) return "ko";
+  if (low.startsWith("ru")) return "ru";
+  if (low.startsWith("es")) return "es";
+  if (low.startsWith("fr")) return "fr";
+  if (low.startsWith("en")) return "en";
+  return "zh-CN";
+}
+
+function getDict(loc) {
+  const dicts = {
+    "zh-CN": {
+      keyLabel: "卡密 / 令牌",
+      urlLabel: "网页链接",
+      mailLabel: "邮箱地址",
+      title: (n) => "已提取 " + n + " 项正文数据资产",
+      badge: (n) => n + " 项",
+      summary: (u, e, k) => "链接 " + u + " 条 · 邮箱 " + e + " 个 · 卡密/令牌 " + k + " 个",
+      emptyMd: "当前邮件正文中未发现可提取的网页链接、卡密序列号或邮箱地址。",
+      foundMd: (u, e, k) => "共提取到 **" + u + "** 条有效链接、**" + e + "** 个邮箱地址、**" + k + "** 个卡密/序列号（点击下方任一条目可直接复制）：",
+    },
+    "zh-TW": {
+      keyLabel: "序號 / 權杖",
+      urlLabel: "網頁連結",
+      mailLabel: "信箱位址",
+      title: (n) => "已擷取 " + n + " 項內文資料資產",
+      badge: (n) => n + " 項",
+      summary: (u, e, k) => "連結 " + u + " 條 · 信箱 " + e + " 個 · 序號/權杖 " + k + " 個",
+      emptyMd: "目前郵件內文中未發現可擷取的網頁連結、序號或信箱位址。",
+      foundMd: (u, e, k) => "共擷取到 **" + u + "** 條有效連結、**" + e + "** 個信箱位址、**" + k + "** 個序號／權杖（點擊下方任一項目可直接複製）：",
+    },
+    "en": {
+      keyLabel: "Key / Token",
+      urlLabel: "Web URL",
+      mailLabel: "Email Address",
+      title: (n) => "Extracted " + n + " Data Asset(s)",
+      badge: (n) => n + " items",
+      summary: (u, e, k) => "URLs: " + u + " · Emails: " + e + " · Keys/Tokens: " + k,
+      emptyMd: "No extractable web links, license keys/tokens, or email addresses were found in this message.",
+      foundMd: (u, e, k) => "Extracted **" + u + "** valid URL(s), **" + e + "** email address(es), and **" + k + "** key(s)/token(s) (click any item below to copy):",
+    },
+    "ja": {
+      keyLabel: "キー / トークン",
+      urlLabel: "Web リンク",
+      mailLabel: "メールアドレス",
+      title: (n) => "本文から " + n + " 件のデータ資産を抽出",
+      badge: (n) => n + " 件",
+      summary: (u, e, k) => "リンク " + u + " 件 · メール " + e + " 件 · キー/トークン " + k + " 件",
+      emptyMd: "このメール本文からは抽出可能な Web リンク、シリアルキー、メールアドレスが見つかりませんでした。",
+      foundMd: (u, e, k) => "有効なリンク **" + u + "** 件、メールアドレス **" + e + "** 件、キー／シリアル **" + k + "** 件を抽出しました（項目をクリックしてコピー）：",
+    },
+    "ko": {
+      keyLabel: "키 / 토큰",
+      urlLabel: "웹 링크",
+      mailLabel: "이메일 주소",
+      title: (n) => "본문 데이터 자산 " + n + "개 추출 완료",
+      badge: (n) => n + "개",
+      summary: (u, e, k) => "링크 " + u + "개 · 이메일 " + e + "개 · 키/토큰 " + k + "개",
+      emptyMd: "현재 메일 본문에서 추출 가능한 웹 링크, 시리얼 키 또는 이메일 주소를 찾지 못했습니다.",
+      foundMd: (u, e, k) => "유효 링크 **" + u + "**개, 이메일 주소 **" + e + "**개, 키/시리얼 **" + k + "**개를 추출했습니다 (아래 항목을 클릭하여 복사):",
+    },
+    "ru": {
+      keyLabel: "Ключ / Токен",
+      urlLabel: "Веб-ссылка",
+      mailLabel: "Эл. почта",
+      title: (n) => "Извлечено элементов из письма: " + n,
+      badge: (n) => n + " шт.",
+      summary: (u, e, k) => "Ссылки: " + u + " · Почта: " + e + " · Ключи/токены: " + k,
+      emptyMd: "В тексте письма не найдено ссылок, серийных ключей или адресов эл. почты.",
+      foundMd: (u, e, k) => "Извлечено **" + u + "** ссылок, **" + e + "** адресов эл. почты и **" + k + "** ключей/токенов (нажмите на элемент для копирования):",
+    },
+    "es": {
+      keyLabel: "Clave / Token",
+      urlLabel: "Enlace web",
+      mailLabel: "Correo electrónico",
+      title: (n) => "Se extrajeron " + n + " recurso(s) del mensaje",
+      badge: (n) => n + " elem.",
+      summary: (u, e, k) => "Enlaces: " + u + " · Correos: " + e + " · Claves/Tokens: " + k,
+      emptyMd: "No se encontraron enlaces web, claves de serie ni direcciones de correo en este mensaje.",
+      foundMd: (u, e, k) => "Se extrajeron **" + u + "** enlace(s), **" + e + "** correo(s) y **" + k + "** clave(s)/token(s) (haga clic en cualquier elemento para copiar):",
+    },
+    "fr": {
+      keyLabel: "Clé / Jeton",
+      urlLabel: "Lien Web",
+      mailLabel: "Adresse e-mail",
+      title: (n) => n + " élément(s) extrait(s) du message",
+      badge: (n) => n + " élém.",
+      summary: (u, e, k) => "Liens : " + u + " · E-mails : " + e + " · Clés/Jetons : " + k,
+      emptyMd: "Aucun lien web, jeton/numéro de série ni adresse e-mail n'a été trouvé dans ce message.",
+      foundMd: (u, e, k) => "**" + u + "** lien(s), **" + e + "** adresse(s) e-mail et **" + k + "** clé(s)/jeton(s) extraits (cliquez sur un élément pour le copier) :",
+    },
+  };
+  return dicts[loc] || dicts["zh-CN"];
+}
+
 function cleanUrl(raw, stripUtm) {
   let s = raw.replace(/&amp;/g, "&").replace(/[.,;:!?)>\]]+$/, "");
   if (!stripUtm) return s;
@@ -1201,9 +1526,10 @@ function cleanUrl(raw, stripUtm) {
 }
 
 function run(ctx) {
-  const msg = ctx.message || {};
+  const t = getDict(pickLocale(ctx));
+  const msg = (ctx && ctx.message) || {};
   const summary = msg.summary || {};
-  const stripUtm = (ctx.settings || {}).stripTrackingParams !== false;
+  const stripUtm = ((ctx && ctx.settings) || {}).stripTrackingParams !== false;
   const source = [
     String(summary.subject || ""),
     String(msg.textBody || ""),
@@ -1232,26 +1558,96 @@ function run(ctx) {
   ).slice(0, 30);
 
   const items = [
-    ...serials.map((v) => ({ label: "卡密 / 令牌", value: v, badge: "KEY" })),
-    ...urls.map((v) => ({ label: "网页链接", value: v, badge: "URL" })),
-    ...emails.map((v) => ({ label: "邮箱地址", value: v, badge: "MAIL" })),
+    ...serials.map((v) => ({ label: t.keyLabel, value: v, badge: "KEY" })),
+    ...urls.map((v) => ({ label: t.urlLabel, value: v, badge: "URL" })),
+    ...emails.map((v) => ({ label: t.mailLabel, value: v, badge: "MAIL" })),
   ];
 
   const allLines = items.map((it) => "[" + it.badge + "] " + it.value).join("\n");
   return {
-    title: "已提取 " + items.length + " 项正文数据资产",
-    badge: items.length + " 项",
-    summary: "链接 " + urls.length + " 条 · 邮箱 " + emails.length + " 个 · 卡密/令牌 " + serials.length + " 个",
+    title: t.title(items.length),
+    badge: t.badge(items.length),
+    summary: t.summary(urls.length, emails.length, serials.length),
     markdown: items.length === 0
-      ? "当前邮件正文中未发现可提取的网页链接、卡密序列号或邮箱地址。"
-      : "共提取到 **" + urls.length + "** 条有效链接、**" + emails.length + "** 个邮箱地址、**" + serials.length + "** 个卡密/序列号（点击下方任一条目可直接复制）：",
+      ? t.emptyMd
+      : t.foundMd(urls.length, emails.length, serials.length),
     items,
     copyText: allLines,
   };
 }
 "######;
 
-const SCRIPT_CLEAN_MARKDOWN: &str = r######"// MailDesk 官方净化追踪器并转 Markdown 插件 (运行于隔离 Web Worker 沙箱)
+const SCRIPT_CLEAN_MARKDOWN: &str = r######"// MailDesk 官方净化追踪器并转 Markdown 插件 (运行于隔离 Web Worker 沙箱，支持 8 国语言自适应)
+function pickLocale(ctx) {
+  const raw = String((ctx && ctx.locale) || "zh-CN").trim();
+  if (raw === "zh-TW" || raw === "zh-HK" || raw === "zh-MO") return "zh-TW";
+  if (raw === "zh-CN" || raw === "en" || raw === "ja" || raw === "ko" || raw === "ru" || raw === "es" || raw === "fr") return raw;
+  const low = raw.toLowerCase();
+  if (low.startsWith("zh-tw") || low.startsWith("zh-hk") || low.includes("hant")) return "zh-TW";
+  if (low.startsWith("zh")) return "zh-CN";
+  if (low.startsWith("ja")) return "ja";
+  if (low.startsWith("ko")) return "ko";
+  if (low.startsWith("ru")) return "ru";
+  if (low.startsWith("es")) return "es";
+  if (low.startsWith("fr")) return "fr";
+  if (low.startsWith("en")) return "en";
+  return "zh-CN";
+}
+
+function getDict(loc) {
+  const dicts = {
+    "zh-CN": {
+      noSubject: "（无主题）",
+      title: "已生成纯净 Markdown 笔记",
+      badge: (n) => n + " 字",
+      summary: "已剥离追踪像素与广告布局，点击右上角复制即可粘贴到 Obsidian / Notion",
+    },
+    "zh-TW": {
+      noSubject: "（無主旨）",
+      title: "已產生純淨 Markdown 筆記",
+      badge: (n) => n + " 字",
+      summary: "已剝離追蹤像素與廣告版面，點擊右上角複製即可貼上至 Obsidian / Notion",
+    },
+    "en": {
+      noSubject: "(No Subject)",
+      title: "Clean Markdown Note Ready",
+      badge: (n) => n + " chars",
+      summary: "Tracking pixels and ad layouts stripped — copy and paste directly into Obsidian or Notion",
+    },
+    "ja": {
+      noSubject: "（件名なし）",
+      title: "クリーンな Markdown ノートを生成しました",
+      badge: (n) => n + " 文字",
+      summary: "トラッキングピクセルと広告レイアウトを除去済み。コピーして Obsidian / Notion に貼り付けられます",
+    },
+    "ko": {
+      noSubject: "(제목 없음)",
+      title: "깔끔한 Markdown 노트 생성 완료",
+      badge: (n) => n + "자",
+      summary: "추적 픽셀 및 광고 레이아웃이 제거되었습니다. 복사하여 Obsidian / Notion에 붙여넣으세요",
+    },
+    "ru": {
+      noSubject: "(Без темы)",
+      title: "Чистая заметка Markdown готова",
+      badge: (n) => n + " симв.",
+      summary: "Пиксели отслеживания и рекламная вёрстка удалены — скопируйте для вставки в Obsidian / Notion",
+    },
+    "es": {
+      noSubject: "(Sin asunto)",
+      title: "Nota Markdown limpia generada",
+      badge: (n) => n + " caract.",
+      summary: "Píxeles de rastreo y diseño publicitario eliminados; copie y pegue en Obsidian o Notion",
+    },
+    "fr": {
+      noSubject: "(Sans objet)",
+      title: "Note Markdown épurée générée",
+      badge: (n) => n + " caract.",
+      summary: "Pixels espions et mises en page publicitaires supprimés — prêt à coller dans Obsidian / Notion",
+    },
+  };
+  return dicts[loc] || dicts["zh-CN"];
+}
+
 function htmlToCleanMd(html) {
   let s = String(html || "");
   s = s.replace(/<(script|style|head)[\s\S]*?<\/\1>/gi, "");
@@ -1279,17 +1675,19 @@ function htmlToCleanMd(html) {
 }
 
 function run(ctx) {
-  const msg = ctx.message || {};
+  const t = getDict(pickLocale(ctx));
+  const msg = (ctx && ctx.message) || {};
   const s = msg.summary || {};
-  const withHeader = (ctx.settings || {}).includeMetadataHeader !== false;
+  const withHeader = ((ctx && ctx.settings) || {}).includeMetadataHeader !== false;
   const bodyMd = (msg.textBody && String(msg.textBody).trim().length > 0 && !msg.usesHtml)
     ? String(msg.textBody).trim()
     : htmlToCleanMd(msg.sanitizedWebHtml || msg.textBody || "");
 
+  const subj = s.subject || t.noSubject;
   const parts = [];
   if (withHeader) {
     parts.push("---");
-    parts.push("subject: " + JSON.stringify(s.subject || "（无主题）"));
+    parts.push("subject: " + JSON.stringify(subj));
     parts.push("from: " + JSON.stringify(s.senderDisplay || s.sender || ""));
     parts.push("to: " + JSON.stringify(s.accountEmail || ""));
     if (s.receivedAt) parts.push("date: " + JSON.stringify(s.receivedAt));
@@ -1298,14 +1696,14 @@ function run(ctx) {
     }
     parts.push("---\n");
   }
-  parts.push("# " + (s.subject || "（无主题）") + "\n");
+  parts.push("# " + subj + "\n");
   parts.push(bodyMd);
 
   const finalMd = parts.join("\n");
   return {
-    title: "已生成纯净 Markdown 笔记",
-    badge: finalMd.length + " 字",
-    summary: "已剥离追踪像素与广告布局，点击右上角复制即可粘贴到 Obsidian / Notion",
+    title: t.title,
+    badge: t.badge(finalMd.length),
+    summary: t.summary,
     markdown: finalMd,
     items: [],
     copyText: finalMd,
@@ -1313,11 +1711,138 @@ function run(ctx) {
 }
 "######;
 
-const SCRIPT_BATCH_DOMAIN_HEALTH: &str = r######"// MailDesk 官方邮箱资产域名分布与健康度报表插件 (运行于隔离 Web Worker 沙箱)
+const SCRIPT_BATCH_DOMAIN_HEALTH: &str = r######"// MailDesk 官方邮箱资产域名分布与健康度报表插件 (运行于隔离 Web Worker 沙箱，支持 8 国语言自适应)
+function pickLocale(ctx) {
+  const raw = String((ctx && ctx.locale) || "zh-CN").trim();
+  if (raw === "zh-TW" || raw === "zh-HK" || raw === "zh-MO") return "zh-TW";
+  if (raw === "zh-CN" || raw === "en" || raw === "ja" || raw === "ko" || raw === "ru" || raw === "es" || raw === "fr") return raw;
+  const low = raw.toLowerCase();
+  if (low.startsWith("zh-tw") || low.startsWith("zh-hk") || low.includes("hant")) return "zh-TW";
+  if (low.startsWith("zh")) return "zh-CN";
+  if (low.startsWith("ja")) return "ja";
+  if (low.startsWith("ko")) return "ko";
+  if (low.startsWith("ru")) return "ru";
+  if (low.startsWith("es")) return "es";
+  if (low.startsWith("fr")) return "fr";
+  if (low.startsWith("en")) return "en";
+  return "zh-CN";
+}
+
+function getDict(loc) {
+  const dicts = {
+    "zh-CN": {
+      mdHeader: "### 📊 多邮箱资产健康度与域名分布报告",
+      mdScale: (tot, ok, err) => "- **账号总规模**：**" + tot + "** 个（正常在线 `" + ok + "` · 异常待处理 `" + err + "`）",
+      mdAuth: (oa, idle) => "- **现代鉴权与推送**：OAuth2 令牌号 `" + oa + "` 个 · IMAP IDLE 秒级监听 `" + idle + "` 个",
+      mdProto: (g, i, p) => "- **收信通道构成**：Graph `" + g + "` · IMAP `" + i + "` · POP3 `" + p + "`",
+      mdOtp: (m, otp) => "- **近期验证码产出**：在当前加载的 `" + m + "` 封邮件中共提取验证码邮件 **`" + otp + "`** 封",
+      mdTop: "#### 域名后缀 TOP 分布",
+      mdDom: (dom, st) => "- **`@" + dom + "`**：共 `" + st.total + "` 个（正常 `" + st.ok + "` / 异常 `" + st.err + "` / OAuth `" + st.oauth + "`）",
+      itemVal: (st) => "共 " + st.total + " 个 · 正常 " + st.ok + " · 异常 " + st.err,
+      title: (n) => "已完成 " + n + " 个邮箱资产盘点",
+      badge: (n) => n + " 类后缀",
+      summary: (ok, err, oa) => "正常 " + ok + " 个 · 异常 " + err + " 个 · OAuth2 " + oa + " 个",
+    },
+    "zh-TW": {
+      mdHeader: "### 📊 多信箱資產健康度與網域分佈報告",
+      mdScale: (tot, ok, err) => "- **帳號總規模**：**" + tot + "** 個（正常在線 `" + ok + "` · 異常待處理 `" + err + "`）",
+      mdAuth: (oa, idle) => "- **現代鑑權與推播**：OAuth2 權杖號 `" + oa + "` 個 · IMAP IDLE 即時監聽 `" + idle + "` 個",
+      mdProto: (g, i, p) => "- **收信通道構成**：Graph `" + g + "` · IMAP `" + i + "` · POP3 `" + p + "`",
+      mdOtp: (m, otp) => "- **近期驗證碼產出**：在目前載入的 `" + m + "` 封郵件中共擷取驗證碼郵件 **`" + otp + "`** 封",
+      mdTop: "#### 網域後綴 TOP 分佈",
+      mdDom: (dom, st) => "- **`@" + dom + "`**：共 `" + st.total + "` 個（正常 `" + st.ok + "` / 異常 `" + st.err + "` / OAuth `" + st.oauth + "`）",
+      itemVal: (st) => "共 " + st.total + " 個 · 正常 " + st.ok + " · 異常 " + st.err,
+      title: (n) => "已完成 " + n + " 個信箱資產盤點",
+      badge: (n) => n + " 類後綴",
+      summary: (ok, err, oa) => "正常 " + ok + " 個 · 異常 " + err + " 個 · OAuth2 " + oa + " 個",
+    },
+    "en": {
+      mdHeader: "### 📊 Account Domain Distribution & Health Report",
+      mdScale: (tot, ok, err) => "- **Total Accounts**: **" + tot + "** (Healthy `" + ok + "` · Abnormal `" + err + "`)",
+      mdAuth: (oa, idle) => "- **Modern Auth & Push**: OAuth2 `" + oa + "` · IMAP IDLE Realtime `" + idle + "`",
+      mdProto: (g, i, p) => "- **Protocol Mix**: Graph `" + g + "` · IMAP `" + i + "` · POP3 `" + p + "`",
+      mdOtp: (m, otp) => "- **Recent OTP Yield**: **`" + otp + "`** verification mail(s) extracted across `" + m + "` loaded message(s)",
+      mdTop: "#### Top Email Domains",
+      mdDom: (dom, st) => "- **`@" + dom + "`**: `" + st.total + "` total (Healthy `" + st.ok + "` / Issues `" + st.err + "` / OAuth `" + st.oauth + "`)",
+      itemVal: (st) => "Total " + st.total + " · Healthy " + st.ok + " · Issues " + st.err,
+      title: (n) => "Audited " + n + " Email Account(s)",
+      badge: (n) => n + " domains",
+      summary: (ok, err, oa) => "Healthy " + ok + " · Issues " + err + " · OAuth2 " + oa,
+    },
+    "ja": {
+      mdHeader: "### 📊 メール資産ドメイン分布・健全性診断レポート",
+      mdScale: (tot, ok, err) => "- **総アカウント数**：**" + tot + "** 件（正常 `" + ok + "` · 異常 `" + err + "`）",
+      mdAuth: (oa, idle) => "- **モダン認証とプッシュ**：OAuth2 `" + oa + "` 件 · IMAP IDLE リアルタイム監視 `" + idle + "` 件",
+      mdProto: (g, i, p) => "- **受信プロトコル内訳**：Graph `" + g + "` · IMAP `" + i + "` · POP3 `" + p + "`",
+      mdOtp: (m, otp) => "- **直近の認証コード抽出**：読み込み済み `" + m + "` 通のうち認証コード付きメール **`" + otp + "`** 通",
+      mdTop: "#### ドメイン上位分布",
+      mdDom: (dom, st) => "- **`@" + dom + "`**：計 `" + st.total + "` 件（正常 `" + st.ok + "` / 異常 `" + st.err + "` / OAuth `" + st.oauth + "`）",
+      itemVal: (st) => "計 " + st.total + " 件 · 正常 " + st.ok + " · 異常 " + st.err,
+      title: (n) => n + " 件のメール資産診断を完了",
+      badge: (n) => n + " ドメイン",
+      summary: (ok, err, oa) => "正常 " + ok + " 件 · 異常 " + err + " 件 · OAuth2 " + oa + " 件",
+    },
+    "ko": {
+      mdHeader: "### 📊 이메일 자산 도메인 분포 및 상태 진단 보고서",
+      mdScale: (tot, ok, err) => "- **전체 계정 규모**: **" + tot + "**개 (정상 `" + ok + "` · 오류 `" + err + "`)",
+      mdAuth: (oa, idle) => "- **현대식 인증 및 푸시**: OAuth2 `" + oa + "`개 · IMAP IDLE 실시간 감지 `" + idle + "`개",
+      mdProto: (g, i, p) => "- **수신 프로토콜 구성**: Graph `" + g + "` · IMAP `" + i + "` · POP3 `" + p + "`",
+      mdOtp: (m, otp) => "- **최근 인증코드 추출**: 로드된 `" + m + "`통의 메일 중 인증코드 메일 **`" + otp + "`**통",
+      mdTop: "#### 상위 도메인 분포",
+      mdDom: (dom, st) => "- **`@" + dom + "`**: 총 `" + st.total + "`개 (정상 `" + st.ok + "` / 오류 `" + st.err + "` / OAuth `" + st.oauth + "`)",
+      itemVal: (st) => "총 " + st.total + "개 · 정상 " + st.ok + " · 오류 " + st.err,
+      title: (n) => "이메일 자산 " + n + "개 점검 완료",
+      badge: (n) => n + "개 도메인",
+      summary: (ok, err, oa) => "정상 " + ok + "개 · 오류 " + err + "개 · OAuth2 " + oa + "개",
+    },
+    "ru": {
+      mdHeader: "### 📊 Отчёт по доменам и состоянию почтовых аккаунтов",
+      mdScale: (tot, ok, err) => "- **Всего аккаунтов**: **" + tot + "** (Исправны `" + ok + "` · С ошибками `" + err + "`)",
+      mdAuth: (oa, idle) => "- **Авторизация и Push**: OAuth2 `" + oa + "` · IMAP IDLE в реальном времени `" + idle + "`",
+      mdProto: (g, i, p) => "- **Протоколы приёма**: Graph `" + g + "` · IMAP `" + i + "` · POP3 `" + p + "`",
+      mdOtp: (m, otp) => "- **Извлечение кодов**: **`" + otp + "`** писем с кодами из `" + m + "` загруженных",
+      mdTop: "#### Распределение по доменам (ТОП)",
+      mdDom: (dom, st) => "- **`@" + dom + "`**: всего `" + st.total + "` (ОК `" + st.ok + "` / Ошибки `" + st.err + "` / OAuth `" + st.oauth + "`)",
+      itemVal: (st) => "Всего " + st.total + " · ОК " + st.ok + " · Ошибки " + st.err,
+      title: (n) => "Проверено почтовых аккаунтов: " + n,
+      badge: (n) => n + " доменов",
+      summary: (ok, err, oa) => "Исправны " + ok + " · Ошибки " + err + " · OAuth2 " + oa,
+    },
+    "es": {
+      mdHeader: "### 📊 Informe de salud y distribución de dominios de correo",
+      mdScale: (tot, ok, err) => "- **Total de cuentas**: **" + tot + "** (Activas `" + ok + "` · Con alertas `" + err + "`)",
+      mdAuth: (oa, idle) => "- **Autenticación y Push**: OAuth2 `" + oa + "` · IMAP IDLE en tiempo real `" + idle + "`",
+      mdProto: (g, i, p) => "- **Protocolos**: Graph `" + g + "` · IMAP `" + i + "` · POP3 `" + p + "`",
+      mdOtp: (m, otp) => "- **Códigos extraídos**: **`" + otp + "`** correo(s) con código entre `" + m + "` cargado(s)",
+      mdTop: "#### Principales dominios",
+      mdDom: (dom, st) => "- **`@" + dom + "`**: `" + st.total + "` en total (OK `" + st.ok + "` / Alertas `" + st.err + "` / OAuth `" + st.oauth + "`)",
+      itemVal: (st) => "Total " + st.total + " · OK " + st.ok + " · Alertas " + st.err,
+      title: (n) => "Inventario completado para " + n + " cuenta(s)",
+      badge: (n) => n + " dominios",
+      summary: (ok, err, oa) => "OK " + ok + " · Alertas " + err + " · OAuth2 " + oa,
+    },
+    "fr": {
+      mdHeader: "### 📊 Rapport de santé et répartition par domaine des comptes",
+      mdScale: (tot, ok, err) => "- **Total des comptes** : **" + tot + "** (Sains `" + ok + "` · En erreur `" + err + "`)",
+      mdAuth: (oa, idle) => "- **Auth moderne & Push** : OAuth2 `" + oa + "` · IMAP IDLE temps réel `" + idle + "`",
+      mdProto: (g, i, p) => "- **Protocoles** : Graph `" + g + "` · IMAP `" + i + "` · POP3 `" + p + "`",
+      mdOtp: (m, otp) => "- **Codes OTP extraits** : **`" + otp + "`** e-mail(s) avec code sur `" + m + "` chargé(s)",
+      mdTop: "#### Principaux domaines",
+      mdDom: (dom, st) => "- **`@" + dom + "`**: `" + st.total + "` au total (OK `" + st.ok + "` / Erreurs `" + st.err + "` / OAuth `" + st.oauth + "`)",
+      itemVal: (st) => "Total " + st.total + " · OK " + st.ok + " · Erreurs " + st.err,
+      title: (n) => "Audit terminé pour " + n + " compte(s)",
+      badge: (n) => n + " domaines",
+      summary: (ok, err, oa) => "Sains " + ok + " · Erreurs " + err + " · OAuth2 " + oa,
+    },
+  };
+  return dicts[loc] || dicts["zh-CN"];
+}
+
 function run(ctx) {
-  const accounts = Array.isArray(ctx.accounts) ? ctx.accounts : [];
-  const messages = Array.isArray(ctx.messages) ? ctx.messages : [];
-  const copyTarget = ((ctx.settings || {}).copyTarget) || "abnormal_emails";
+  const t = getDict(pickLocale(ctx));
+  const accounts = Array.isArray(ctx && ctx.accounts) ? ctx.accounts : [];
+  const messages = Array.isArray(ctx && ctx.messages) ? ctx.messages : [];
+  const copyTarget = (((ctx && ctx.settings) || {}).copyTarget) || "abnormal_emails";
 
   const domainMap = new Map();
   const protoMap = { graph: 0, imap: 0, pop3: 0 };
@@ -1359,21 +1884,21 @@ function run(ctx) {
     .slice(0, 15);
 
   const lines = [
-    "### 📊 多邮箱资产健康度与域名分布报告",
-    "- **账号总规模**：**" + accounts.length + "** 个（正常在线 `" + healthyCount + "` · 异常待处理 `" + abnormalEmails.length + "`）",
-    "- **现代鉴权与推送**：OAuth2 令牌号 `" + oauthCount + "` 个 · IMAP IDLE 秒级监听 `" + idleCount + "` 个",
-    "- **收信通道构成**：Graph `" + (protoMap.graph || 0) + "` · IMAP `" + (protoMap.imap || 0) + "` · POP3 `" + (protoMap.pop3 || 0) + "`",
-    "- **近期验证码产出**：在当前加载的 `" + messages.length + "` 封邮件中共提取验证码邮件 **`" + otpMsgCount + "`** 封",
+    t.mdHeader,
+    t.mdScale(accounts.length, healthyCount, abnormalEmails.length),
+    t.mdAuth(oauthCount, idleCount),
+    t.mdProto(protoMap.graph || 0, protoMap.imap || 0, protoMap.pop3 || 0),
+    t.mdOtp(messages.length, otpMsgCount),
     "",
-    "#### 域名后缀 TOP 分布",
+    t.mdTop,
   ];
 
   const items = [];
   for (const [dom, st] of sortedDomains) {
-    lines.push("- **`@" + dom + "`**：共 `" + st.total + "` 个（正常 `" + st.ok + "` / 异常 `" + st.err + "` / OAuth `" + st.oauth + "`）");
+    lines.push(t.mdDom(dom, st));
     items.push({
       label: "@" + dom,
-      value: "共 " + st.total + " 个 · 正常 " + st.ok + " · 异常 " + st.err,
+      value: t.itemVal(st),
       badge: Math.round((st.total / Math.max(1, accounts.length)) * 100) + "%",
     });
   }
@@ -1386,9 +1911,9 @@ function run(ctx) {
       : abnormalEmails.join("\n");
 
   return {
-    title: "已完成 " + accounts.length + " 个邮箱资产盘点",
-    badge: sortedDomains.length + " 类后缀",
-    summary: "正常 " + healthyCount + " 个 · 异常 " + abnormalEmails.length + " 个 · OAuth2 " + oauthCount + " 个",
+    title: t.title(accounts.length),
+    badge: t.badge(sortedDomains.length),
+    summary: t.summary(healthyCount, abnormalEmails.length, oauthCount),
     markdown: md,
     items,
     copyText: copyOut || md,
@@ -1459,7 +1984,7 @@ fn reconcile_installed_plugins_locked(
                 continue;
             };
             if p.is_dir() && p.join("manifest.json").exists() {
-                if let Ok(m) = read_manifest_from_dir(&p) {
+                if let Ok(mut m) = read_manifest_from_dir(&p) {
                     // 严格校验子目录名称必须与 manifest.id 完全一致
                     if dir_name != m.id {
                         continue;
@@ -1474,6 +1999,26 @@ fn reconcile_installed_plugins_locked(
                                 .unwrap_or(false);
                         if !is_valid_official {
                             continue;
+                         }
+                    }
+                    // 对已安装的官方插件：若磁盘 main.js 内容或 manifest.json 版本与内置权威定义不一致，静默热同步更新落盘文件
+                    if st
+                        .installed
+                        .get(&m.id)
+                        .map(|r| r.source == "official")
+                        .unwrap_or(false)
+                    {
+                        if let Some(official_m) = official_catalog.get(&m.id) {
+                            if m.version != official_m.version
+                                || m.script_code != official_m.script_code
+                            {
+                                if write_manifest_and_script_to_dir(&paths.plugins_dir, official_m)
+                                    .is_ok()
+                                {
+                                    m = official_m.clone();
+                                    bump_extractor_cache_version();
+                                }
+                            }
                         }
                     }
                     disk_manifests.insert(m.id.clone(), (m, p));
@@ -2985,6 +3530,35 @@ pub fn export_portable_plugin_state(
     Ok((Some(state_json), bundles))
 }
 
+fn purge_plugins_dir_entries(plugins_dir: &Path) {
+    let Ok(entries) = fs::read_dir(plugins_dir) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let p = entry.path();
+        if let Ok(meta) = fs::symlink_metadata(&p) {
+            if meta.file_type().is_symlink() || meta.is_file() {
+                let _ = fs::remove_file(&p);
+            } else if meta.is_dir() {
+                let _ = fs::remove_dir_all(&p);
+            }
+        }
+    }
+}
+
+/// 当还原不含任何插件状态的纯净 `.mdbak` 备份包时，清空目标机旧插件状态与磁盘残留插件目录
+pub fn clear_all_plugin_state(db: &Database, paths: Option<&AppPaths>) -> Result<(), String> {
+    let _guard = plugin_state_lock()
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
+    if let Some(p) = paths {
+        if p.plugins_dir.is_dir() {
+            purge_plugins_dir_entries(&p.plugins_dir);
+        }
+    }
+    save_state(db, &PersistedPluginManagerState::default())
+}
+
 /// 从 `.mdbak` 全量加密备份恢复插件磁盘包与插件状态（安全校验目录边界并用目标机 `db.cipher()` 重新加密敏感配置项）
 pub fn import_portable_plugin_state(
     db: &Database,
@@ -2997,7 +3571,7 @@ pub fn import_portable_plugin_state(
         .unwrap_or(true)
         && bundles.is_empty()
     {
-        return Ok(());
+        return clear_all_plugin_state(db, paths);
     }
 
     let _guard = plugin_state_lock()
@@ -3008,7 +3582,7 @@ pub fn import_portable_plugin_state(
         Some(raw) if !raw.trim().is_empty() => {
             serde_json::from_str(raw).map_err(|e| format!("解析备份插件状态失败: {e}"))?
         }
-        _ => load_state(db),
+        _ => PersistedPluginManagerState::default(),
     };
 
     let official_catalog: HashMap<String, PluginManifest> = builtin_official_marketplace()
@@ -3025,6 +3599,9 @@ pub fn import_portable_plugin_state(
             .map_err(|e| format!("创建插件目录 {} 失败: {e}", p.plugins_dir.display()))?;
         let canon_plugins_root = fs::canonicalize(&p.plugins_dir)
             .map_err(|e| format!("规范化插件根目录失败: {e}"))?;
+
+        // 解压覆盖前先彻底清理目标机 plugins_dir 下的残留插件目录，防止 reconcile 把旧孤儿插件复活并设为 enabled: true
+        purge_plugins_dir_entries(&p.plugins_dir);
 
         for bundle in bundles {
             let raw_dir = bundle.dir_name.trim();
@@ -3128,6 +3705,17 @@ pub fn import_portable_plugin_state(
                 .map_err(|e| format!("写入恢复插件清单失败: {e}"))?;
 
             schema_lookup.insert(clean_id, parsed_manifest.settings_schema);
+        }
+
+        // 确保 st.installed 中记录的已安装官方插件在磁盘上补齐受信清单与入口脚本
+        for (id, rec) in &st.installed {
+            if id.starts_with("official.") && rec.source == "official" {
+                if let Some(official_m) = official_catalog.get(id) {
+                    if !p.plugins_dir.join(id).join("manifest.json").is_file() {
+                        let _ = write_manifest_and_script_to_dir(&p.plugins_dir, official_m);
+                    }
+                }
+            }
         }
     }
 

@@ -53,14 +53,53 @@ struct CachedAccessToken {
 static ACCOUNT_OAUTH_LOCKS: LazyLock<StdMutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>> =
     LazyLock::new(|| StdMutex::new(HashMap::new()));
 
-/// 短期内存 Access Token 缓存：按 `(account_key, client_id, usage_tag)` 缓存，提前 120 秒过期
+/// 短期内存 Access Token 缓存：按 `(account_key, client_id, tenant, rt_hash_prefix, usage_tag)` 缓存，提前 120 秒过期
 static OAUTH_ACCESS_TOKEN_CACHE: LazyLock<
-    StdMutex<HashMap<(String, String, &'static str), CachedAccessToken>>,
+    StdMutex<HashMap<(String, String, String, String, &'static str), CachedAccessToken>>,
 > = LazyLock::new(|| StdMutex::new(HashMap::new()));
 
 /// 针对尚未落库账号 (`account_id == None`) 在同一会话内发生滚动换票后的内存衔接映射 `(account_key, old_rt) -> new_rt`
 static ROTATED_UNSAVED_RT_CACHE: LazyLock<StdMutex<HashMap<(String, String), String>>> =
     LazyLock::new(|| StdMutex::new(HashMap::new()));
+
+tokio::task_local! {
+    /// 显式表单凭据测试会话（在 `test_account_connection_cmd` 期间启用）：
+    /// 阻止 `LATEST_OAUTH_CRED_LOADER` 用数据库旧 RT 覆盖用户在编辑弹窗中输入的新凭据，并仅在单次测试协程生命周期内追踪临时滚动换票
+    static EXPLICIT_OAUTH_CRED_SESSION: Arc<StdMutex<HashMap<String, String>>>;
+}
+
+/// 在显式凭据测试模式下执行异步测活任务（不从数据库反向覆盖表单中的新 OAuth 凭据）
+pub async fn with_explicit_oauth_credentials<F, T>(fut: F) -> T
+where
+    F: std::future::Future<Output = T>,
+{
+    EXPLICIT_OAUTH_CRED_SESSION
+        .scope(Arc::new(StdMutex::new(HashMap::new())), fut)
+        .await
+}
+
+pub fn is_explicit_oauth_cred_mode() -> bool {
+    EXPLICIT_OAUTH_CRED_SESSION.try_with(|_| true).unwrap_or(false)
+}
+
+pub fn normalize_oauth_tenant(tenant: &str) -> String {
+    let trimmed = tenant.trim();
+    if trimmed.is_empty() {
+        "common".to_string()
+    } else {
+        trimmed.to_ascii_lowercase()
+    }
+}
+
+pub fn oauth_rt_fingerprint(refresh_token: &str) -> String {
+    let trimmed = refresh_token.trim();
+    if trimmed.is_empty() {
+        String::new()
+    } else {
+        let digest = Sha256::digest(trimmed.as_bytes());
+        hex::encode(&digest[..8])
+    }
+}
 
 pub fn oauth_account_lock_key(account_id: Option<i64>, email: &str) -> String {
     if let Some(id) = account_id.filter(|&v| v > 0) {
@@ -78,7 +117,7 @@ pub fn get_account_oauth_mutex(
     let mut guard = ACCOUNT_OAUTH_LOCKS
         .lock()
         .unwrap_or_else(|p| p.into_inner());
-    if guard.len() > 8192 {
+    if !guard.contains_key(&key) && guard.len() >= 256 {
         guard.retain(|_, arc| Arc::strong_count(arc) > 1);
     }
     guard
@@ -87,9 +126,11 @@ pub fn get_account_oauth_mutex(
         .clone()
 }
 
-pub fn get_cached_oauth_token(
+pub fn get_cached_oauth_token_with_cred(
     account_key: &str,
     client_id: &str,
+    tenant: &str,
+    refresh_token: &str,
     usage_tag: &'static str,
 ) -> Option<OAuthTokenExchange> {
     let now = Instant::now();
@@ -99,6 +140,8 @@ pub fn get_cached_oauth_token(
     let key = (
         account_key.to_string(),
         client_id.trim().to_string(),
+        normalize_oauth_tenant(tenant),
+        oauth_rt_fingerprint(refresh_token),
         usage_tag,
     );
     if let Some(entry) = guard.get(&key) {
@@ -116,9 +159,19 @@ pub fn get_cached_oauth_token(
     None
 }
 
-pub fn store_cached_oauth_token(
+pub fn get_cached_oauth_token(
     account_key: &str,
     client_id: &str,
+    usage_tag: &'static str,
+) -> Option<OAuthTokenExchange> {
+    get_cached_oauth_token_with_cred(account_key, client_id, "common", "", usage_tag)
+}
+
+pub fn store_cached_oauth_token_with_cred(
+    account_key: &str,
+    client_id: &str,
+    tenant: &str,
+    refresh_token: &str,
     usage_tag: &'static str,
     ex: &OAuthTokenExchange,
 ) {
@@ -130,14 +183,19 @@ pub fn store_cached_oauth_token(
     let mut guard = OAUTH_ACCESS_TOKEN_CACHE
         .lock()
         .unwrap_or_else(|p| p.into_inner());
-    if guard.len() > 8192 {
+    if guard.len() >= 256 {
         let now = Instant::now();
         guard.retain(|_, v| now < v.expires_at);
+        if guard.len() > 4096 {
+            guard.clear();
+        }
     }
     guard.insert(
         (
             account_key.to_string(),
             client_id.trim().to_string(),
+            normalize_oauth_tenant(tenant),
+            oauth_rt_fingerprint(refresh_token),
             usage_tag,
         ),
         CachedAccessToken {
@@ -148,14 +206,23 @@ pub fn store_cached_oauth_token(
     );
 }
 
-/// 失效指定账号的短期内存 Access Token 缓存（供手动强制刷票与账号凭据修改时调用）
+pub fn store_cached_oauth_token(
+    account_key: &str,
+    client_id: &str,
+    usage_tag: &'static str,
+    ex: &OAuthTokenExchange,
+) {
+    store_cached_oauth_token_with_cred(account_key, client_id, "common", "", usage_tag, ex);
+}
+
+/// 失效指定账号的短期内存 Access Token 缓存（供手动强制刷票、401 鉴权失效重试与账号凭据修改时调用）
 pub fn invalidate_cached_oauth_token(account_id: Option<i64>, email: &str) {
     let id_key = account_id.filter(|&v| v > 0).map(|id| format!("id:{id}"));
     let email_norm = email.trim().to_ascii_lowercase();
     let email_key = (!email_norm.is_empty()).then(|| format!("email:{email_norm}"));
 
     if let Ok(mut guard) = OAUTH_ACCESS_TOKEN_CACHE.lock() {
-        guard.retain(|(acc_k, _, _), _| {
+        guard.retain(|(acc_k, _, _, _, _), _| {
             if let Some(ref ik) = id_key {
                 if acc_k == ik {
                     return false;
@@ -219,58 +286,221 @@ pub fn register_latest_oauth_cred_loader(loader: LatestOAuthCredLoader) {
     }
 }
 
+fn trace_rotated_unsaved_rt_locked(
+    rot_guard: &HashMap<(String, String), String>,
+    account_id: Option<i64>,
+    email: &str,
+    init_rt: &str,
+) -> String {
+    let mut candidate_keys = Vec::with_capacity(2);
+    if let Some(id) = account_id.filter(|&v| v > 0) {
+        candidate_keys.push(format!("id:{id}"));
+    }
+    let email_lower = email.trim().to_ascii_lowercase();
+    if !email_lower.is_empty() {
+        let ek = format!("email:{email_lower}");
+        if !candidate_keys.contains(&ek) {
+            candidate_keys.push(ek);
+        }
+    }
+    if candidate_keys.is_empty() || init_rt.is_empty() {
+        return init_rt.to_string();
+    }
+
+    let mut cur = init_rt.to_string();
+    let mut seen = std::collections::HashSet::new();
+    seen.insert(cur.clone());
+    for _ in 0..16 {
+        let mut next_found: Option<String> = None;
+        for ck in &candidate_keys {
+            if let Some(next_rt) = rot_guard.get(&(ck.clone(), cur.clone())) {
+                let trimmed = next_rt.trim();
+                if !trimmed.is_empty() && trimmed != cur && !seen.contains(trimmed) {
+                    next_found = Some(trimmed.to_string());
+                    break;
+                }
+            }
+        }
+        if let Some(nxt) = next_found {
+            seen.insert(nxt.clone());
+            cur = nxt;
+        } else {
+            break;
+        }
+    }
+    cur
+}
+
 pub fn resolve_effective_oauth_credentials(account: &EmailAccount) -> (String, String, String) {
-    let account_key = oauth_account_lock_key(account.account_id, &account.email);
     let mut cid = account.client_id.trim().to_string();
     let mut rt = account.refresh_token.trim().to_string();
     let mut tenant = account.tenant.trim().to_string();
+
+    if let Ok(explicit_map) = EXPLICIT_OAUTH_CRED_SESSION.try_with(|m| m.clone()) {
+        if !rt.is_empty() {
+            if let Ok(guard) = explicit_map.lock() {
+                let mut cur = rt.clone();
+                for _ in 0..16 {
+                    if let Some(next_rt) = guard.get(&cur) {
+                        if !next_rt.is_empty() && next_rt != &cur {
+                            cur = next_rt.clone();
+                            continue;
+                        }
+                    }
+                    break;
+                }
+                rt = cur;
+            }
+        }
+        if !rt.is_empty() {
+            if let Ok(rot_guard) = ROTATED_UNSAVED_RT_CACHE.lock() {
+                rt = trace_rotated_unsaved_rt_locked(
+                    &rot_guard,
+                    account.account_id,
+                    &account.email,
+                    &rt,
+                );
+            }
+        }
+        return (cid, rt, tenant);
+    }
 
     if let Some(aid) = account.account_id.filter(|&id| id > 0) {
         if let Some(cell) = LATEST_OAUTH_CRED_LOADER.get() {
             if let Some(loader) = cell.lock().ok().and_then(|g| g.clone()) {
                 if let Some((db_cid, db_rt, db_tenant)) = loader(aid) {
-                    if !db_rt.trim().is_empty() && db_rt.trim() != rt {
-                        rt = db_rt.trim().to_string();
+                    let db_rt_trimmed = db_rt.trim();
+                    let db_cid_trimmed = db_cid.trim();
+                    let db_tenant_trimmed = db_tenant.trim();
+                    if !db_rt_trimmed.is_empty() {
+                        rt = db_rt_trimmed.to_string();
+                    } else if !rt.is_empty() || account.has_oauth {
+                        // 数据库中的 Refresh Token 已被清空（如批量清除 OAuth 令牌），后台任务必须以数据库最新状态为准
+                        rt.clear();
                     }
-                    if !db_cid.trim().is_empty() {
-                        cid = db_cid.trim().to_string();
+                    if !db_cid_trimmed.is_empty() {
+                        cid = db_cid_trimmed.to_string();
+                    } else if db_rt_trimmed.is_empty() && (!account.client_id.trim().is_empty() || account.has_oauth) {
+                        cid.clear();
                     }
-                    if !db_tenant.trim().is_empty() {
-                        tenant = db_tenant.trim().to_string();
+                    if !db_tenant_trimmed.is_empty() {
+                        tenant = db_tenant_trimmed.to_string();
                     }
                 }
             }
         }
     } else if !rt.is_empty() {
         if let Ok(rot_guard) = ROTATED_UNSAVED_RT_CACHE.lock() {
-            let mut cur = rt.clone();
-            for _ in 0..4 {
-                if let Some(next_rt) = rot_guard.get(&(account_key.clone(), cur.clone())) {
-                    if !next_rt.is_empty() && next_rt != &cur {
-                        cur = next_rt.clone();
-                        continue;
-                    }
-                }
-                break;
-            }
-            rt = cur;
+            rt = trace_rotated_unsaved_rt_locked(&rot_guard, None, &account.email, &rt);
         }
     }
 
     (cid, rt, tenant)
 }
 
-fn record_rotated_rt_in_memory(account_key: &str, old_rt: &str, new_rt: Option<&str>) -> Option<String> {
+/// 针对尚未落库的新建账号 (`account_id == None`)，或处于显式凭据测试会话中替换了尚未落库的新 RT (`!should_persist_rotation_to_db`) 的已有账号，
+/// 记录内存滚动换票链（同时写入 `id:{aid}` 与 `email:{lower}` 兼容有/无 ID 场景），避免后台常规已落库账号在内存中堆积明文 RT；
+/// 若当前处于 `with_explicit_oauth_credentials` 测试会话中，同步更新协程级临时映射以支撑单次测活内的双栈回退。
+pub(crate) fn record_rotated_rt_for_account(
+    account: &EmailAccount,
+    old_rt: &str,
+    new_rt: Option<&str>,
+) -> Option<String> {
     let next = new_rt.map(str::trim).filter(|s| !s.is_empty())?;
-    if next != old_rt.trim() && !old_rt.trim().is_empty() {
-        if let Ok(mut guard) = ROTATED_UNSAVED_RT_CACHE.lock() {
-            if guard.len() > 4096 {
-                guard.clear();
+    let old_trimmed = old_rt.trim();
+    if next != old_trimmed && !old_trimmed.is_empty() {
+        let _ = EXPLICIT_OAUTH_CRED_SESSION.try_with(|m| {
+            if let Ok(mut g) = m.lock() {
+                g.insert(old_trimmed.to_string(), next.to_string());
             }
-            guard.insert((account_key.to_string(), old_rt.trim().to_string()), next.to_string());
+        });
+        if account.account_id.is_none()
+            || (is_explicit_oauth_cred_mode()
+                && !should_persist_rotation_to_db(account, old_trimmed))
+        {
+            let lock_key = oauth_account_lock_key(account.account_id, &account.email);
+            let email_lower = account.email.trim().to_ascii_lowercase();
+            let email_key = (!email_lower.is_empty()).then(|| format!("email:{email_lower}"));
+            if let Ok(mut guard) = ROTATED_UNSAVED_RT_CACHE.lock() {
+                if guard.len() > 2048 {
+                    guard.clear();
+                }
+                guard.insert((lock_key.clone(), old_trimmed.to_string()), next.to_string());
+                if let Some(ek) = email_key {
+                    if ek != lock_key {
+                        guard.insert((ek, old_trimmed.to_string()), next.to_string());
+                    }
+                }
+            }
         }
     }
     Some(next.to_string())
+}
+
+/// 新建账号或编辑已有账号更换新 RT 后，在弹窗中点击「测试连接」触发滚动换票 (`RT_0 -> RT_1 -> RT_2`)，
+/// 点击「保存」落库前依次按 `id:{aid}` 与 `email:{lower}` 查找并消费升级为最新票据
+pub fn consume_rotated_unsaved_rt(
+    account_id: Option<i64>,
+    email: &str,
+    current_rt: &str,
+) -> Option<String> {
+    let init_rt = current_rt.trim();
+    if init_rt.is_empty() {
+        return None;
+    }
+    let mut candidate_keys = Vec::with_capacity(2);
+    if let Some(id) = account_id.filter(|&v| v > 0) {
+        candidate_keys.push(format!("id:{id}"));
+    }
+    let email_lower = email.trim().to_ascii_lowercase();
+    if !email_lower.is_empty() {
+        let ek = format!("email:{email_lower}");
+        if !candidate_keys.contains(&ek) {
+            candidate_keys.push(ek);
+        }
+    }
+    if candidate_keys.is_empty() {
+        return None;
+    }
+
+    let mut guard = ROTATED_UNSAVED_RT_CACHE
+        .lock()
+        .unwrap_or_else(|p| p.into_inner());
+    let cur = trace_rotated_unsaved_rt_locked(&guard, account_id, email, init_rt);
+    guard.retain(|(acc_k, _), _| !candidate_keys.iter().any(|ck| ck == acc_k));
+    if cur != init_rt {
+        Some(cur)
+    } else {
+        None
+    }
+}
+
+/// 测试辅助：查询指定未保存邮箱是否在 `ROTATED_UNSAVED_RT_CACHE` 中存在轮换记录
+pub fn has_unsaved_rotated_rt_entry(account_id: Option<i64>, email: &str) -> bool {
+    let key = oauth_account_lock_key(account_id, email);
+    ROTATED_UNSAVED_RT_CACHE
+        .lock()
+        .map(|g| g.keys().any(|(acc_k, _)| acc_k == &key))
+        .unwrap_or(false)
+}
+
+fn should_persist_rotation_to_db(account: &EmailAccount, used_rt: &str) -> bool {
+    let Some(aid) = account.account_id.filter(|&id| id > 0) else {
+        return false;
+    };
+    if !is_explicit_oauth_cred_mode() {
+        return true;
+    }
+    // 显式凭据测试模式下：仅当测试使用的 RT 与数据库当前 RT 一致时才回写旋转新票；
+    // 若用户正在编辑表单测试尚未保存的全新 RT，不提前污染数据库中原账号的旧 RT
+    if let Some(cell) = LATEST_OAUTH_CRED_LOADER.get() {
+        if let Some(loader) = cell.lock().ok().and_then(|g| g.clone()) {
+            if let Some((_, db_rt, _)) = loader(aid) {
+                return db_rt.trim() == used_rt.trim();
+            }
+        }
+    }
+    false
 }
 
 pub(crate) fn notify_token_rotation_hook_raw(
@@ -403,24 +633,30 @@ pub fn is_hard_expired_grant(err_msg: &str) -> bool {
         || err_msg.contains("invalid_grant")
 }
 
-pub async fn exchange_refresh_token_full(
+pub async fn exchange_refresh_token_tracked(
     account: &EmailAccount,
     usage: OAuthUsage,
     proxy: Option<&ProxyConfig>,
-) -> Result<OAuthTokenExchange, String> {
+) -> Result<(OAuthTokenExchange, bool), String> {
     let account_key = oauth_account_lock_key(account.account_id, &account.email);
     let account_mutex = get_account_oauth_mutex(account.account_id, &account.email);
     let _account_guard = account_mutex.lock().await;
 
-    // 在持有单账号互斥锁之后，立即从 SQLite 重载最新 Refresh Token / Client ID，彻底消除旧快照并发重放
+    // 在持有单账号互斥锁之后，立即重载最新 Refresh Token / Client ID，彻底消除旧快照并发重放
     let (cid_owned, mut active_rt, tenant_owned) = resolve_effective_oauth_credentials(account);
     let cid = cid_owned.trim();
     if cid.is_empty() || active_rt.trim().is_empty() {
         return Err("缺少 OAuth2 Client ID 或 Refresh Token".to_string());
     }
 
-    if let Some(cached) = get_cached_oauth_token(&account_key, cid, usage.cache_tag()) {
-        return Ok(cached);
+    if let Some(cached) = get_cached_oauth_token_with_cred(
+        &account_key,
+        cid,
+        &tenant_owned,
+        &active_rt,
+        usage.cache_tag(),
+    ) {
+        return Ok((cached, true));
     }
 
     let client = build_http_client(proxy, 20)?;
@@ -443,14 +679,24 @@ pub async fn exchange_refresh_token_full(
         )
         .await
         .map_err(|(_, _, msg)| msg)?;
-        let _ = record_rotated_rt_in_memory(
-            &account_key,
+        let cache_rt = record_rotated_rt_for_account(
+            account,
             &active_rt,
             ex.rotated_refresh_token.as_deref(),
+        )
+        .unwrap_or_else(|| active_rt.clone());
+        if should_persist_rotation_to_db(account, &active_rt) {
+            notify_token_rotation_hook(account.account_id, &ex);
+        }
+        store_cached_oauth_token_with_cred(
+            &account_key,
+            cid,
+            &tenant_owned,
+            &cache_rt,
+            usage.cache_tag(),
+            &ex,
         );
-        notify_token_rotation_hook(account.account_id, &ex);
-        store_cached_oauth_token(&account_key, cid, usage.cache_tag(), &ex);
-        return Ok(ex);
+        return Ok((ex, false));
     }
 
     let tenant = if tenant_owned.trim().is_empty() {
@@ -507,15 +753,18 @@ pub async fn exchange_refresh_token_full(
             };
             if is_jwt_strictly_exchange_imap_audience(&ex.access_token) {
                 // 即使受众仅限 IMAP，若微软已经滚动签发了新 Refresh Token，立即持久化并更新内存状态，杜绝后续 IMAP 回退仍携带旧票！
-                if let Some(new_rt) = record_rotated_rt_in_memory(
-                    &account_key,
+                let prev_rt = active_rt.clone();
+                if let Some(new_rt) = record_rotated_rt_for_account(
+                    account,
                     &active_rt,
                     ex.rotated_refresh_token.as_deref(),
                 ) {
                     active_rt = new_rt;
                 }
                 let _ = &active_rt;
-                notify_token_rotation_hook(account.account_id, &ex);
+                if should_persist_rotation_to_db(account, &prev_rt) {
+                    notify_token_rotation_hook(account.account_id, &ex);
+                }
                 return Err(
                     "OAuth 令牌仅授权了 IMAP/SMTP 而未授权 Microsoft Graph (IMAP_ONLY_TOKEN)"
                         .to_string(),
@@ -568,14 +817,24 @@ pub async fn exchange_refresh_token_full(
                     )
                     .await
                     {
-                        let _ = record_rotated_rt_in_memory(
-                            &account_key,
+                        let cache_rt = record_rotated_rt_for_account(
+                            account,
                             &active_rt,
                             ok.rotated_refresh_token.as_deref(),
+                        )
+                        .unwrap_or_else(|| active_rt.clone());
+                        if should_persist_rotation_to_db(account, &active_rt) {
+                            notify_token_rotation_hook(account.account_id, &ok);
+                        }
+                        store_cached_oauth_token_with_cred(
+                            &account_key,
+                            cid,
+                            tenant,
+                            &cache_rt,
+                            usage.cache_tag(),
+                            &ok,
                         );
-                        notify_token_rotation_hook(account.account_id, &ok);
-                        store_cached_oauth_token(&account_key, cid, usage.cache_tag(), &ok);
-                        return Ok(ok);
+                        return Ok((ok, false));
                     }
                     // 策略 3：Microsoft Live 传统令牌端点兜底
                     let base_params_live = [
@@ -592,14 +851,24 @@ pub async fn exchange_refresh_token_full(
                     )
                     .await
                     {
-                        let _ = record_rotated_rt_in_memory(
-                            &account_key,
+                        let cache_rt = record_rotated_rt_for_account(
+                            account,
                             &active_rt,
                             ok.rotated_refresh_token.as_deref(),
+                        )
+                        .unwrap_or_else(|| active_rt.clone());
+                        if should_persist_rotation_to_db(account, &active_rt) {
+                            notify_token_rotation_hook(account.account_id, &ok);
+                        }
+                        store_cached_oauth_token_with_cred(
+                            &account_key,
+                            cid,
+                            tenant,
+                            &cache_rt,
+                            usage.cache_tag(),
+                            &ok,
                         );
-                        notify_token_rotation_hook(account.account_id, &ok);
-                        store_cached_oauth_token(&account_key, cid, usage.cache_tag(), &ok);
-                        return Ok(ok);
+                        return Ok((ok, false));
                     }
                     Err(primary_msg)
                 }
@@ -607,14 +876,33 @@ pub async fn exchange_refresh_token_full(
         }
     }?;
 
-    let _ = record_rotated_rt_in_memory(
-        &account_key,
+    let cache_rt = record_rotated_rt_for_account(
+        account,
         &active_rt,
         result.rotated_refresh_token.as_deref(),
+    )
+    .unwrap_or_else(|| active_rt.clone());
+    if should_persist_rotation_to_db(account, &active_rt) {
+        notify_token_rotation_hook(account.account_id, &result);
+    }
+    store_cached_oauth_token_with_cred(
+        &account_key,
+        cid,
+        tenant,
+        &cache_rt,
+        usage.cache_tag(),
+        &result,
     );
-    notify_token_rotation_hook(account.account_id, &result);
-    store_cached_oauth_token(&account_key, cid, usage.cache_tag(), &result);
-    Ok(result)
+    Ok((result, false))
+}
+
+pub async fn exchange_refresh_token_full(
+    account: &EmailAccount,
+    usage: OAuthUsage,
+    proxy: Option<&ProxyConfig>,
+) -> Result<OAuthTokenExchange, String> {
+    let (ex, _) = exchange_refresh_token_tracked(account, usage, proxy).await?;
+    Ok(ex)
 }
 
 pub async fn exchange_refresh_token(

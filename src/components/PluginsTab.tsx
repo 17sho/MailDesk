@@ -1,10 +1,12 @@
 import React, {
   useCallback,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
 } from "react";
+import { createPortal } from "react-dom";
 import {
   open as openDialog,
   save as saveDialog,
@@ -19,6 +21,8 @@ import {
   Database,
   Download,
   ExternalLink,
+  Eye,
+  EyeOff,
   FileCode2,
   FileText,
   FolderOpen,
@@ -298,7 +302,7 @@ export const PluginExecutionResultModal: React.FC<{
             data-no-i18n="true"
             className="rounded-2xl border border-slate-200/80 dark:border-white/10 bg-slate-50/90 dark:bg-white/[0.035] px-3.5 py-2.5 font-medium text-slate-700 dark:text-slate-200 leading-relaxed"
           >
-            {outcome.summary}
+            {tr(outcome.summary)}
           </div>
         )}
 
@@ -337,8 +341,11 @@ export const PluginExecutionResultModal: React.FC<{
                 >
                   <div className="flex items-center gap-2 min-w-0">
                     {it.badge && (
-                      <span className="shrink-0 rounded-md border border-slate-200 dark:border-white/12 bg-white dark:bg-white/[0.06] px-1.5 py-0.5 font-mono text-[10px] font-bold text-slate-600 dark:text-slate-300">
-                        {it.badge}
+                      <span
+                        data-no-i18n="true"
+                        className="shrink-0 rounded-md border border-slate-200 dark:border-white/12 bg-white dark:bg-white/[0.06] px-1.5 py-0.5 font-mono text-[10px] font-bold text-slate-600 dark:text-slate-300"
+                      >
+                        {tr(it.badge)}
                       </span>
                     )}
                     <span className="shrink-0 text-slate-400">
@@ -426,9 +433,9 @@ const PluginDetailModal: React.FC<{
   installingId: string | null;
   runningId: string | null;
   togglingIds: Set<string>;
-  onInstall: (pluginId: string, pluginName: string) => void;
+  onInstall: (pluginId: string, pluginName: string) => Promise<boolean>;
   onToggleEnabled: (plugin: InstalledPluginView, next: boolean) => void;
-  onRun: (plugin: InstalledPluginView) => void;
+  onRun: (plugin: InstalledPluginView) => Promise<boolean>;
   onConfigure: (plugin: InstalledPluginView) => void;
   onUninstall: (plugin: InstalledPluginView) => void;
   onClose: () => void;
@@ -448,6 +455,7 @@ const PluginDetailModal: React.FC<{
   const { manifest: m, installedPlugin, marketplaceItem, sourceLabel } = detail;
   const isInstalling = installingId === m.id;
   const isRunning = runningId === m.id;
+  const anyGlobalActionBusy = Boolean(installingId) || Boolean(runningId);
   const hasUpdate = Boolean(
     installedPlugin?.hasUpdate || marketplaceItem?.hasUpdate,
   );
@@ -458,7 +466,11 @@ const PluginDetailModal: React.FC<{
     m.category === "extractor";
 
   return (
-    <ModalShell onClose={onClose} maxWidthClass="max-w-lg" zIndexClass="z-[72]">
+    <ModalShell
+      onClose={anyGlobalActionBusy ? undefined : onClose}
+      maxWidthClass="max-w-lg"
+      zIndexClass="z-[72]"
+    >
       {/* 头部：大图标 + 名称 + 核心元信息 */}
       <div className="flex items-start justify-between gap-3 border-b border-slate-200/75 dark:border-white/[0.08] px-5 py-4">
         <div className="flex items-center gap-3.5 min-w-0">
@@ -504,8 +516,9 @@ const PluginDetailModal: React.FC<{
 
         <button
           type="button"
+          disabled={anyGlobalActionBusy}
           onClick={onClose}
-          className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-100 dark:hover:bg-white/8 hover:text-slate-600 transition cursor-pointer shrink-0"
+          className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-100 dark:hover:bg-white/8 hover:text-slate-600 disabled:opacity-40 transition cursor-pointer shrink-0"
         >
           <X className="h-4 w-4" />
         </button>
@@ -605,11 +618,12 @@ const PluginDetailModal: React.FC<{
           {installedPlugin && (
             <button
               type="button"
+              disabled={anyGlobalActionBusy}
               onClick={() => {
                 onClose();
                 onUninstall(installedPlugin);
               }}
-              className="inline-flex items-center gap-1 rounded-xl px-2.5 py-1.5 font-medium text-slate-400 hover:bg-rose-500/10 hover:text-rose-500 transition cursor-pointer"
+              className="inline-flex items-center gap-1 rounded-xl px-2.5 py-1.5 font-medium text-slate-400 hover:bg-rose-500/10 hover:text-rose-500 disabled:opacity-40 transition cursor-pointer whitespace-nowrap"
             >
               <Trash2 className="h-3.5 w-3.5" />
               <span>卸载插件</span>
@@ -621,11 +635,12 @@ const PluginDetailModal: React.FC<{
           {installedPlugin && m.settingsSchema.length > 0 && (
             <button
               type="button"
+              disabled={anyGlobalActionBusy}
               onClick={() => {
                 onClose();
                 onConfigure(installedPlugin);
               }}
-              className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 dark:border-white/12 bg-white dark:bg-white/[0.05] px-3.5 py-1.5 font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-white/10 transition cursor-pointer"
+              className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 dark:border-white/12 bg-white dark:bg-white/[0.05] px-3.5 py-1.5 font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-white/10 disabled:opacity-40 transition cursor-pointer whitespace-nowrap"
             >
               <SlidersHorizontal className="h-3.5 w-3.5" />
               <span>参数配置</span>
@@ -636,9 +651,11 @@ const PluginDetailModal: React.FC<{
             <motion.button
               type="button"
               whileTap={{ scale: 0.96 }}
-              disabled={isInstalling}
-              onClick={() => onInstall(m.id, m.name)}
-              className="md-accent-gradient inline-flex items-center gap-1.5 rounded-xl px-4 py-1.5 font-bold text-white shadow-2xs disabled:opacity-50 cursor-pointer"
+              disabled={anyGlobalActionBusy}
+              onClick={async () => {
+                await onInstall(m.id, m.name);
+              }}
+              className="md-accent-gradient inline-flex items-center gap-1.5 rounded-xl px-4 py-1.5 font-bold text-white shadow-2xs disabled:opacity-50 cursor-pointer whitespace-nowrap"
             >
               {isInstalling ? (
                 <Loader2 className="h-3.5 w-3.5 animate-spin" />
@@ -652,12 +669,12 @@ const PluginDetailModal: React.FC<{
               <motion.button
                 type="button"
                 whileTap={{ scale: 0.96 }}
-                disabled={isRunning || !installedPlugin.enabled}
-                onClick={() => {
-                  onClose();
-                  onRun(installedPlugin);
+                disabled={anyGlobalActionBusy || !installedPlugin.enabled}
+                onClick={async () => {
+                  const ok = await onRun(installedPlugin);
+                  if (ok) onClose();
                 }}
-                className="md-accent-gradient inline-flex items-center gap-1.5 rounded-xl px-4 py-1.5 font-bold text-white shadow-2xs disabled:opacity-45 cursor-pointer"
+                className="md-accent-gradient inline-flex items-center gap-1.5 rounded-xl px-4 py-1.5 font-bold text-white shadow-2xs disabled:opacity-45 cursor-pointer whitespace-nowrap"
               >
                 {isRunning ? (
                   <Loader2 className="h-3.5 w-3.5 animate-spin" />
@@ -678,7 +695,7 @@ const PluginDetailModal: React.FC<{
               <button
                 type="button"
                 onClick={onClose}
-                className="rounded-xl bg-slate-200/80 dark:bg-white/10 px-4 py-1.5 font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-300/70 dark:hover:bg-white/15 transition cursor-pointer"
+                className="rounded-xl bg-slate-200/80 dark:bg-white/10 px-4 py-1.5 font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-300/70 dark:hover:bg-white/15 transition cursor-pointer whitespace-nowrap"
               >
                 完成
               </button>
@@ -687,12 +704,12 @@ const PluginDetailModal: React.FC<{
             <motion.button
               type="button"
               whileTap={{ scale: 0.96 }}
-              disabled={isInstalling}
-              onClick={() => {
-                onInstall(m.id, m.name);
-                onClose();
+              disabled={anyGlobalActionBusy}
+              onClick={async () => {
+                const ok = await onInstall(m.id, m.name);
+                if (ok) onClose();
               }}
-              className="md-accent-gradient inline-flex items-center gap-1.5 rounded-xl px-4 py-1.5 font-bold text-white shadow-2xs disabled:opacity-50 cursor-pointer"
+              className="md-accent-gradient inline-flex items-center gap-1.5 rounded-xl px-4 py-1.5 font-bold text-white shadow-2xs disabled:opacity-50 cursor-pointer whitespace-nowrap"
             >
               {isInstalling ? (
                 <Loader2 className="h-3.5 w-3.5 animate-spin" />
@@ -735,6 +752,9 @@ const PluginSettingsModal: React.FC<{
     return initial;
   });
   const [saving, setSaving] = useState(false);
+  const [revealedPasswords, setRevealedPasswords] = useState<
+    Record<string, boolean>
+  >({});
 
   const updateField = (key: string, val: unknown) => {
     setDraft((prev) => ({ ...prev, [key]: val }));
@@ -787,7 +807,7 @@ const PluginSettingsModal: React.FC<{
           </span>
           <div className="min-w-0">
             <h3 className="truncate text-sm font-bold text-slate-900 dark:text-white">
-              {`配置插件 · ${plugin.manifest.name}`}
+              {`配置插件 · ${tr(plugin.manifest.name)}`}
             </h3>
             <div className="truncate text-[11px] text-slate-400">
               {`${plugin.manifest.id} · v${plugin.manifest.version}`}
@@ -868,6 +888,9 @@ const PluginSettingsModal: React.FC<{
               );
             }
 
+            const isPasswordField = field.fieldType === "password";
+            const isRevealed = Boolean(revealedPasswords[field.key]);
+
             return (
               <div key={field.key} className="space-y-1.5">
                 <label className="block font-bold text-slate-800 dark:text-slate-100">
@@ -878,18 +901,45 @@ const PluginSettingsModal: React.FC<{
                     {tr(field.description)}
                   </p>
                 )}
-                <input
-                  type={field.fieldType === "password" ? "password" : "text"}
-                  inputMode={field.fieldType === "number" ? "numeric" : undefined}
-                  value={
-                    rawVal === undefined || rawVal === null
-                      ? ""
-                      : String(rawVal)
-                  }
-                  placeholder={field.placeholder ? tr(field.placeholder) : ""}
-                  onChange={(e) => updateField(field.key, e.target.value)}
-                  className="md-input w-full rounded-xl border border-slate-200 dark:border-white/12 bg-white dark:bg-white/[0.04] px-3 py-2 text-xs text-slate-900 dark:text-white"
-                />
+                <div className="relative">
+                  <input
+                    type={isPasswordField && !isRevealed ? "password" : "text"}
+                    inputMode={
+                      field.fieldType === "number" ? "numeric" : undefined
+                    }
+                    value={
+                      rawVal === undefined || rawVal === null
+                        ? ""
+                        : String(rawVal)
+                    }
+                    placeholder={
+                      field.placeholder ? tr(field.placeholder) : ""
+                    }
+                    onChange={(e) => updateField(field.key, e.target.value)}
+                    className={`md-input w-full rounded-xl border border-slate-200 dark:border-white/12 bg-white dark:bg-white/[0.04] px-3 py-2 text-xs text-slate-900 dark:text-white ${
+                      isPasswordField ? "pr-9" : ""
+                    }`}
+                  />
+                  {isPasswordField && (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setRevealedPasswords((prev) => ({
+                          ...prev,
+                          [field.key]: !prev[field.key],
+                        }))
+                      }
+                      title={isRevealed ? "隐藏明文" : "查看明文"}
+                      className="absolute right-2 top-1/2 -translate-y-1/2 rounded-lg p-1 text-slate-400 hover:bg-slate-100 dark:hover:bg-white/10 hover:text-slate-700 dark:hover:text-slate-200 transition cursor-pointer"
+                    >
+                      {isRevealed ? (
+                        <EyeOff className="h-3.5 w-3.5" />
+                      ) : (
+                        <Eye className="h-3.5 w-3.5" />
+                      )}
+                    </button>
+                  )}
+                </div>
               </div>
             );
           })
@@ -985,7 +1035,7 @@ const RegistrySourcesModal: React.FC<{
       maxWidthClass="max-w-xl"
       zIndexClass="z-[72]"
     >
-      <div className="flex items-center justify-between gap-3 border-b border-slate-200/75 dark:border-white/[0.08] px-5 py-3.5">
+      <div className="flex items-center justify-between gap-3 border-b border-slate-200/75 dark:border-white/[0.08] px-5 py-3.5 shrink-0">
         <div className="flex items-center gap-2">
           <span className="flex h-7 w-7 items-center justify-center rounded-xl bg-[var(--md-accent-soft)] text-[var(--md-accent)]">
             <Globe className="h-4 w-4" />
@@ -1004,7 +1054,7 @@ const RegistrySourcesModal: React.FC<{
         </button>
       </div>
 
-      <div className="p-5 space-y-4 text-xs">
+      <div className="flex-1 min-h-0 overflow-y-auto p-5 space-y-4 text-xs">
         <div className="rounded-2xl border border-slate-200/80 dark:border-white/10 bg-slate-50/80 dark:bg-white/[0.03] p-3.5 space-y-2.5">
           <div className="font-bold text-slate-800 dark:text-slate-100">
             添加社区或团队私有插件源 (HTTPS JSON)
@@ -1158,7 +1208,7 @@ export const PluginsTab: React.FC<PluginsTabProps> = ({
   onOpenICloudHmeWorkspace,
   onToast,
 }) => {
-  useLocale();
+  const locale = useLocale();
   const dialog = useDialog();
 
   const [mainView, setMainView] = useState<"marketplace" | "installed">(
@@ -1175,6 +1225,22 @@ export const PluginsTab: React.FC<PluginsTabProps> = ({
   const togglingIdsRef = useRef<Set<string>>(new Set());
   const [importMenuOpen, setImportMenuOpen] = useState(false);
   const [toolsMenuOpen, setToolsMenuOpen] = useState(false);
+  const importBtnRef = useRef<HTMLButtonElement | null>(null);
+  const importMenuRef = useRef<HTMLDivElement | null>(null);
+  const toolsBtnRef = useRef<HTMLButtonElement | null>(null);
+  const toolsMenuRef = useRef<HTMLDivElement | null>(null);
+  const [importMenuPos, setImportMenuPos] = useState<{
+    top?: number;
+    bottom?: number;
+    left: number;
+    placement: "bottom" | "top";
+  } | null>(null);
+  const [toolsMenuPos, setToolsMenuPos] = useState<{
+    top?: number;
+    bottom?: number;
+    left: number;
+    placement: "bottom" | "top";
+  } | null>(null);
   const [detailPlugin, setDetailPlugin] = useState<PluginDetailState | null>(
     null,
   );
@@ -1188,14 +1254,138 @@ export const PluginsTab: React.FC<PluginsTabProps> = ({
     outcome: PluginExecutionOutcome;
   } | null>(null);
 
+  const computeFixedMenuPos = useCallback(
+    (
+      btnEl: HTMLElement | null,
+      menuEl: HTMLElement | null,
+      fallbackHeight: number,
+    ) => {
+      if (!btnEl) return null;
+      const rect = btnEl.getBoundingClientRect();
+      const pad = 10;
+      const menuW = menuEl?.offsetWidth || 216;
+      const menuH = menuEl?.offsetHeight || fallbackHeight;
+      const spaceBelow = window.innerHeight - rect.bottom - pad;
+      const spaceAbove = rect.top - pad;
+      const flipUp = spaceBelow < menuH + 6 && spaceAbove > spaceBelow;
+      const left = Math.max(
+        pad,
+        Math.min(
+          rect.right - menuW,
+          Math.max(pad, window.innerWidth - menuW - pad),
+        ),
+      );
+      if (flipUp) {
+        return {
+          bottom: Math.max(pad, window.innerHeight - rect.top + 6),
+          left,
+          placement: "top" as const,
+        };
+      }
+      return {
+        top: Math.max(pad, rect.bottom + 6),
+        left,
+        placement: "bottom" as const,
+      };
+    },
+    [],
+  );
+
+  useLayoutEffect(() => {
+    if (!importMenuOpen) {
+      setImportMenuPos(null);
+      return;
+    }
+    const sync = () => {
+      const next = computeFixedMenuPos(
+        importBtnRef.current,
+        importMenuRef.current,
+        104,
+      );
+      if (next) setImportMenuPos(next);
+    };
+    sync();
+    const el = importMenuRef.current;
+    if (!el || typeof ResizeObserver === "undefined") return;
+    const ro = new ResizeObserver(sync);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [computeFixedMenuPos, importMenuOpen]);
+
+  useLayoutEffect(() => {
+    if (!toolsMenuOpen) {
+      setToolsMenuPos(null);
+      return;
+    }
+    const sync = () => {
+      const next = computeFixedMenuPos(
+        toolsBtnRef.current,
+        toolsMenuRef.current,
+        228,
+      );
+      if (next) setToolsMenuPos(next);
+    };
+    sync();
+    const el = toolsMenuRef.current;
+    if (!el || typeof ResizeObserver === "undefined") return;
+    const ro = new ResizeObserver(sync);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [computeFixedMenuPos, toolsMenuOpen]);
+
   useEffect(() => {
+    if (!importMenuOpen && !toolsMenuOpen) return;
     const closeMenus = () => {
       setImportMenuOpen(false);
       setToolsMenuOpen(false);
     };
-    window.addEventListener("click", closeMenus);
-    return () => window.removeEventListener("click", closeMenus);
-  }, []);
+    const onPointerDown = (ev: MouseEvent) => {
+      const t = ev.target as Node | null;
+      if (!t) return;
+      if (
+        importBtnRef.current?.contains(t) ||
+        importMenuRef.current?.contains(t) ||
+        toolsBtnRef.current?.contains(t) ||
+        toolsMenuRef.current?.contains(t)
+      ) {
+        return;
+      }
+      closeMenus();
+    };
+    const onKeyCapture = (ev: KeyboardEvent) => {
+      if (ev.key === "Escape") {
+        ev.preventDefault();
+        ev.stopPropagation();
+        ev.stopImmediatePropagation();
+        closeMenus();
+      }
+    };
+    const onScrollCapture = (ev: Event) => {
+      const t = ev.target as Node | null;
+      if (
+        t &&
+        (importMenuRef.current?.contains(t) ||
+          toolsMenuRef.current?.contains(t))
+      ) {
+        return;
+      }
+      closeMenus();
+    };
+    window.addEventListener("mousedown", onPointerDown, true);
+    window.addEventListener("keydown", onKeyCapture, true);
+    window.addEventListener("resize", closeMenus);
+    window.addEventListener("scroll", onScrollCapture, true);
+    window.addEventListener("maildesk-app-locked", closeMenus);
+    window.addEventListener("maildesk-iframe-pointerdown", closeMenus);
+    return () => {
+      window.removeEventListener("mousedown", onPointerDown, true);
+      window.removeEventListener("keydown", onKeyCapture, true);
+      window.removeEventListener("resize", closeMenus);
+      window.removeEventListener("scroll", onScrollCapture, true);
+      window.removeEventListener("maildesk-app-locked", closeMenus);
+      window.removeEventListener("maildesk-iframe-pointerdown", closeMenus);
+    };
+  }, [importMenuOpen, toolsMenuOpen]);
 
   const installedList = snapshot?.installed ?? [];
   const marketplaceList = snapshot?.marketplace ?? [];
@@ -1211,6 +1401,7 @@ export const PluginsTab: React.FC<PluginsTabProps> = ({
         return false;
       }
       if (!normalizedQuery) return true;
+      const catLabel = categoryDisplayLabel(item.manifest.category);
       const hay = [
         item.manifest.name,
         tr(item.manifest.name),
@@ -1218,6 +1409,11 @@ export const PluginsTab: React.FC<PluginsTabProps> = ({
         item.manifest.description,
         tr(item.manifest.description),
         item.manifest.author,
+        tr(item.manifest.author),
+        item.sourceLabel,
+        tr(item.sourceLabel),
+        catLabel,
+        tr(catLabel),
         ...item.manifest.tags,
         ...item.manifest.tags.map((t) => tr(t)),
       ]
@@ -1225,7 +1421,7 @@ export const PluginsTab: React.FC<PluginsTabProps> = ({
         .toLowerCase();
       return hay.includes(normalizedQuery);
     });
-  }, [marketplaceList, categoryFilter, normalizedQuery]);
+  }, [marketplaceList, categoryFilter, locale, normalizedQuery]);
 
   const filteredInstalled = useMemo(() => {
     return installedList.filter((item) => {
@@ -1236,6 +1432,7 @@ export const PluginsTab: React.FC<PluginsTabProps> = ({
         return false;
       }
       if (!normalizedQuery) return true;
+      const catLabel = categoryDisplayLabel(item.manifest.category);
       const hay = [
         item.manifest.name,
         tr(item.manifest.name),
@@ -1243,6 +1440,11 @@ export const PluginsTab: React.FC<PluginsTabProps> = ({
         item.manifest.description,
         tr(item.manifest.description),
         item.manifest.author,
+        tr(item.manifest.author),
+        item.sourceLabel,
+        tr(item.sourceLabel),
+        catLabel,
+        tr(catLabel),
         ...item.manifest.tags,
         ...item.manifest.tags.map((t) => tr(t)),
       ]
@@ -1250,7 +1452,7 @@ export const PluginsTab: React.FC<PluginsTabProps> = ({
         .toLowerCase();
       return hay.includes(normalizedQuery);
     });
-  }, [installedList, categoryFilter, normalizedQuery]);
+  }, [installedList, categoryFilter, locale, normalizedQuery]);
 
   // 同步详情弹窗中的实时安装/开关状态
   const activeDetailState = useMemo<PluginDetailState | null>(() => {
@@ -1272,13 +1474,13 @@ export const PluginsTab: React.FC<PluginsTabProps> = ({
   }, [detailPlugin, installedList, marketplaceList]);
 
   const handleInstall = useCallback(
-    async (pluginId: string, pluginName: string) => {
-      if (installingId) return;
+    async (pluginId: string, pluginName: string): Promise<boolean> => {
+      if (installingId || runningId) return false;
       setInstallingId(pluginId);
       try {
         const next = await api.installMarketplacePlugin(pluginId);
         onSnapshotChange(next);
-        onToast(`✨ 已安装并启用插件「${pluginName}」`);
+        onToast(`✨ 已安装并启用插件「${tr(pluginName)}」`);
         if (
           pluginId === "official.icloud-hme-suite" &&
           onOpenICloudHmeWorkspace
@@ -1286,17 +1488,25 @@ export const PluginsTab: React.FC<PluginsTabProps> = ({
           const installedItem = next.installed.find(
             (p) => p.manifest.id === "official.icloud-hme-suite",
           );
-          if (installedItem) {
+          if (installedItem && installedItem.enabled) {
             onOpenICloudHmeWorkspace(installedItem);
           }
         }
+        return true;
       } catch (e) {
         onToast(`安装插件失败：${extractErrorText(e)}`);
+        return false;
       } finally {
         setInstallingId(null);
       }
     },
-    [installingId, onOpenICloudHmeWorkspace, onSnapshotChange, onToast],
+    [
+      installingId,
+      onOpenICloudHmeWorkspace,
+      onSnapshotChange,
+      onToast,
+      runningId,
+    ],
   );
 
   const handleToggleEnabled = useCallback(
@@ -1308,10 +1518,11 @@ export const PluginsTab: React.FC<PluginsTabProps> = ({
       try {
         const next = await api.toggleInstalledPlugin(pid, nextEnabled);
         onSnapshotChange(next);
+        const localizedName = tr(plugin.manifest.name);
         onToast(
           nextEnabled
-            ? `已启用插件「${plugin.manifest.name}」`
-            : `已停用插件「${plugin.manifest.name}」`,
+            ? `已启用插件「${localizedName}」`
+            : `已停用插件「${localizedName}」`,
         );
       } catch (e) {
         onToast(extractErrorText(e));
@@ -1325,9 +1536,10 @@ export const PluginsTab: React.FC<PluginsTabProps> = ({
 
   const handleUninstall = useCallback(
     async (plugin: InstalledPluginView) => {
+      const localizedName = tr(plugin.manifest.name);
       const ok = await dialog.confirm({
         title: "卸载插件",
-        message: `确认卸载插件「${plugin.manifest.name}」(${plugin.manifest.id}) 吗？`,
+        message: `确认卸载插件「${localizedName}」(${plugin.manifest.id}) 吗？`,
         confirmLabel: "确认卸载",
         danger: true,
       });
@@ -1335,7 +1547,7 @@ export const PluginsTab: React.FC<PluginsTabProps> = ({
       try {
         const next = await api.uninstallPlugin(plugin.manifest.id);
         onSnapshotChange(next);
-        onToast(`已卸载插件「${plugin.manifest.name}」`);
+        onToast(`已卸载插件「${localizedName}」`);
       } catch (e) {
         onToast(extractErrorText(e));
       }
@@ -1358,7 +1570,7 @@ export const PluginsTab: React.FC<PluginsTabProps> = ({
       const [importedName, next] = await api.importLocalPlugin(picked);
       onSnapshotChange(next);
       setMainView("installed");
-      onToast(`🎉 已成功导入并启用本地插件「${importedName}」`);
+      onToast(`🎉 已成功导入并启用本地插件「${tr(importedName)}」`);
     } catch (e) {
       onToast(`导入插件失败：${extractErrorText(e)}`);
     }
@@ -1374,7 +1586,7 @@ export const PluginsTab: React.FC<PluginsTabProps> = ({
       const [importedName, next] = await api.importLocalPlugin(picked);
       onSnapshotChange(next);
       setMainView("installed");
-      onToast(`🎉 已从文件夹导入并启用插件「${importedName}」`);
+      onToast(`🎉 已从文件夹导入并启用插件「${tr(importedName)}」`);
     } catch (e) {
       onToast(`导入插件目录失败：${extractErrorText(e)}`);
     }
@@ -1413,21 +1625,22 @@ export const PluginsTab: React.FC<PluginsTabProps> = ({
   }, [onReloadWorkspaceAfterRescan, onToast, rescanning]);
 
   const handleRunPluginNow = useCallback(
-    async (plugin: InstalledPluginView) => {
-      if (runningId) return;
+    async (plugin: InstalledPluginView): Promise<boolean> => {
+      if (runningId || installingId || !plugin.enabled) return false;
       if (plugin.manifest.id === "official.icloud-hme-suite") {
         if (onOpenICloudHmeWorkspace) {
           onOpenICloudHmeWorkspace(plugin);
+          return true;
         }
-        return;
+        return false;
       }
       if (plugin.manifest.category === "extractor") {
         await handleRescanHistoricalMail();
-        return;
+        return true;
       }
       if (plugin.manifest.category === "automation") {
         setEditingPlugin(plugin);
-        return;
+        return true;
       }
 
       setRunningId(plugin.manifest.id);
@@ -1493,8 +1706,10 @@ export const PluginsTab: React.FC<PluginsTabProps> = ({
           accentColor: resolvePluginAccent(plugin.manifest.accentColor),
           outcome,
         });
+        return true;
       } catch (e) {
         onToast(`插件执行失败：${extractErrorText(e)}`);
+        return false;
       } finally {
         setRunningId(null);
       }
@@ -1502,6 +1717,7 @@ export const PluginsTab: React.FC<PluginsTabProps> = ({
     [
       accounts,
       handleRescanHistoricalMail,
+      installingId,
       messages,
       onOpenICloudHmeWorkspace,
       onSnapshotChange,
@@ -1584,6 +1800,7 @@ export const PluginsTab: React.FC<PluginsTabProps> = ({
             <div className="relative w-full sm:w-56 md:w-64">
               <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" />
               <input
+                data-md-primary-search
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
                 placeholder="搜索插件…"
@@ -1600,12 +1817,13 @@ export const PluginsTab: React.FC<PluginsTabProps> = ({
               )}
             </div>
 
-            {/* 导入本地插件 */}
+            {/* 导入本地插件（Portal 顶层视口自适应定位防矮窗裁切） */}
             <div
               className="relative shrink-0"
               onClick={(e) => e.stopPropagation()}
             >
               <motion.button
+                ref={importBtnRef}
                 type="button"
                 whileTap={{ scale: 0.96 }}
                 onClick={() => {
@@ -1618,53 +1836,77 @@ export const PluginsTab: React.FC<PluginsTabProps> = ({
                 <span>导入插件</span>
               </motion.button>
 
-              <AnimatePresence>
-                {importMenuOpen && (
-                  <motion.div
-                    initial={{ opacity: 0, y: 6, scale: 0.94 }}
-                    animate={{ opacity: 1, y: 0, scale: 1 }}
-                    exit={{
-                      opacity: 0,
-                      y: 4,
-                      scale: 0.96,
-                      transition: TRANSITION_POPOVER_EXIT,
-                    }}
-                    transition={TRANSITION_POPOVER}
-                    className="md-popover-surface absolute right-0 top-[calc(100%+0.4rem)] z-40 w-52 rounded-2xl border border-slate-200/90 dark:border-white/14 p-1.5 text-xs shadow-xl"
-                  >
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setImportMenuOpen(false);
-                        handleImportFile();
-                      }}
-                      className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-left font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-100/90 dark:hover:bg-white/[0.07] transition cursor-pointer"
-                    >
-                      <Upload className="h-3.5 w-3.5 shrink-0 text-[var(--md-accent)]" />
-                      <span>导入插件包 (.zip / .js)</span>
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setImportMenuOpen(false);
-                        handleImportFolder();
-                      }}
-                      className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-left font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-100/90 dark:hover:bg-white/[0.07] transition cursor-pointer"
-                    >
-                      <FolderOpen className="h-3.5 w-3.5 shrink-0 text-amber-500" />
-                      <span>导入本地插件文件夹</span>
-                    </button>
-                  </motion.div>
+              {typeof document !== "undefined" &&
+                createPortal(
+                  <AnimatePresence>
+                    {importMenuOpen && importMenuPos && (
+                      <motion.div
+                        ref={importMenuRef}
+                        data-no-drag
+                        initial={{
+                          opacity: 0,
+                          y: importMenuPos.placement === "bottom" ? 6 : -6,
+                          scale: 0.94,
+                        }}
+                        animate={{ opacity: 1, y: 0, scale: 1 }}
+                        exit={{
+                          opacity: 0,
+                          y: importMenuPos.placement === "bottom" ? 4 : -4,
+                          scale: 0.96,
+                          transition: TRANSITION_POPOVER_EXIT,
+                        }}
+                        transition={TRANSITION_POPOVER}
+                        style={{
+                          position: "fixed",
+                          top: importMenuPos.top,
+                          bottom: importMenuPos.bottom,
+                          left: importMenuPos.left,
+                          transformOrigin:
+                            importMenuPos.placement === "bottom"
+                              ? "top right"
+                              : "bottom right",
+                          zIndex: 120,
+                        }}
+                        onMouseDown={(e) => e.stopPropagation()}
+                        onClick={(e) => e.stopPropagation()}
+                        className="md-popover-surface w-max min-w-[13rem] max-w-[min(20rem,calc(100vw-20px))] max-h-[calc(100vh-20px)] overflow-y-auto rounded-2xl border border-slate-200/90 dark:border-white/14 p-1.5 text-xs shadow-xl"
+                      >
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setImportMenuOpen(false);
+                            handleImportFile();
+                          }}
+                          className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-left font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-100/90 dark:hover:bg-white/[0.07] transition cursor-pointer whitespace-nowrap"
+                        >
+                          <Upload className="h-3.5 w-3.5 shrink-0 text-[var(--md-accent)]" />
+                          <span>导入插件包 (.zip / .js)</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setImportMenuOpen(false);
+                            handleImportFolder();
+                          }}
+                          className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-left font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-100/90 dark:hover:bg-white/[0.07] transition cursor-pointer whitespace-nowrap"
+                        >
+                          <FolderOpen className="h-3.5 w-3.5 shrink-0 text-amber-500" />
+                          <span>导入本地插件文件夹</span>
+                        </button>
+                      </motion.div>
+                    )}
+                  </AnimatePresence>,
+                  document.body,
                 )}
-              </AnimatePresence>
             </div>
 
-            {/* 低频维护与开发者菜单收纳按钮 */}
+            {/* 低频维护与开发者菜单收纳按钮（Portal 顶层视口自适应定位防矮窗裁切） */}
             <div
               className="relative shrink-0"
               onClick={(e) => e.stopPropagation()}
             >
               <button
+                ref={toolsBtnRef}
                 type="button"
                 title="订阅源与开发者工具"
                 onClick={() => {
@@ -1676,96 +1918,119 @@ export const PluginsTab: React.FC<PluginsTabProps> = ({
                 <MoreHorizontal className="h-4 w-4" />
               </button>
 
-              <AnimatePresence>
-                {toolsMenuOpen && (
-                  <motion.div
-                    initial={{ opacity: 0, y: 6, scale: 0.94 }}
-                    animate={{ opacity: 1, y: 0, scale: 1 }}
-                    exit={{
-                      opacity: 0,
-                      y: 4,
-                      scale: 0.96,
-                      transition: TRANSITION_POPOVER_EXIT,
-                    }}
-                    transition={TRANSITION_POPOVER}
-                    className="md-popover-surface absolute right-0 top-[calc(100%+0.4rem)] z-40 w-52 rounded-2xl border border-slate-200/90 dark:border-white/14 p-1.5 text-xs shadow-xl space-y-0.5"
-                  >
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setToolsMenuOpen(false);
-                        setRegistryModalOpen(true);
-                      }}
-                      className="flex w-full items-center justify-between gap-2 rounded-xl px-3 py-2 text-left font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-100/90 dark:hover:bg-white/[0.07] transition cursor-pointer"
-                    >
-                      <span className="inline-flex items-center gap-2">
-                        <Globe className="h-3.5 w-3.5 text-sky-500" />
-                        <span>市场订阅源</span>
-                      </span>
-                      {(snapshot?.registries.length ?? 0) > 0 && (
-                        <span className="rounded-full bg-[var(--md-accent-soft)] px-1.5 py-0.2 text-[10px] font-bold text-[var(--md-accent)]">
-                          {snapshot?.registries.length}
-                        </span>
-                      )}
-                    </button>
+              {typeof document !== "undefined" &&
+                createPortal(
+                  <AnimatePresence>
+                    {toolsMenuOpen && toolsMenuPos && (
+                      <motion.div
+                        ref={toolsMenuRef}
+                        data-no-drag
+                        initial={{
+                          opacity: 0,
+                          y: toolsMenuPos.placement === "bottom" ? 6 : -6,
+                          scale: 0.94,
+                        }}
+                        animate={{ opacity: 1, y: 0, scale: 1 }}
+                        exit={{
+                          opacity: 0,
+                          y: toolsMenuPos.placement === "bottom" ? 4 : -4,
+                          scale: 0.96,
+                          transition: TRANSITION_POPOVER_EXIT,
+                        }}
+                        transition={TRANSITION_POPOVER}
+                        style={{
+                          position: "fixed",
+                          top: toolsMenuPos.top,
+                          bottom: toolsMenuPos.bottom,
+                          left: toolsMenuPos.left,
+                          transformOrigin:
+                            toolsMenuPos.placement === "bottom"
+                              ? "top right"
+                              : "bottom right",
+                          zIndex: 120,
+                        }}
+                        onMouseDown={(e) => e.stopPropagation()}
+                        onClick={(e) => e.stopPropagation()}
+                        className="md-popover-surface w-max min-w-[13rem] max-w-[min(20rem,calc(100vw-20px))] max-h-[calc(100vh-20px)] overflow-y-auto rounded-2xl border border-slate-200/90 dark:border-white/14 p-1.5 text-xs shadow-xl space-y-0.5"
+                      >
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setToolsMenuOpen(false);
+                            setRegistryModalOpen(true);
+                          }}
+                          className="flex w-full items-center justify-between gap-2 rounded-xl px-3 py-2 text-left font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-100/90 dark:hover:bg-white/[0.07] transition cursor-pointer whitespace-nowrap"
+                        >
+                          <span className="inline-flex items-center gap-2">
+                            <Globe className="h-3.5 w-3.5 shrink-0 text-sky-500" />
+                            <span>市场订阅源</span>
+                          </span>
+                          {(snapshot?.registries.length ?? 0) > 0 && (
+                            <span className="rounded-full bg-[var(--md-accent-soft)] px-1.5 py-0.2 text-[10px] font-bold text-[var(--md-accent)]">
+                              {snapshot?.registries.length}
+                            </span>
+                          )}
+                        </button>
 
-                    <button
-                      type="button"
-                      disabled={rescanning}
-                      onClick={() => {
-                        setToolsMenuOpen(false);
-                        handleRescanHistoricalMail();
-                      }}
-                      className="flex w-full items-center gap-2 rounded-xl px-3 py-2 text-left font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-100/90 dark:hover:bg-white/[0.07] disabled:opacity-45 transition cursor-pointer"
-                    >
-                      <RefreshCw
-                        className={`h-3.5 w-3.5 text-[var(--md-accent)] ${
-                          rescanning ? "animate-spin" : ""
-                        }`}
-                      />
-                      <span>重扫历史邮件</span>
-                    </button>
+                        <button
+                          type="button"
+                          disabled={rescanning}
+                          onClick={() => {
+                            setToolsMenuOpen(false);
+                            handleRescanHistoricalMail();
+                          }}
+                          className="flex w-full items-center gap-2 rounded-xl px-3 py-2 text-left font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-100/90 dark:hover:bg-white/[0.07] disabled:opacity-45 transition cursor-pointer whitespace-nowrap"
+                        >
+                          <RefreshCw
+                            className={`h-3.5 w-3.5 shrink-0 text-[var(--md-accent)] ${
+                              rescanning ? "animate-spin" : ""
+                            }`}
+                          />
+                          <span>重扫历史邮件</span>
+                        </button>
 
-                    <div className="my-1 border-t border-slate-100 dark:border-white/8" />
+                        <div className="my-1 border-t border-slate-100 dark:border-white/8" />
 
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setToolsMenuOpen(false);
-                        api.openPluginsDirectory(false).catch(() => {});
-                      }}
-                      className="flex w-full items-center gap-2 rounded-xl px-3 py-2 text-left font-medium text-slate-600 dark:text-slate-300 hover:bg-slate-100/90 dark:hover:bg-white/[0.07] transition cursor-pointer"
-                    >
-                      <FolderOpen className="h-3.5 w-3.5 text-amber-500" />
-                      <span>打开本地插件目录</span>
-                    </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setToolsMenuOpen(false);
+                            api.openPluginsDirectory(false).catch(() => {});
+                          }}
+                          className="flex w-full items-center gap-2 rounded-xl px-3 py-2 text-left font-medium text-slate-600 dark:text-slate-300 hover:bg-slate-100/90 dark:hover:bg-white/[0.07] transition cursor-pointer whitespace-nowrap"
+                        >
+                          <FolderOpen className="h-3.5 w-3.5 shrink-0 text-amber-500" />
+                          <span>打开本地插件目录</span>
+                        </button>
 
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setToolsMenuOpen(false);
-                        api.openPluginsDirectory(true).catch(() => {});
-                      }}
-                      className="flex w-full items-center gap-2 rounded-xl px-3 py-2 text-left font-medium text-slate-600 dark:text-slate-300 hover:bg-slate-100/90 dark:hover:bg-white/[0.07] transition cursor-pointer"
-                    >
-                      <FolderOpen className="h-3.5 w-3.5 text-emerald-500" />
-                      <span>打开流水导出目录</span>
-                    </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setToolsMenuOpen(false);
+                            api.openPluginsDirectory(true).catch(() => {});
+                          }}
+                          className="flex w-full items-center gap-2 rounded-xl px-3 py-2 text-left font-medium text-slate-600 dark:text-slate-300 hover:bg-slate-100/90 dark:hover:bg-white/[0.07] transition cursor-pointer whitespace-nowrap"
+                        >
+                          <FolderOpen className="h-3.5 w-3.5 shrink-0 text-emerald-500" />
+                          <span>打开流水导出目录</span>
+                        </button>
 
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setToolsMenuOpen(false);
-                        handleExportStarterTemplate();
-                      }}
-                      className="flex w-full items-center gap-2 rounded-xl px-3 py-2 text-left font-medium text-slate-600 dark:text-slate-300 hover:bg-slate-100/90 dark:hover:bg-white/[0.07] transition cursor-pointer"
-                    >
-                      <FileCode2 className="h-3.5 w-3.5 text-indigo-500" />
-                      <span>导出开发模板 (.zip)</span>
-                    </button>
-                  </motion.div>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setToolsMenuOpen(false);
+                            handleExportStarterTemplate();
+                          }}
+                          className="flex w-full items-center gap-2 rounded-xl px-3 py-2 text-left font-medium text-slate-600 dark:text-slate-300 hover:bg-slate-100/90 dark:hover:bg-white/[0.07] transition cursor-pointer whitespace-nowrap"
+                        >
+                          <FileCode2 className="h-3.5 w-3.5 shrink-0 text-indigo-500" />
+                          <span>导出开发模板 (.zip)</span>
+                        </button>
+                      </motion.div>
+                    )}
+                  </AnimatePresence>,
+                  document.body,
                 )}
-              </AnimatePresence>
             </div>
           </div>
         </div>
@@ -1845,7 +2110,7 @@ export const PluginsTab: React.FC<PluginsTabProps> = ({
                             marketplaceItem: item,
                           })
                         }
-                        className="group flex items-center justify-between gap-3 rounded-2xl border p-3.5 hover:border-[var(--md-accent-border)] transition cursor-pointer"
+                        className="group flex flex-wrap items-center justify-between gap-3 rounded-2xl border p-3.5 hover:border-[var(--md-accent-border)] transition cursor-pointer"
                       >
                         {/* 左侧：大图标 + 名称 + 单行轻量分类标签 */}
                         <div className="flex items-center gap-3 min-w-0 flex-1">
@@ -1861,7 +2126,7 @@ export const PluginsTab: React.FC<PluginsTabProps> = ({
 
                           <div className="min-w-0 flex-1 space-y-1">
                             <div className="flex items-center gap-1.5 min-w-0">
-                              <h3 className="truncate text-[13px] font-bold text-slate-900 dark:text-white">
+                              <h3 className="truncate md-fs-sm font-bold text-slate-900 dark:text-white">
                                 {tr(m.name)}
                               </h3>
                               {m.featured && (
@@ -1874,11 +2139,11 @@ export const PluginsTab: React.FC<PluginsTabProps> = ({
                               )}
                             </div>
 
-                            <div className="flex items-center gap-1.5 text-[11px] text-slate-400">
-                              <span className="truncate rounded-md bg-slate-100/90 dark:bg-white/[0.06] px-1.5 py-0.5 text-[10.5px] font-medium text-slate-500 dark:text-slate-300">
+                            <div className="flex flex-wrap items-center gap-1.5 md-fs-xs text-slate-400">
+                              <span className="truncate rounded-md bg-slate-100/90 dark:bg-white/[0.06] px-1.5 py-0.5 md-fs-2xs font-medium text-slate-500 dark:text-slate-300">
                                 {tr(categoryDisplayLabel(m.category))}
                               </span>
-                              <span className="font-mono text-[10.5px] shrink-0">
+                              <span className="font-mono md-fs-2xs shrink-0">
                                 v{m.version}
                               </span>
                             </div>
@@ -1887,20 +2152,42 @@ export const PluginsTab: React.FC<PluginsTabProps> = ({
 
                         {/* 右侧：单一聚焦主操作按钮 */}
                         <div
-                          className="flex items-center gap-1.5 shrink-0"
+                          className="flex flex-wrap items-center gap-1.5 shrink-0 ml-auto"
                           onClick={(e) => e.stopPropagation()}
                         >
                           {item.installed && !item.hasUpdate ? (
-                            matchingInstalled &&
-                            (m.category === "batch_tool" ||
-                              m.category === "reader_action") ? (
+                            matchingInstalled && !matchingInstalled.enabled ? (
                               <button
                                 type="button"
-                                disabled={runningId === m.id}
+                                disabled={
+                                  togglingIds.has(m.id) ||
+                                  Boolean(runningId) ||
+                                  Boolean(installingId)
+                                }
+                                title="该插件当前已停用，点击一键启用"
+                                onClick={() =>
+                                  handleToggleEnabled(matchingInstalled, true)
+                                }
+                                className="inline-flex items-center gap-1 rounded-xl border border-amber-500/30 bg-amber-500/10 px-2.5 py-1.5 text-xs font-bold text-amber-700 dark:text-amber-300 hover:bg-amber-500/18 disabled:opacity-45 transition cursor-pointer whitespace-nowrap"
+                              >
+                                <span>一键启用</span>
+                              </button>
+                            ) : matchingInstalled &&
+                              (m.category === "batch_tool" ||
+                                m.category === "reader_action") ? (
+                              <button
+                                type="button"
+                                disabled={
+                                  Boolean(runningId) ||
+                                  Boolean(installingId) ||
+                                  (matchingInstalled
+                                    ? !matchingInstalled.enabled
+                                    : false)
+                                }
                                 onClick={() =>
                                   handleRunPluginNow(matchingInstalled)
                                 }
-                                className="md-active-pill md-text-accent inline-flex items-center gap-1 rounded-xl border px-3 py-1.5 text-xs font-bold hover:opacity-85 transition cursor-pointer"
+                                className="md-active-pill md-text-accent inline-flex items-center gap-1 rounded-xl border px-3 py-1.5 text-xs font-bold hover:opacity-85 disabled:opacity-45 transition cursor-pointer whitespace-nowrap"
                               >
                                 {runningId === m.id ? (
                                   <Loader2 className="h-3 w-3 animate-spin" />
@@ -1921,13 +2208,13 @@ export const PluginsTab: React.FC<PluginsTabProps> = ({
                                 onClick={() =>
                                   setEditingPlugin(matchingInstalled)
                                 }
-                                className="inline-flex items-center gap-1 rounded-xl border border-slate-200 dark:border-white/12 bg-white/80 dark:bg-white/[0.05] px-2.5 py-1.5 text-xs font-semibold text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-white/10 transition cursor-pointer"
+                                className="inline-flex items-center gap-1 rounded-xl border border-slate-200 dark:border-white/12 bg-white/80 dark:bg-white/[0.05] px-2.5 py-1.5 text-xs font-semibold text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-white/10 transition cursor-pointer whitespace-nowrap"
                               >
                                 <SlidersHorizontal className="h-3 w-3" />
                                 <span>配置</span>
                               </button>
                             ) : (
-                              <span className="inline-flex items-center gap-1 rounded-xl border border-emerald-500/25 bg-emerald-500/10 px-2.5 py-1 text-[11px] font-bold text-emerald-700 dark:text-emerald-300">
+                              <span className="inline-flex items-center gap-1 rounded-xl border border-emerald-500/25 bg-emerald-500/10 px-2.5 py-1 md-fs-xs font-bold text-emerald-700 dark:text-emerald-300 whitespace-nowrap">
                                 <Check className="h-3 w-3 stroke-[2.5]" />
                                 <span>已装</span>
                               </span>
@@ -1936,9 +2223,11 @@ export const PluginsTab: React.FC<PluginsTabProps> = ({
                             <motion.button
                               type="button"
                               whileTap={{ scale: 0.94 }}
-                              disabled={isBusy}
+                              disabled={
+                                Boolean(installingId) || Boolean(runningId)
+                              }
                               onClick={() => handleInstall(m.id, m.name)}
-                              className={`inline-flex items-center gap-1 rounded-xl px-3 py-1.5 text-xs font-bold transition cursor-pointer disabled:opacity-50 ${
+                              className={`inline-flex items-center gap-1 rounded-xl px-3 py-1.5 text-xs font-bold transition cursor-pointer whitespace-nowrap disabled:opacity-50 ${
                                 item.hasUpdate
                                   ? "md-accent-gradient text-white shadow-2xs"
                                   : "border border-slate-200/90 dark:border-white/12 bg-slate-100/85 dark:bg-white/[0.06] text-slate-800 dark:text-slate-100 hover:border-transparent hover:bg-[var(--md-accent)] hover:text-white"
@@ -2035,19 +2324,19 @@ export const PluginsTab: React.FC<PluginsTabProps> = ({
                             </div>
                             <div className="min-w-0 flex-1 space-y-1">
                               <div className="flex items-center gap-1.5 min-w-0">
-                                <h3 className="truncate text-[13px] font-bold text-slate-900 dark:text-white">
+                                <h3 className="truncate md-fs-sm font-bold text-slate-900 dark:text-white">
                                   {tr(m.name)}
                                 </h3>
                               </div>
-                              <div className="flex flex-wrap items-center gap-1.5 text-[11px] text-slate-400">
-                                <span className="rounded-md bg-slate-100/90 dark:bg-white/[0.06] px-1.5 py-0.5 text-[10.5px] font-medium text-slate-500 dark:text-slate-300">
+                              <div className="flex flex-wrap items-center gap-1.5 md-fs-xs text-slate-400">
+                                <span className="rounded-md bg-slate-100/90 dark:bg-white/[0.06] px-1.5 py-0.5 md-fs-2xs font-medium text-slate-500 dark:text-slate-300">
                                   {tr(categoryDisplayLabel(m.category))}
                                 </span>
-                                <span className="font-mono text-[10.5px]">
+                                <span className="font-mono md-fs-2xs">
                                   v{m.version}
                                 </span>
                                 {plugin.runCount > 0 && (
-                                  <span className="text-[10.5px] font-semibold text-emerald-600 dark:text-emerald-400">
+                                  <span className="md-fs-2xs font-semibold text-emerald-600 dark:text-emerald-400">
                                     {`· ${tr(`已运行 ${plugin.runCount} 次`)}`}
                                   </span>
                                 )}
@@ -2076,17 +2365,21 @@ export const PluginsTab: React.FC<PluginsTabProps> = ({
 
                         <div
                           onClick={(e) => e.stopPropagation()}
-                          className="flex items-center justify-between gap-2 border-t border-slate-100 dark:border-white/[0.06] pt-2.5 text-xs"
+                          className="flex flex-wrap items-center justify-between gap-2 border-t border-slate-100 dark:border-white/[0.06] pt-2.5 text-xs"
                         >
-                          <div className="flex items-center gap-1.5">
+                          <div className="flex flex-wrap items-center gap-1.5">
                             {(m.category === "batch_tool" ||
                               m.category === "reader_action" ||
                               m.category === "extractor") && (
                               <button
                                 type="button"
-                                disabled={isRunning || !plugin.enabled}
+                                disabled={
+                                  Boolean(runningId) ||
+                                  Boolean(installingId) ||
+                                  !plugin.enabled
+                                }
                                 onClick={() => handleRunPluginNow(plugin)}
-                                className="md-active-pill md-text-accent inline-flex items-center gap-1 rounded-xl border px-2.5 py-1 font-bold hover:opacity-85 disabled:opacity-45 transition cursor-pointer"
+                                className="md-active-pill md-text-accent inline-flex items-center gap-1 rounded-xl border px-2.5 py-1 font-bold hover:opacity-85 disabled:opacity-45 transition cursor-pointer whitespace-nowrap"
                               >
                                 {isRunning ? (
                                   <Loader2 className="h-3 w-3 animate-spin" />
@@ -2107,7 +2400,7 @@ export const PluginsTab: React.FC<PluginsTabProps> = ({
                               <button
                                 type="button"
                                 onClick={() => setEditingPlugin(plugin)}
-                                className="inline-flex items-center gap-1 rounded-xl border border-slate-200 dark:border-white/12 bg-white/80 dark:bg-white/[0.04] px-2.5 py-1 font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-white/8 transition cursor-pointer"
+                                className="inline-flex items-center gap-1 rounded-xl border border-slate-200 dark:border-white/12 bg-white/80 dark:bg-white/[0.04] px-2.5 py-1 font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-white/8 transition cursor-pointer whitespace-nowrap"
                               >
                                 <SlidersHorizontal className="h-3 w-3" />
                                 <span>配置</span>
@@ -2117,16 +2410,18 @@ export const PluginsTab: React.FC<PluginsTabProps> = ({
                             {plugin.hasUpdate && (
                               <button
                                 type="button"
-                                disabled={installingId === m.id}
+                                disabled={
+                                  Boolean(installingId) || Boolean(runningId)
+                                }
                                 onClick={() => handleInstall(m.id, m.name)}
-                                className="md-accent-gradient rounded-xl px-2.5 py-1 font-bold text-white cursor-pointer"
+                                className="md-accent-gradient rounded-xl px-2.5 py-1 font-bold text-white disabled:opacity-45 cursor-pointer whitespace-nowrap"
                               >
                                 {`升级 v${plugin.latestVersion}`}
                               </button>
                             )}
                           </div>
 
-                          <div className="flex items-center gap-1">
+                          <div className="flex flex-wrap items-center gap-1 ml-auto">
                             <button
                               type="button"
                               onClick={() =>
@@ -2138,7 +2433,7 @@ export const PluginsTab: React.FC<PluginsTabProps> = ({
                                 })
                               }
                               title="查看功能介绍与权限"
-                              className="inline-flex items-center gap-0.5 rounded-lg px-2 py-1 text-[11px] font-medium text-slate-400 hover:bg-slate-100 dark:hover:bg-white/8 hover:text-slate-700 dark:hover:text-slate-200 transition cursor-pointer"
+                              className="inline-flex items-center gap-0.5 rounded-lg px-2 py-1 md-fs-xs font-medium text-slate-400 hover:bg-slate-100 dark:hover:bg-white/8 hover:text-slate-700 dark:hover:text-slate-200 transition cursor-pointer whitespace-nowrap"
                             >
                               <span>详情</span>
                               <ChevronRight className="h-3 w-3" />
@@ -2193,7 +2488,9 @@ export const PluginsTab: React.FC<PluginsTabProps> = ({
             onSave={async (pid, nextSettings) => {
               const next = await api.savePluginSettings(pid, nextSettings);
               onSnapshotChange(next);
-              onToast(`已保存插件「${editingPlugin.manifest.name}」的参数配置`);
+              onToast(
+                `已保存插件「${tr(editingPlugin.manifest.name)}」的参数配置`,
+              );
             }}
           />
         )}

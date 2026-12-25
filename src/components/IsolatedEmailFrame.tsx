@@ -6,15 +6,17 @@ interface IsolatedEmailFrameProps {
   /** 同一封信标识（如 `${messageId}:${isTranslated}`）：后台远程图补齐时保持不变，触发无刷新 DOM 原地换图 */
   messageKey?: string | number;
   html: string;
-  plainText: string;
-  usesHtml: boolean;
+  plainText?: string;
+  usesHtml?: boolean;
   darkAdapt?: boolean;
   themeId?: ThemeId;
   fontSize?: number;
   matchedCodes?: string[];
   highlightKeyword?: string;
   placeholder?: string;
-  onExternalLink: (url: string) => void;
+  /** 启用内容高度实时自适应并平滑钳制在 [minPx, maxPx] 区间；可选 initialPx 作为首帧测量前的参考高度（首帧定高完成后再开启 CSS 高度过渡），不传时保持默认 h-full 占满父容器 */
+  autoHeight?: { minPx: number; maxPx: number; initialPx?: number };
+  onExternalLink?: (url: string) => void;
   onNotify?: (msg: string) => void;
 }
 
@@ -24,6 +26,15 @@ const SCROLLBAR_STYLE = `<style id="maildesk-scrollbar">
   ::-webkit-scrollbar-corner { background: transparent; }
   ::-webkit-scrollbar-thumb { background: rgba(128, 138, 154, 0.3); border-radius: 9999px; }
   ::-webkit-scrollbar-thumb:hover { background: rgba(100, 116, 139, 0.58); }
+</style>`;
+
+const LIGHT_PAPER_STYLE = `<style id="maildesk-light-paper">
+  html, body { color-scheme: light !important; }
+  html { background-color: #ffffff; color: #0f172a; }
+</style>`;
+
+const AUTO_HEIGHT_FLOW_STYLE = `<style id="maildesk-auto-height">
+  html, body { height: auto !important; min-height: 0 !important; }
 </style>`;
 
 /**
@@ -230,14 +241,15 @@ function renderEnhancedPlainText(
 export const IsolatedEmailFrame: React.FC<IsolatedEmailFrameProps> = ({
   messageKey,
   html,
-  plainText,
-  usesHtml,
+  plainText = "",
+  usesHtml = true,
   darkAdapt = false,
   themeId,
   fontSize = 10,
   matchedCodes = [],
   highlightKeyword,
   placeholder = "选择一封邮件查看完整内容",
+  autoHeight,
   onExternalLink,
   onNotify,
 }) => {
@@ -245,7 +257,42 @@ export const IsolatedEmailFrame: React.FC<IsolatedEmailFrameProps> = ({
   const plainRef = useRef<HTMLDivElement | null>(null);
   const highlightKeywordRef = useRef<string | undefined>(highlightKeyword);
   highlightKeywordRef.current = highlightKeyword;
+  const autoMinPx = autoHeight?.minPx;
+  const autoMaxPx = autoHeight?.maxPx;
+  const autoInitialPx = autoHeight?.initialPx;
+  const hasAutoHeight =
+    typeof autoMinPx === "number" && typeof autoMaxPx === "number";
+  const [autoFrameHeight, setAutoFrameHeight] = useState<number>(() => {
+    if (!hasAutoHeight) return 224;
+    const low = Math.min(autoMinPx!, autoMaxPx!);
+    const high = Math.max(autoMinPx!, autoMaxPx!);
+    const seed =
+      typeof autoInitialPx === "number" && autoInitialPx > 0
+        ? autoInitialPx
+        : low;
+    return Math.min(high, Math.max(low, seed));
+  });
+  const [autoHeightSettled, setAutoHeightSettled] = useState<boolean>(false);
+  const autoHeightSettledRef = useRef<boolean>(false);
+  const settleRafRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    if (!hasAutoHeight) {
+      autoHeightSettledRef.current = false;
+      setAutoHeightSettled(false);
+      return;
+    }
+    return () => {
+      if (settleRafRef.current !== null) {
+        window.cancelAnimationFrame(settleRafRef.current);
+        settleRafRef.current = null;
+      }
+    };
+  }, [hasAutoHeight]);
   const scale = useMemo(() => computeFontMetrics(fontSize).scale, [fontSize]);
+  const handleExternalLink = (url: string) => {
+    onExternalLink?.(url);
+  };
 
   const resolvedThemeId =
     themeId ||
@@ -264,14 +311,20 @@ export const IsolatedEmailFrame: React.FC<IsolatedEmailFrameProps> = ({
         ? `<style id="maildesk-font-scale">body{zoom:${scale.toFixed(3)};}</style>`
         : "";
     let injected = `${SCROLLBAR_STYLE}${zoomHint}`;
+    if (hasAutoHeight) {
+      injected += AUTO_HEIGHT_FLOW_STYLE;
+    }
     if (darkAdapt) {
       // 统一注入主题定制智能反色护眼样式（避免自带 prefers-color-scheme: dark 的邮件在浅色系统下呈现刺眼白底白字）
       injected += darkPreset.css;
+    } else {
+      // 原色白底纸张模式：显式声明 light color-scheme 与默认白底深色字，彻底杜绝深色宿主下子帧继承 dark 导致“白底白字”
+      injected += LIGHT_PAPER_STYLE;
     }
     return /<\/head>/i.test(html)
       ? html.replace(/<\/head>/i, () => `${injected}</head>`)
       : `${injected}${html}`;
-  }, [html, usesHtml, darkAdapt, scale, darkPreset]);
+  }, [html, usesHtml, darkAdapt, scale, darkPreset, hasAutoHeight]);
 
   // 维护实际交给 iframe 的 srcDoc，使同一封信后台远程图补齐时走 DOM 原地热替换而非整页重载
   const renderSessionKey = `${messageKey ?? ""}|${usesHtml ? "h" : "t"}|${
@@ -387,10 +440,26 @@ export const IsolatedEmailFrame: React.FC<IsolatedEmailFrameProps> = ({
           lowHref.startsWith("https://") ||
           lowHref.startsWith("mailto:")
         ) {
-          onExternalLink(href);
+          onExternalLink?.(href);
         }
       };
       doc.addEventListener("click", handler);
+      let lastDownStamp = -100;
+      let lastDownType = "";
+      const pointerDownHandler = (ev: Event) => {
+        if (
+          lastDownType &&
+          lastDownType !== ev.type &&
+          Math.abs(ev.timeStamp - lastDownStamp) < 40
+        ) {
+          return;
+        }
+        lastDownStamp = ev.timeStamp;
+        lastDownType = ev.type;
+        window.dispatchEvent(new CustomEvent("maildesk-iframe-pointerdown"));
+      };
+      doc.addEventListener("pointerdown", pointerDownHandler);
+      doc.addEventListener("mousedown", pointerDownHandler);
       const ctxHandler = (ev: MouseEvent) => {
         ev.preventDefault();
         const rect = frame.getBoundingClientRect();
@@ -401,6 +470,7 @@ export const IsolatedEmailFrame: React.FC<IsolatedEmailFrameProps> = ({
               x: rect.left + ev.clientX,
               y: rect.top + ev.clientY,
               selectedText,
+              canSelectAll: true,
               doc,
             },
           }),
@@ -436,7 +506,8 @@ export const IsolatedEmailFrame: React.FC<IsolatedEmailFrameProps> = ({
         if (
           (ev.ctrlKey || ev.metaKey) &&
           !ev.altKey &&
-          ["k", "l", ",", "n", "i", "m", "f"].includes(k)
+          (["k", "l", ",", "n", "i", "m", "f"].includes(k) ||
+            (!ev.shiftKey && k === "r"))
         ) {
           forwardToHost();
           return;
@@ -491,8 +562,75 @@ export const IsolatedEmailFrame: React.FC<IsolatedEmailFrameProps> = ({
       doc.addEventListener("keydown", keyHandler);
       doc.addEventListener("wheel", wheelHandler, { passive: false });
       applyIframeKeywordHighlights(doc, highlightKeywordRef.current);
+
+      let ro: ResizeObserver | null = null;
+      let rafId: number | null = null;
+      const measureContentHeight = () => {
+        if (!hasAutoHeight) return;
+        const curDoc = frame.contentDocument;
+        const docEl = curDoc?.documentElement;
+        if (!curDoc || !docEl) return;
+        const bodyEl = curDoc.body;
+        const zoomFactor = Math.abs(scale - 1) > 0.02 ? scale : 1;
+        const rectH = docEl.getBoundingClientRect().height;
+        const bodyNaturalH = bodyEl
+          ? Math.max(bodyEl.scrollHeight, bodyEl.offsetHeight) * zoomFactor
+          : 0;
+        const naturalPx = Math.ceil(
+          Math.max(rectH, docEl.offsetHeight, bodyNaturalH),
+        );
+        if (naturalPx > 0) {
+          const low = Math.min(autoMinPx!, autoMaxPx!);
+          const high = Math.max(autoMinPx!, autoMaxPx!);
+          const clamped = Math.min(high, Math.max(low, naturalPx));
+          setAutoFrameHeight((prev) => (prev === clamped ? prev : clamped));
+          if (!autoHeightSettledRef.current) {
+            autoHeightSettledRef.current = true;
+            if (settleRafRef.current !== null) {
+              window.cancelAnimationFrame(settleRafRef.current);
+            }
+            settleRafRef.current = window.requestAnimationFrame(() => {
+              settleRafRef.current = null;
+              setAutoHeightSettled(true);
+            });
+          }
+        }
+      };
+      const scheduleMeasure = () => {
+        if (rafId !== null) window.cancelAnimationFrame(rafId);
+        rafId = window.requestAnimationFrame(() => {
+          rafId = null;
+          measureContentHeight();
+        });
+      };
+
+      if (hasAutoHeight) {
+        measureContentHeight();
+        scheduleMeasure();
+        const SubRO =
+          (
+            frame.contentWindow as
+              | (Window & { ResizeObserver?: typeof ResizeObserver })
+              | null
+          )?.ResizeObserver ||
+          (typeof ResizeObserver !== "undefined" ? ResizeObserver : null);
+        if (SubRO) {
+          ro = new SubRO(() => scheduleMeasure());
+          if (doc.documentElement) ro.observe(doc.documentElement);
+          if (doc.body) ro.observe(doc.body);
+        }
+        doc.addEventListener("load", scheduleMeasure, true);
+      }
+
       return () => {
+        if (rafId !== null) window.cancelAnimationFrame(rafId);
+        ro?.disconnect();
+        if (hasAutoHeight) {
+          doc.removeEventListener("load", scheduleMeasure, true);
+        }
         doc.removeEventListener("click", handler);
+        doc.removeEventListener("pointerdown", pointerDownHandler);
+        doc.removeEventListener("mousedown", pointerDownHandler);
         doc.removeEventListener("contextmenu", ctxHandler);
         doc.removeEventListener("keydown", keyHandler);
         doc.removeEventListener("wheel", wheelHandler);
@@ -509,7 +647,15 @@ export const IsolatedEmailFrame: React.FC<IsolatedEmailFrameProps> = ({
       frame.removeEventListener("load", onLoad);
       if (cleanup) cleanup();
     };
-  }, [srcDocState.docHtml, usesHtml, onExternalLink]);
+  }, [
+    srcDocState.docHtml,
+    usesHtml,
+    onExternalLink,
+    hasAutoHeight,
+    autoMinPx,
+    autoMaxPx,
+    scale,
+  ]);
 
   useEffect(() => {
     if (usesHtml) {
@@ -523,9 +669,26 @@ export const IsolatedEmailFrame: React.FC<IsolatedEmailFrameProps> = ({
     }
   }, [highlightKeyword, plainText, usesHtml]);
 
+  const clampedAutoHeight = hasAutoHeight
+    ? Math.min(
+        Math.max(autoMinPx!, autoMaxPx!),
+        Math.max(Math.min(autoMinPx!, autoMaxPx!), autoFrameHeight),
+      )
+    : null;
+
   if (!usesHtml && !plainText.trim()) {
     return (
-      <div className="flex h-full w-full items-center justify-center p-6 text-center text-slate-400 dark:text-slate-500 select-text">
+      <div
+        style={
+          hasAutoHeight
+            ? {
+                minHeight: `${Math.min(autoMinPx!, autoMaxPx!)}px`,
+                maxHeight: `${Math.max(autoMinPx!, autoMaxPx!)}px`,
+              }
+            : undefined
+        }
+        className={`flex ${hasAutoHeight ? "" : "h-full "}w-full items-center justify-center p-6 text-center text-slate-400 dark:text-slate-500 select-text`}
+      >
         {placeholder}
       </div>
     );
@@ -536,7 +699,15 @@ export const IsolatedEmailFrame: React.FC<IsolatedEmailFrameProps> = ({
       <div
         data-no-i18n="true"
         ref={plainRef}
-        className={`h-full w-full overflow-auto p-6 select-text whitespace-pre-wrap break-words leading-relaxed transition-colors ${
+        style={
+          hasAutoHeight
+            ? {
+                minHeight: `${Math.min(autoMinPx!, autoMaxPx!)}px`,
+                maxHeight: `${Math.max(autoMinPx!, autoMaxPx!)}px`,
+              }
+            : undefined
+        }
+        className={`${hasAutoHeight ? "" : "h-full "}w-full overflow-auto p-6 select-text whitespace-pre-wrap break-words leading-relaxed transition-colors ${
           darkAdapt
             ? "bg-transparent text-slate-100"
             : "bg-white text-slate-800 dark:bg-white/95 dark:text-slate-900"
@@ -545,7 +716,7 @@ export const IsolatedEmailFrame: React.FC<IsolatedEmailFrameProps> = ({
         {renderEnhancedPlainText(
           plainText,
           matchedCodes,
-          onExternalLink,
+          handleExternalLink,
           onNotify,
           highlightKeyword,
           !darkAdapt,
@@ -565,9 +736,18 @@ export const IsolatedEmailFrame: React.FC<IsolatedEmailFrameProps> = ({
       title="隔离邮件正文"
       sandbox="allow-same-origin"
       srcDoc={activeDoc}
-      className={`h-full w-full border-0 transition-colors ${
-        darkAdapt ? darkPreset.hostBgClass : "bg-white"
-      }`}
+      style={
+        clampedAutoHeight !== null
+          ? { height: `${clampedAutoHeight}px` }
+          : undefined
+      }
+      className={`${
+        clampedAutoHeight !== null
+          ? autoHeightSettled
+            ? "block w-full transition-[height,background-color] duration-150 ease-out"
+            : "block w-full transition-colors duration-150"
+          : "h-full w-full transition-colors"
+      } border-0 ${darkAdapt ? darkPreset.hostBgClass : "bg-white"}`}
     />
   );
 };

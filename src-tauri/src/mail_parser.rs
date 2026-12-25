@@ -816,6 +816,210 @@ pub fn prepare_email_web_document_pre_repaired(
     prepare_email_web_document_inner(raw_html, inline_images, remote_images, false)
 }
 
+fn sanitize_css_data_image_uri(raw_u: &str) -> Option<String> {
+    let trimmed = raw_u.trim();
+    if trimmed.len() < 12 || !trimmed[..11].eq_ignore_ascii_case("data:image/") {
+        return None;
+    }
+    let Some((header, payload)) = trimmed.split_once(',') else {
+        return None;
+    };
+    let header_low = header.to_ascii_lowercase();
+    if header_low.contains("svg")
+        || !header
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, ':' | '/' | ';' | '-' | '+' | '.'))
+    {
+        return None;
+    }
+    // 剔除 MIME 折行带来的 \r / \n，严禁出现引号、反斜杠、括号、尖括号或空白以彻底阻断 url("...") 与 style="..." 逃逸
+    let mut clean_payload = String::with_capacity(payload.len());
+    for ch in payload.chars() {
+        if matches!(ch, '\r' | '\n') {
+            continue;
+        }
+        if ch.is_control()
+            || ch.is_whitespace()
+            || matches!(ch, '"' | '\'' | '\\' | '(' | ')' | '<' | '>' | '`')
+        {
+            return None;
+        }
+        clean_payload.push(ch);
+    }
+    if clean_payload.is_empty() {
+        return None;
+    }
+    Some(format!("{header},{clean_payload}"))
+}
+
+fn sanitize_css_fragment(
+    css: &str,
+    inline_images: &HashMap<String, (String, Vec<u8>)>,
+    remote_images: &HashMap<String, (String, Vec<u8>)>,
+) -> String {
+    let re = regexes();
+    let no_import = re.css_import.replace_all(css, "");
+    let no_dangerous = re.css_dangerous.replace_all(&no_import, "blocked(");
+    re.css_url
+        .replace_all(&no_dangerous, |caps: &regex::Captures| {
+            let raw_u = caps
+                .get(1)
+                .or_else(|| caps.get(2))
+                .or_else(|| caps.get(3))
+                .map(|m| m.as_str().trim())
+                .unwrap_or("");
+            if let Some(cid) = raw_u
+                .strip_prefix("cid:")
+                .or_else(|| raw_u.strip_prefix("CID:"))
+            {
+                let key = cid.trim().trim_matches(&['<', '>'][..]).to_lowercase();
+                if let Some((ct, bytes)) = inline_images.get(&key) {
+                    if let Some(uri) = data_image_uri(ct, bytes) {
+                        return format!("url(\"{uri}\")");
+                    }
+                }
+                "none".to_string()
+            } else if let Some(safe_data_uri) = sanitize_css_data_image_uri(raw_u) {
+                format!("url(\"{safe_data_uri}\")")
+            } else if let Some((ct, bytes)) = remote_images.get(raw_u) {
+                if let Some(uri) = data_image_uri(ct, bytes) {
+                    return format!("url(\"{uri}\")");
+                }
+                "none".to_string()
+            } else {
+                "none".to_string()
+            }
+        })
+        .into_owned()
+}
+
+/// 从 `X-Original-To` / `Delivered-To` 等原始邮件头中剥离显示名、`(括号注释)` 与折叠空白，仅提取纯净 `local@domain`
+pub fn extract_clean_header_email(raw: &str) -> Option<String> {
+    if !raw.contains('@') {
+        return None;
+    }
+    // 1. 剥离引号外的 RFC 5322 (嵌套括号注释) 并折叠控制空白
+    let mut no_comments = String::with_capacity(raw.len());
+    let mut paren_depth = 0usize;
+    let mut in_quotes = false;
+    let mut escaped = false;
+    for ch in raw.chars() {
+        if escaped {
+            if paren_depth == 0 {
+                no_comments.push(ch);
+            }
+            escaped = false;
+            continue;
+        }
+        if ch == '\\' {
+            escaped = true;
+            if paren_depth == 0 {
+                no_comments.push(ch);
+            }
+            continue;
+        }
+        if paren_depth == 0 && ch == '"' {
+            in_quotes = !in_quotes;
+            no_comments.push(ch);
+            continue;
+        }
+        if !in_quotes {
+            if ch == '(' {
+                paren_depth += 1;
+                continue;
+            }
+            if ch == ')' && paren_depth > 0 {
+                paren_depth -= 1;
+                if paren_depth == 0 {
+                    no_comments.push(' ');
+                }
+                continue;
+            }
+        }
+        if paren_depth == 0 {
+            if matches!(ch, '\r' | '\n' | '\t') {
+                no_comments.push(' ');
+            } else {
+                no_comments.push(ch);
+            }
+        }
+    }
+
+    // 2. 剥离双引号显示名（保留极罕见的 `"quoted"@domain` 本地部分），防止显示名内伪造 `<trap@evil>` 被优先提取
+    let mut no_display_quotes = String::with_capacity(no_comments.len());
+    let chars: Vec<char> = no_comments.chars().collect();
+    let mut idx = 0usize;
+    while idx < chars.len() {
+        if chars[idx] == '"' {
+            let start = idx;
+            idx += 1;
+            let mut esc = false;
+            while idx < chars.len() {
+                if esc {
+                    esc = false;
+                    idx += 1;
+                    continue;
+                }
+                if chars[idx] == '\\' {
+                    esc = true;
+                    idx += 1;
+                    continue;
+                }
+                if chars[idx] == '"' {
+                    idx += 1;
+                    break;
+                }
+                idx += 1;
+            }
+            let next_non_ws = chars[idx..].iter().copied().find(|c| !c.is_whitespace());
+            if next_non_ws == Some('@') {
+                for &c in &chars[start..idx] {
+                    if c != '"' && c != '\\' {
+                        no_display_quotes.push(c);
+                    }
+                }
+            } else {
+                no_display_quotes.push(' ');
+            }
+        } else {
+            no_display_quotes.push(chars[idx]);
+            idx += 1;
+        }
+    }
+
+    // 3. 优先提取引号外尖括号 <...> 中的真实投递地址
+    let mut search_slice = no_display_quotes.as_str();
+    while let Some(lt) = search_slice.find('<') {
+        let after_lt = &search_slice[lt + 1..];
+        let Some(gt) = after_lt.find('>') else {
+            break;
+        };
+        let compact: String = after_lt[..gt]
+            .chars()
+            .filter(|c| !c.is_whitespace() && !c.is_control())
+            .collect();
+        if let Some(m) = regexes().email_span.find(&compact) {
+            return Some(m.as_str().to_ascii_lowercase());
+        }
+        search_slice = &after_lt[gt + 1..];
+    }
+
+    // 4. 无尖括号时匹配纯净 local@domain
+    let compact_tokens: Vec<String> = no_display_quotes
+        .split([',', ';'])
+        .map(|seg| seg.chars().filter(|c| !c.is_whitespace() && !c.is_control()).collect())
+        .collect();
+    for seg in &compact_tokens {
+        if let Some(m) = regexes().email_span.find(seg) {
+            return Some(m.as_str().to_ascii_lowercase());
+        }
+    }
+    regexes()
+        .email_span
+        .find(&no_display_quotes)
+        .map(|m| m.as_str().to_ascii_lowercase())
+}
+
 fn prepare_email_web_document_inner(
     raw_html: &str,
     inline_images: &HashMap<String, (String, Vec<u8>)>,
@@ -833,38 +1037,9 @@ fn prepare_email_web_document_inner(
     }
     let step2 = re.active_tags.replace_all(&step1, "");
     let step3 = re.event_handlers.replace_all(&step2, "");
-    let step4 = re.css_import.replace_all(&step3, "");
-    let step5 = re.css_dangerous.replace_all(&step4, "blocked(");
 
-    // 清理 CSS url(...)，阻断浏览器直接外联
-    let step6 = regexes()
-        .css_url
-        .replace_all(&step5, |caps: &regex::Captures| {
-            let raw_u = caps
-                .get(1)
-                .or_else(|| caps.get(2))
-                .or_else(|| caps.get(3))
-                .map(|m| m.as_str().trim())
-                .unwrap_or("");
-            if let Some(cid) = raw_u.strip_prefix("cid:").or_else(|| raw_u.strip_prefix("CID:")) {
-                let key = cid.trim().trim_matches(&['<', '>'][..]).to_lowercase();
-                if let Some((ct, bytes)) = inline_images.get(&key) {
-                    if let Some(uri) = data_image_uri(ct, bytes) {
-                        return format!("url(\"{uri}\")");
-                    }
-                }
-                "none".to_string()
-            } else if raw_u.starts_with("data:image/") {
-                format!("url(\"{raw_u}\")")
-            } else if let Some((ct, bytes)) = remote_images.get(raw_u) {
-                if let Some(uri) = data_image_uri(ct, bytes) {
-                    return format!("url(\"{uri}\")");
-                }
-                "none".to_string()
-            } else {
-                "none".to_string()
-            }
-        });
+    // 清理 CSS @import / expression(...) / url(...)，阻断浏览器直接外联与引号逃逸
+    let step6 = sanitize_css_fragment(&step3, inline_images, remote_images);
 
     // 重写 <img> 标签：CID -> data URI，已下载远程图 -> data URI，未下载远程图 -> 占位透明像素
     let step7 = regexes()
@@ -923,7 +1098,11 @@ fn prepare_email_web_document_inner(
                 Some(uri) => {
                     let style = attrs
                         .get("style")
-                        .map(|s| format!(r#" style="{}""#, html_escape(s)))
+                        .map(|s| {
+                            let cleaned_style =
+                                sanitize_css_fragment(s, inline_images, remote_images);
+                            format!(r#" style="{}""#, html_escape(&cleaned_style))
+                        })
                         .unwrap_or_default();
                     format!(
                         r#"<img src="{}" alt="{}"{}>"#,
@@ -997,8 +1176,7 @@ pub fn parse_raw_email(
     let catch_all = parsed
         .header_raw("X-Original-To")
         .or_else(|| parsed.header_raw("Delivered-To"))
-        .map(|v| v.trim().trim_matches(&['<', '>'][..]).to_lowercase())
-        .filter(|v| v.contains('@'))
+        .and_then(extract_clean_header_email)
         .or_else(|| recipients.first().cloned())
         .unwrap_or_default();
 
@@ -1092,7 +1270,30 @@ pub fn parse_raw_email(
     }
 
     let combined = format!("{subject}\n{text_body}");
-    let matched_values = extract_matches(&combined, keywords, custom_pattern).unwrap_or_default();
+    let mut matched_values = extract_matches(&combined, keywords, custom_pattern).unwrap_or_default();
+    // multipart/alternative 邮件中 text/plain 常为“请使用支持 HTML 的客户端查看”无码占位文本：
+    // 若 html_source 非空，从 html_to_text(&html_source) 补充提取并保序合并去重（优先 subject + text_body）
+    if !html_source.trim().is_empty() && !plain_source.trim().is_empty() {
+        let html_plain = html_to_text_inner(&html_source, false);
+        if !html_plain.trim().is_empty() {
+            let html_combined = format!("{subject}\n{html_plain}");
+            if let Ok(html_matches) = extract_matches(&html_combined, keywords, custom_pattern) {
+                let cap_limit = if custom_pattern.trim().is_empty() {
+                    4usize
+                } else {
+                    usize::MAX
+                };
+                for m in html_matches {
+                    if matched_values.len() >= cap_limit {
+                        break;
+                    }
+                    if !matched_values.iter().any(|ex| ex.eq_ignore_ascii_case(&m)) {
+                        matched_values.push(m);
+                    }
+                }
+            }
+        }
+    }
     let action_links = extract_action_links(&subject, &text_body, &html_source);
 
     Ok(ParsedMailMessage {

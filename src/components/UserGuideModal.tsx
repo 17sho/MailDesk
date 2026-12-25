@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import { AnimatePresence, LayoutGroup, motion } from "framer-motion";
 import {
   Activity,
@@ -55,6 +55,13 @@ interface GuideCardItem {
     | "open_plugins"
     | "open_settings"
     | "open_alive";
+  secondaryActionLabel?: string;
+  secondaryActionKey?:
+    | "add_account"
+    | "import_paste"
+    | "open_plugins"
+    | "open_settings"
+    | "open_alive";
 }
 
 interface GuideSectionSpec {
@@ -83,13 +90,13 @@ const GUIDE_SECTIONS: GuideSectionSpec[] = [
         codeSample: "邮箱----密码----ClientID----RefreshToken",
         actionLabel: "立即添加邮箱",
         actionKey: "add_account",
+        secondaryActionLabel: "批量粘贴导入",
+        secondaryActionKey: "import_paste",
       },
       {
         badge: "第 2 步",
         title: "并发取件与秒级实时接码",
         desc: "点击顶栏「并发取件」可多线程批量拉取全部账号新信；选中单个邮箱按 F5 可原地极速单刷；对主力接码号右键开启「秒级接码监听 (IDLE)」后，新验证码到达即自动复制。",
-        actionLabel: "批量粘贴导入",
-        actionKey: "import_paste",
       },
       {
         badge: "第 3 步",
@@ -270,11 +277,29 @@ export const UserGuideModal: React.FC<UserGuideModalProps> = ({
   onOpenSettings,
   onOpenAliveCheck,
 }) => {
-  useLocale();
+  const locale = useLocale();
   const isWarmup = useIsModalWarmup();
   const [activeId, setActiveId] = useState<GuideSectionId>("quickstart");
   const [navDir, setNavDir] = useState<1 | -1>(1);
   const [searchText, setSearchText] = useState("");
+  const searchInputRef = useRef<HTMLInputElement | null>(null);
+
+  useEffect(() => {
+    if (isWarmup) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (document.documentElement.getAttribute("data-app-locked") === "1") {
+        return;
+      }
+      const key = e.key.toLowerCase();
+      if (e.key === "F3" || ((e.ctrlKey || e.metaKey) && key === "f")) {
+        e.preventDefault();
+        searchInputRef.current?.focus();
+        searchInputRef.current?.select();
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [isWarmup]);
 
   const shortcuts = useMemo(
     () => [
@@ -299,6 +324,8 @@ export const UserGuideModal: React.FC<UserGuideModalProps> = ({
 
   const searchResults = useMemo(() => {
     if (!normalizedSearch) return null;
+    const tokens = normalizedSearch.split(/\s+/).filter(Boolean);
+    if (tokens.length === 0) return null;
     const matchedCards: Array<{
       sectionLabel: string;
       card: GuideCardItem;
@@ -308,27 +335,36 @@ export const UserGuideModal: React.FC<UserGuideModalProps> = ({
         const hay = [
           sec.label,
           tr(sec.label),
+          sec.title,
+          tr(sec.title),
+          sec.subtitle,
+          tr(sec.subtitle),
           c.title,
           tr(c.title),
           c.desc,
           tr(c.desc),
           c.badge || "",
+          c.badge ? tr(c.badge) : "",
+          c.actionLabel || "",
+          c.actionLabel ? tr(c.actionLabel) : "",
+          c.secondaryActionLabel || "",
+          c.secondaryActionLabel ? tr(c.secondaryActionLabel) : "",
           c.codeSample || "",
+          c.codeSample ? tr(c.codeSample) : "",
         ]
           .join(" ")
           .toLowerCase();
-        if (hay.includes(normalizedSearch)) {
+        if (tokens.every((tok) => hay.includes(tok))) {
           matchedCards.push({ sectionLabel: sec.label, card: c });
         }
       }
     }
-    const matchedShortcuts = shortcuts.filter((s) =>
-      `${s.keys} ${s.label} ${tr(s.label)}`
-        .toLowerCase()
-        .includes(normalizedSearch),
-    );
+    const matchedShortcuts = shortcuts.filter((s) => {
+      const sHay = `${s.keys} ${s.label} ${tr(s.label)}`.toLowerCase();
+      return tokens.every((tok) => sHay.includes(tok));
+    });
     return { matchedCards, matchedShortcuts };
-  }, [normalizedSearch, shortcuts]);
+  }, [locale, normalizedSearch, shortcuts]);
 
   const activeSection =
     GUIDE_SECTIONS.find((s) => s.id === activeId) ?? GUIDE_SECTIONS[0];
@@ -378,30 +414,50 @@ export const UserGuideModal: React.FC<UserGuideModalProps> = ({
           </h5>
         </div>
 
-        {card.actionLabel && card.actionKey && (
-          <button
-            type="button"
-            onClick={() => triggerCardAction(card.actionKey)}
-            className="md-active-pill md-text-accent inline-flex items-center gap-1 rounded-xl border px-2.5 py-1 text-[11px] font-bold hover:opacity-85 transition cursor-pointer shrink-0"
-          >
-            <span>{tr(card.actionLabel)}</span>
-            <ArrowRight className="h-3 w-3" />
-          </button>
-        )}
+        {(card.actionLabel && card.actionKey) ||
+        (card.secondaryActionLabel && card.secondaryActionKey) ? (
+          <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+            {card.secondaryActionLabel && card.secondaryActionKey && (
+              <button
+                type="button"
+                onClick={() => triggerCardAction(card.secondaryActionKey)}
+                className="inline-flex items-center gap-1 rounded-xl border border-slate-200/85 dark:border-white/12 bg-white dark:bg-white/[0.04] px-2.5 py-1 text-[11px] font-bold text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-white/8 transition cursor-pointer shrink-0 whitespace-nowrap"
+              >
+                <span>{tr(card.secondaryActionLabel)}</span>
+              </button>
+            )}
+            {card.actionLabel && card.actionKey && (
+              <button
+                type="button"
+                onClick={() => triggerCardAction(card.actionKey)}
+                className="md-active-pill md-text-accent inline-flex items-center gap-1 rounded-xl border px-2.5 py-1 text-[11px] font-bold hover:opacity-85 transition cursor-pointer shrink-0 whitespace-nowrap"
+              >
+                <span>{tr(card.actionLabel)}</span>
+                <ArrowRight className="h-3 w-3" />
+              </button>
+            )}
+          </div>
+        ) : null}
       </div>
 
       <p className="text-xs leading-relaxed text-slate-600 dark:text-slate-300">
         {tr(card.desc)}
       </p>
 
-      {card.codeSample && (
-        <div
-          data-no-i18n="true"
-          className="rounded-xl border border-slate-200/80 dark:border-white/10 bg-white/90 dark:bg-black/30 px-3 py-1.5 font-mono text-[11px] font-semibold text-slate-700 dark:text-slate-200 select-all"
-        >
-          {card.codeSample}
-        </div>
-      )}
+      {card.codeSample &&
+        (() => {
+          const isHttpSample =
+            card.codeSample.includes("http://") ||
+            card.codeSample.includes("https://");
+          return (
+            <div
+              data-no-i18n={isHttpSample ? "true" : undefined}
+              className="rounded-xl border border-slate-200/80 dark:border-white/10 bg-white/90 dark:bg-black/30 px-3 py-1.5 font-mono text-[11px] font-semibold text-slate-700 dark:text-slate-200 select-all break-all"
+            >
+              {isHttpSample ? card.codeSample : tr(card.codeSample)}
+            </div>
+          );
+        })()}
     </div>
   );
 
@@ -431,7 +487,8 @@ export const UserGuideModal: React.FC<UserGuideModalProps> = ({
           <div className="relative w-48 sm:w-56">
             <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" />
             <input
-              autoFocus={false && !isWarmup}
+              ref={searchInputRef}
+              autoFocus={!isWarmup}
               value={searchText}
               onChange={(e) => setSearchText(e.target.value)}
               placeholder="搜索功能或快捷键…"
@@ -460,8 +517,10 @@ export const UserGuideModal: React.FC<UserGuideModalProps> = ({
 
       {/* 左右双栏主体：左侧章节导航 + 右侧卡片化图文说明 */}
       <div className="flex flex-1 min-h-0 overflow-hidden">
-        <LayoutGroup id="user-guide-nav">
-          <aside className="w-44 shrink-0 border-r border-slate-200/75 dark:border-white/[0.07] bg-slate-50/70 dark:bg-white/[0.015] p-2.5 overflow-y-auto space-y-1 select-none">
+        <LayoutGroup
+          id={isWarmup ? "user-guide-nav-warmup" : "user-guide-nav"}
+        >
+          <aside className="w-44 sm:w-52 shrink-0 border-r border-slate-200/75 dark:border-white/[0.07] bg-slate-50/70 dark:bg-white/[0.015] p-2.5 overflow-y-auto space-y-1 select-none">
             {GUIDE_SECTIONS.map((sec) => {
               const Icon = sec.icon;
               const active = !searchResults && activeId === sec.id;
@@ -469,6 +528,7 @@ export const UserGuideModal: React.FC<UserGuideModalProps> = ({
                 <button
                   key={sec.id}
                   type="button"
+                  title={tr(sec.label)}
                   onClick={() => handleSelectSection(sec.id)}
                   className={`relative flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-left text-xs font-semibold transition cursor-pointer ${
                     active
@@ -478,13 +538,17 @@ export const UserGuideModal: React.FC<UserGuideModalProps> = ({
                 >
                   {active && (
                     <motion.span
-                      layoutId="userGuideNavPill"
+                      layoutId={
+                        isWarmup
+                          ? "userGuideNavPillWarmup"
+                          : "userGuideNavPill"
+                      }
                       transition={SPRING_FAST}
                       className="md-active-pill absolute inset-0 rounded-xl border"
                     />
                   )}
                   <Icon className="relative z-10 h-3.5 w-3.5 shrink-0" />
-                  <span className="relative z-10 truncate">{sec.label}</span>
+                  <span className="relative z-10 truncate">{tr(sec.label)}</span>
                 </button>
               );
             })}

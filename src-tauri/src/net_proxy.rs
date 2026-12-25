@@ -2,12 +2,14 @@ use crate::db::Database;
 use crate::domain::{EmailAccount, ProxyConfig, ProxySpeedOutcome, ProxyType, SecurityMode};
 use base64::engine::general_purpose::STANDARD as BASE64_STD;
 use base64::Engine;
+use lru::LruCache;
 use rand::Rng;
 use std::collections::HashMap;
 use std::io;
+use std::num::NonZeroUsize;
 use std::pin::Pin;
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex, OnceLock, RwLock};
+use std::sync::{Arc, LazyLock, Mutex, OnceLock, RwLock};
 use std::task::{Context, Poll};
 use std::time::{Duration, Instant};
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt, ReadBuf};
@@ -18,6 +20,30 @@ use tokio_native_tls::TlsStream;
 
 static GLOBAL_UPSTREAM_PROXY: OnceLock<RwLock<Option<ProxyConfig>>> = OnceLock::new();
 static CHAIN_BRIDGES: OnceLock<Mutex<HashMap<String, u16>>> = OnceLock::new();
+
+const HTTP_CLIENT_POOL_CAPACITY: usize = 64;
+const HTTP_CLIENT_POOL_IDLE_TIMEOUT: Duration = Duration::from_secs(45);
+
+type HttpClientCacheKey = (String, String, u64, bool);
+
+static HTTP_CLIENT_POOL: LazyLock<Mutex<LruCache<HttpClientCacheKey, reqwest::Client>>> =
+    LazyLock::new(|| {
+        Mutex::new(LruCache::new(
+            NonZeroUsize::new(HTTP_CLIENT_POOL_CAPACITY).expect("non-zero capacity"),
+        ))
+    });
+
+/// 清空有界 LRU `reqwest::Client` 连接池缓存（在修改全局前置代理或清理/重置代理池时自动触发）
+pub fn clear_http_client_cache() {
+    if let Ok(mut guard) = HTTP_CLIENT_POOL.lock() {
+        guard.clear();
+    }
+}
+
+#[cfg(test)]
+pub fn http_client_cache_len() -> usize {
+    HTTP_CLIENT_POOL.lock().map(|g| g.len()).unwrap_or(0)
+}
 
 /// 同步更新全局前置中转代理配置（二级代理链：本机 -> 前置中转代理 -> 落地代理 -> 目标邮件服务器）
 pub fn set_global_upstream_proxy(enabled: bool, raw_spec: &str) {
@@ -30,6 +56,7 @@ pub fn set_global_upstream_proxy(enabled: bool, raw_spec: &str) {
     if let Ok(mut w) = cell.write() {
         *w = parsed;
     }
+    clear_http_client_cache();
 }
 
 pub fn current_upstream_proxy() -> Option<ProxyConfig> {
@@ -56,6 +83,8 @@ pub struct RouteResolver {
     rr_counter: AtomicUsize,
     /// 记录每个代理出口已累计分配的邮箱账号集合（用于「单 IP 最大带载邮箱数」自动轮换防封）
     ip_account_loads: Mutex<HashMap<String, std::collections::HashSet<i64>>>,
+    /// 动态代理 API 批内自动补池互斥锁，防止并发协程同时耗尽配额时引发 API 请求风暴
+    dynamic_refresh_lock: tokio::sync::Mutex<()>,
 }
 
 impl RouteResolver {
@@ -63,13 +92,61 @@ impl RouteResolver {
         Self {
             rr_counter: AtomicUsize::new(0),
             ip_account_loads: Mutex::new(HashMap::new()),
+            dynamic_refresh_lock: tokio::sync::Mutex::new(()),
         }
+    }
+
+    pub async fn lock_dynamic_refresh(&self) -> tokio::sync::MutexGuard<'_, ()> {
+        self.dynamic_refresh_lock.lock().await
     }
 
     pub fn reset_ip_loads(&self) {
         if let Ok(mut g) = self.ip_account_loads.lock() {
             g.clear();
         }
+        clear_http_client_cache();
+    }
+
+    /// 判断指定账号当前是否已在在役动态代理池中绑定了未超载出口
+    pub fn has_assigned_active_proxy(&self, db: &Database, account: &EmailAccount) -> bool {
+        let Some(aid) = account.account_id.filter(|&id| id > 0) else {
+            return false;
+        };
+        let Ok(list) = db.list_proxies() else {
+            return false;
+        };
+        let Ok(loads) = self.ip_account_loads.lock() else {
+            return false;
+        };
+        list.into_iter().filter(|p| p.enabled).any(|p| {
+            loads
+                .get(&p.identity())
+                .map(|set| set.contains(&aid))
+                .unwrap_or(false)
+        })
+    }
+
+    /// 判断当前待抓取账号是否需要在批处理中途触发动态代理 API 自动补池
+    pub fn should_trigger_mid_batch_pool_refresh(
+        &self,
+        db: &Database,
+        account: &EmailAccount,
+    ) -> bool {
+        if account.proxy_id.is_some() {
+            return false;
+        }
+        let settings = db.load_enterprise_settings();
+        if !settings.proxy_fetch_enabled || settings.proxy_api_url.trim().is_empty() {
+            return false;
+        }
+        if self.has_assigned_active_proxy(db, account) {
+            return false;
+        }
+        let enabled_cnt = db
+            .list_proxies()
+            .map(|v| v.into_iter().filter(|p| p.enabled).count())
+            .unwrap_or(0);
+        enabled_cnt == 0 || self.is_pool_quota_exhausted(db)
     }
 
     /// 检查当前动态代理池是否全部达到单 IP 最大带载上限（达到上限时可触发动态 API 自动换池）
@@ -630,11 +707,31 @@ fn ensure_local_chain_bridge(
     Ok(local_port)
 }
 
+fn proxy_cache_sig(p: Option<&ProxyConfig>) -> String {
+    match p {
+        Some(cfg) => {
+            let scheme = match cfg.proxy_type {
+                ProxyType::Http => "http",
+                ProxyType::Socks5 => "socks5h",
+            };
+            format!(
+                "{scheme}://{}:{}:{}@{}:{}",
+                cfg.username.len(),
+                cfg.username,
+                cfg.password,
+                cfg.host.trim().to_ascii_lowercase(),
+                cfg.port
+            )
+        }
+        None => "direct".to_string(),
+    }
+}
+
 pub fn build_http_client(
     proxy: Option<&ProxyConfig>,
     timeout_secs: u64,
 ) -> Result<reqwest::Client, String> {
-    build_http_client_pinned(proxy, timeout_secs, None)
+    build_http_client_with_options(proxy, timeout_secs, false, None)
 }
 
 /// 构建 HTTP 客户端；在直连模式下支持通过 `resolve_to_addrs` 绑定已通过 SSRF 校验的解析地址以防御 DNS Rebinding
@@ -643,15 +740,23 @@ pub fn build_http_client_pinned(
     timeout_secs: u64,
     pinned_dns: Option<(&str, &[std::net::SocketAddr])>,
 ) -> Result<reqwest::Client, String> {
-    let mut builder = reqwest::Client::builder()
-        .redirect(reqwest::redirect::Policy::none())
-        .timeout(Duration::from_secs(timeout_secs))
-        .connect_timeout(Duration::from_secs(timeout_secs.min(10)));
+    build_http_client_with_options(proxy, timeout_secs, false, pinned_dns)
+}
 
+/// 构建或从容量为 64 的有界 LRU 池复用 `reqwest::Client`；
+/// 对 `pinned_dns.is_none()` 的常规请求按 `(effective_proxy_url_and_auth_sig, upstream_sig, timeout_secs, allow_redirects)` 复用 HTTP/2 Keep-Alive TLS 连接；
+/// 对 `pinned_dns.is_some()` 的 SSRF 防护钉死地址请求每次独立构造，不进入共享池。
+pub fn build_http_client_with_options(
+    proxy: Option<&ProxyConfig>,
+    timeout_secs: u64,
+    allow_redirects: bool,
+    pinned_dns: Option<(&str, &[std::net::SocketAddr])>,
+) -> Result<reqwest::Client, String> {
     let upstream_opt = current_upstream_proxy();
+    let upstream_sig = proxy_cache_sig(upstream_opt.as_ref());
     let effective = proxy.cloned().or_else(|| upstream_opt.clone());
 
-    if let Some(ref p) = effective {
+    let resolved_proxy_target: Option<(String, ProxyConfig)> = if let Some(p) = effective {
         let scheme = match p.proxy_type {
             ProxyType::Http => "http",
             ProxyType::Socks5 => "socks5h",
@@ -660,11 +765,50 @@ pub fn build_http_client_pinned(
             .as_ref()
             .filter(|u| u.identity() != p.identity())
         {
-            let bridge_port = ensure_local_chain_bridge(upstream, p)?;
+            let bridge_port = ensure_local_chain_bridge(upstream, &p)?;
             format!("{scheme}://127.0.0.1:{bridge_port}")
         } else {
             format!("{scheme}://{}:{}", p.host, p.port)
         };
+        Some((raw_url, p))
+    } else {
+        None
+    };
+
+    let cache_key = if pinned_dns.is_none() {
+        let eff_sig = match resolved_proxy_target.as_ref() {
+            Some((raw_url, p)) => format!(
+                "{raw_url}|auth={}:{}:{}",
+                p.username.len(),
+                p.username,
+                p.password
+            ),
+            None => "direct".to_string(),
+        };
+        let key = (eff_sig, upstream_sig, timeout_secs, allow_redirects);
+        if let Ok(mut guard) = HTTP_CLIENT_POOL.lock() {
+            if let Some(cached) = guard.get(&key) {
+                return Ok(cached.clone());
+            }
+        }
+        Some(key)
+    } else {
+        None
+    };
+
+    let redirect_policy = if allow_redirects {
+        reqwest::redirect::Policy::limited(10)
+    } else {
+        reqwest::redirect::Policy::none()
+    };
+
+    let mut builder = reqwest::Client::builder()
+        .redirect(redirect_policy)
+        .pool_idle_timeout(HTTP_CLIENT_POOL_IDLE_TIMEOUT)
+        .timeout(Duration::from_secs(timeout_secs))
+        .connect_timeout(Duration::from_secs(timeout_secs.min(10)));
+
+    if let Some((raw_url, p)) = resolved_proxy_target {
         let mut req_proxy =
             reqwest::Proxy::all(&raw_url).map_err(|e| format!("代理 URL 无效: {e}"))?;
         if !p.username.is_empty() {
@@ -681,9 +825,17 @@ pub fn build_http_client_pinned(
             builder = builder.resolve_to_addrs(clean_domain, addrs);
         }
     }
-    builder
+
+    let client = builder
         .build()
-        .map_err(|e| format!("构建 HTTP 客户端失败: {e}"))
+        .map_err(|e| format!("构建 HTTP 客户端失败: {e}"))?;
+
+    if let Some(key) = cache_key {
+        if let Ok(mut guard) = HTTP_CLIENT_POOL.lock() {
+            guard.put(key, client.clone());
+        }
+    }
+    Ok(client)
 }
 
 /// 解析多行代理导入文本：兼容 `IP:Port`、`IP:Port:User:Pass`、`IP:Port:User:Pass:0|1(心蓝格式)` 以及 `socks5://user:pass@ip:port` URL
@@ -958,7 +1110,14 @@ pub async fn fetch_proxies_from_remote_api(
         return Err(format!("代理 API 返回 HTTP {status}: {brief}"));
     }
 
-    let trimmed_body = body.trim();
+    parse_proxies_from_api_body(body.trim(), default_type)
+}
+
+/// 解析动态代理 API 返回体（兼容纯文本按行格式及带 `user`/`username`/`account` 与 `pass`/`password`/`pwd` 的 JSON 数组）
+pub(crate) fn parse_proxies_from_api_body(
+    trimmed_body: &str,
+    default_type: ProxyType,
+) -> Result<Vec<ProxyConfig>, String> {
     if trimmed_body.starts_with('{') || trimmed_body.starts_with('[') {
         if let Ok(val) = serde_json::from_str::<serde_json::Value>(trimmed_body) {
             let mut extracted_lines = Vec::new();
@@ -966,9 +1125,15 @@ pub async fn fetch_proxies_from_remote_api(
                 .as_array()
                 .or_else(|| val.get("data").and_then(|d| d.as_array()))
                 .or_else(|| val.get("list").and_then(|d| d.as_array()))
+                .or_else(|| val.get("proxies").and_then(|d| d.as_array()))
+                .or_else(|| val.get("result").and_then(|d| d.as_array()))
                 .or_else(|| {
                     val.get("data")
-                        .and_then(|d| d.get("proxy_list").or_else(|| d.get("list")))
+                        .and_then(|d| {
+                            d.get("proxy_list")
+                                .or_else(|| d.get("list"))
+                                .or_else(|| d.get("proxies"))
+                        })
                         .and_then(|l| l.as_array())
                 });
             if let Some(arr) = arr_opt {
@@ -981,18 +1146,52 @@ pub async fn fetch_proxies_from_remote_api(
                             .or_else(|| obj.get("host"))
                             .or_else(|| obj.get("server"))
                             .and_then(|v| v.as_str())
+                            .map(str::trim)
                             .unwrap_or("");
                         let port_str = obj
                             .get("port")
                             .map(|v| {
                                 v.as_u64()
                                     .map(|n| n.to_string())
-                                    .or_else(|| v.as_str().map(|s| s.to_string()))
+                                    .or_else(|| v.as_str().map(|s| s.trim().to_string()))
                                     .unwrap_or_default()
                             })
                             .unwrap_or_default();
+                        let user = obj
+                            .get("user")
+                            .or_else(|| obj.get("username"))
+                            .or_else(|| obj.get("account"))
+                            .and_then(|v| v.as_str())
+                            .map(str::trim)
+                            .unwrap_or("");
+                        let pass = obj
+                            .get("pass")
+                            .or_else(|| obj.get("password"))
+                            .or_else(|| obj.get("pwd"))
+                            .and_then(|v| v.as_str())
+                            .map(str::trim)
+                            .unwrap_or("");
                         if !ip.is_empty() && !port_str.is_empty() {
-                            extracted_lines.push(format!("{ip}:{port_str}"));
+                            if !user.is_empty() && !pass.is_empty() {
+                                if ip.contains(':') && !ip.starts_with('[') {
+                                    let scheme = match default_type {
+                                        ProxyType::Socks5 => "socks5",
+                                        ProxyType::Http => "http",
+                                    };
+                                    let u_enc: String =
+                                        url::form_urlencoded::byte_serialize(user.as_bytes())
+                                            .collect();
+                                    let p_enc: String =
+                                        url::form_urlencoded::byte_serialize(pass.as_bytes())
+                                            .collect();
+                                    extracted_lines
+                                        .push(format!("{scheme}://{u_enc}:{p_enc}@[{ip}]:{port_str}"));
+                                } else {
+                                    extracted_lines.push(format!("{ip}:{port_str}:{user}:{pass}"));
+                                }
+                            } else {
+                                extracted_lines.push(format!("{ip}:{port_str}"));
+                            }
                         }
                     }
                 }
@@ -1123,26 +1322,21 @@ fn is_loopback_socks5_target(dest_host: &str) -> bool {
     false
 }
 
-/// 为隔离内嵌 WebView2 窗口构建本地免密 SOCKS5 环回桥（兼容带账号密码的 HTTP/SOCKS5 代理及二级链式代理，并对本地 localhost OAuth 回调自动直通）
+/// 为隔离内嵌 WebView2 窗口构建本地免密 SOCKS5 环回桥：
+/// - 若窗口绑定了专属落地代理 (`proxy == Some(p)`)，连接时走 `当前最新全局前置代理(若有) -> p -> 目标`；
+/// - 若窗口未绑定专属落地代理 (`proxy == None`)，桥接协程不静态钉死旧前置快照，而是在每次连接时动态读取最新 `current_upstream_proxy()`，
+///   彻底避免用户在设置中切换全局前置代理后发生 `新前置 -> 旧前置` 错误双跳串联。
 pub fn ensure_local_webview_socks5_bridge(
     proxy: Option<&ProxyConfig>,
 ) -> Result<Option<url::Url>, String> {
-    let upstream_opt = current_upstream_proxy();
-    let Some(effective_proxy) = proxy.cloned().or_else(|| upstream_opt.clone()) else {
+    if proxy.is_none() && current_upstream_proxy().is_none() {
         return Ok(None);
-    };
+    }
 
-    let up_sig = upstream_opt
-        .as_ref()
-        .map(|u| format!("{}:{}:{}", u.identity(), u.username, u.password))
-        .unwrap_or_default();
-    let key = format!(
-        "{}:{}:{}|{}",
-        effective_proxy.identity(),
-        effective_proxy.username,
-        effective_proxy.password,
-        up_sig
-    );
+    let key = match proxy {
+        Some(p) => format!("dedicated:{}:{}:{}", p.identity(), p.username, p.password),
+        None => "__dynamic_global_upstream__".to_string(),
+    };
 
     let map_mutex = WEBVIEW_SOCKS5_BRIDGES.get_or_init(|| Mutex::new(HashMap::new()));
     if let Ok(guard) = map_mutex.lock() {
@@ -1172,7 +1366,7 @@ pub fn ensure_local_webview_socks5_bridge(
         guard.insert(key.clone(), local_port);
     }
 
-    let proxy_for_task = effective_proxy.clone();
+    let dedicated_for_task: Option<ProxyConfig> = proxy.cloned();
     let key_for_task = key;
     tauri::async_runtime::spawn(async move {
         let Ok(listener) = tokio::net::TcpListener::from_std(std_listener) else {
@@ -1190,10 +1384,14 @@ pub fn ensure_local_webview_socks5_bridge(
             match timeout(LOCAL_BRIDGE_IDLE_TIMEOUT, listener.accept()).await {
                 Ok(Ok((mut inbound, _))) => {
                     let conn_guard = BridgeActiveConnGuard::acquire(&active_conns);
-                    let p_clone = proxy_for_task.clone();
+                    let dedicated_clone = dedicated_for_task.clone();
                     tokio::spawn(async move {
                         let _guard = conn_guard;
-                        let _ = handle_local_webview_socks5_client(&mut inbound, &p_clone).await;
+                        let _ = handle_local_webview_socks5_client_opt(
+                            &mut inbound,
+                            dedicated_clone.as_ref(),
+                        )
+                        .await;
                     });
                 }
                 Ok(Err(_)) => break,
@@ -1218,9 +1416,17 @@ pub fn ensure_local_webview_socks5_bridge(
         .map_err(|e| e.to_string())
 }
 
+#[cfg_attr(not(test), allow(dead_code))]
 pub(crate) async fn handle_local_webview_socks5_client(
     inbound: &mut TcpStream,
     proxy: &ProxyConfig,
+) -> Result<(), String> {
+    handle_local_webview_socks5_client_opt(inbound, Some(proxy)).await
+}
+
+pub(crate) async fn handle_local_webview_socks5_client_opt(
+    inbound: &mut TcpStream,
+    dedicated_proxy: Option<&ProxyConfig>,
 ) -> Result<(), String> {
     let mut hdr = [0u8; 2];
     timeout(Duration::from_secs(8), inbound.read_exact(&mut hdr))
@@ -1332,7 +1538,7 @@ pub(crate) async fn handle_local_webview_socks5_client(
     } else {
         timeout(
             Duration::from_secs(18),
-            connect_raw_tcp(&dest_host, dest_port, Some(proxy)),
+            connect_raw_tcp(&dest_host, dest_port, dedicated_proxy),
         )
         .await
         .map_err(|_| format!("通过代理连接 {dest_host}:{dest_port} 超时"))?

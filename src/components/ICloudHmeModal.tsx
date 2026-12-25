@@ -1,17 +1,21 @@
 import React, {
   useCallback,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
 } from "react";
+import { createPortal } from "react-dom";
 import { AnimatePresence, motion } from "framer-motion";
+import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { save } from "@tauri-apps/plugin-dialog";
 import {
   AlertTriangle,
   ArrowLeft,
   Check,
+  ChevronDown,
   Clock,
   Cloud,
   Copy,
@@ -50,13 +54,34 @@ import {
   ActionLinkChip,
   ModalShell,
   SPRING_FAST,
+  TRANSITION_POPOVER,
+  TRANSITION_POPOVER_EXIT,
   UiSelect,
   UiSwitch,
   useDialog,
   useIsModalWarmup,
 } from "./UiPrimitives";
 
+const ALIAS_DRAWER_MAIL_LIMIT = 200;
+
 let cachedHmeSnapshot: ICloudHmeWorkspaceSnapshot | null = null;
+let hmeModuleListenersBound = false;
+
+function ensureHmeModuleCacheListeners(): void {
+  if (hmeModuleListenersBound || typeof window === "undefined") return;
+  hmeModuleListenersBound = true;
+  window.addEventListener("maildesk-app-locked", () => {
+    cachedHmeSnapshot = null;
+  });
+  listen("icloud-hme-updated", () => {
+    cachedHmeSnapshot = null;
+  }).catch(() => {});
+  listen("plugins-updated", () => {
+    cachedHmeSnapshot = null;
+  }).catch(() => {});
+}
+
+ensureHmeModuleCacheListeners();
 
 /** 空闲后台预热 iCloud HME 快照内存缓存，让首次打开弹窗零等待直出 */
 export async function prewarmICloudHmeSnapshot(): Promise<void> {
@@ -84,6 +109,29 @@ export interface ICloudHmeModalProps {
 }
 
 type HmeSubTab = "aliases" | "accounts" | "scheduler";
+
+type HmeAccountWithForwardList = ICloudHmeAccountView & {
+  forwardToEmails?: string[];
+};
+
+function getAccountForwardCandidates(acc: ICloudHmeAccountView): string[] {
+  const raw = (acc as HmeAccountWithForwardList).forwardToEmails;
+  const seen = new Set<string>();
+  const out: string[] = [];
+  const pushEmail = (val?: string | null) => {
+    const trimmed = (val || "").trim();
+    if (!trimmed) return;
+    const low = trimmed.toLowerCase();
+    if (seen.has(low)) return;
+    seen.add(low);
+    out.push(trimmed);
+  };
+  if (Array.isArray(raw)) {
+    for (const em of raw) pushEmail(em);
+  }
+  pushEmail(acc.forwardToEmail);
+  return out;
+}
 
 function extractErrMsg(err: unknown): string {
   return err instanceof Error ? err.message : String(err);
@@ -135,9 +183,18 @@ export const ICloudHmeModal: React.FC<ICloudHmeModalProps> = ({
       : "aliases",
   );
   const subTabRef = useRef<HmeSubTab>(subTab);
+  const userSwitchedTabRef = useRef<boolean>(false);
+  const prevAccountsCountRef = useRef<number>(
+    cachedHmeSnapshot ? cachedHmeSnapshot.accounts.length : 0,
+  );
   useEffect(() => {
     subTabRef.current = subTab;
   }, [subTab]);
+
+  const switchSubTabManual = useCallback((nextTab: HmeSubTab) => {
+    userSwitchedTabRef.current = true;
+    setSubTab(nextTab);
+  }, []);
 
   const [snapshot, setSnapshot] = useState<ICloudHmeWorkspaceSnapshot | null>(
     () => cachedHmeSnapshot,
@@ -147,6 +204,8 @@ export const ICloudHmeModal: React.FC<ICloudHmeModalProps> = ({
   );
   // 首帧渐进分批渲染上限：弹簧入场前 180ms 仅挂载视口内前 24 条别名卡片，消除 200+ 别名一次性灌入 DOM 导致的首帧卡顿
   const [aliasRenderLimit, setAliasRenderLimit] = useState<number>(24);
+  const aliasListScrollRef = useRef<HTMLDivElement | null>(null);
+  const loadMoreSentinelRef = useRef<HTMLDivElement | null>(null);
 
   // 添加 / 登录状态
   const [loginHost, setLoginHost] = useState<string>(
@@ -168,6 +227,144 @@ export const ICloudHmeModal: React.FC<ICloudHmeModalProps> = ({
   const [bindEmailDraft, setBindEmailDraft] = useState("");
   const [bindAppPwdDraft, setBindAppPwdDraft] = useState("");
   const [bindBusy, setBindBusy] = useState(false);
+  const [updatingForwardAccId, setUpdatingForwardAccId] = useState<
+    string | null
+  >(null);
+  const [openForwardMenuAccId, setOpenForwardMenuAccId] = useState<
+    string | null
+  >(null);
+  const forwardTriggerRefs = useRef<Map<string, HTMLButtonElement>>(new Map());
+  const forwardMenuRef = useRef<HTMLDivElement | null>(null);
+  const [forwardMenuPos, setForwardMenuPos] = useState<{
+    top?: number;
+    bottom?: number;
+    left: number;
+    minWidth: number;
+    maxHeight: number;
+    placement: "bottom" | "top";
+  } | null>(null);
+
+  const computeForwardMenuPosition = useCallback((accId: string | null) => {
+    if (!accId) return null;
+    const triggerEl = forwardTriggerRefs.current.get(accId);
+    if (!triggerEl) return null;
+    const rect = triggerEl.getBoundingClientRect();
+    const minW = Math.max(rect.width, 216);
+    const measuredW = forwardMenuRef.current?.offsetWidth || minW;
+    const measuredH = forwardMenuRef.current?.offsetHeight || 176;
+    const spaceBelow = window.innerHeight - rect.bottom - 12;
+    const spaceAbove = rect.top - 12;
+    const flipUp =
+      spaceBelow < Math.min(196, measuredH + 10) && spaceAbove > spaceBelow;
+    const maxHeight = Math.max(
+      110,
+      Math.min(264, (flipUp ? spaceAbove : spaceBelow) - 6),
+    );
+    const left = Math.max(
+      10,
+      Math.min(rect.left, Math.max(10, window.innerWidth - measuredW - 10)),
+    );
+    if (flipUp) {
+      return {
+        bottom: window.innerHeight - rect.top + 6,
+        left,
+        minWidth: minW,
+        maxHeight,
+        placement: "top" as const,
+      };
+    }
+    return {
+      top: rect.bottom + 6,
+      left,
+      minWidth: minW,
+      maxHeight,
+      placement: "bottom" as const,
+    };
+  }, []);
+
+  const updateForwardMenuPosition = useCallback(() => {
+    const next = computeForwardMenuPosition(openForwardMenuAccId);
+    if (next) {
+      setForwardMenuPos((prev) =>
+        prev &&
+        prev.top === next.top &&
+        prev.bottom === next.bottom &&
+        prev.left === next.left &&
+        prev.minWidth === next.minWidth &&
+        prev.maxHeight === next.maxHeight &&
+        prev.placement === next.placement
+          ? prev
+          : next,
+      );
+    }
+  }, [computeForwardMenuPosition, openForwardMenuAccId]);
+
+  useEffect(() => {
+    if (subTab !== "accounts" && openForwardMenuAccId !== null) {
+      setOpenForwardMenuAccId(null);
+    }
+  }, [openForwardMenuAccId, subTab]);
+
+  useLayoutEffect(() => {
+    if (!openForwardMenuAccId) {
+      setForwardMenuPos(null);
+      return;
+    }
+    updateForwardMenuPosition();
+    const menuEl = forwardMenuRef.current;
+    if (!menuEl || typeof ResizeObserver === "undefined") return;
+    const ro = new ResizeObserver(() => {
+      updateForwardMenuPosition();
+    });
+    ro.observe(menuEl);
+    return () => ro.disconnect();
+  }, [openForwardMenuAccId, updateForwardMenuPosition]);
+
+  useEffect(() => {
+    if (!openForwardMenuAccId) return;
+    const closeMenu = () => setOpenForwardMenuAccId(null);
+    const onMouseDownCapture = (ev: MouseEvent) => {
+      const target = ev.target as Node | null;
+      if (!target) return;
+      const activeTrigger =
+        forwardTriggerRefs.current.get(openForwardMenuAccId);
+      if (activeTrigger?.contains(target)) return;
+      if (forwardMenuRef.current?.contains(target)) return;
+      setOpenForwardMenuAccId(null);
+    };
+    const onScrollCapture = (ev: Event) => {
+      if (
+        forwardMenuRef.current &&
+        ev.target instanceof Node &&
+        forwardMenuRef.current.contains(ev.target)
+      ) {
+        return;
+      }
+      setOpenForwardMenuAccId(null);
+    };
+    const onKeyCapture = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        e.preventDefault();
+        e.stopPropagation();
+        e.stopImmediatePropagation();
+        setOpenForwardMenuAccId(null);
+      }
+    };
+    window.addEventListener("mousedown", onMouseDownCapture, true);
+    window.addEventListener("scroll", onScrollCapture, true);
+    window.addEventListener("resize", closeMenu);
+    window.addEventListener("keydown", onKeyCapture, true);
+    window.addEventListener("maildesk-app-locked", closeMenu);
+    window.addEventListener("maildesk-iframe-pointerdown", closeMenu);
+    return () => {
+      window.removeEventListener("mousedown", onMouseDownCapture, true);
+      window.removeEventListener("scroll", onScrollCapture, true);
+      window.removeEventListener("resize", closeMenu);
+      window.removeEventListener("keydown", onKeyCapture, true);
+      window.removeEventListener("maildesk-app-locked", closeMenu);
+      window.removeEventListener("maildesk-iframe-pointerdown", closeMenu);
+    };
+  }, [openForwardMenuAccId]);
 
   // 别名创建与列表筛选状态（数字输入采用字符串草稿，支持退格清空与输入 1-4 中间数字）
   const initialCreateCount = Math.max(
@@ -230,8 +427,17 @@ export const ICloudHmeModal: React.FC<ICloudHmeModalProps> = ({
       next: ICloudHmeWorkspaceSnapshot,
       opts?: { forceSyncScheduler?: boolean },
     ) => {
+      const prevCount = prevAccountsCountRef.current;
+      prevAccountsCountRef.current = next.accounts.length;
       cachedHmeSnapshot = next;
       setSnapshot(next);
+      if (!userSwitchedTabRef.current) {
+        if (prevCount === 0 && next.accounts.length > 0) {
+          setSubTab("aliases");
+        } else if (next.accounts.length === 0) {
+          setSubTab((prev) => (prev === "aliases" ? "accounts" : prev));
+        }
+      }
       const shouldSyncSched =
         Boolean(opts?.forceSyncScheduler) ||
         !schedInitializedRef.current ||
@@ -258,9 +464,6 @@ export const ICloudHmeModal: React.FC<ICloudHmeModalProps> = ({
       try {
         const snap = await api.getICloudHmeWorkspace();
         applySnapshot(snap, { forceSyncScheduler });
-        if (snap.accounts.length === 0) {
-          setSubTab((prev) => (prev === "aliases" ? "accounts" : prev));
-        }
       } catch (err) {
         onToast(`读取 iCloud HME 状态失败：${extractErrMsg(err)}`);
       } finally {
@@ -280,12 +483,25 @@ export const ICloudHmeModal: React.FC<ICloudHmeModalProps> = ({
 
   useEffect(() => {
     if (isWarmup) return;
+    setAliasRenderLimit(120);
+  }, [isWarmup, searchQuery, filterAccId, filterStatus]);
+
+  useEffect(() => {
+    if (isWarmup) return;
+    if (subTab === "aliases") {
+      setAliasRenderLimit(120);
+    }
+  }, [isWarmup, subTab]);
+
+  useEffect(() => {
+    if (isWarmup) return;
     let disposed = false;
-    let unlisten: (() => void) | null = null;
+    let unlistenHme: (() => void) | null = null;
+    let unlistenPlugins: (() => void) | null = null;
 
     reloadWorkspace(true);
 
-    listen("icloud-hme-updated", () => {
+    const refreshSilently = () => {
       if (disposed) return;
       api
         .getICloudHmeWorkspace()
@@ -295,19 +511,32 @@ export const ICloudHmeModal: React.FC<ICloudHmeModalProps> = ({
           }
         })
         .catch(() => {});
-    })
+    };
+
+    listen("icloud-hme-updated", refreshSilently)
       .then((fn) => {
-        if (disposed) {
-          fn();
-        } else {
-          unlisten = fn;
-        }
+        if (disposed) fn();
+        else unlistenHme = fn;
       })
       .catch(() => {});
 
+    listen("plugins-updated", refreshSilently)
+      .then((fn) => {
+        if (disposed) fn();
+        else unlistenPlugins = fn;
+      })
+      .catch(() => {});
+
+    const onLocked = () => {
+      cachedHmeSnapshot = null;
+    };
+    window.addEventListener("maildesk-app-locked", onLocked);
+
     return () => {
       disposed = true;
-      if (unlisten) unlisten();
+      if (unlistenHme) unlistenHme();
+      if (unlistenPlugins) unlistenPlugins();
+      window.removeEventListener("maildesk-app-locked", onLocked);
     };
   }, [applySnapshot, isWarmup, reloadWorkspace]);
 
@@ -485,6 +714,38 @@ export const ICloudHmeModal: React.FC<ICloudHmeModalProps> = ({
     }
   };
 
+  const handleSwitchForwardToEmail = async (
+    acc: ICloudHmeAccountView,
+    targetEmail: string,
+  ) => {
+    const cleanTarget = targetEmail.trim();
+    setOpenForwardMenuAccId(null);
+    if (!cleanTarget) return;
+    if (
+      acc.forwardToEmail &&
+      acc.forwardToEmail.trim().toLowerCase() === cleanTarget.toLowerCase()
+    ) {
+      return;
+    }
+    if (updatingForwardAccId) return;
+    setUpdatingForwardAccId(acc.id);
+    try {
+      const next = await invoke<ICloudHmeWorkspaceSnapshot>(
+        "update_icloud_hme_forward_to_cmd",
+        {
+          accountId: acc.id,
+          forwardToEmail: cleanTarget,
+        },
+      );
+      applySnapshot(next);
+      onToast(`已将转发目标邮箱切换为 ${cleanTarget}`);
+    } catch (err) {
+      onToast(`切换转发目标邮箱失败：${extractErrMsg(err)}`);
+    } finally {
+      setUpdatingForwardAccId(null);
+    }
+  };
+
   const handleCreateBatch = async () => {
     if (creatingBatch) return;
     const accountsList = snapshot?.accounts || [];
@@ -514,9 +775,9 @@ export const ICloudHmeModal: React.FC<ICloudHmeModalProps> = ({
       setLastCreatedEmails(created);
       if (created.length > 0) {
         onToast(
-          `成功创建 ${created.length} 个 @icloud.com 隐藏邮件别名${
-            res.hitLimit ? "（已达本小时 Apple 配额上限）" : ""
-          }`,
+          res.hitLimit
+            ? `成功创建 ${created.length} 个 @icloud.com 隐藏邮件别名（已达本小时 Apple 配额上限）`
+            : `成功创建 ${created.length} 个 @icloud.com 隐藏邮件别名`,
         );
       } else {
         const firstErr = res.items.find((i) => !i.ok)?.error || "创建未成功";
@@ -619,7 +880,7 @@ export const ICloudHmeModal: React.FC<ICloudHmeModalProps> = ({
       if (currentInspectingEmail && reqSeqRef.current === seqAtStart) {
         const freshList = await api.listICloudHmeAliasMessages(
           currentInspectingEmail,
-          40,
+          ALIAS_DRAWER_MAIL_LIMIT,
         );
         if (reqSeqRef.current === seqAtStart) {
           setAliasMessages(freshList);
@@ -658,21 +919,22 @@ export const ICloudHmeModal: React.FC<ICloudHmeModalProps> = ({
           ),
         );
         if (targetAliasEmail) {
-          setSnapshot((prev) =>
-            prev
-              ? {
-                  ...prev,
-                  aliases: prev.aliases.map((a) =>
-                    a.email.toLowerCase() === targetAliasEmail
-                      ? {
-                          ...a,
-                          unreadCount: Math.max(0, (a.unreadCount || 0) - 1),
-                        }
-                      : a,
-                  ),
-                }
-              : prev,
-          );
+          setSnapshot((prev) => {
+            if (!prev) return prev;
+            const nextSnap: ICloudHmeWorkspaceSnapshot = {
+              ...prev,
+              aliases: prev.aliases.map((a) =>
+                a.email.toLowerCase() === targetAliasEmail
+                  ? {
+                      ...a,
+                      unreadCount: Math.max(0, (a.unreadCount || 0) - 1),
+                    }
+                  : a,
+              ),
+            };
+            cachedHmeSnapshot = nextSnap;
+            return nextSnap;
+          });
           setInspectingAlias((prev) =>
             prev && prev.email.toLowerCase() === targetAliasEmail
               ? {
@@ -703,7 +965,10 @@ export const ICloudHmeModal: React.FC<ICloudHmeModalProps> = ({
     setAliasMessages([]);
     setLoadingAliasMail(true);
     try {
-      let list = await api.listICloudHmeAliasMessages(alias.email, 40);
+      let list = await api.listICloudHmeAliasMessages(
+        alias.email,
+        ALIAS_DRAWER_MAIL_LIMIT,
+      );
       if (reqSeqRef.current !== seq) return;
       setAliasMessages(list);
 
@@ -714,7 +979,10 @@ export const ICloudHmeModal: React.FC<ICloudHmeModalProps> = ({
           const [, next] = await api.refreshICloudHmeMails(alias.accountId);
           applySnapshot(next);
           if (reqSeqRef.current !== seq) return;
-          list = await api.listICloudHmeAliasMessages(alias.email, 40);
+          list = await api.listICloudHmeAliasMessages(
+            alias.email,
+            ALIAS_DRAWER_MAIL_LIMIT,
+          );
           if (reqSeqRef.current !== seq) return;
           setAliasMessages(list);
         } catch {
@@ -764,6 +1032,42 @@ export const ICloudHmeModal: React.FC<ICloudHmeModalProps> = ({
       );
     });
   }, [aliases, filterAccId, filterStatus, searchQuery]);
+
+  const visibleAliases = useMemo(
+    () => filteredAliases.slice(0, aliasRenderLimit),
+    [filteredAliases, aliasRenderLimit],
+  );
+  const remainingAliasesCount = Math.max(
+    0,
+    filteredAliases.length - visibleAliases.length,
+  );
+
+  useEffect(() => {
+    if (isWarmup || subTab !== "aliases" || remainingAliasesCount <= 0) return;
+    const sentinel = loadMoreSentinelRef.current;
+    if (!sentinel || typeof IntersectionObserver === "undefined") return;
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (entries.some((entry) => entry.isIntersecting)) {
+          setAliasRenderLimit((cur) =>
+            Math.min(filteredAliases.length, cur + 120),
+          );
+        }
+      },
+      {
+        root: aliasListScrollRef.current,
+        rootMargin: "180px",
+      },
+    );
+    observer.observe(sentinel);
+    return () => observer.disconnect();
+  }, [
+    filteredAliases.length,
+    isWarmup,
+    remainingAliasesCount,
+    subTab,
+    visibleAliases.length,
+  ]);
 
   const handleExportAliases = async (fmt: "txt" | "csv" | "json") => {
     try {
@@ -873,9 +1177,9 @@ export const ICloudHmeModal: React.FC<ICloudHmeModalProps> = ({
       const res = await api.runICloudHmeSchedulerRoundNow();
       applySnapshot(res.snapshot);
       onToast(
-        `单轮自动产号执行完毕：成功创建 ${res.createdCount} 个别名${
-          res.hitLimit ? "（触发配额保护）" : ""
-        }`,
+        res.hitLimit
+          ? `单轮自动产号执行完毕：成功创建 ${res.createdCount} 个别名（触发配额保护）`
+          : `单轮自动产号执行完毕：成功创建 ${res.createdCount} 个别名`,
       );
     } catch (err) {
       onToast(`执行单轮产号失败：${extractErrMsg(err)}`);
@@ -959,7 +1263,7 @@ export const ICloudHmeModal: React.FC<ICloudHmeModalProps> = ({
                 <button
                   key={tab.id}
                   type="button"
-                  onClick={() => setSubTab(tab.id)}
+                  onClick={() => switchSubTabManual(tab.id)}
                   className={`relative rounded-lg px-3 py-1.5 font-bold transition cursor-pointer ${
                     active
                       ? "text-slate-900 dark:text-white"
@@ -968,7 +1272,7 @@ export const ICloudHmeModal: React.FC<ICloudHmeModalProps> = ({
                 >
                   {active && (
                     <motion.span
-                      layoutId="hmeModalTabPill"
+                      layoutId={isWarmup ? undefined : "hmeModalTabPill"}
                       transition={SPRING_FAST}
                       className="absolute inset-0 rounded-lg bg-white dark:bg-white/12 shadow-2xs"
                     />
@@ -1280,17 +1584,10 @@ export const ICloudHmeModal: React.FC<ICloudHmeModalProps> = ({
                     )}
                   </div>
                 ) : (
-                  <div className="grid grid-cols-1 lg:grid-cols-12 gap-3.5 items-stretch">
-                    <div
-                      className={
-                        inspectingAlias
-                          ? viewingDetail
-                            ? "lg:col-span-5"
-                            : "lg:col-span-7"
-                          : "lg:col-span-12"
-                      }
-                    >
+                  <div className="flex flex-col lg:flex-row gap-3.5 items-stretch">
+                    <div className="min-w-0 flex-1 transition-[flex-basis,width] duration-200 ease-out">
                       <div
+                        ref={aliasListScrollRef}
                         onScroll={(e) => {
                           if (aliasRenderLimit >= filteredAliases.length) return;
                           const el = e.currentTarget;
@@ -1309,9 +1606,7 @@ export const ICloudHmeModal: React.FC<ICloudHmeModalProps> = ({
                             : "max-h-[50vh]"
                         } overflow-y-auto rounded-2xl border border-slate-200/80 dark:border-white/10 divide-y divide-slate-100 dark:divide-white/[0.06]`}
                       >
-                        {filteredAliases
-                          .slice(0, aliasRenderLimit)
-                          .map((alias) => {
+                        {visibleAliases.map((alias) => {
                           const rowKey = `${alias.accountId}:${alias.email}`;
                           const isToggling = busyAliasKey === rowKey;
                           const isDeleting = busyAliasKey === `del:${rowKey}`;
@@ -1507,24 +1802,44 @@ export const ICloudHmeModal: React.FC<ICloudHmeModalProps> = ({
                             </div>
                           );
                         })}
+                        {remainingAliasesCount > 0 && (
+                          <div
+                            ref={loadMoreSentinelRef}
+                            className="p-2.5 text-center bg-slate-50/55 dark:bg-white/[0.02]"
+                          >
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setAliasRenderLimit((cur) =>
+                                  Math.min(filteredAliases.length, cur + 120),
+                                )
+                              }
+                              className="md-hover-accent-border inline-flex items-center gap-1.5 rounded-xl border border-slate-200/85 dark:border-white/10 bg-white dark:bg-white/[0.05] px-3.5 py-1.5 text-xs font-bold text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-white/10 transition cursor-pointer"
+                            >
+                              <span>{`显示更多别名（剩余 ${remainingAliasesCount} 个）`}</span>
+                            </button>
+                          </div>
+                        )}
                       </div>
                     </div>
 
                     {/* 右侧内联：当前选中隐藏别名的收件箱明细 + 内置 HTML 完整邮件阅读器 */}
-                    <AnimatePresence initial={false}>
+                    <AnimatePresence initial={false} mode="popLayout">
                       {inspectingAlias && (
                         <motion.div
                           key="hme-alias-mail-drawer"
-                          initial={{ opacity: 0, x: 14, scale: 0.988 }}
-                          animate={{ opacity: 1, x: 0, scale: 1 }}
-                          exit={{ opacity: 0, x: 10, scale: 0.988 }}
+                          initial={{ opacity: 0, x: 14 }}
+                          animate={{ opacity: 1, x: 0 }}
+                          exit={{ opacity: 0, x: 12 }}
                           transition={{
                             duration: 0.18,
                             ease: [0.22, 1, 0.36, 1],
                           }}
                           className={`${
-                            viewingDetail ? "lg:col-span-7" : "lg:col-span-5"
-                          } h-[50vh] min-h-[360px] flex flex-col rounded-2xl border border-slate-200/85 dark:border-white/10 bg-slate-50/75 dark:bg-white/[0.025] overflow-hidden`}
+                            viewingDetail
+                              ? "w-full lg:w-[58%] lg:shrink-0"
+                              : "w-full lg:w-[42%] lg:shrink-0"
+                          } h-[50vh] min-h-[360px] flex flex-col rounded-2xl border border-slate-200/85 dark:border-white/10 bg-slate-50/75 dark:bg-white/[0.025] overflow-hidden transition-[width] duration-200 ease-out`}
                         >
                           <div className="shrink-0 flex items-center justify-between gap-2 border-b border-slate-200/75 dark:border-white/[0.08] px-3.5 py-2.5">
                             <div className="flex items-center gap-2 min-w-0">
@@ -2052,14 +2367,198 @@ export const ICloudHmeModal: React.FC<ICloudHmeModalProps> = ({
                                         · {acc.icloudEmail}
                                       </span>
                                     )}
-                                  {acc.forwardToEmail && (
-                                    <span
-                                      data-no-i18n="true"
-                                      className="break-all text-emerald-600 dark:text-emerald-400"
-                                    >
-                                      → {acc.forwardToEmail}
-                                    </span>
-                                  )}
+                                  {(() => {
+                                    const forwardCandidates =
+                                      getAccountForwardCandidates(acc);
+                                    const currentForward =
+                                      acc.forwardToEmail ||
+                                      forwardCandidates[0] ||
+                                      "";
+                                    if (!currentForward) return null;
+                                    const isSwitchingForward =
+                                      updatingForwardAccId === acc.id;
+                                    const isForwardMenuOpen =
+                                      openForwardMenuAccId === acc.id;
+                                    if (forwardCandidates.length >= 2) {
+                                      return (
+                                        <div
+                                          className="relative inline-flex items-center"
+                                          onClick={(e) => e.stopPropagation()}
+                                        >
+                                          <button
+                                            ref={(el) => {
+                                              if (el) {
+                                                forwardTriggerRefs.current.set(
+                                                  acc.id,
+                                                  el,
+                                                );
+                                              } else {
+                                                forwardTriggerRefs.current.delete(
+                                                  acc.id,
+                                                );
+                                              }
+                                            }}
+                                            type="button"
+                                            disabled={Boolean(
+                                              updatingForwardAccId,
+                                            )}
+                                            onClick={() => {
+                                              if (isForwardMenuOpen) {
+                                                setOpenForwardMenuAccId(null);
+                                              } else {
+                                                const nextPos =
+                                                  computeForwardMenuPosition(
+                                                    acc.id,
+                                                  );
+                                                if (nextPos) {
+                                                  setForwardMenuPos(nextPos);
+                                                }
+                                                setOpenForwardMenuAccId(acc.id);
+                                              }
+                                            }}
+                                            title="点击切换该 Apple ID 隐藏别名的转发目标邮箱"
+                                            className="inline-flex items-center gap-1 rounded-full border border-emerald-500/35 bg-emerald-500/10 hover:bg-emerald-500/18 hover:border-emerald-500/50 px-2 py-0.5 font-mono text-[11px] font-semibold text-emerald-700 dark:text-emerald-300 disabled:opacity-60 transition cursor-pointer"
+                                          >
+                                            {isSwitchingForward ? (
+                                              <Loader2 className="h-3 w-3 shrink-0 animate-spin" />
+                                            ) : (
+                                              <span>→</span>
+                                            )}
+                                            <span
+                                              data-no-i18n="true"
+                                              className="break-all"
+                                            >
+                                              {currentForward}
+                                            </span>
+                                            <ChevronDown
+                                              className={`h-3 w-3 shrink-0 opacity-75 transition-transform ${
+                                                isForwardMenuOpen
+                                                  ? "rotate-180"
+                                                  : ""
+                                              }`}
+                                            />
+                                          </button>
+
+                                          {typeof document !== "undefined" &&
+                                            createPortal(
+                                              <AnimatePresence>
+                                                {isForwardMenuOpen &&
+                                                  forwardMenuPos && (
+                                                    <motion.div
+                                                      ref={forwardMenuRef}
+                                                      initial={{
+                                                        opacity: 0,
+                                                        scale: 0.92,
+                                                        y:
+                                                          forwardMenuPos.placement ===
+                                                          "bottom"
+                                                            ? -6
+                                                            : 6,
+                                                      }}
+                                                      animate={{
+                                                        opacity: 1,
+                                                        scale: 1,
+                                                        y: 0,
+                                                      }}
+                                                      exit={{
+                                                        opacity: 0,
+                                                        scale: 0.95,
+                                                        y:
+                                                          forwardMenuPos.placement ===
+                                                          "bottom"
+                                                            ? -4
+                                                            : 4,
+                                                        transition:
+                                                          TRANSITION_POPOVER_EXIT,
+                                                      }}
+                                                      transition={
+                                                        TRANSITION_POPOVER
+                                                      }
+                                                      style={{
+                                                        position: "fixed",
+                                                        top: forwardMenuPos.top,
+                                                        bottom:
+                                                          forwardMenuPos.bottom,
+                                                        left: forwardMenuPos.left,
+                                                        minWidth:
+                                                          forwardMenuPos.minWidth,
+                                                        maxWidth:
+                                                          "min(21rem, calc(100vw - 20px))",
+                                                        maxHeight:
+                                                          forwardMenuPos.maxHeight,
+                                                        transformOrigin:
+                                                          forwardMenuPos.placement ===
+                                                          "bottom"
+                                                            ? "top left"
+                                                            : "bottom left",
+                                                        zIndex: 120,
+                                                      }}
+                                                      onMouseDown={(e) =>
+                                                        e.stopPropagation()
+                                                      }
+                                                      onClick={(e) =>
+                                                        e.stopPropagation()
+                                                      }
+                                                      className="md-popover-surface overflow-y-auto rounded-xl border border-slate-200/90 dark:border-white/14 p-1 shadow-xl font-sans select-none"
+                                                    >
+                                                      <div className="px-2 py-1 text-[10px] font-bold text-slate-400">
+                                                        切换转发目标邮箱
+                                                      </div>
+                                                      {forwardCandidates.map(
+                                                        (cand) => {
+                                                          const selected =
+                                                            cand.toLowerCase() ===
+                                                            currentForward.toLowerCase();
+                                                          return (
+                                                            <button
+                                                              key={cand}
+                                                              type="button"
+                                                              disabled={Boolean(
+                                                                updatingForwardAccId,
+                                                              )}
+                                                              onClick={() =>
+                                                                handleSwitchForwardToEmail(
+                                                                  acc,
+                                                                  cand,
+                                                                )
+                                                              }
+                                                              className={`flex w-full items-center justify-between gap-2 rounded-lg px-2 py-1.5 text-left transition cursor-pointer ${
+                                                                selected
+                                                                  ? "bg-emerald-500/12 font-bold text-emerald-700 dark:text-emerald-300"
+                                                                  : "text-slate-700 dark:text-slate-200 hover:bg-slate-100/90 dark:hover:bg-white/[0.07]"
+                                                              }`}
+                                                            >
+                                                              <span
+                                                                data-no-i18n="true"
+                                                                title={cand}
+                                                                className="truncate font-mono text-[11px]"
+                                                              >
+                                                                {cand}
+                                                              </span>
+                                                              {selected && (
+                                                                <Check className="h-3 w-3 shrink-0 text-emerald-500" />
+                                                              )}
+                                                            </button>
+                                                          );
+                                                        },
+                                                      )}
+                                                    </motion.div>
+                                                  )}
+                                              </AnimatePresence>,
+                                              document.body,
+                                            )}
+                                        </div>
+                                      );
+                                    }
+                                    return (
+                                      <span
+                                        data-no-i18n="true"
+                                        className="inline-flex items-center gap-0.5 rounded-full bg-emerald-500/10 px-2 py-0.5 text-[11px] font-semibold text-emerald-700 dark:text-emerald-300 break-all"
+                                      >
+                                        → {currentForward}
+                                      </span>
+                                    );
+                                  })()}
                                 </div>
                               </div>
 
