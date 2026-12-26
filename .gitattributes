@@ -1,5 +1,2 @@
-* text=auto
+# Force LF line endings for shell scripts across Windows / macOS / Linux checkouts
 *.sh text eol=lf
-*.yml text eol=lf
-*.yaml text eol=lf
-*.ps1 text eol=crlf

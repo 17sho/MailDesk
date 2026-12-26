@@ -6557,7 +6557,7 @@ pub(crate) fn encode_powershell_utf8_bom(script: &str) -> Vec<u8> {
     out
 }
 
-#[cfg_attr(not(any(windows, target_os = "macos")), allow(dead_code))]
+#[cfg_attr(not(any(windows, target_os = "macos", target_os = "linux")), allow(dead_code))]
 pub(crate) fn is_directory_writable_probe(dir: &Path) -> bool {
     if !dir.is_dir() {
         return false;
@@ -7102,6 +7102,100 @@ fi
     Ok(true)
 }
 
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+pub(crate) const LINUX_APPIMAGE_UPDATE_SH_SCRIPT: &str = r#"#!/bin/sh
+TARGET_PID="$1"
+STAGED="$2"
+TARGET_APPIMAGE="$3"
+RELAUNCH="$4"
+
+i=0
+while [ $i -lt 80 ]; do
+  if ! kill -0 "$TARGET_PID" 2>/dev/null; then
+    break
+  fi
+  sleep 0.25
+  i=$((i + 1))
+done
+
+chmod 755 "$STAGED" 2>/dev/null || chmod +x "$STAGED" || exit 1
+TMP_DEST="${TARGET_APPIMAGE}.staged.$$"
+if cp -f "$STAGED" "$TMP_DEST" 2>/dev/null; then
+  chmod 755 "$TMP_DEST" 2>/dev/null || true
+  if mv -f "$TMP_DEST" "$TARGET_APPIMAGE"; then
+    rm -f "$STAGED" 2>/dev/null || true
+  else
+    rm -f "$TMP_DEST" 2>/dev/null || true
+    mv -f "$STAGED" "$TARGET_APPIMAGE" || exit 1
+  fi
+else
+  rm -f "$TMP_DEST" 2>/dev/null || true
+  mv -f "$STAGED" "$TARGET_APPIMAGE" || exit 1
+fi
+chmod 755 "$TARGET_APPIMAGE" 2>/dev/null || true
+
+if [ "$RELAUNCH" = "1" ]; then
+  unset APPDIR APPIMAGE ARGV0 OWD
+  nohup "$TARGET_APPIMAGE" >/dev/null 2>&1 &
+fi
+exit 0
+"#;
+
+#[cfg(target_os = "linux")]
+fn stage_and_spawn_linux_appimage_updater(
+    staged_appimage: &Path,
+    updates_dir: &Path,
+    relaunch: bool,
+) -> Result<bool, String> {
+    use std::process::Stdio;
+
+    let Some(appimage_raw) = std::env::var("APPIMAGE")
+        .ok()
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+    else {
+        return Ok(false);
+    };
+    let target_appimage = PathBuf::from(&appimage_raw);
+    let Some(parent_dir) = target_appimage.parent() else {
+        return Ok(false);
+    };
+    if config::is_protected_linux_system_dir(parent_dir) || !is_directory_writable_probe(parent_dir)
+    {
+        return Ok(false);
+    }
+
+    std::fs::create_dir_all(updates_dir)
+        .map_err(|e| format!("创建 Linux 更新暂存目录失败: {e}"))?;
+    enterprise::cleanup_stale_updates_dir(updates_dir, Some(staged_appimage));
+
+    let script_path = updates_dir.join("apply-linux-appimage-update.sh");
+    std::fs::write(&script_path, LINUX_APPIMAGE_UPDATE_SH_SCRIPT)
+        .map_err(|e| format!("写入 Linux AppImage 原子更新脚本失败: {e}"))?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = std::fs::set_permissions(&script_path, std::fs::Permissions::from_mode(0o700));
+    }
+
+    let pid_str = std::process::id().to_string();
+    std::process::Command::new("/bin/sh")
+        .args([
+            &*script_path.to_string_lossy(),
+            pid_str.as_str(),
+            &*staged_appimage.to_string_lossy(),
+            &*target_appimage.to_string_lossy(),
+            if relaunch { "1" } else { "0" },
+        ])
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .map_err(|e| format!("启动 Linux AppImage 后台原子更新助手失败: {e}"))?;
+
+    Ok(true)
+}
+
 /// 执行已校验更新包的后台静默安装（relaunch=true 用于立即重启生效；relaunch=false 用于用户正常退出时静默自动升级）
 fn spawn_staged_update_installer(state: &AppState, relaunch: bool) -> Result<bool, String> {
     let maybe_staged = state
@@ -7146,7 +7240,24 @@ fn spawn_staged_update_installer(state: &AppState, relaunch: bool) -> Result<boo
         }
     }
 
-    #[cfg(not(any(windows, target_os = "macos")))]
+    #[cfg(target_os = "linux")]
+    {
+        let mut replaced = false;
+        if ext == "appimage" {
+            replaced = stage_and_spawn_linux_appimage_updater(
+                &staged,
+                &state.paths.updates_dir,
+                relaunch,
+            )?;
+        }
+        if !replaced && relaunch && open::that(&staged).is_err() {
+            if let Some(parent) = staged.parent() {
+                let _ = open::that(parent);
+            }
+        }
+    }
+
+    #[cfg(not(any(windows, target_os = "macos", target_os = "linux")))]
     {
         let _ = ext;
         if relaunch {
@@ -8193,7 +8304,41 @@ fn persist_window_bounds_now(window: &tauri::Window, state: &AppState) {
     }
 }
 
+/// 判断 Linux 桌面环境下是否应在初始化 GTK / WebKitGTK 前自动注入 `WEBKIT_DISABLE_DMABUF_RENDERER=1`（防御 Wayland + NVIDIA 白屏/崩溃）
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+pub(crate) fn should_disable_webkit_dmabuf_renderer(
+    has_user_override: bool,
+    has_wayland_display: bool,
+    xdg_session_type: Option<&str>,
+    has_nvidia_driver: bool,
+) -> bool {
+    if has_user_override {
+        return false;
+    }
+    let is_wayland = has_wayland_display
+        || xdg_session_type
+            .map(|v| v.trim().eq_ignore_ascii_case("wayland"))
+            .unwrap_or(false);
+    is_wayland || has_nvidia_driver
+}
+
 pub fn run() {
+    #[cfg(target_os = "linux")]
+    {
+        let has_override = std::env::var_os("WEBKIT_DISABLE_DMABUF_RENDERER").is_some();
+        let has_wayland_display = std::env::var_os("WAYLAND_DISPLAY").is_some();
+        let xdg_session = std::env::var("XDG_SESSION_TYPE").ok();
+        let has_nvidia = Path::new("/proc/driver/nvidia/version").exists();
+        if should_disable_webkit_dmabuf_renderer(
+            has_override,
+            has_wayland_display,
+            xdg_session.as_deref(),
+            has_nvidia,
+        ) {
+            std::env::set_var("WEBKIT_DISABLE_DMABUF_RENDERER", "1");
+        }
+    }
+
     let paths = AppPaths::resolve();
     if let Err(e) = paths.ensure() {
         eprintln!("MailDesk 数据目录初始化失败: {e}");
@@ -8227,10 +8372,14 @@ pub fn run() {
     let boot_ent = db.load_enterprise_settings();
     set_global_upstream_proxy(boot_ent.upstream_proxy_enabled, &boot_ent.upstream_proxy_url);
     logger.prune_old_logs(boot_ent.log_retention_days);
-    let protection_name = if cfg!(target_os = "macos") {
-        "macOS 钥匙串"
-    } else {
+    let protection_name = if cfg!(windows) {
         "Windows DPAPI"
+    } else if cfg!(target_os = "macos") {
+        "macOS Keychain"
+    } else if cfg!(target_os = "linux") {
+        "Linux Secret Service / Local Vault"
+    } else {
+        "Local Vault"
     };
     logger.info(format!(
         "MailDesk v{} (Tauri + Rust) 已启动，本地凭据受 {protection_name} 保护",

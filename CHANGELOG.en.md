@@ -6,6 +6,18 @@ This document tracks all new features, UI/UX refinements, and security fixes acr
 
 ---
 
+## [v1.8.0] - 2026-12-26
+
+### 🐧 Official Linux Desktop Support (`.deb`, `.rpm` & `.AppImage`)
+- **Full Windows · macOS · Linux Tri-Platform Coverage**: Introduces official native Linux builds across three formats — a universal zero-install **`.AppImage` Portable** binary, a **`.deb` package** for Ubuntu 22.04+ / Debian 12+ / Linux Mint / Pop!_OS / Deepin, and an **`.rpm` package** for Fedora 38+ / RHEL 9+ / Rocky / openSUSE — with 100% feature parity across dual-stack OAuth2, Outlook Maintenance, localhost REST API, the Plugin Marketplace, and iCloud / Cloudflare alias suites.
+- **Portable `$APPIMAGE` Data Resolution & `Ed25519` Atomic In-Place Hot Self-Update**: Resolves the real outer `$APPIMAGE` host binary path outside ephemeral `/tmp/.mount_*` FUSE mounts, enabling portable sibling `MailDesk Data` directories and zero-root atomic in-place `.AppImage` hot updates verified by offline `Ed25519` signatures and `SHA-256` digests (while auto-matching `.deb` / `.rpm` assets for system-managed installs).
+
+### 🔐 Native Linux Keyring Encryption & Wayland / Desktop Integration
+- **Secret Service Keyring + Machine-Bound Vault Fallback**: Stores the 32-byte `AES-256-GCM` master key in **GNOME Keyring / KDE Wallet** via `libsecret` (`secret-tool`), seamlessly falling back on minimal window managers to a `/etc/machine-id`-bound `PBKDF2-HMAC-SHA256 + AES-256-GCM` keyfile with `0600` owner-only permissions, plus full **Windows ⇄ macOS ⇄ Linux** `.mdbak` encrypted vault migration.
+- **Wayland / NVIDIA Blank-Window Guard, XDG Autostart & CJK Typography**: Automatically sets `WEBKIT_DISABLE_DMABUF_RENDERER=1` before `WebKitGTK 4.1` initialization (respecting explicit user overrides) to prevent Wayland + NVIDIA DMA-BUF blank windows; adds `~/.config/autostart/maildesk.desktop` user autostart, `libayatana-appindicator3` system tray integration, `Noto Sans CJK` / `Source Han Sans` font stacks, and automated `Xvfb` GUI cold-start smoke tests in CI/Release pipelines.
+
+---
+
 ## [v1.7.1] - 2026-12-26
 
 ### ⚡ Full Workspace Keyboard Flow Restoration & Boundary Polish

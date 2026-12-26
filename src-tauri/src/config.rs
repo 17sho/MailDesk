@@ -68,8 +68,10 @@ impl AppPaths {
         let database = root.join("maildesk.db");
         let key_name = if cfg!(windows) {
             "master.key.dpapi"
-        } else {
+        } else if cfg!(target_os = "macos") {
             "master.key.keychain"
+        } else {
+            "master.key.linux"
         };
         let key_file = root.join(key_name);
         let eml_dir = root.join("eml");
@@ -105,6 +107,41 @@ impl AppPaths {
     }
 }
 
+/// 解析 Linux `.AppImage` 真实外部所在父目录（绕过 `/tmp/.mount_MailDeXXXXXX` FUSE 临时只读挂载点，实现便携目录同级落盘）
+pub fn resolve_linux_appimage_outer_path(appimage_env: Option<&str>) -> Option<PathBuf> {
+    let raw = appimage_env?.trim();
+    if raw.is_empty() {
+        return None;
+    }
+    let norm = raw.replace('\\', "/");
+    if norm.starts_with("/tmp/.mount_") || norm.contains("/.mount_") {
+        return None;
+    }
+    let appimage_path = Path::new(raw);
+    let parent = appimage_path.parent()?;
+    if parent.as_os_str().is_empty() {
+        return None;
+    }
+    Some(parent.to_path_buf())
+}
+
+/// 解析应用所在外层容器目录：
+/// - macOS `.app` 包内运行时定位到 `MailDesk.app` 同级目录；
+/// - Linux `.AppImage` 运行时通过 `APPIMAGE` 环境变量定位到真实 `.AppImage` 文件所在父目录。
+pub fn resolve_application_container_for_platform(
+    exe_path: &Path,
+    is_macos: bool,
+    is_linux: bool,
+    appimage_env: Option<&str>,
+) -> PathBuf {
+    if is_linux {
+        if let Some(outer_dir) = resolve_linux_appimage_outer_path(appimage_env) {
+            return outer_dir;
+        }
+    }
+    resolve_application_container_for_os(exe_path, is_macos)
+}
+
 /// 解析应用所在外层容器目录：在 macOS `.app` 包内运行时定位到 `MailDesk.app` 同级目录
 pub fn resolve_application_container_for_os(exe_path: &Path, is_macos: bool) -> PathBuf {
     if is_macos {
@@ -125,7 +162,17 @@ pub fn resolve_application_container_for_os(exe_path: &Path, is_macos: bool) -> 
 }
 
 fn resolve_application_container(exe_path: &Path) -> PathBuf {
-    resolve_application_container_for_os(exe_path, cfg!(target_os = "macos"))
+    let appimage_env = if cfg!(target_os = "linux") {
+        env::var("APPIMAGE").ok()
+    } else {
+        None
+    };
+    resolve_application_container_for_platform(
+        exe_path,
+        cfg!(target_os = "macos"),
+        cfg!(target_os = "linux"),
+        appimage_env.as_deref(),
+    )
 }
 
 fn system_user_data_dir(app_folder: &str) -> PathBuf {
@@ -217,7 +264,44 @@ fn is_protected_windows_system_dir(exe_dir: &Path) -> bool {
     false
 }
 
-/// 检测应用安装目录是否只读或受系统保护（如 Windows `Program Files` 或 macOS 只读 DMG 挂载卷），不可写时自动回退至用户数据目录
+/// 判断目录是否属于 Linux 系统只读安装区或 AppImage FUSE 临时挂载点（如 `/usr/bin`、`/opt`、`/tmp/.mount_...`）
+pub fn is_protected_linux_system_dir(dir: &Path) -> bool {
+    let norm = dir.to_string_lossy().replace('\\', "/");
+    let trimmed = norm.trim();
+    if trimmed == "/" {
+        return true;
+    }
+    let clean = trimmed.trim_end_matches('/');
+    if clean.starts_with("/tmp/.mount_") || clean.contains("/.mount_") {
+        return true;
+    }
+    for prefix in [
+        "/usr",
+        "/bin",
+        "/sbin",
+        "/opt",
+        "/lib",
+        "/lib32",
+        "/lib64",
+        "/etc",
+        "/snap",
+        "/app",
+        "/proc",
+        "/sys",
+        "/dev",
+        "/var/lib/flatpak",
+    ] {
+        if clean == prefix
+            || (clean.starts_with(prefix)
+                && clean.as_bytes().get(prefix.len()) == Some(&b'/'))
+        {
+            return true;
+        }
+    }
+    false
+}
+
+/// 检测应用安装目录是否只读或受系统保护（如 Windows `Program Files`、macOS 只读 DMG 挂载卷或 Linux `/usr/bin` 系统目录），不可写时自动回退至用户数据目录
 pub fn should_fallback_to_user_data_dir(exe_dir: &Path, portable_data_dir: &Path) -> bool {
     #[cfg(target_os = "macos")]
     {
@@ -230,10 +314,14 @@ pub fn should_fallback_to_user_data_dir(exe_dir: &Path, portable_data_dir: &Path
             return !portable_data_dir.is_dir() || !probe_dir_writable(portable_data_dir);
         }
         let _ = is_protected_windows_system_dir;
+        let _ = is_protected_linux_system_dir;
         !probe_dir_writable(exe_dir)
     }
     #[cfg(not(target_os = "macos"))]
     {
+        if is_protected_linux_system_dir(exe_dir) {
+            return true;
+        }
         if portable_data_dir.exists() {
             if !portable_data_dir.is_dir() {
                 return true;

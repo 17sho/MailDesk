@@ -3516,7 +3516,7 @@ pub async fn check_github_update(is_packaged: bool) -> Result<UpdateCheckOutcome
 }
 
 /// 清理 `updates_dir` 下的历史残留更新包与临时脚本（可通过 `keep_file` 保留当前待安装的安装包/压缩包）
-#[cfg_attr(not(any(windows, target_os = "macos")), allow(dead_code))]
+#[cfg_attr(not(any(windows, target_os = "macos", target_os = "linux")), allow(dead_code))]
 pub(crate) fn cleanup_stale_updates_dir(updates_dir: &Path, keep_file: Option<&Path>) {
     let Ok(entries) = fs::read_dir(updates_dir) else {
         return;
@@ -3640,11 +3640,55 @@ pub fn copy_plain_text_to_clipboard(text: &str) -> Result<(), String> {
         .map_err(|e| format!("写入剪贴板失败: {e}"))
 }
 
+/// Linux 运行与发行版形态：决定在线更新优先匹配 `.AppImage`、`.deb` 或 `.rpm`
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LinuxPackageFlavor {
+    AppImage,
+    Deb,
+    Rpm,
+}
+
+/// 纯函数判定当前 Linux 环境首选安装包格式（支持跨平台单元测试注入）
+pub fn detect_linux_package_flavor_from(
+    appimage_env: Option<&str>,
+    has_debian_version: bool,
+    has_redhat_or_fedora_release: bool,
+) -> LinuxPackageFlavor {
+    if appimage_env.map(|s| !s.trim().is_empty()).unwrap_or(false) {
+        LinuxPackageFlavor::AppImage
+    } else if has_debian_version {
+        LinuxPackageFlavor::Deb
+    } else if has_redhat_or_fedora_release {
+        LinuxPackageFlavor::Rpm
+    } else {
+        LinuxPackageFlavor::AppImage
+    }
+}
+
+/// 自动探测当前 Linux 宿主机的最佳更新包形态
+pub fn detect_linux_package_flavor() -> LinuxPackageFlavor {
+    let appimage_env = std::env::var("APPIMAGE").ok();
+    let has_debian = Path::new("/etc/debian_version").exists();
+    let has_rpm = Path::new("/etc/redhat-release").exists()
+        || Path::new("/etc/fedora-release").exists();
+    detect_linux_package_flavor_from(appimage_env.as_deref(), has_debian, has_rpm)
+}
+
 /// 按操作系统、CPU 架构与安装形态自动挑选最适合应用内无缝自更新的发行包
 pub fn select_platform_release_asset<'a>(
     assets: &'a [Value],
     os: &str,
     arch: &str,
+) -> Option<&'a Value> {
+    select_platform_release_asset_with_linux_flavor(assets, os, arch, detect_linux_package_flavor())
+}
+
+/// 支持显式传入 `LinuxPackageFlavor` 的跨平台发行资产选择器（可在任意 OS 下通过单元测试 100% 覆盖 Linux 多发行版选包逻辑）
+pub fn select_platform_release_asset_with_linux_flavor<'a>(
+    assets: &'a [Value],
+    os: &str,
+    arch: &str,
+    linux_flavor: LinuxPackageFlavor,
 ) -> Option<&'a Value> {
     let os_lower = os.to_ascii_lowercase();
     let arch_lower = arch.to_ascii_lowercase();
@@ -3654,6 +3698,32 @@ pub fn select_platform_release_asset<'a>(
             .unwrap_or("")
             .to_ascii_lowercase()
     };
+
+    if os_lower == "linux" {
+        let arch_tokens: &[&str] = match arch_lower.as_str() {
+            "x86_64" | "x64" | "amd64" => &["x64", "amd64", "x86_64"],
+            "aarch64" | "arm64" => &["arm64", "aarch64"],
+            _ => &[],
+        };
+        let ext_priority: &[&str] = match linux_flavor {
+            LinuxPackageFlavor::AppImage => &[".appimage", ".deb", ".rpm"],
+            LinuxPackageFlavor::Deb => &[".deb", ".appimage", ".rpm"],
+            LinuxPackageFlavor::Rpm => &[".rpm", ".appimage", ".deb"],
+        };
+        for ext in ext_priority {
+            if let Some(found) = assets.iter().find(|a| {
+                let n = asset_name(a);
+                n.ends_with(ext)
+                    && !n.contains("windows")
+                    && !n.contains("macos")
+                    && !n.contains("darwin")
+                    && arch_tokens.iter().any(|tok| n.contains(tok))
+            }) {
+                return Some(found);
+            }
+        }
+        return None;
+    }
 
     if os_lower == "macos" || os_lower == "darwin" {
         let primary_archs: &[&str] = match arch_lower.as_str() {
@@ -3712,6 +3782,58 @@ pub fn select_platform_release_asset<'a>(
     })
 }
 
+/// 按 FreeDesktop Desktop Entry 规范生成 Linux 免 `sudo` 用户级开机自启文件（`~/.config/autostart/maildesk.desktop`）
+pub fn build_linux_autostart_desktop_entry(exec_path: &str, start_minimized: bool) -> String {
+    let trimmed = exec_path.trim().replace(['\r', '\n'], "");
+    // FreeDesktop Exec 字段规范：单个 `%` 表示字段占位符，路径中的字面量 `%` 须转义为 `%%`
+    let pct_escaped = trimmed.replace('%', "%%");
+    let needs_quoting = pct_escaped.chars().any(|c| {
+        matches!(
+            c,
+            ' ' | '\t'
+                | '"'
+                | '\''
+                | '\\'
+                | '>'
+                | '<'
+                | '~'
+                | '|'
+                | '&'
+                | ';'
+                | '$'
+                | '*'
+                | '?'
+                | '#'
+                | '('
+                | ')'
+                | '`'
+        )
+    });
+    let formatted_exec = if needs_quoting {
+        let mut quoted = String::with_capacity(pct_escaped.len() + 4);
+        quoted.push('"');
+        for ch in pct_escaped.chars() {
+            if matches!(ch, '"' | '`' | '$' | '\\') {
+                quoted.push('\\');
+            }
+            quoted.push(ch);
+        }
+        quoted.push('"');
+        quoted
+    } else {
+        pct_escaped
+    };
+    let exec_line = if start_minimized {
+        format!("{formatted_exec} --minimized")
+    } else {
+        formatted_exec
+    };
+
+    format!(
+        "[Desktop Entry]\nType=Application\nVersion=1.0\nName=MailDesk\nComment=MailDesk Multi-Account Email Workbench\nExec={exec_line}\nIcon=maildesk\nTerminal=false\nCategories=Office;Email;Network;\nStartupNotify=false\nStartupWMClass=maildesk\nX-GNOME-Autostart-enabled=true\n"
+    )
+}
+
 pub fn build_macos_launch_agent_plist(exe_str: &str, start_minimized: bool) -> String {
     let escape_xml = |s: &str| {
         s.replace('&', "&amp;")
@@ -3747,7 +3869,7 @@ pub fn build_macos_launch_agent_plist(exe_str: &str, start_minimized: bool) -> S
     )
 }
 
-/// 同步配置当前用户开机自启（Windows 注册表 HKCU\Run / macOS ~/Library/LaunchAgents，均无需管理员权限）
+/// 同步配置当前用户开机自启（Windows 注册表 HKCU\Run / macOS ~/Library/LaunchAgents / Linux ~/.config/autostart，均无需管理员权限）
 pub fn sync_windows_autostart(enabled: bool, start_minimized: bool) -> Result<(), String> {
     #[cfg(windows)]
     {
@@ -3807,7 +3929,44 @@ pub fn sync_windows_autostart(enabled: bool, start_minimized: bool) -> Result<()
         }
         Ok(())
     }
-    #[cfg(not(any(windows, target_os = "macos")))]
+    #[cfg(target_os = "linux")]
+    {
+        let config_root = std::env::var("XDG_CONFIG_HOME")
+            .ok()
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty())
+            .map(PathBuf::from)
+            .or_else(|| {
+                std::env::var("HOME")
+                    .ok()
+                    .map(|h| PathBuf::from(h).join(".config"))
+            })
+            .ok_or_else(|| "无法获取 Linux 用户配置目录 XDG_CONFIG_HOME / HOME".to_string())?;
+        let autostart_dir = config_root.join("autostart");
+        let desktop_path = autostart_dir.join("maildesk.desktop");
+        if enabled {
+            fs::create_dir_all(&autostart_dir)
+                .map_err(|e| format!("无法创建 Linux autostart 目录: {e}"))?;
+            // AppImage 运行时 current_exe() 指向临时 FUSE 挂载点，自启项须写入外部真实 .AppImage 路径
+            let exec_target = std::env::var("APPIMAGE")
+                .ok()
+                .map(|s| s.trim().to_string())
+                .filter(|s| !s.is_empty() && !s.starts_with("/tmp/.mount_"))
+                .map(PathBuf::from)
+                .map_or_else(
+                    || std::env::current_exe().map_err(|e| format!("无法获取当前程序路径: {e}")),
+                    Ok,
+                )?;
+            let desktop_content =
+                build_linux_autostart_desktop_entry(&exec_target.to_string_lossy(), start_minimized);
+            fs::write(&desktop_path, desktop_content)
+                .map_err(|e| format!("写入 Linux 开机自启配置失败: {e}"))?;
+        } else if desktop_path.exists() {
+            let _ = fs::remove_file(&desktop_path);
+        }
+        Ok(())
+    }
+    #[cfg(not(any(windows, target_os = "macos", target_os = "linux")))]
     {
         let _ = (enabled, start_minimized);
         Ok(())

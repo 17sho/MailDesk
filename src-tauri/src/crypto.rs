@@ -244,27 +244,112 @@ fn unprotect_master_key(_key_path: &Path, data: &[u8]) -> Result<Vec<u8>, String
     Ok(result)
 }
 
-#[cfg(target_os = "macos")]
-const MACOS_KEYCHAIN_SERVICE: &str = "com.maildesk.credentials.master-key";
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+const SYSTEM_KEYRING_SERVICE: &str = "com.maildesk.credentials.master-key";
 #[cfg(target_os = "macos")]
 const MACOS_KEYCHAIN_MARKER_PREFIX: &[u8] = b"maildesk-keychain-v1:";
+#[cfg(target_os = "linux")]
+const LINUX_LIBSECRET_MARKER_PREFIX: &[u8] = b"maildesk-libsecret-v1:";
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+pub(crate) const LINUX_LOCAL_VAULT_MARKER_PREFIX: &[u8] = b"maildesk-linux-local-v1:";
 
-#[cfg(target_os = "macos")]
-fn macos_keychain_account_for_path(key_path: &Path) -> String {
-    use sha2::Digest;
-    let resolved = fs::canonicalize(key_path).unwrap_or_else(|_| {
-        if let Some(parent) = key_path.parent() {
-            if let Ok(canon_parent) = fs::canonicalize(parent) {
-                if let Some(name) = key_path.file_name() {
-                    return canon_parent.join(name);
-                }
-            }
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+fn canonical_key_path_string(key_path: &Path) -> String {
+    if let (Some(parent), Some(name)) = (key_path.parent(), key_path.file_name()) {
+        if let Ok(canon_parent) = fs::canonicalize(parent) {
+            return canon_parent.join(name).to_string_lossy().into_owned();
         }
-        key_path.to_path_buf()
-    });
+    }
+    fs::canonicalize(key_path)
+        .unwrap_or_else(|_| key_path.to_path_buf())
+        .to_string_lossy()
+        .into_owned()
+}
+
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+fn vault_account_for_path(key_path: &Path) -> String {
+    use sha2::Digest;
+    let resolved = canonical_key_path_string(key_path);
     let mut hasher = Sha256::new();
-    hasher.update(resolved.to_string_lossy().as_bytes());
+    hasher.update(resolved.as_bytes());
     hex::encode(hasher.finalize())
+}
+
+/// 使用本机机器特征材料派生 PBKDF2-HMAC-SHA256 密钥，通过 AES-256-GCM 封装 32 字节主密钥（Linux 无钥匙串桌面/平铺窗口管理器高强度回退）
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+pub(crate) fn encrypt_linux_local_vault_blob(
+    raw_key: &[u8],
+    binding_material: &[u8],
+) -> Result<Vec<u8>, String> {
+    use aes_gcm::aead::Payload;
+    if binding_material.is_empty() {
+        return Err("Linux 本机密钥绑定特征为空".to_string());
+    }
+    let mut salt = [0u8; 16];
+    let mut nonce_bytes = [0u8; 12];
+    rand::thread_rng().fill_bytes(&mut salt);
+    rand::thread_rng().fill_bytes(&mut nonce_bytes);
+
+    let wrap_key = derive_pbkdf2_sha256_key(binding_material, &salt, PBKDF2_ITERATIONS);
+    let cipher =
+        Aes256Gcm::new_from_slice(&wrap_key).map_err(|_| "初始化 Linux 本机密钥封装器失败".to_string())?;
+    let ciphertext = cipher
+        .encrypt(
+            Nonce::from_slice(&nonce_bytes),
+            Payload {
+                msg: raw_key,
+                aad: b"maildesk-linux-local-v1",
+            },
+        )
+        .map_err(|_| "加密 Linux 本机主密钥失败".to_string())?;
+
+    let mut payload = Vec::with_capacity(16 + 12 + ciphertext.len());
+    payload.extend_from_slice(&salt);
+    payload.extend_from_slice(&nonce_bytes);
+    payload.extend_from_slice(&ciphertext);
+
+    let encoded = URL_SAFE_NO_PAD.encode(&payload);
+    let mut out = Vec::with_capacity(LINUX_LOCAL_VAULT_MARKER_PREFIX.len() + encoded.len());
+    out.extend_from_slice(LINUX_LOCAL_VAULT_MARKER_PREFIX);
+    out.extend_from_slice(encoded.as_bytes());
+    Ok(out)
+}
+
+/// 解密并校验 `maildesk-linux-local-v1:<url_safe_b64>` 本机绑定主密钥密文
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+pub(crate) fn decrypt_linux_local_vault_blob(
+    marker_data: &[u8],
+    binding_material: &[u8],
+) -> Result<Vec<u8>, String> {
+    use aes_gcm::aead::Payload;
+    let rest = marker_data
+        .strip_prefix(LINUX_LOCAL_VAULT_MARKER_PREFIX)
+        .ok_or_else(|| "无效的 Linux 本机主密钥标记前缀".to_string())?;
+    let b64_str = std::str::from_utf8(rest)
+        .map(str::trim)
+        .map_err(|_| "Linux 本机主密钥标记编码无效".to_string())?;
+    let payload = URL_SAFE_NO_PAD
+        .decode(b64_str.trim_end_matches('='))
+        .map_err(|_| "Linux 本机主密钥 Base64 解码失败".to_string())?;
+    if payload.len() < 16 + 12 + 16 {
+        return Err("Linux 本机主密钥密文长度已损坏".to_string());
+    }
+    let salt = &payload[..16];
+    let nonce_bytes = &payload[16..28];
+    let ciphertext = &payload[28..];
+
+    let wrap_key = derive_pbkdf2_sha256_key(binding_material, salt, PBKDF2_ITERATIONS);
+    let cipher =
+        Aes256Gcm::new_from_slice(&wrap_key).map_err(|_| "初始化 Linux 本机密钥解封器失败".to_string())?;
+    cipher
+        .decrypt(
+            Nonce::from_slice(nonce_bytes),
+            Payload {
+                msg: ciphertext,
+                aad: b"maildesk-linux-local-v1",
+            },
+        )
+        .map_err(|_| "无法解密 Linux 本机主密钥（机器特征不匹配或密钥文件已损坏）".to_string())
 }
 
 #[cfg(target_os = "macos")]
@@ -272,14 +357,14 @@ fn protect_master_key(key_path: &Path, data: &[u8]) -> Result<Vec<u8>, String> {
     if std::env::var("MAILDESK_STARTUP_PROBE").ok().as_deref() == Some("1") {
         return Ok(data.to_vec());
     }
-    let account = macos_keychain_account_for_path(key_path);
+    let account = vault_account_for_path(key_path);
     let encoded = URL_SAFE_NO_PAD.encode(data);
     let output = std::process::Command::new("/usr/bin/security")
         .args([
             "add-generic-password",
             "-U",
             "-s",
-            MACOS_KEYCHAIN_SERVICE,
+            SYSTEM_KEYRING_SERVICE,
             "-a",
             &account,
             "-l",
@@ -314,7 +399,7 @@ fn unprotect_master_key(key_path: &Path, data: &[u8]) -> Result<Vec<u8>, String>
             .args([
                 "find-generic-password",
                 "-s",
-                MACOS_KEYCHAIN_SERVICE,
+                SYSTEM_KEYRING_SERVICE,
                 "-a",
                 &account,
                 "-w",
@@ -342,12 +427,195 @@ fn unprotect_master_key(key_path: &Path, data: &[u8]) -> Result<Vec<u8>, String>
     Err("无效的 macOS 主密钥标记文件".to_string())
 }
 
-#[cfg(not(any(windows, target_os = "macos")))]
+#[cfg(target_os = "linux")]
+fn collect_linux_machine_binding_material(key_path: &Path) -> Vec<u8> {
+    let machine_id = fs::read_to_string("/etc/machine-id")
+        .ok()
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+        .or_else(|| {
+            fs::read_to_string("/var/lib/dbus/machine-id")
+                .ok()
+                .map(|s| s.trim().to_string())
+                .filter(|s| !s.is_empty())
+        })
+        .unwrap_or_else(|| "maildesk-linux-fallback-machine".to_string());
+    let home = std::env::var("HOME")
+        .or_else(|_| std::env::var("USER"))
+        .or_else(|_| std::env::var("LOGNAME"))
+        .unwrap_or_default();
+    let canon_path = canonical_key_path_string(key_path);
+    format!("maildesk-linux-vault-v1|{machine_id}|{home}|{canon_path}").into_bytes()
+}
+
+#[cfg(target_os = "linux")]
+fn run_secret_tool_with_timeout(
+    args: &[&str],
+    stdin_payload: Option<&[u8]>,
+    timeout_ms: u64,
+) -> Result<String, String> {
+    use std::io::{Read, Write};
+    use std::process::{Command, Stdio};
+    use std::time::{Duration, Instant};
+
+    let mut cmd = Command::new("secret-tool");
+    cmd.args(args)
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    if stdin_payload.is_some() {
+        cmd.stdin(Stdio::piped());
+    } else {
+        cmd.stdin(Stdio::null());
+    }
+
+    let mut child = cmd
+        .spawn()
+        .map_err(|e| format!("启动 secret-tool 失败: {e}"))?;
+    if let Some(input) = stdin_payload {
+        if let Some(mut stdin) = child.stdin.take() {
+            stdin
+                .write_all(input)
+                .map_err(|e| format!("写入 secret-tool 标准输入失败: {e}"))?;
+        }
+    }
+
+    let deadline = Instant::now() + Duration::from_millis(timeout_ms);
+    loop {
+        match child.try_wait() {
+            Ok(Some(status)) => {
+                let mut stdout_str = String::new();
+                let mut stderr_str = String::new();
+                if let Some(mut out) = child.stdout.take() {
+                    let _ = out.read_to_string(&mut stdout_str);
+                }
+                if let Some(mut err) = child.stderr.take() {
+                    let _ = err.read_to_string(&mut stderr_str);
+                }
+                if status.success() {
+                    return Ok(stdout_str);
+                }
+                return Err(format!(
+                    "secret-tool 返回非零退出码: {}",
+                    stderr_str.trim()
+                ));
+            }
+            Ok(None) => {
+                if Instant::now() >= deadline {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    return Err("调用 secret-tool 超时（桌面钥匙串可能未解锁）".to_string());
+                }
+                std::thread::sleep(Duration::from_millis(15));
+            }
+            Err(e) => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return Err(format!("等待 secret-tool 状态异常: {e}"));
+            }
+        }
+    }
+}
+
+#[cfg(target_os = "linux")]
+fn protect_master_key(key_path: &Path, data: &[u8]) -> Result<Vec<u8>, String> {
+    if std::env::var("MAILDESK_STARTUP_PROBE").ok().as_deref() == Some("1") {
+        return Ok(data.to_vec());
+    }
+
+    // 优先尝试系统 Secret Service (GNOME Keyring / KDE Wallet)
+    let has_dbus = std::env::var_os("DBUS_SESSION_BUS_ADDRESS")
+        .map(|v| !v.is_empty())
+        .unwrap_or(false);
+    if has_dbus {
+        let account = vault_account_for_path(key_path);
+        let encoded = URL_SAFE_NO_PAD.encode(data);
+        if run_secret_tool_with_timeout(
+            &[
+                "store",
+                "--label=MailDesk Master Key",
+                "service",
+                SYSTEM_KEYRING_SERVICE,
+                "account",
+                &account,
+            ],
+            Some(encoded.as_bytes()),
+            2500,
+        )
+        .is_ok()
+        {
+            let mut marker = Vec::from(LINUX_LIBSECRET_MARKER_PREFIX);
+            marker.extend_from_slice(account.as_bytes());
+            return Ok(marker);
+        }
+    }
+
+    // 无钥匙串桌面环境（i3 / Sway / Hyprland / VNC）回退至本机机器特征 PBKDF2 + AES-256-GCM 封装
+    let material = collect_linux_machine_binding_material(key_path);
+    encrypt_linux_local_vault_blob(data, &material)
+}
+
+#[cfg(target_os = "linux")]
+fn unprotect_master_key(key_path: &Path, data: &[u8]) -> Result<Vec<u8>, String> {
+    if std::env::var("MAILDESK_STARTUP_PROBE").ok().as_deref() == Some("1") && data.len() == 32 {
+        return Ok(data.to_vec());
+    }
+
+    if let Some(rest) = data.strip_prefix(LINUX_LIBSECRET_MARKER_PREFIX) {
+        let account = std::str::from_utf8(rest)
+            .map(|s| s.trim().to_string())
+            .map_err(|_| "Linux Secret Service 标记格式无效".to_string())?;
+        if account.is_empty() {
+            return Err("Linux Secret Service 账户标识为空".to_string());
+        }
+        let stdout = run_secret_tool_with_timeout(
+            &[
+                "lookup",
+                "service",
+                SYSTEM_KEYRING_SERVICE,
+                "account",
+                &account,
+            ],
+            None,
+            3000,
+        )
+        .map_err(|e| format!("无法从 Linux 系统密钥环读取 MailDesk 主密钥 ({e})"))?;
+        let secret_str = stdout.trim();
+        if secret_str.is_empty() {
+            return Err("Linux 系统密钥环中的 MailDesk 主密钥为空".to_string());
+        }
+        return URL_SAFE_NO_PAD
+            .decode(secret_str.trim_end_matches('='))
+            .or_else(|_| base64::engine::general_purpose::STANDARD.decode(secret_str))
+            .map_err(|_| "Linux 系统密钥环主密钥 Base64 解码失败".to_string());
+    }
+
+    if data.starts_with(LINUX_LOCAL_VAULT_MARKER_PREFIX) {
+        let material = collect_linux_machine_binding_material(key_path);
+        return decrypt_linux_local_vault_blob(data, &material);
+    }
+
+    // 向下兼容已有裸 32 字节开发密钥文件，并自动原地原子迁移为 0600 加密密钥文件
+    if data.len() == 32 {
+        if let Ok(protected) = protect_master_key(key_path, data) {
+            let tmp_path = key_path.with_extension("key.mig.tmp");
+            if fs::write(&tmp_path, &protected).is_ok() {
+                use std::os::unix::fs::PermissionsExt;
+                let _ = fs::set_permissions(&tmp_path, fs::Permissions::from_mode(0o600));
+                let _ = fs::rename(&tmp_path, key_path);
+            }
+        }
+        return Ok(data.to_vec());
+    }
+
+    Err("无效的 Linux 主密钥文件格式".to_string())
+}
+
+#[cfg(not(any(windows, target_os = "macos", target_os = "linux")))]
 fn protect_master_key(_key_path: &Path, data: &[u8]) -> Result<Vec<u8>, String> {
     Ok(data.to_vec())
 }
 
-#[cfg(not(any(windows, target_os = "macos")))]
+#[cfg(not(any(windows, target_os = "macos", target_os = "linux")))]
 fn unprotect_master_key(_key_path: &Path, data: &[u8]) -> Result<Vec<u8>, String> {
     Ok(data.to_vec())
 }

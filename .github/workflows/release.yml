@@ -1,4 +1,4 @@
-name: Release All Platforms (Windows & macOS + Ed25519 Auto-Update)
+name: Release All Platforms (Windows, macOS & Linux + Ed25519 Auto-Update)
 
 on:
   push:
@@ -7,7 +7,7 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: "要发布的版本号（例如 1.3.0；留空则读取 package.json 当前版本）"
+        description: "要发布的版本号（例如 1.8.0；留空则读取 package.json 当前版本）"
         required: false
         type: string
       platforms:
@@ -19,6 +19,7 @@ on:
           - all
           - windows
           - macos
+          - linux
 
 permissions:
   contents: write
@@ -32,6 +33,7 @@ jobs:
       tag: ${{ steps.meta.outputs.tag }}
       build_windows: ${{ steps.meta.outputs.build_windows }}
       build_macos: ${{ steps.meta.outputs.build_macos }}
+      build_linux: ${{ steps.meta.outputs.build_linux }}
     steps:
       - uses: actions/checkout@v4
 
@@ -58,6 +60,8 @@ jobs:
               plat="windows"
             elif echo "$commit_msg" | grep -qi "\[mac-only\]"; then
               plat="macos"
+            elif echo "$commit_msg" | grep -qi "\[linux-only\]"; then
+              plat="linux"
             else
               plat="all"
             fi
@@ -65,14 +69,17 @@ jobs:
 
           build_win="false"
           build_mac="false"
+          build_lin="false"
           if [[ "$plat" == "all" || "$plat" == "windows" ]]; then build_win="true"; fi
           if [[ "$plat" == "all" || "$plat" == "macos" ]]; then build_mac="true"; fi
+          if [[ "$plat" == "all" || "$plat" == "linux" ]]; then build_lin="true"; fi
 
           echo "version=${ver}" >> "$GITHUB_OUTPUT"
           echo "tag=${tag}" >> "$GITHUB_OUTPUT"
           echo "build_windows=${build_win}" >> "$GITHUB_OUTPUT"
           echo "build_macos=${build_mac}" >> "$GITHUB_OUTPUT"
-          echo "准备构建并发布 MailDesk ${tag} (platforms=${plat}, win=${build_win}, mac=${build_mac})"
+          echo "build_linux=${build_lin}" >> "$GITHUB_OUTPUT"
+          echo "准备构建并发布 MailDesk ${tag} (platforms=${plat}, win=${build_win}, mac=${build_mac}, linux=${build_lin})"
 
   build-windows:
     name: build-windows-x64
@@ -245,14 +252,128 @@ jobs:
             release-artifacts/MailDesk-*-macos-${{ matrix.asset_arch }}.zip
           if-no-files-found: error
 
+  build-linux:
+    name: build-linux-x64
+    needs: prepare
+    if: needs.prepare.outputs.build_linux == 'true'
+    runs-on: ubuntu-22.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Linux GTK, WebKitGTK, RPM & Xvfb dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            libwebkit2gtk-4.1-dev \
+            build-essential \
+            curl \
+            wget \
+            file \
+            libxdo-dev \
+            libssl-dev \
+            libayatana-appindicator3-dev \
+            librsvg2-dev \
+            patchelf \
+            rpm \
+            libfuse2 \
+            xdg-utils \
+            xvfb \
+            xauth \
+            dbus-x11
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: "npm"
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-unknown-linux-gnu
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: "src-tauri -> target"
+          key: linux-x64
+
+      - name: Sync version & bundled changelog (${{ needs.prepare.outputs.version }})
+        run: |
+          node scripts/sync-version.mjs "${{ needs.prepare.outputs.version }}"
+          node scripts/sync-changelog-ts.mjs
+
+      - name: Install frontend dependencies
+        run: npm ci
+
+      - name: Run Rust unit & security tests
+        run: bash ./build-linux.sh --mode test
+
+      - name: Build & package MailDesk Linux (.deb, .rpm & .AppImage)
+        run: |
+          chmod +x ./build-linux.sh
+          ./build-linux.sh --bundles deb,rpm,appimage
+
+      - name: Verify ELF binary & isolated WebKitGTK Xvfb startup smoke test
+        shell: bash
+        run: |
+          set -euo pipefail
+          bin_path="src-tauri/target/release/maildesk"
+          test -x "$bin_path"
+          file "$bin_path" | grep -qi "ELF 64-bit"
+
+          data_dir="$RUNNER_TEMP/maildesk-smoke-linux-x64"
+          smoke_log="$RUNNER_TEMP/smoke-linux.log"
+          mkdir -p "$data_dir"
+
+          xvfb-run -a -s "-screen 0 1440x900x24" \
+            env WEBKIT_DISABLE_COMPOSITING_MODE=1 \
+                WEBKIT_DISABLE_DMABUF_RENDERER=1 \
+                MAILDESK_DATA_DIR="$data_dir" \
+                MAILDESK_STARTUP_PROBE=1 \
+                "$bin_path" >"$smoke_log" 2>&1 &
+          app_pid=$!
+
+          passed=0
+          for _ in $(seq 1 30); do
+            if grep -q "MailDesk Tauri startup probe passed" "$data_dir/logs/app.log" 2>/dev/null; then
+              passed=1
+              break
+            fi
+            if ! kill -0 "$app_pid" 2>/dev/null; then
+              if grep -q "MailDesk Tauri startup probe passed" "$data_dir/logs/app.log" 2>/dev/null; then
+                passed=1
+              fi
+              break
+            fi
+            sleep 1
+          done
+          kill "$app_pid" 2>/dev/null || true
+          wait "$app_pid" 2>/dev/null || true
+          if [[ "$passed" != "1" ]]; then
+            echo "Linux WebKitGTK 冷启动冒烟测试未通过:" >&2
+            cat "$smoke_log" || true
+            cat "$data_dir/logs/app.log" 2>/dev/null || true
+            exit 1
+          fi
+          echo "✅ Linux (x64) WebKitGTK 冷启动健康探针验证通过！"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-linux-x64
+          path: |
+            release-artifacts/MailDesk-*-linux-x64.deb
+            release-artifacts/MailDesk-*-linux-x64.rpm
+            release-artifacts/MailDesk-*-linux-x64.AppImage
+          if-no-files-found: error
+
   publish-release:
     name: sign-and-publish-release
-    needs: [prepare, build-windows, build-macos]
+    needs: [prepare, build-windows, build-macos, build-linux]
     if: >-
       always() &&
       needs.prepare.result == 'success' &&
       (needs.build-windows.result == 'success' || needs.build-windows.result == 'skipped') &&
-      (needs.build-macos.result == 'success' || needs.build-macos.result == 'skipped')
+      (needs.build-macos.result == 'success' || needs.build-macos.result == 'skipped') &&
+      (needs.build-linux.result == 'success' || needs.build-linux.result == 'skipped')
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -262,7 +383,7 @@ jobs:
         with:
           node-version: "22"
 
-      - name: Download all Windows & macOS release artifacts
+      - name: Download all Windows, macOS & Linux release artifacts
         uses: actions/download-artifact@v4
         with:
           path: collected-artifacts
@@ -293,8 +414,13 @@ jobs:
           tag="${{ needs.prepare.outputs.tag }}"
           build_win="${{ needs.prepare.outputs.build_windows }}"
           build_mac="${{ needs.prepare.outputs.build_macos }}"
-          if [[ "$build_win" == "true" && "$build_mac" == "true" ]]; then
+          build_lin="${{ needs.prepare.outputs.build_linux }}"
+          if [[ "$build_win" == "true" && "$build_mac" == "true" && "$build_lin" == "true" ]]; then
+            title_suffix="Windows · macOS · Linux 全平台正式版"
+          elif [[ "$build_win" == "true" && "$build_mac" == "true" ]]; then
             title_suffix="Windows & macOS 双端正式版"
+          elif [[ "$build_lin" == "true" && "$build_win" != "true" && "$build_mac" != "true" ]]; then
+            title_suffix="Linux 正式版"
           elif [[ "$build_mac" == "true" ]]; then
             title_suffix="macOS 正式版"
           else
@@ -326,6 +452,13 @@ jobs:
               echo "| **macOS Apple Silicon** | \`MailDesk-${tag}-macos-arm64.dmg\` | 适用于 **M1 / M2 / M3 / M4** 全系 Apple 芯片 Mac（体积仅 ~5 MB） |"
               echo "| **macOS Intel** | \`MailDesk-${tag}-macos-x64.dmg\` | 适用于 Intel 处理器 Mac |"
               echo "| **macOS 双芯通用版** | \`MailDesk-${tag}-macos-universal.dmg\` | Apple Silicon + Intel 二合一通用镜像 |"
+            fi
+            if [[ "$build_lin" == "true" ]]; then
+              echo "| **Linux (Ubuntu / Debian / UOS)** | \`MailDesk-${tag}-linux-x64.deb\` | 原生 Debian / Ubuntu 安装包（体积仅 ~5 MB，复用系统 WebKitGTK 4.1） |"
+              echo "| **Linux (Fedora / RHEL / openSUSE)** | \`MailDesk-${tag}-linux-x64.rpm\` | 原生 RPM 发行版安装包 |"
+              echo "| **Linux (全发行版通用便携版)** | \`MailDesk-${tag}-linux-x64.AppImage\` | 免安装单文件便携版（赋权 \`chmod +x\` 即跑，支持应用内无感自更新） |"
+            fi
+            if [[ "$build_mac" == "true" ]]; then
               echo ""
               echo "> **macOS 首次打开提示**：未附带商业 Apple 公证证书，拖入「应用程序」后请在访达按住 \`Control\`（或右键）点击 \`MailDesk\` 选择「打开」（若提示拦截，在「系统设置 ➔ 隐私与安全性」点击一次「仍要打开」即可）。"
             fi

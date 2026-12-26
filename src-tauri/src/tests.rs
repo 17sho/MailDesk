@@ -6963,3 +6963,232 @@ async fn cf_temp_mail_export_credentials_pagination_and_remote_delete() {
 
     server_handle.abort();
 }
+
+#[test]
+fn linux_platform_paths_autostart_desktop_and_release_asset_selector() {
+    use crate::config::{
+        is_protected_linux_system_dir, resolve_application_container_for_platform,
+        resolve_linux_appimage_outer_path, should_fallback_to_user_data_dir,
+    };
+    use crate::crypto::{
+        decrypt_linux_local_vault_blob, encrypt_linux_local_vault_blob,
+        LINUX_LOCAL_VAULT_MARKER_PREFIX,
+    };
+    use crate::enterprise::{
+        build_linux_autostart_desktop_entry, detect_linux_package_flavor_from,
+        select_platform_release_asset, select_platform_release_asset_with_linux_flavor,
+        LinuxPackageFlavor,
+    };
+    use crate::{should_disable_webkit_dmabuf_renderer, LINUX_APPIMAGE_UPDATE_SH_SCRIPT};
+    use serde_json::json;
+    use std::path::{Path, PathBuf};
+
+    // 1. Wayland / NVIDIA WebKitGTK 防白屏安全启动判断与用户环境变量覆盖尊重
+    assert!(should_disable_webkit_dmabuf_renderer(
+        false,
+        true,
+        Some("x11"),
+        false
+    ));
+    assert!(should_disable_webkit_dmabuf_renderer(
+        false,
+        false,
+        Some("wayland"),
+        false
+    ));
+    assert!(should_disable_webkit_dmabuf_renderer(
+        false,
+        false,
+        Some("x11"),
+        true
+    ));
+    assert!(!should_disable_webkit_dmabuf_renderer(
+        false,
+        false,
+        Some("x11"),
+        false
+    ));
+    // 用户已显式指定 WEBKIT_DISABLE_DMABUF_RENDERER 时绝不强行覆盖
+    assert!(!should_disable_webkit_dmabuf_renderer(
+        true,
+        true,
+        Some("wayland"),
+        true
+    ));
+
+    // 2. Linux .AppImage 真实外部容器目录解析与 /usr/bin、/opt、FUSE 临时挂载点回退
+    let fuse_exe = Path::new("/tmp/.mount_MailDe8a9K1z/usr/bin/maildesk");
+    assert_eq!(
+        resolve_linux_appimage_outer_path(Some("/home/alice/PortableApps/MailDesk-1.7.1.AppImage")),
+        Some(PathBuf::from("/home/alice/PortableApps"))
+    );
+    assert_eq!(resolve_linux_appimage_outer_path(None), None);
+    assert_eq!(resolve_linux_appimage_outer_path(Some("   ")), None);
+    assert_eq!(resolve_linux_appimage_outer_path(Some("/")), None);
+    assert_eq!(
+        resolve_linux_appimage_outer_path(Some("/tmp/.mount_MailDe8a9K1z/MailDesk.AppImage")),
+        None
+    );
+
+    assert_eq!(
+        resolve_application_container_for_platform(
+            fuse_exe,
+            false,
+            true,
+            Some("/home/alice/PortableApps/MailDesk-1.7.1.AppImage"),
+        ),
+        PathBuf::from("/home/alice/PortableApps")
+    );
+    assert_eq!(
+        resolve_application_container_for_platform(
+            Path::new("/usr/bin/maildesk"),
+            false,
+            true,
+            None,
+        ),
+        PathBuf::from("/usr/bin")
+    );
+
+    assert!(is_protected_linux_system_dir(Path::new("/usr/bin")));
+    assert!(is_protected_linux_system_dir(Path::new("/usr/local/bin")));
+    assert!(is_protected_linux_system_dir(Path::new("/opt/maildesk")));
+    assert!(is_protected_linux_system_dir(Path::new("/bin")));
+    assert!(is_protected_linux_system_dir(Path::new("/sbin")));
+    assert!(is_protected_linux_system_dir(Path::new("/lib/x86_64-linux-gnu")));
+    assert!(is_protected_linux_system_dir(Path::new(
+        "/tmp/.mount_MailDe8a9K1z/usr/bin"
+    )));
+    assert!(!is_protected_linux_system_dir(Path::new(
+        "/home/alice/PortableApps"
+    )));
+    assert!(should_fallback_to_user_data_dir(
+        Path::new("/usr/bin"),
+        Path::new("/usr/bin/MailDesk Data")
+    ));
+    assert!(should_fallback_to_user_data_dir(
+        Path::new("/tmp/.mount_MailDe8a9K1z/usr/bin"),
+        Path::new("/tmp/.mount_MailDe8a9K1z/usr/bin/MailDesk Data")
+    ));
+
+    // 3. Linux 无钥匙串桌面回退本机绑定 PBKDF2-HMAC-SHA256 + AES-256-GCM 主密钥加解密与防跨机拷贝校验
+    let sample_master_key = [0x5Au8; 32];
+    let machine_a = b"maildesk-linux-vault-v1|f47ac10b58cc4372a5670e02b2c3d479|/home/alice|/home/alice/.local/share/MailDesk/master.key.linux";
+    let machine_b = b"maildesk-linux-vault-v1|99999999999999999999999999999999|/home/bob|/home/bob/.local/share/MailDesk/master.key.linux";
+    let vault_blob =
+        encrypt_linux_local_vault_blob(&sample_master_key, machine_a).expect("encrypt linux vault");
+    assert!(vault_blob.starts_with(LINUX_LOCAL_VAULT_MARKER_PREFIX));
+    let recovered =
+        decrypt_linux_local_vault_blob(&vault_blob, machine_a).expect("decrypt linux vault");
+    assert_eq!(recovered.as_slice(), &sample_master_key);
+    assert!(
+        decrypt_linux_local_vault_blob(&vault_blob, machine_b).is_err(),
+        "拷贝至其它 Linux 机器后必须拒绝解密主密钥"
+    );
+
+    // 4. FreeDesktop Desktop Entry 自启生成（普通路径、含空格与特殊字符安全引号转义、--minimized）
+    let desktop_normal = build_linux_autostart_desktop_entry("/usr/bin/maildesk", false);
+    assert!(desktop_normal.contains("[Desktop Entry]\n"));
+    assert!(desktop_normal.contains("Exec=/usr/bin/maildesk\n"));
+    assert!(desktop_normal.contains("X-GNOME-Autostart-enabled=true\n"));
+    assert!(!desktop_normal.contains("--minimized"));
+
+    let desktop_spaced = build_linux_autostart_desktop_entry(
+        "/home/alice/My Portable Apps/MailDesk $100%.AppImage",
+        true,
+    );
+    assert!(
+        desktop_spaced
+            .contains("Exec=\"/home/alice/My Portable Apps/MailDesk \\$100%%.AppImage\" --minimized\n"),
+        "含空格、$ 与 % 的路径须严格按 FreeDesktop Desktop Entry 规范转义加引号并附加 --minimized，实际输出:\n{desktop_spaced}"
+    );
+    assert!(desktop_spaced.contains("X-GNOME-Autostart-enabled=true\n"));
+
+    // 5. Linux x86_64 / aarch64 在 AppImage / Debian / Fedora 模式下的精准选包与缺包兜底
+    assert_eq!(
+        detect_linux_package_flavor_from(Some("/home/alice/MailDesk.AppImage"), true, true),
+        LinuxPackageFlavor::AppImage,
+        "以 AppImage 运行时即使宿主机是 Debian/Fedora 也应优先匹配 .AppImage 进行应用内热更新"
+    );
+    assert_eq!(
+        detect_linux_package_flavor_from(None, true, false),
+        LinuxPackageFlavor::Deb
+    );
+    assert_eq!(
+        detect_linux_package_flavor_from(None, false, true),
+        LinuxPackageFlavor::Rpm
+    );
+    assert_eq!(
+        detect_linux_package_flavor_from(None, false, false),
+        LinuxPackageFlavor::AppImage
+    );
+
+    let release_assets = vec![
+        json!({ "name": "MailDesk-v1.7.1-windows-x64-portable.zip" }),
+        json!({ "name": "MailDesk-v1.7.1-macos-arm64.zip" }),
+        json!({ "name": "MailDesk_1.7.1_amd64.AppImage" }),
+        json!({ "name": "MailDesk_1.7.1_amd64.deb" }),
+        json!({ "name": "MailDesk-1.7.1-1.x86_64.rpm" }),
+        json!({ "name": "MailDesk_1.7.1_aarch64.AppImage" }),
+        json!({ "name": "MailDesk_1.7.1_arm64.deb" }),
+        json!({ "name": "MailDesk-1.7.1-1.aarch64.rpm" }),
+    ];
+
+    let pick_name = |arch: &str, flavor: LinuxPackageFlavor| -> Option<&str> {
+        select_platform_release_asset_with_linux_flavor(&release_assets, "linux", arch, flavor)
+            .and_then(|v| v.get("name"))
+            .and_then(|v| v.as_str())
+    };
+
+    assert_eq!(
+        pick_name("x86_64", LinuxPackageFlavor::AppImage),
+        Some("MailDesk_1.7.1_amd64.AppImage")
+    );
+    assert_eq!(
+        pick_name("x86_64", LinuxPackageFlavor::Deb),
+        Some("MailDesk_1.7.1_amd64.deb")
+    );
+    assert_eq!(
+        pick_name("x86_64", LinuxPackageFlavor::Rpm),
+        Some("MailDesk-1.7.1-1.x86_64.rpm")
+    );
+    assert_eq!(
+        pick_name("aarch64", LinuxPackageFlavor::AppImage),
+        Some("MailDesk_1.7.1_aarch64.AppImage")
+    );
+    assert_eq!(
+        pick_name("aarch64", LinuxPackageFlavor::Deb),
+        Some("MailDesk_1.7.1_arm64.deb")
+    );
+    assert_eq!(
+        pick_name("aarch64", LinuxPackageFlavor::Rpm),
+        Some("MailDesk-1.7.1-1.aarch64.rpm")
+    );
+
+    // 默认 select_platform_release_asset("linux", ...) 及仅提供 .AppImage 时的跨发行版兜底
+    let appimage_only = vec![
+        json!({ "name": "MailDesk-v1.7.1-linux-x86_64.AppImage" }),
+        json!({ "name": "MailDesk-v1.7.1-linux-arm64.AppImage" }),
+    ];
+    assert_eq!(
+        select_platform_release_asset_with_linux_flavor(
+            &appimage_only,
+            "linux",
+            "x86_64",
+            LinuxPackageFlavor::Deb
+        )
+        .and_then(|v| v.get("name"))
+        .and_then(|v| v.as_str()),
+        Some("MailDesk-v1.7.1-linux-x86_64.AppImage")
+    );
+    assert_eq!(
+        select_platform_release_asset(&appimage_only, "linux", "aarch64")
+            .and_then(|v| v.get("name"))
+            .and_then(|v| v.as_str()),
+        Some("MailDesk-v1.7.1-linux-arm64.AppImage")
+    );
+
+    // 6. 校验 Linux AppImage POSIX 原子热更新脚本关键动作存在
+    assert!(LINUX_APPIMAGE_UPDATE_SH_SCRIPT.contains("chmod 755 \"$STAGED\""));
+    assert!(LINUX_APPIMAGE_UPDATE_SH_SCRIPT.contains("mv -f"));
+    assert!(LINUX_APPIMAGE_UPDATE_SH_SCRIPT.contains("nohup \"$TARGET_APPIMAGE\""));
+}

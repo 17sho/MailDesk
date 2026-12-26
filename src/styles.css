@@ -1,9 +1,14 @@
 @import "tailwindcss";
 @custom-variant dark (&:where(.dark, .dark *));
 
+@theme {
+  --font-mono: SFMono-Regular, Menlo, Monaco, Consolas, "JetBrains Mono", "Ubuntu Mono", "DejaVu Sans Mono", "Liberation Mono", "Courier New", ui-monospace, monospace;
+}
+
 :root,
 [data-theme="snow"] {
-  --md-font-family: "Microsoft YaHei UI", "Segoe UI Variable Text", "Segoe UI", -apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", system-ui, sans-serif;
+  --md-font-family: "Microsoft YaHei UI", "Segoe UI Variable Text", "Segoe UI", -apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Noto Sans CJK SC", "Source Han Sans SC", "WenQuanYi Micro Hei", "Ubuntu", "Cantarell", system-ui, sans-serif;
+  --md-mono-font-family: var(--font-mono);
   --md-base-size: 13.75px;
   --md-scale: 1;
   --md-font-weight: 500;

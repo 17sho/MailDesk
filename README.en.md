@@ -15,9 +15,10 @@
 [![CI Status](https://img.shields.io/github/actions/workflow/status/17sho/MailDesk/ci.yml?branch=main&style=flat-square&logo=githubactions&label=CI)](https://github.com/17sho/MailDesk/actions/workflows/ci.yml)
 [![Windows](https://img.shields.io/badge/Windows-10%20%7C%2011%20(x64)-0078d4?style=flat-square&logo=windows11&logoColor=white)](https://github.com/17sho/MailDesk/releases/latest)
 [![macOS](https://img.shields.io/badge/macOS-Apple%20Silicon%20%7C%20Intel-111111?style=flat-square&logo=apple&logoColor=white)](docs/MACOS.en.md)
+[![Linux](https://img.shields.io/badge/Linux-.deb%20%7C%20.rpm%20%7C%20AppImage-FCC624?style=flat-square&logo=linux&logoColor=black)](docs/LINUX.en.md)
 [![License](https://img.shields.io/badge/License-MIT-f59e0b?style=flat-square)](LICENSE)
 
-[📦 Download](#download) · [🖼️ Live Screenshots](#live-screenshots) · [✨ Core Features](#core-features) · [🔌 Local API Docs](docs/LOCAL_API.en.md) · [🧩 Plugin Dev Guide](docs/PLUGINS.en.md) · [🍎 macOS Guide](docs/MACOS.en.md) · [📝 Changelog](CHANGELOG.en.md)
+[📦 Download](#download) · [🖼️ Live Screenshots](#live-screenshots) · [✨ Core Features](#core-features) · [🔌 Local API Docs](docs/LOCAL_API.en.md) · [🧩 Plugin Dev Guide](docs/PLUGINS.en.md) · [🍎 macOS Guide](docs/MACOS.en.md) · [🐧 Linux Guide](docs/LINUX.en.md) · [📝 Changelog](CHANGELOG.en.md)
 
 <br />
 
@@ -29,7 +30,7 @@
 
 ## Overview
 
-**MailDesk** is an ultra-lightweight, cross-platform (**Windows & macOS**) multi-account email desktop workspace natively built with **Tauri v2 + Rust + React 19**, engineered for managing dozens to thousands of authorized email accounts, high-concurrency OTP extraction, and daily productivity workflows.
+**MailDesk** is an ultra-lightweight, cross-platform (**Windows · macOS · Linux**) multi-account email desktop workspace natively built with **Tauri v2 + Rust + React 19**, engineered for managing dozens to thousands of authorized email accounts, high-concurrency OTP extraction, and daily productivity workflows.
 
 Packed inside a tiny **~3–5 MB** installer, MailDesk delivers **50+ global email provider presets with DoH `MX` corporate domain auto-discovery, Microsoft/Google dual-stack OAuth2 with rolling Refresh Token persistence, an Outlook Maintenance & Cloud Rules Suite, `IMAP IDLE` sub-second push reception, a localhost `127.0.0.1` automation REST API, 2-hop dynamic proxy pool rotation, multi-sender Mail Merge, a sandboxed Plugin Marketplace (including iCloud Hide My Email & Cloudflare Domain Temp-Mail suites), 100% layout-preserving HTML email translation, instant 8-language hot-switching, and `Ed25519`-signed zero-uninstall hot updates**.
 
@@ -50,6 +51,9 @@ Download the latest signed release from [**GitHub Releases**](https://github.com
 | **macOS 12+** | `arm64` Apple Silicon | `MailDesk-v*-macos-arm64.dmg` | **~5.2 MB** | Native build for **M1 / M2 / M3 / M4** Macs |
 | **macOS 12+** | `x64` Intel | `MailDesk-v*-macos-x64.dmg` | **~5.6 MB** | Native build for Intel-based Macs |
 | **macOS 12+** | `universal` Fat Binary | `MailDesk-v*-macos-universal.dmg` | **~9.8 MB** | Universal Apple Silicon + Intel DMG (see [macOS Guide](docs/MACOS.en.md)) |
+| **Linux (x64)** | `AppImage` Portable | `MailDesk-v*-linux-x64.AppImage` | **~75 MB** | **Universal Linux Recommended**: Self-contained portable binary with sibling `MailDesk Data` & in-app atomic hot updates |
+| **Linux (x64)** | `.deb` Package | `MailDesk-v*-linux-x64.deb` | **~5.2 MB** | Native package for **Ubuntu 22.04+ / Debian 12+ / Linux Mint / Pop!_OS / Deepin** |
+| **Linux (x64)** | `.rpm` Package | `MailDesk-v*-linux-x64.rpm` | **~5.2 MB** | Native package for **Fedora 38+ / RHEL 9+ / Rocky / openSUSE** (see [Linux Guide](docs/LINUX.en.md)) |
 
 ---
 
@@ -137,13 +141,13 @@ studio.ops@outlook.com----LoginPass----9e5f94bc-e8a4-4e73-b8be-63364c29d753----M
 ops02@outlook.com----Pass123----198.51.100.12:1080:proxyUser:proxyPass
 ```
 
-- **Cross-Platform Encrypted Backup (`.mdbak`)**: `PBKDF2-HMAC-SHA256 + AES-256-GCM` archive that seamlessly migrates all accounts, rotated OAuth tokens, 2FA secrets, groups, proxies, Webhooks, schedules, plugins, and iCloud / Cloudflare sessions across **Windows ⇄ macOS**.
+- **Cross-Platform Encrypted Backup (`.mdbak`)**: `PBKDF2-HMAC-SHA256 + AES-256-GCM` archive that seamlessly migrates all accounts, rotated OAuth tokens, 2FA secrets, groups, proxies, Webhooks, schedules, plugins, and iCloud / Cloudflare sessions across **Windows ⇄ macOS ⇄ Linux**.
 
 ---
 
 ## Security & Local Encryption Architecture
 
-- **Hardware / OS-Bound Master Key**: All credentials, tokens, proxy passwords, plugin secrets, and cloud cookies are encrypted at rest with `AES-256-GCM`; the 32-byte master key is bound to **`Windows DPAPI` (`CurrentUser`)** on Windows and **`macOS Keychain`** on macOS (with automatic memory zeroization on `Drop`).
+- **Hardware / OS-Bound Master Key**: All credentials, tokens, proxy passwords, plugin secrets, and cloud cookies are encrypted at rest with `AES-256-GCM`; the 32-byte master key is bound to **`Windows DPAPI` (`CurrentUser`)** on Windows, **`macOS Keychain`** on macOS, and **`Linux Secret Service Keyring` (`libsecret`)** with a `/etc/machine-id` `0600` encrypted fallback on Linux (with automatic memory zeroization on `Drop`).
 - **Full-Stack PIN Lock & Anti-Capture Shield**: Salted `v2$ SHA-256` lock boundary withholds all decrypted payloads from WebView memory until unlocked, blocks tray OTP access, and returns `HTTP 423 Locked` on the local REST API; includes native Windows `SetWindowDisplayAffinity` screen-capture protection.
 - **Zero-Trust Sandboxed Reader & Proxy-Aware `SSRF` Guard**: Both the mail reader and Compose HTML preview run inside strict offline-CSP `sandbox` iframes blocking scripts and tracking pixels while enforcing private/reserved IP blocks.
 - **Offline `Ed25519` Update Verification**: Verifies `MailDesk-update-manifest-v1.sig` against the embedded public key (`xZ00QQ7CYhZo/w9O1qn4cjW1kHTPKMKwssndumoNpQo=`) and `SHA-256` asset digests before atomic update (with Unicode path & automatic `UAC` elevation support). See [SECURITY.md](SECURITY.md).
@@ -155,6 +159,7 @@ ops02@outlook.com----Pass123----198.51.100.12:1080:proxyUser:proxyPass
 - 🔌 **[Local HTTP REST API Developer Guide](docs/LOCAL_API.en.md)** (`curl`, `Python`, and `Playwright` examples)
 - 🧩 **[Plugin Architecture & 5-Minute Custom Plugin Guide](docs/PLUGINS.en.md)** (`manifest.json`, `Web Worker` sandbox API & remote registries)
 - 🍎 **[macOS Build, Packaging & Migration Guide](docs/MACOS.en.md)**
+- 🐧 **[Linux Installation (`.deb` / `.rpm` / `.AppImage`), Keyring & Wayland Guide](docs/LINUX.en.md)**
 - 🛡️ **[Security Architecture & Vulnerability Policy](SECURITY.md)**
 - 📝 **[Full Release Changelog](CHANGELOG.en.md)**
 
@@ -176,6 +181,9 @@ powershell -ExecutionPolicy Bypass -File .\build-windows.ps1 -Mode release
 
 # 4. Build macOS Universal DMG & ZIP locally (macOS Terminal)
 chmod +x ./build-macos.sh && ./build-macos.sh --arch universal
+
+# 5. Build Linux .deb + .rpm + .AppImage locally (Ubuntu / Debian / Fedora Terminal)
+chmod +x ./build-linux.sh && ./build-linux.sh --mode release --bundles "deb,rpm,appimage"
 ```
 
 ---

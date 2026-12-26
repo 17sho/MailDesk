@@ -1,0 +1,122 @@
+name: Linux Build (Tauri v2)
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build-linux-x64:
+    name: build-linux-x64 (.deb / .rpm / .AppImage)
+    runs-on: ubuntu-22.04
+    timeout-minutes: 35
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install Linux GTK / WebKitGTK / AppImage / Xvfb dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            libwebkit2gtk-4.1-dev \
+            libayatana-appindicator3-dev \
+            librsvg2-dev \
+            libxdo-dev \
+            libssl-dev \
+            patchelf \
+            rpm \
+            file \
+            libfuse2 \
+            xvfb \
+            dbus-x11
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: "npm"
+
+      - name: Setup Rust stable toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Rust cargo build cache
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: "src-tauri -> target"
+          key: linux-x64
+
+      - name: Install frontend dependencies
+        run: npm ci || npm install
+
+      - name: Run Rust unit tests on Linux
+        run: bash ./build-linux.sh --mode test
+
+      - name: Build & package MailDesk Linux (.deb + .rpm + .AppImage)
+        run: |
+          chmod +x ./build-linux.sh
+          bash ./build-linux.sh --mode release --bundles "deb,rpm,appimage"
+
+      - name: Verify ELF binary & isolated Xvfb WebKitGTK startup smoke test
+        shell: bash
+        run: |
+          set -euo pipefail
+          bin_path="src-tauri/target/release/maildesk"
+          if [[ ! -x "$bin_path" ]]; then
+            bin_path="src-tauri/target/release/MailDesk"
+          fi
+          file "$bin_path"
+          file "$bin_path" | grep -Eiq "ELF 64-bit.*x86-64"
+
+          data_dir="$RUNNER_TEMP/maildesk-smoke-linux-x64"
+          stdout_log="$RUNNER_TEMP/maildesk-smoke-linux-x64.log"
+          mkdir -p "$data_dir"
+
+          xvfb-run -a -s "-screen 0 1440x900x24" \
+            env WEBKIT_DISABLE_COMPOSITING_MODE=1 \
+                WEBKIT_DISABLE_DMABUF_RENDERER=1 \
+                MAILDESK_DATA_DIR="$data_dir" \
+                MAILDESK_STARTUP_PROBE=1 \
+                "$bin_path" >"$stdout_log" 2>&1 &
+          app_pid=$!
+
+          passed=0
+          for _ in $(seq 1 35); do
+            if grep -q "MailDesk Tauri startup probe passed" "$data_dir/logs/app.log" 2>/dev/null; then
+              passed=1
+              break
+            fi
+            if ! kill -0 "$app_pid" 2>/dev/null; then
+              if grep -q "MailDesk Tauri startup probe passed" "$data_dir/logs/app.log" 2>/dev/null; then
+                passed=1
+                break
+              fi
+              cat "$stdout_log" || true
+              cat "$data_dir/logs/app.log" 2>/dev/null || true
+              exit 1
+            fi
+            sleep 1
+          done
+
+          kill "$app_pid" 2>/dev/null || true
+          wait "$app_pid" 2>/dev/null || true
+
+          if [[ "$passed" != "1" ]]; then
+            echo "Linux WebKitGTK 冷启动健康探针超时未通过" >&2
+            cat "$stdout_log" || true
+            cat "$data_dir/logs/app.log" 2>/dev/null || true
+            exit 1
+          fi
+          echo "Linux (x64) WebKitGTK 冷启动健康探针验证通过！"
+
+      - name: Upload Linux release artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: MailDesk-linux-x64
+          if-no-files-found: error
+          path: |
+            release-artifacts/MailDesk-v*-linux-x64.deb
+            release-artifacts/MailDesk-v*-linux-x64.rpm
+            release-artifacts/MailDesk-v*-linux-x64.AppImage
+            release-artifacts/SHA256SUMS-linux-x64.txt

@@ -6,6 +6,18 @@
 
 ---
 
+## [v1.8.0] - 2026-12-26
+
+### 🐧 新增官方 Linux 桌面版支持（`.deb` / `.rpm` / `.AppImage` 三格式齐发）
+- **正式完成 Windows · macOS · Linux 三大桌面平台全覆盖**：提供适用全发行版免安装直跑的 **`.AppImage` 便携版**、适用于 Ubuntu / Debian / Linux Mint / Deepin / 统信 UOS 的 **`.deb` 原生安装包**，以及适用于 Fedora / RHEL / Rocky / openSUSE 的 **`.rpm` 原生安装包**，100% 对齐双栈 OAuth2、Outlook 专属养护、本地 REST API、沙箱插件市场与 iCloud / Cloudflare 云端别名套件。
+- **`.AppImage` 宿主机绿色便携目录识别与应用内 `Ed25519` 免卸载原位热更新**：自动穿透 `/tmp/.mount_*` 临时 FUSE 挂载点定位宿主机真实 `$APPIMAGE` 路径，不仅完整支持同级 `MailDesk Data` 绿色便携数据目录，更支持在应用内经离线 `Ed25519` 数字签名与 `SHA-256` 校验后一键完成 `.AppImage` 原子替换与热重启；`.deb` / `.rpm` 系统包则自动精准匹配对应发行格式并提供一键跳转升级。
+
+### 🔐 Linux 原生系统密钥环加密与桌面环境深度适配
+- **Freedesktop 系统密钥环 + 机器指纹双保险主密钥保护**：优先通过 `libsecret` (`secret-tool`) 将 32 字节 `AES-256-GCM` 主密钥托管至 **GNOME Keyring / KDE Wallet**；在无密钥环守护进程的极简桌面环境下自动回退至绑定 `/etc/machine-id` 的 `PBKDF2-HMAC-SHA256 + AES-256-GCM` 严格 `0600` 权限金库，并支持 **Windows ⇄ macOS ⇄ Linux** 通过 `.mdbak` 加密包无损互迁全部数据。
+- **Wayland / NVIDIA 防白屏保护、XDG 自启动与中日韩字体栈优化**：启动前自动为 `WebKitGTK 4.1` 预设 `WEBKIT_DISABLE_DMABUF_RENDERER=1`（支持用户环境变量覆盖）解决 Wayland + NVIDIA 闭源驱动白屏问题；支持免 `sudo` 的 `~/.config/autostart/maildesk.desktop` 开机自启、`libayatana-appindicator3` 系统托盘、思源黑体 / `Noto Sans CJK` 清晰字重回退栈，以及 GitHub Actions `Xvfb` 隔离 GUI 冷启动探针校验。
+
+---
+
 ## [v1.7.1] - 2026-12-26
 
 ### ⚡ 主界面全套键盘流修复与交互边界打磨

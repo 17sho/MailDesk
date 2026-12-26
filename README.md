@@ -15,9 +15,10 @@
 [![CI Status](https://img.shields.io/github/actions/workflow/status/17sho/MailDesk/ci.yml?branch=main&style=flat-square&logo=githubactions&label=CI)](https://github.com/17sho/MailDesk/actions/workflows/ci.yml)
 [![Windows](https://img.shields.io/badge/Windows-10%20%7C%2011%20(x64)-0078d4?style=flat-square&logo=windows11&logoColor=white)](https://github.com/17sho/MailDesk/releases/latest)
 [![macOS](https://img.shields.io/badge/macOS-Apple%20Silicon%20%7C%20Intel-111111?style=flat-square&logo=apple&logoColor=white)](docs/MACOS.md)
+[![Linux](https://img.shields.io/badge/Linux-.deb%20%7C%20.rpm%20%7C%20AppImage-FCC624?style=flat-square&logo=linux&logoColor=black)](docs/LINUX.md)
 [![License](https://img.shields.io/badge/License-MIT-f59e0b?style=flat-square)](LICENSE)
 
-[📦 立即下载](#立即下载) · [🖼️ 实机界面演示](#实机界面演示) · [✨ 核心特性](#核心特性) · [🔌 本地 API 文档](docs/LOCAL_API.md) · [🧩 插件开发指南](docs/PLUGINS.md) · [🍎 macOS 指南](docs/MACOS.md) · [📝 更新日志](CHANGELOG.md)
+[📦 立即下载](#立即下载) · [🖼️ 实机界面演示](#实机界面演示) · [✨ 核心特性](#核心特性) · [🔌 本地 API 文档](docs/LOCAL_API.md) · [🧩 插件开发指南](docs/PLUGINS.md) · [🍎 macOS 指南](docs/MACOS.md) · [🐧 Linux 指南](docs/LINUX.md) · [📝 更新日志](CHANGELOG.md)
 
 <br />
 
@@ -29,7 +30,7 @@
 
 ## 项目简介
 
-**MailDesk** 是一款基于 **Tauri v2 + Rust + React 19** 原生构建的轻量级跨平台（**Windows & macOS**）多邮箱桌面工作台，专为高效率管理个人或团队已获明确授权的数十至数千个邮箱账号、自动化验证码归集与跨平台日常收发打造。
+**MailDesk** 是一款基于 **Tauri v2 + Rust + React 19** 原生构建的轻量级跨平台（**Windows · macOS · Linux**）多邮箱桌面工作台，专为高效率管理个人或团队已获明确授权的数十至数千个邮箱账号、自动化验证码归集与跨平台日常收发打造。
 
 在仅 **~3–5 MB** 的轻量安装包内，集成了 **50+ 全球邮箱与企业域 `MX` 智能识别、微软/谷歌双栈 OAuth2 与滚动 Token 自动续期、Outlook 专属隔离养护与云端规则套件、多线程流式收件与 `IMAP IDLE` 秒级接码、本地 `127.0.0.1` 自动化取码 REST API、二级链式动态代理池、多发件号轮换群发、可扩展沙箱插件市场（含 iCloud 隐藏邮件别名与 Cloudflare 自建域名临时邮套件）、100% 保留原排版的 HTML 邮件无损翻译、全球 8 国语言秒切以及 `Ed25519` 签名免卸载热更新**。
 
@@ -50,6 +51,9 @@
 | **macOS 12+** | `arm64` Apple Silicon | `MailDesk-v*-macos-arm64.dmg` | **~5.2 MB** | 原生适配 **M1 / M2 / M3 / M4** 全系 Apple 芯片 Mac |
 | **macOS 12+** | `x64` Intel | `MailDesk-v*-macos-x64.dmg` | **~5.6 MB** | 原生适配 Intel 处理器 Mac |
 | **macOS 12+** | `universal` 双芯通用 | `MailDesk-v*-macos-universal.dmg` | **~9.8 MB** | Apple Silicon + Intel 二合一通用镜像（详见 [macOS 使用指南](docs/MACOS.md)） |
+| **Linux (x64)** | `AppImage` 免安装便携版 | `MailDesk-v*-linux-x64.AppImage` | **~75 MB** | **全发行版通用推荐**：含运行时免安装直跑，支持便携目录与应用内免卸载热更新 |
+| **Linux (x64)** | `.deb` 原生安装包 | `MailDesk-v*-linux-x64.deb` | **~5.2 MB** | 适用于 **Ubuntu 22.04+ / Debian 12+ / Mint / Deepin / UOS** |
+| **Linux (x64)** | `.rpm` 原生安装包 | `MailDesk-v*-linux-x64.rpm` | **~5.2 MB** | 适用于 **Fedora 38+ / RHEL 9+ / Rocky / openSUSE**（详见 [Linux 使用指南](docs/LINUX.md)） |
 
 ---
 
@@ -140,13 +144,13 @@ ops02@outlook.com----Pass123----198.51.100.12:1080:proxyUser:proxyPass
 ```
 
 - **多模板明文凭据导出**：支持 6 种常用模板一键导出（包含后台自动轮换保存的最新 `Refresh Token` 与嗅探入库的 `2FA` 密钥），默认小眼睛掩码防窥。
-- **跨平台全量加密迁移包 (`.mdbak`)**：采用 `PBKDF2-HMAC-SHA256 + AES-256-GCM` 加密归档，支持 **Windows ⇄ macOS** 一键无损迁移全部邮箱凭据、分组标签、代理池、Webhook 自动化规则、定时计划、已装插件及 iCloud / Cloudflare 会话状态。
+- **跨平台全量加密迁移包 (`.mdbak`)**：采用 `PBKDF2-HMAC-SHA256 + AES-256-GCM` 加密归档，支持 **Windows ⇄ macOS ⇄ Linux** 一键无损迁移全部邮箱凭据、分组标签、代理池、Webhook 自动化规则、定时计划、已装插件及 iCloud / Cloudflare 会话状态。
 
 ---
 
 ## 安全与本地加密架构
 
-- **硬件 / 系统级主密钥保护**：所有密码、`Refresh Token`、代理口令、插件密钥与云端会话 Cookie 均经 `AES-256-GCM` 独立随机 Nonce 加密存储；32 字节主密钥在 Windows 由 **`Windows DPAPI` (`CurrentUser`)** 保护，在 macOS 存入 **`macOS Keychain`**（内存密钥实现了 `Drop` 自动清零）。
+- **硬件 / 系统级主密钥保护**：所有密码、`Refresh Token`、代理口令、插件密钥与云端会话 Cookie 均经 `AES-256-GCM` 独立随机 Nonce 加密存储；32 字节主密钥在 Windows 由 **`Windows DPAPI` (`CurrentUser`)** 保护，在 macOS 存入 **`macOS Keychain`**，在 Linux 优先存入 **`Linux Secret Service Keyring` (`libsecret`)** 并支持 `machine-id` 硬件指纹 `0600` 强加密兜底（内存密钥均实现 `Drop` 自动清零）。
 - **前后端一体化 PIN 锁屏与防截屏护盾**：加盐 `v2$ SHA-256` 隐私锁屏未解锁前后端绝不向 WebView 下发明文数据，并自动封锁托盘取码与本地 REST API（返回 `423 Locked`）；支持基于 Windows `SetWindowDisplayAffinity` 的**防截屏 / 防录屏隐私护盾**。
 - **零信任沙箱阅读与代理感知 `SSRF` 防护**：阅读器与写信富文本预览均隔离在注入严格离线 `CSP` 的沙箱 `iframe` 中，默认拦截追踪像素，出站请求严格拦截私网与保留回环网段。
 - **离线 `Ed25519` 数字签名热更新**：内置离线发布公钥（`xZ00QQ7CYhZo/w9O1qn4cjW1kHTPKMKwssndumoNpQo=`），强制校验 `MailDesk-update-manifest-v1.sig` 签名与安装包 `SHA-256` 摘要（支持中文路径与 `Program Files` 自动 `UAC` 提权覆盖），100% 保护用户数据目录。详见 [SECURITY.md](SECURITY.md)。
@@ -158,6 +162,7 @@ ops02@outlook.com----Pass123----198.51.100.12:1080:proxyUser:proxyPass
 - 🔌 **[本地 HTTP REST API 自动化开发指南](docs/LOCAL_API.md)**（含 `curl` / `Python` / `Playwright` 接码与导号完整示例）
 - 🧩 **[插件系统架构与 5 分钟自定义插件开发指南](docs/PLUGINS.md)**（含 `manifest.json` 规范、`Web Worker` 沙箱接口与远程源格式）
 - 🍎 **[macOS 版编译打包与跨设备迁移指南](docs/MACOS.md)**
+- 🐧 **[Linux 版安装（`.deb` / `.rpm` / `.AppImage`）、密钥环与 Wayland 适配指南](docs/LINUX.md)**
 - 🛡️ **[安全架构与漏洞披露说明](SECURITY.md)**
 - 📝 **[完整版本更新日志 (Changelog)](CHANGELOG.md)**
 
@@ -179,6 +184,9 @@ powershell -ExecutionPolicy Bypass -File .\build-windows.ps1 -Mode release
 
 # 4. macOS 本地构建双芯通用镜像（macOS 终端）
 chmod +x ./build-macos.sh && ./build-macos.sh --arch universal
+
+# 5. Linux 本地构建 .deb + .rpm + .AppImage（Ubuntu / Debian / Fedora 终端）
+chmod +x ./build-linux.sh && ./build-linux.sh --mode release --bundles "deb,rpm,appimage"
 ```
 
 ---

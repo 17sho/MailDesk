@@ -54,7 +54,7 @@ const privKeyObj = crypto.createPrivateKey({
   type: "pkcs8",
 });
 
-const ASSET_EXTS = [".exe", ".zip", ".7z", ".dmg", ".tar.gz"];
+const ASSET_EXTS = [".exe", ".zip", ".7z", ".dmg", ".tar.gz", ".appimage", ".deb", ".rpm"];
 const files = fs
   .readdirSync(distDir)
   .filter(

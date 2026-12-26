@@ -3,7 +3,9 @@
     [string]$Version,
     [string]$Message = "",
     [string[]]$Notes = @(),
-    [switch]$WindowsOnly
+    [switch]$WindowsOnly,
+    [switch]$MacOnly,
+    [switch]$LinuxOnly
 )
 
 $ErrorActionPreference = "Stop"
@@ -79,7 +81,7 @@ if ($LASTEXITCODE -ne 0) { throw "同步 src/releaseNotes.ts 失败" }
 
 # 5. 提交全部变更、打标签并推送到 GitHub 自动触发云端构建 + Ed25519 签名发版
 git add -A
-$scopeTag = if ($WindowsOnly) { " [win-only]" } else { "" }
+$scopeTag = if ($WindowsOnly) { " [win-only]" } elseif ($MacOnly) { " [mac-only]" } elseif ($LinuxOnly) { " [linux-only]" } else { "" }
 $commitMsg = if ($Message) { "chore(release): $Tag$scopeTag - $Message" } else { "chore(release): $Tag$scopeTag" }
 
 $diff = git status --porcelain
