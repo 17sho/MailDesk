@@ -73,8 +73,10 @@ jobs:
           stdout_log="$RUNNER_TEMP/maildesk-smoke-linux-x64.log"
           mkdir -p "$data_dir"
 
-          xvfb-run -a -s "-screen 0 1440x900x24" \
-            env WEBKIT_DISABLE_COMPOSITING_MODE=1 \
+          dbus-run-session -- xvfb-run -a -s "-screen 0 1440x900x24" \
+            env NO_AT_BRIDGE=1 \
+                GTK_USE_PORTAL=0 \
+                WEBKIT_DISABLE_COMPOSITING_MODE=1 \
                 WEBKIT_DISABLE_DMABUF_RENDERER=1 \
                 MAILDESK_DATA_DIR="$data_dir" \
                 MAILDESK_STARTUP_PROBE=1 \

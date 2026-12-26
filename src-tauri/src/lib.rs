@@ -8337,6 +8337,19 @@ pub fn run() {
         ) {
             std::env::set_var("WEBKIT_DISABLE_DMABUF_RENDERER", "1");
         }
+        // 在无 D-Bus 会话总线（如极简窗口管理器 / 容器 / WSL / Xvfb 探针）下跳过 AT-SPI 与 Portal 同步 25s 超时阻塞
+        let has_dbus_session = std::env::var("DBUS_SESSION_BUS_ADDRESS")
+            .map(|s| !s.trim().is_empty())
+            .unwrap_or(false);
+        let is_probe_env = std::env::var("MAILDESK_STARTUP_PROBE").ok().as_deref() == Some("1");
+        if !has_dbus_session || is_probe_env {
+            if std::env::var_os("NO_AT_BRIDGE").is_none() {
+                std::env::set_var("NO_AT_BRIDGE", "1");
+            }
+            if std::env::var_os("GTK_USE_PORTAL").is_none() {
+                std::env::set_var("GTK_USE_PORTAL", "0");
+            }
+        }
     }
 
     let paths = AppPaths::resolve();
@@ -8611,204 +8624,235 @@ pub fn run() {
                 );
             }
 
-            // 5. 增强版 Windows 系统托盘菜单（复制最新验证码 / 后台全部取件 / 全局代理开关 / 显示主窗口 / 退出）
-            let copy_code_item = MenuItem::with_id(
-                app,
-                "copy_latest_code",
-                "📋 复制最新验证码",
-                true,
-                None::<&str>,
-            )?;
-            let fetch_now_item = MenuItem::with_id(
-                app,
-                "fetch_all_now",
-                "▶ 立即后台全部取件",
-                true,
-                None::<&str>,
-            )?;
-            let proxy_toggle_item = MenuItem::with_id(
-                app,
-                "toggle_global_proxy",
-                "🌐 全局代理轮询",
-                true,
-                None::<&str>,
-            )?;
-            let sep1 = PredefinedMenuItem::separator(app)?;
-            let show_label = if cfg!(windows) {
-                "显示主窗口 (Alt+X)"
+            // 5. 增强版跨平台系统托盘菜单（Linux 无 D-Bus 会话或冷启动探针下优雅跳过，且托盘不可用时绝不中断主窗口启动）
+            let should_init_tray = if cfg!(target_os = "linux") {
+                !is_startup_probe
+                    && std::env::var("DBUS_SESSION_BUS_ADDRESS")
+                        .map(|s| !s.trim().is_empty())
+                        .unwrap_or(false)
             } else {
-                "显示主窗口"
+                true
             };
-            let show_item = MenuItem::with_id(app, "show", show_label, true, None::<&str>)?;
-            let quit_item = MenuItem::with_id(app, "quit", "彻底退出 MailDesk", true, None::<&str>)?;
+            if should_init_tray {
+                let tray_init_res = (|| -> tauri::Result<()> {
+                    let copy_code_item = MenuItem::with_id(
+                        app,
+                        "copy_latest_code",
+                        "📋 复制最新验证码",
+                        true,
+                        None::<&str>,
+                    )?;
+                    let fetch_now_item = MenuItem::with_id(
+                        app,
+                        "fetch_all_now",
+                        "▶ 立即后台全部取件",
+                        true,
+                        None::<&str>,
+                    )?;
+                    let proxy_toggle_item = MenuItem::with_id(
+                        app,
+                        "toggle_global_proxy",
+                        "🌐 全局代理轮询",
+                        true,
+                        None::<&str>,
+                    )?;
+                    let sep1 = PredefinedMenuItem::separator(app)?;
+                    let show_label = if cfg!(windows) {
+                        "显示主窗口 (Alt+X)"
+                    } else {
+                        "显示主窗口"
+                    };
+                    let show_item = MenuItem::with_id(app, "show", show_label, true, None::<&str>)?;
+                    let quit_item =
+                        MenuItem::with_id(app, "quit", "彻底退出 MailDesk", true, None::<&str>)?;
 
-            {
-                let st = app.state::<AppState>();
-                if let Ok(mut g) = st.tray_copy_item.lock() {
-                    *g = Some(copy_code_item.clone());
-                }
-                if let Ok(mut g) = st.tray_fetch_item.lock() {
-                    *g = Some(fetch_now_item.clone());
-                }
-                if let Ok(mut g) = st.tray_proxy_item.lock() {
-                    *g = Some(proxy_toggle_item.clone());
-                }
-                if let Ok(mut g) = st.tray_show_item.lock() {
-                    *g = Some(show_item.clone());
-                }
-                if let Ok(mut g) = st.tray_quit_item.lock() {
-                    *g = Some(quit_item.clone());
-                };
-            }
-            refresh_tray_dynamic_labels(app.handle());
-
-            let tray_menu = Menu::with_items(
-                app,
-                &[
-                    &copy_code_item,
-                    &fetch_now_item,
-                    &proxy_toggle_item,
-                    &sep1,
-                    &show_item,
-                    &quit_item,
-                ],
-            )?;
-
-            let mut tray_builder = TrayIconBuilder::new()
-                .tooltip("MailDesk · 多邮箱极速工作台")
-                .on_menu_event(|app_handle, event| match event.id.as_ref() {
-                    "copy_latest_code" => {
-                        copy_latest_code_and_notify(app_handle, true);
+                    {
+                        let st = app.state::<AppState>();
+                        if let Ok(mut g) = st.tray_copy_item.lock() {
+                            *g = Some(copy_code_item.clone());
+                        }
+                        if let Ok(mut g) = st.tray_fetch_item.lock() {
+                            *g = Some(fetch_now_item.clone());
+                        }
+                        if let Ok(mut g) = st.tray_proxy_item.lock() {
+                            *g = Some(proxy_toggle_item.clone());
+                        }
+                        if let Ok(mut g) = st.tray_show_item.lock() {
+                            *g = Some(show_item.clone());
+                        }
+                        if let Ok(mut g) = st.tray_quit_item.lock() {
+                            *g = Some(quit_item.clone());
+                        };
                     }
-                    "fetch_all_now" => {
-                        let ah = app_handle.clone();
-                        tauri::async_runtime::spawn(async move {
-                            let st = ah.state::<AppState>();
-                            if st
-                                .fetch_running
-                                .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
-                                .is_ok()
-                            {
-                                st.fetch_cancel.store(false, Ordering::SeqCst);
-                                let hme_active =
-                                    plugins::is_icloud_hme_plugin_active(&st.db, &st.paths);
-                                let cf_active =
-                                    plugins::is_cf_temp_mail_plugin_active(&st.db, &st.paths);
-                                let targets: Vec<EmailAccount> = st
-                                    .db
-                                    .list_accounts()
-                                    .unwrap_or_default()
-                                    .into_iter()
-                                    .filter(|a| {
-                                        is_account_visible_with_plugins(a, hme_active, cf_active)
-                                    })
-                                    .collect();
-                                if targets.is_empty() {
-                                    st.fetch_running.store(false, Ordering::SeqCst);
+                    refresh_tray_dynamic_labels(app.handle());
+
+                    let tray_menu = Menu::with_items(
+                        app,
+                        &[
+                            &copy_code_item,
+                            &fetch_now_item,
+                            &proxy_toggle_item,
+                            &sep1,
+                            &show_item,
+                            &quit_item,
+                        ],
+                    )?;
+
+                    let mut tray_builder = TrayIconBuilder::new()
+                        .tooltip("MailDesk · 多邮箱极速工作台")
+                        .on_menu_event(|app_handle, event| match event.id.as_ref() {
+                            "copy_latest_code" => {
+                                copy_latest_code_and_notify(app_handle, true);
+                            }
+                            "fetch_all_now" => {
+                                let ah = app_handle.clone();
+                                tauri::async_runtime::spawn(async move {
+                                    let st = ah.state::<AppState>();
+                                    if st
+                                        .fetch_running
+                                        .compare_exchange(
+                                            false,
+                                            true,
+                                            Ordering::SeqCst,
+                                            Ordering::SeqCst,
+                                        )
+                                        .is_ok()
+                                    {
+                                        st.fetch_cancel.store(false, Ordering::SeqCst);
+                                        let hme_active = plugins::is_icloud_hme_plugin_active(
+                                            &st.db, &st.paths,
+                                        );
+                                        let cf_active = plugins::is_cf_temp_mail_plugin_active(
+                                            &st.db, &st.paths,
+                                        );
+                                        let targets: Vec<EmailAccount> = st
+                                            .db
+                                            .list_accounts()
+                                            .unwrap_or_default()
+                                            .into_iter()
+                                            .filter(|a| {
+                                                is_account_visible_with_plugins(
+                                                    a, hme_active, cf_active,
+                                                )
+                                            })
+                                            .collect();
+                                        if targets.is_empty() {
+                                            st.fetch_running.store(false, Ordering::SeqCst);
+                                            return;
+                                        }
+                                        let _ = ah.emit("fetch-started-from-tray", targets.len());
+                                        refresh_tray_dynamic_labels(&ah);
+                                        let line = st.logger.info(format!(
+                                            "托盘快捷指令：开始后台收取 {} 个账号",
+                                            targets.len()
+                                        ));
+                                        let _ = ah.emit("log-line", line);
+                                        run_batch_fetch_job(
+                                            ah.clone(),
+                                            st.db.clone(),
+                                            st.paths.clone(),
+                                            st.logger.clone(),
+                                            st.route_resolver.clone(),
+                                            st.fetch_running.clone(),
+                                            st.fetch_cancel.clone(),
+                                            st.active_fetching_ids.clone(),
+                                            st.app_locked.clone(),
+                                            targets,
+                                            5,
+                                        )
+                                        .await;
+                                    }
+                                });
+                            }
+                            "toggle_global_proxy" => {
+                                let st = app_handle.state::<AppState>();
+                                if st.is_effectively_locked() {
+                                    wake_and_reveal_main_window(app_handle);
                                     return;
                                 }
-                                let _ = ah.emit("fetch-started-from-tray", targets.len());
-                                refresh_tray_dynamic_labels(&ah);
-                                let line = st
-                                    .logger
-                                    .info(format!("托盘快捷指令：开始后台收取 {} 个账号", targets.len()));
-                                let _ = ah.emit("log-line", line);
-                                run_batch_fetch_job(
-                                    ah.clone(),
-                                    st.db.clone(),
-                                    st.paths.clone(),
-                                    st.logger.clone(),
-                                    st.route_resolver.clone(),
-                                    st.fetch_running.clone(),
-                                    st.fetch_cancel.clone(),
-                                    st.active_fetching_ids.clone(),
-                                    st.app_locked.clone(),
-                                    targets,
-                                    5,
-                                )
-                                .await;
+                                let mut ent = st.db.load_enterprise_settings();
+                                ent.proxy_fetch_enabled = !ent.proxy_fetch_enabled;
+                                if st.db.save_enterprise_settings(&ent).is_ok() {
+                                    sync_idle_watchers(app_handle);
+                                    let _ = app_handle.emit(
+                                        "enterprise-settings-updated",
+                                        sanitize_enterprise_for_frontend(ent),
+                                    );
+                                }
                             }
+                            "show" => {
+                                wake_and_reveal_main_window(app_handle);
+                            }
+                            "quit" => {
+                                let st = app_handle.state::<AppState>();
+                                try_apply_staged_update_on_exit(&st);
+                                prepare_full_app_shutdown(app_handle, &st);
+                                app_handle.exit(0);
+                            }
+                            _ => {}
+                        })
+                        .on_tray_icon_event(|tray, event| match event {
+                            TrayIconEvent::Click {
+                                button: MouseButton::Left,
+                                button_state: MouseButtonState::Up,
+                                ..
+                            }
+                            | TrayIconEvent::DoubleClick {
+                                button: MouseButton::Left,
+                                ..
+                            } => {
+                                if let Some(tw) = tray.app_handle().get_webview_window("tray_menu")
+                                {
+                                    let _ = tw.hide();
+                                }
+                                wake_and_reveal_main_window(tray.app_handle());
+                            }
+                            #[cfg(windows)]
+                            TrayIconEvent::Click {
+                                button: MouseButton::Right,
+                                button_state: MouseButtonState::Up,
+                                position,
+                                ..
+                            } => {
+                                show_custom_tray_popup(
+                                    tray.app_handle(),
+                                    Some((position.x.round() as i32, position.y.round() as i32)),
+                                );
+                            }
+                            _ => {}
                         });
-                    }
-                    "toggle_global_proxy" => {
-                        let st = app_handle.state::<AppState>();
-                        if st.is_effectively_locked() {
-                            wake_and_reveal_main_window(app_handle);
-                            return;
-                        }
-                        let mut ent = st.db.load_enterprise_settings();
-                        ent.proxy_fetch_enabled = !ent.proxy_fetch_enabled;
-                        if st.db.save_enterprise_settings(&ent).is_ok() {
-                            sync_idle_watchers(app_handle);
-                            let _ = app_handle.emit(
-                                "enterprise-settings-updated",
-                                sanitize_enterprise_for_frontend(ent),
-                            );
-                        }
-                    }
-                    "show" => {
-                        wake_and_reveal_main_window(app_handle);
-                    }
-                    "quit" => {
-                        let st = app_handle.state::<AppState>();
-                        try_apply_staged_update_on_exit(&st);
-                        prepare_full_app_shutdown(app_handle, &st);
-                        app_handle.exit(0);
-                    }
-                    _ => {}
-                })
-                .on_tray_icon_event(|tray, event| match event {
-                    TrayIconEvent::Click {
-                        button: MouseButton::Left,
-                        button_state: MouseButtonState::Up,
-                        ..
-                    }
-                    | TrayIconEvent::DoubleClick {
-                        button: MouseButton::Left,
-                        ..
-                    } => {
-                        if let Some(tw) = tray.app_handle().get_webview_window("tray_menu") {
-                            let _ = tw.hide();
-                        }
-                        wake_and_reveal_main_window(tray.app_handle());
+
+                    #[cfg(not(windows))]
+                    {
+                        tray_builder = tray_builder
+                            .menu(&tray_menu)
+                            .show_menu_on_left_click(false);
                     }
                     #[cfg(windows)]
-                    TrayIconEvent::Click {
-                        button: MouseButton::Right,
-                        button_state: MouseButtonState::Up,
-                        position,
-                        ..
-                    } => {
-                        show_custom_tray_popup(
-                            tray.app_handle(),
-                            Some((position.x.round() as i32, position.y.round() as i32)),
-                        );
+                    {
+                        let _ = &tray_menu;
                     }
-                    _ => {}
-                });
 
-            #[cfg(not(windows))]
-            {
-                tray_builder = tray_builder
-                    .menu(&tray_menu)
-                    .show_menu_on_left_click(false);
-            }
-            #[cfg(windows)]
-            {
-                let _ = &tray_menu;
-            }
+                    if let Some(icon) = app.default_window_icon().cloned() {
+                        tray_builder = tray_builder.icon(icon);
+                    }
+                    let built_tray = tray_builder.build(app)?;
+                    {
+                        let st = app.state::<AppState>();
+                        if let Ok(mut g) = st.tray_icon.lock() {
+                            *g = Some(built_tray);
+                        };
+                    }
+                    refresh_tray_dynamic_labels(app.handle());
+                    Ok(())
+                })();
 
-            if let Some(icon) = app.default_window_icon().cloned() {
-                tray_builder = tray_builder.icon(icon);
+                if let Err(e) = tray_init_res {
+                    app.state::<AppState>()
+                        .logger
+                        .warn(format!("系统托盘初始化已跳过（当前桌面环境未提供托盘服务）: {e}"));
+                }
             }
-            let built_tray = tray_builder.build(app)?;
-            {
-                let st = app.state::<AppState>();
-                if let Ok(mut g) = st.tray_icon.lock() {
-                    *g = Some(built_tray);
-                };
-            }
-            refresh_tray_dynamic_labels(app.handle());
 
             // Windows 后台静默预热现代自定义托盘控制中心浮窗，确保用户首次右键点击托盘图标时 < 2ms 瞬时弹出
             #[cfg(windows)]

@@ -51,9 +51,9 @@ Download the latest signed release from [**GitHub Releases**](https://github.com
 | **macOS 12+** | `arm64` Apple Silicon | `MailDesk-v*-macos-arm64.dmg` | **~5.2 MB** | Native build for **M1 / M2 / M3 / M4** Macs |
 | **macOS 12+** | `x64` Intel | `MailDesk-v*-macos-x64.dmg` | **~5.6 MB** | Native build for Intel-based Macs |
 | **macOS 12+** | `universal` Fat Binary | `MailDesk-v*-macos-universal.dmg` | **~9.8 MB** | Universal Apple Silicon + Intel DMG (see [macOS Guide](docs/MACOS.en.md)) |
-| **Linux (x64)** | `AppImage` Portable | `MailDesk-v*-linux-x64.AppImage` | **~75 MB** | **Universal Linux Recommended**: Self-contained portable binary with sibling `MailDesk Data` & in-app atomic hot updates |
-| **Linux (x64)** | `.deb` Package | `MailDesk-v*-linux-x64.deb` | **~5.2 MB** | Native package for **Ubuntu 22.04+ / Debian 12+ / Linux Mint / Pop!_OS / Deepin** |
-| **Linux (x64)** | `.rpm` Package | `MailDesk-v*-linux-x64.rpm` | **~5.2 MB** | Native package for **Fedora 38+ / RHEL 9+ / Rocky / openSUSE** (see [Linux Guide](docs/LINUX.en.md)) |
+| **Linux (x64)** | `AppImage` Portable | `MailDesk-v*-linux-x64.AppImage` | **~83 MB** | **Universal Linux Recommended**: Self-contained portable binary with sibling `MailDesk Data` & in-app atomic hot updates |
+| **Linux (x64)** | `.deb` Package | `MailDesk-v*-linux-x64.deb` | **~6.7 MB** | Native package for **Ubuntu 22.04+ / Debian 12+ / Linux Mint / Pop!_OS / Deepin** |
+| **Linux (x64)** | `.rpm` Package | `MailDesk-v*-linux-x64.rpm` | **~6.7 MB** | Native package for **Fedora 38+ / RHEL 9+ / Rocky / openSUSE** (see [Linux Guide](docs/LINUX.en.md)) |
 
 ---
 

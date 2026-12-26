@@ -51,9 +51,9 @@
 | **macOS 12+** | `arm64` Apple Silicon | `MailDesk-v*-macos-arm64.dmg` | **~5.2 MB** | 原生适配 **M1 / M2 / M3 / M4** 全系 Apple 芯片 Mac |
 | **macOS 12+** | `x64` Intel | `MailDesk-v*-macos-x64.dmg` | **~5.6 MB** | 原生适配 Intel 处理器 Mac |
 | **macOS 12+** | `universal` 双芯通用 | `MailDesk-v*-macos-universal.dmg` | **~9.8 MB** | Apple Silicon + Intel 二合一通用镜像（详见 [macOS 使用指南](docs/MACOS.md)） |
-| **Linux (x64)** | `AppImage` 免安装便携版 | `MailDesk-v*-linux-x64.AppImage` | **~75 MB** | **全发行版通用推荐**：含运行时免安装直跑，支持便携目录与应用内免卸载热更新 |
-| **Linux (x64)** | `.deb` 原生安装包 | `MailDesk-v*-linux-x64.deb` | **~5.2 MB** | 适用于 **Ubuntu 22.04+ / Debian 12+ / Mint / Deepin / UOS** |
-| **Linux (x64)** | `.rpm` 原生安装包 | `MailDesk-v*-linux-x64.rpm` | **~5.2 MB** | 适用于 **Fedora 38+ / RHEL 9+ / Rocky / openSUSE**（详见 [Linux 使用指南](docs/LINUX.md)） |
+| **Linux (x64)** | `AppImage` 免安装便携版 | `MailDesk-v*-linux-x64.AppImage` | **~83 MB** | **全发行版通用推荐**：含运行时免安装直跑，支持便携目录与应用内免卸载热更新 |
+| **Linux (x64)** | `.deb` 原生安装包 | `MailDesk-v*-linux-x64.deb` | **~6.7 MB** | 适用于 **Ubuntu 22.04+ / Debian 12+ / Mint / Deepin / UOS** |
+| **Linux (x64)** | `.rpm` 原生安装包 | `MailDesk-v*-linux-x64.rpm` | **~6.7 MB** | 适用于 **Fedora 38+ / RHEL 9+ / Rocky / openSUSE**（详见 [Linux 使用指南](docs/LINUX.md)） |
 
 ---
 
