@@ -1259,6 +1259,13 @@ export const WorkspaceTab: React.FC<WorkspaceTabProps> = (props) => {
         (e.key === "Delete" || e.key === "Backspace") &&
         props.onDeleteMessages
       ) {
+        const activeEl = document.activeElement as HTMLElement | null;
+        if (
+          keyboardZoneRef.current === "accounts" ||
+          Boolean(activeEl && accountPaneRef.current?.contains(activeEl))
+        ) {
+          return;
+        }
         if (checkedVisibleMailIds.length > 0) {
           e.preventDefault();
           openMailDeleteModal(
@@ -1379,16 +1386,23 @@ export const WorkspaceTab: React.FC<WorkspaceTabProps> = (props) => {
       setShowColumnMenu(false);
       setReaderPluginMenuOpen(false);
     };
+    const onIframePointerDown = () => {
+      keyboardZoneRef.current = "mails";
+      close();
+    };
     const onAppLocked = () => {
       close();
       setDraggingAccounts(null);
     };
     window.addEventListener("click", close);
-    window.addEventListener("maildesk-iframe-pointerdown", close);
+    window.addEventListener("maildesk-iframe-pointerdown", onIframePointerDown);
     window.addEventListener("maildesk-app-locked", onAppLocked);
     return () => {
       window.removeEventListener("click", close);
-      window.removeEventListener("maildesk-iframe-pointerdown", close);
+      window.removeEventListener(
+        "maildesk-iframe-pointerdown",
+        onIframePointerDown,
+      );
       window.removeEventListener("maildesk-app-locked", onAppLocked);
     };
   }, []);
@@ -1795,7 +1809,7 @@ export const WorkspaceTab: React.FC<WorkspaceTabProps> = (props) => {
       }
     }
 
-    // Ctrl+C / Cmd+C：无拖选文本时一键复制当前选中账号邮箱并触发原地弹簧反馈
+    // Ctrl+C / Cmd+C：无拖选文本且当前选中账号仍在可见 filteredAccounts 中时，一键复制邮箱并触发原地弹簧反馈
     if (
       (e.ctrlKey || e.metaKey) &&
       !e.altKey &&
@@ -1803,7 +1817,10 @@ export const WorkspaceTab: React.FC<WorkspaceTabProps> = (props) => {
       e.key.toLowerCase() === "c"
     ) {
       const selectedText = window.getSelection()?.toString() ?? "";
-      if (!selectedText && activeAccount) {
+      const isSelectedVisible =
+        selectedAccountId != null &&
+        filteredAccounts.some((a) => a.accountId === selectedAccountId);
+      if (!selectedText && isSelectedVisible && activeAccount) {
         e.preventDefault();
         triggerCopyAccountEmail(activeAccount);
         return true;
@@ -1813,9 +1830,13 @@ export const WorkspaceTab: React.FC<WorkspaceTabProps> = (props) => {
 
     if (e.ctrlKey || e.metaKey || e.altKey) return false;
 
-    // ArrowDown / ArrowUp：在 filteredAccounts 中丝滑上下切号并联动刷新邮件列表
+    // ArrowDown / ArrowUp：在 filteredAccounts 中丝滑上下切号并联动刷新邮件列表；空列表时拦截冒泡防穿透翻动底层邮件
     if (e.key === "ArrowDown" || e.key === "ArrowUp") {
-      if (filteredAccounts.length === 0) return false;
+      if (filteredAccounts.length === 0) {
+        e.preventDefault();
+        e.stopPropagation();
+        return true;
+      }
       e.preventDefault();
       const now = performance.now();
       if (e.repeat && now - lastAccountNavAtRef.current < 40) {
@@ -1871,9 +1892,16 @@ export const WorkspaceTab: React.FC<WorkspaceTabProps> = (props) => {
       return false;
     }
 
-    // Enter：若当前选中账号未加载邮件则聚焦并刷新，或聚焦到下方邮件列表首封信以便直接接力 J / K 刷信
+    // Enter：若当前选中账号未加载邮件（或已被过滤隐藏）则先选中可见首项并刷新邮件列表，否则聚焦到下方邮件列表首封信直接接力 J / K 刷信
     if (e.key === "Enter") {
-      if (selectedAccountId == null) {
+      if (filteredAccounts.length === 0) {
+        e.preventDefault();
+        return true;
+      }
+      const isSelectedVisible =
+        selectedAccountId != null &&
+        filteredAccounts.some((a) => a.accountId === selectedAccountId);
+      if (!isSelectedVisible) {
         const firstAcc = filteredAccounts[0];
         if (firstAcc?.accountId != null) {
           e.preventDefault();
@@ -1883,7 +1911,8 @@ export const WorkspaceTab: React.FC<WorkspaceTabProps> = (props) => {
           onSelectAccount(firstAcc.accountId);
           return true;
         }
-        return false;
+        e.preventDefault();
+        return true;
       }
 
       e.preventDefault();
@@ -2735,6 +2764,9 @@ export const WorkspaceTab: React.FC<WorkspaceTabProps> = (props) => {
         <div
           ref={accountPaneRef}
           onMouseDownCapture={() => {
+            keyboardZoneRef.current = "accounts";
+          }}
+          onFocusCapture={() => {
             keyboardZoneRef.current = "accounts";
           }}
           style={{ height: `${topPaneRatio}%` }}
@@ -4184,6 +4216,9 @@ export const WorkspaceTab: React.FC<WorkspaceTabProps> = (props) => {
             onMouseDownCapture={() => {
               keyboardZoneRef.current = "mails";
             }}
+            onFocusCapture={() => {
+              keyboardZoneRef.current = "mails";
+            }}
             style={{ width: `${effectiveMailListWidth}px` }}
             className="md-pane-1 shrink-0 flex flex-col"
           >
@@ -5024,6 +5059,9 @@ export const WorkspaceTab: React.FC<WorkspaceTabProps> = (props) => {
           <div
             ref={readerPaneRef}
             onMouseDownCapture={() => {
+              keyboardZoneRef.current = "mails";
+            }}
+            onFocusCapture={() => {
               keyboardZoneRef.current = "mails";
             }}
             className={`md-pane-2 flex-1 flex flex-col min-w-0 ${

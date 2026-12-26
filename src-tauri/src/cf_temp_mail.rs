@@ -28,6 +28,10 @@ use uuid::Uuid;
 pub const CF_TEMP_MAIL_SETTING_KEY: &str = "cf_temp_mail_suite_v1";
 pub const CF_TEMP_MAIL_GROUP_NAME: &str = "Cloudflare 临时邮";
 pub const CF_TEMP_MAIL_OAUTH_PROVIDER: &str = "cf_temp_mail";
+pub const CF_MAILS_PAGE_LIMIT: usize = 30;
+pub const CF_MAILS_MAX_PAGES: usize = 10;
+pub const CF_BATCH_SYNC_CONCURRENCY: usize = 5;
+pub const CF_MAIL_TRANSPORT_PREFIX: &str = "cf-mail-";
 
 static CF_STATE_LOCK: OnceLock<Mutex<()>> = OnceLock::new();
 
@@ -738,13 +742,40 @@ fn normalize_cf_timestamp(raw_ts: &str) -> Option<String> {
     Some(t.to_string())
 }
 
-/// 将 `/api/mails` 返回的 JSON 负载解析为待入库的 `ParsedMailMessage` 列表（支持完整 RFC822 MIME `raw` 原生提码与无 `raw` 摘要兜底）
-pub fn parse_cf_mails_response_items(
+fn extract_cf_mails_total_count(payload: &Value) -> Option<usize> {
+    for candidate in [
+        payload.get("count"),
+        payload.get("total"),
+        payload.get("data").and_then(|d| d.get("count")),
+        payload.get("data").and_then(|d| d.get("total")),
+    ]
+    .into_iter()
+    .flatten()
+    {
+        match candidate {
+            Value::Number(n) => {
+                if let Some(u) = n.as_u64() {
+                    return Some(u as usize);
+                }
+            }
+            Value::String(s) => {
+                if let Ok(u) = s.trim().parse::<usize>() {
+                    return Some(u);
+                }
+            }
+            _ => {}
+        }
+    }
+    None
+}
+
+fn parse_cf_mails_page(
     payload: &Value,
     target_email: &str,
     ent: &EnterpriseSettings,
-    known_transport_ids: &HashSet<String>,
-) -> (usize, Vec<ParsedMailMessage>) {
+    known_transport_ids: &mut HashSet<String>,
+) -> (usize, Option<usize>, Vec<ParsedMailMessage>) {
+    let reported_count = extract_cf_mails_total_count(payload);
     let results_opt = payload
         .get("results")
         .and_then(|v| v.as_array())
@@ -757,10 +788,10 @@ pub fn parse_cf_mails_response_items(
         .or_else(|| payload.as_array());
 
     let Some(items) = results_opt else {
-        return (0, Vec::new());
+        return (0, reported_count, Vec::new());
     };
 
-    let cloud_count = items.len();
+    let page_raw_count = items.len();
     let norm_target_email = target_email.trim().to_ascii_lowercase();
     let target_domain = norm_target_email
         .rsplit_once('@')
@@ -787,10 +818,11 @@ pub fn parse_cf_mails_response_items(
                 hex::encode(&digest[..10])
             }
         };
-        let transport_id = format!("cf-mail-{raw_id_str}");
+        let transport_id = format!("{CF_MAIL_TRANSPORT_PREFIX}{raw_id_str}");
         if known_transport_ids.contains(&transport_id) {
             continue;
         }
+        known_transport_ids.insert(transport_id.clone());
 
         let source_sender = item
             .get("source")
@@ -931,6 +963,20 @@ pub fn parse_cf_mails_response_items(
         });
     }
 
+    (page_raw_count, reported_count, out)
+}
+
+/// 将 `/api/mails` 返回的 JSON 负载解析为待入库的 `ParsedMailMessage` 列表（支持完整 RFC822 MIME `raw` 原生提码与无 `raw` 摘要兜底，并识别 `count` 总数字段）
+pub fn parse_cf_mails_response_items(
+    payload: &Value,
+    target_email: &str,
+    ent: &EnterpriseSettings,
+    known_transport_ids: &HashSet<String>,
+) -> (usize, Vec<ParsedMailMessage>) {
+    let mut seen = known_transport_ids.clone();
+    let (page_raw_count, reported_count, out) =
+        parse_cf_mails_page(payload, target_email, ent, &mut seen);
+    let cloud_count = reported_count.unwrap_or(0).max(page_raw_count);
     (cloud_count, out)
 }
 
@@ -1681,6 +1727,42 @@ pub fn delete_cf_temp_mail_address(
     Ok(get_cf_temp_mail_snapshot(db))
 }
 
+/// 按需解密导出匹配的（`address_ids` 为 `None` 时为全部）临时邮箱明文 Address JWT
+/// 返回 `HashMap<String, String>`（Key 为 `address.id`，Value 为解密后的明文 `jwt`）
+pub fn export_cf_temp_mail_credentials(
+    db: &Database,
+    address_ids: Option<&[String]>,
+) -> Result<HashMap<String, String>, String> {
+    let state = load_cf_state(db);
+    let wanted_ids: Option<HashSet<&str>> = address_ids.map(|ids| {
+        ids.iter()
+            .map(|s| s.trim())
+            .filter(|s| !s.is_empty())
+            .collect()
+    });
+
+    let mut out = HashMap::new();
+    for addr in &state.addresses {
+        if let Some(ref wanted) = wanted_ids {
+            if !wanted.contains(addr.id.as_str()) {
+                continue;
+            }
+        }
+        if addr.encrypted_jwt.trim().is_empty() {
+            continue;
+        }
+        let plain = db
+            .cipher()
+            .decrypt_text(&addr.encrypted_jwt)
+            .map_err(|e| format!("解密 {} 的 Address JWT 失败: {e}", addr.email))?;
+        let clean_jwt = normalize_jwt_token(&plain);
+        if !clean_jwt.is_empty() {
+            out.insert(addr.id.clone(), clean_jwt);
+        }
+    }
+    Ok(out)
+}
+
 // ======================== 单账号测活、收信入库与批量同步 ========================
 
 fn find_address_for_account<'a>(
@@ -1739,28 +1821,18 @@ pub async fn probe_cf_temp_mail_alive(
     Ok("Cloudflare Worker JWT 鉴权正常".to_string())
 }
 
-/// 将解析好的 `/api/mails` JSON 结果落库至对应虚拟账号收件箱，自动触发插件增强提码、`.eml` 落盘与 Webhook 自动化规则
-pub async fn ingest_cf_mails_payload_for_account(
+#[allow(clippy::too_many_arguments)]
+async fn finalize_ingested_cf_messages(
     db: &Database,
     paths: &AppPaths,
     logger: &AppLogger,
     acc: &EmailAccount,
-    payload: &Value,
+    aid: i64,
+    ent: &EnterpriseSettings,
+    cloud_count: usize,
+    mut parsed_batch: Vec<ParsedMailMessage>,
     effective_proxy: Option<&ProxyConfig>,
 ) -> Result<(usize, usize, String), String> {
-    let aid = acc
-        .account_id
-        .filter(|&id| id > 0)
-        .ok_or_else(|| "虚拟邮箱账号缺少有效的数据库主键".to_string())?;
-    let ent = db.load_enterprise_settings();
-    let known_pairs = db
-        .known_transport_ids_for_fetch(aid, false)
-        .unwrap_or_default();
-    let known_tids: HashSet<String> = known_pairs.into_iter().map(|(_, tid)| tid).collect();
-
-    let (cloud_count, mut parsed_batch) =
-        parse_cf_mails_response_items(payload, &acc.email, &ent, &known_tids);
-
     if parsed_batch.is_empty() {
         let det = if cloud_count == 0 {
             "收件箱暂无邮件".to_string()
@@ -1805,7 +1877,11 @@ pub async fn ingest_cf_mails_payload_for_account(
     }
 
     let detail = if ins_len > 0 {
-        format!("新增 {ins_len} 封邮件")
+        if cloud_count > ins_len {
+            format!("新增 {ins_len} 封邮件（云端共 {cloud_count} 封）")
+        } else {
+            format!("新增 {ins_len} 封邮件")
+        }
     } else {
         format!("已校验 {cloud_count} 封邮件，无新增")
     };
@@ -1813,30 +1889,115 @@ pub async fn ingest_cf_mails_payload_for_account(
     Ok((cloud_count, ins_len, detail))
 }
 
-/// 为主工作区单号快刷、批量并发取件及本地 HTTP API `/api/v1/code?refresh=1`、`/api/v1/fetch` 拉取最新邮件
-pub async fn sync_cf_temp_mail_for_account(
+/// 将解析好的单页 `/api/mails` JSON 结果落库至对应虚拟账号收件箱，自动触发插件增强提码、`.eml` 落盘与 Webhook 自动化规则
+pub async fn ingest_cf_mails_payload_for_account(
     db: &Database,
     paths: &AppPaths,
     logger: &AppLogger,
     acc: &EmailAccount,
-    override_proxy: Option<&ProxyConfig>,
+    payload: &Value,
+    effective_proxy: Option<&ProxyConfig>,
 ) -> Result<(usize, usize, String), String> {
-    if !plugins::is_cf_temp_mail_plugin_active(db, paths) {
-        return Err("Cloudflare 域名临时邮箱套件插件未启用".to_string());
-    }
-    let state = load_cf_state(db);
-    let addr = find_address_for_account(&state, acc)
-        .ok_or_else(|| format!("未找到 {} 对应的 Cloudflare Address JWT 记录", acc.email))?;
-    let jwt = decrypt_optional_secret(db, &addr.encrypted_jwt);
-    if jwt.is_empty() {
-        return Err(format!("{} 的 Address JWT 凭据为空或解密失败", acc.email));
-    }
-    let site_pw = decrypt_optional_secret(db, &state.config.encrypted_site_password);
-    let effective_proxy = resolve_effective_cf_proxy(db, state.config.proxy_id, override_proxy)?;
-    let (client, verified_url) =
-        build_verified_cf_http_client(&state.config.worker_url, effective_proxy.as_ref(), 25)?;
+    let aid = acc
+        .account_id
+        .filter(|&id| id > 0)
+        .ok_or_else(|| "虚拟邮箱账号缺少有效的数据库主键".to_string())?;
+    let ent = db.load_enterprise_settings();
+    let known_pairs = db
+        .known_transport_ids_for_fetch(aid, true)
+        .unwrap_or_default();
+    let known_tids: HashSet<String> = known_pairs.into_iter().map(|(_, tid)| tid).collect();
 
-    let url = format!("{verified_url}/api/mails?limit=30&offset=0");
+    let (cloud_count, parsed_batch) =
+        parse_cf_mails_response_items(payload, &acc.email, &ent, &known_tids);
+
+    finalize_ingested_cf_messages(
+        db,
+        paths,
+        logger,
+        acc,
+        aid,
+        &ent,
+        cloud_count,
+        parsed_batch,
+        effective_proxy,
+    )
+    .await
+}
+
+/// 单地址多页自动翻页收信核心引擎：
+/// 当第 1 页（`limit=30&offset=0`）返回满 30 条且其中包含本地尚未入库的新 `transport_id`（`cf-mail-{id}`）时，
+/// 自动递增 `offset += 30` 向后翻页拉取（最多翻 10 页 = 300 封上限，遇到不满 30 条或整页均已入库则立即早停），
+/// 并在响应 JSON 含 `count` 总数字段时准确汇总展示云端总邮件数。
+pub async fn sync_cf_mails_paginated_with_fetcher<F, Fut>(
+    db: &Database,
+    paths: &AppPaths,
+    logger: &AppLogger,
+    acc: &EmailAccount,
+    effective_proxy: Option<&ProxyConfig>,
+    mut fetch_page: F,
+) -> Result<(usize, usize, String), String>
+where
+    F: FnMut(usize, usize) -> Fut,
+    Fut: std::future::Future<Output = Result<Value, String>>,
+{
+    let aid = acc
+        .account_id
+        .filter(|&id| id > 0)
+        .ok_or_else(|| "虚拟邮箱账号缺少有效的数据库主键".to_string())?;
+    let ent = db.load_enterprise_settings();
+    let known_pairs = db
+        .known_transport_ids_for_fetch(aid, true)
+        .unwrap_or_default();
+    let mut known_tids: HashSet<String> = known_pairs.into_iter().map(|(_, tid)| tid).collect();
+
+    let mut offset = 0usize;
+    let mut max_reported_count: Option<usize> = None;
+    let mut total_fetched_items = 0usize;
+    let mut all_new_parsed: Vec<ParsedMailMessage> = Vec::new();
+
+    for _page_idx in 0..CF_MAILS_MAX_PAGES {
+        let payload = fetch_page(CF_MAILS_PAGE_LIMIT, offset).await?;
+        let (page_raw_count, reported_opt, page_new) =
+            parse_cf_mails_page(&payload, &acc.email, &ent, &mut known_tids);
+        if let Some(c) = reported_opt {
+            max_reported_count = Some(max_reported_count.map_or(c, |prev| prev.max(c)));
+        }
+        total_fetched_items += page_raw_count;
+        let page_has_new = !page_new.is_empty();
+        all_new_parsed.extend(page_new);
+
+        if page_raw_count < CF_MAILS_PAGE_LIMIT || !page_has_new {
+            break;
+        }
+        offset += CF_MAILS_PAGE_LIMIT;
+    }
+
+    let cloud_count = max_reported_count.unwrap_or(0).max(total_fetched_items);
+    finalize_ingested_cf_messages(
+        db,
+        paths,
+        logger,
+        acc,
+        aid,
+        &ent,
+        cloud_count,
+        all_new_parsed,
+        effective_proxy,
+    )
+    .await
+}
+
+async fn fetch_cf_mails_page_http(
+    client: &reqwest::Client,
+    verified_url: &str,
+    jwt: &str,
+    site_pw: &str,
+    limit: usize,
+    offset: usize,
+) -> Result<Value, String> {
+    let base = verified_url.trim_end_matches('/');
+    let url = format!("{base}/api/mails?limit={limit}&offset={offset}");
     let mut req = client
         .get(&url)
         .header("Accept", "application/json")
@@ -1863,22 +2024,83 @@ pub async fn sync_cf_temp_mail_for_account(
             status.as_u16()
         ));
     }
-    let payload: Value = resp
-        .json()
+    resp.json()
         .await
-        .map_err(|e| format!("解析 /api/mails JSON 响应失败: {e}"))?;
-
-    ingest_cf_mails_payload_for_account(db, paths, logger, acc, &payload, effective_proxy.as_ref())
-        .await
+        .map_err(|e| format!("解析 /api/mails JSON 响应失败: {e}"))
 }
 
-/// 插件面板收信命令：`address_id == None` 同步全部临时邮箱，`Some(id)` 仅同步指定单号，返回本次新增邮件总数
+#[allow(clippy::too_many_arguments)]
+pub async fn sync_cf_temp_mail_with_shared_client(
+    db: &Database,
+    paths: &AppPaths,
+    logger: &AppLogger,
+    acc: &EmailAccount,
+    jwt: &str,
+    client: &reqwest::Client,
+    verified_url: &str,
+    site_pw: &str,
+    effective_proxy: Option<&ProxyConfig>,
+) -> Result<(usize, usize, String), String> {
+    sync_cf_mails_paginated_with_fetcher(
+        db,
+        paths,
+        logger,
+        acc,
+        effective_proxy,
+        |limit, offset| fetch_cf_mails_page_http(client, verified_url, jwt, site_pw, limit, offset),
+    )
+    .await
+}
+
+/// 为主工作区单号快刷、批量并发取件及本地 HTTP API `/api/v1/code?refresh=1`、`/api/v1/fetch` 拉取最新邮件（支持 >30 封自动翻页）
+pub async fn sync_cf_temp_mail_for_account(
+    db: &Database,
+    paths: &AppPaths,
+    logger: &AppLogger,
+    acc: &EmailAccount,
+    override_proxy: Option<&ProxyConfig>,
+) -> Result<(usize, usize, String), String> {
+    if !plugins::is_cf_temp_mail_plugin_active(db, paths) {
+        return Err("Cloudflare 域名临时邮箱套件插件未启用".to_string());
+    }
+    let state = load_cf_state(db);
+    let addr = find_address_for_account(&state, acc)
+        .ok_or_else(|| format!("未找到 {} 对应的 Cloudflare Address JWT 记录", acc.email))?;
+    let jwt = decrypt_optional_secret(db, &addr.encrypted_jwt);
+    if jwt.is_empty() {
+        return Err(format!("{} 的 Address JWT 凭据为空或解密失败", acc.email));
+    }
+    let site_pw = decrypt_optional_secret(db, &state.config.encrypted_site_password);
+    let effective_proxy = resolve_effective_cf_proxy(db, state.config.proxy_id, override_proxy)?;
+    let (client, verified_url) =
+        build_verified_cf_http_client(&state.config.worker_url, effective_proxy.as_ref(), 25)?;
+
+    sync_cf_temp_mail_with_shared_client(
+        db,
+        paths,
+        logger,
+        acc,
+        &jwt,
+        &client,
+        &verified_url,
+        &site_pw,
+        effective_proxy.as_ref(),
+    )
+    .await
+}
+
+/// 插件面板收信命令：`address_id == None` 同步全部临时邮箱，`Some(id)` 仅同步指定单号，返回本次新增邮件总数。
+/// 批量同步时仅在入口读取反序列化 1 次状态、解密 1 次 `site_password`、完成 1 次 Worker SSRF DNS 校验并构建 1 个共享 `reqwest::Client`，
+/// 通过 5 并发信号量复用同一 TLS 连接池并发拉取各子号收件箱。
 pub async fn sync_cf_temp_mail_inbox(
     db: &Database,
     paths: &AppPaths,
     logger: &AppLogger,
     address_id: Option<String>,
 ) -> Result<usize, String> {
+    if !plugins::is_cf_temp_mail_plugin_active(db, paths) {
+        return Err("Cloudflare 域名临时邮箱套件插件未启用".to_string());
+    }
     let _ = reconcile_cf_temp_mail_to_maildesk_accounts(db, paths);
     let state = load_cf_state(db);
     if state.config.worker_url.trim().is_empty() {
@@ -1929,25 +2151,114 @@ pub async fn sync_cf_temp_mail_inbox(
         }
     }
 
-    let mut total_inserted = 0usize;
-    let mut first_err: Option<String> = None;
-    let target_total = targets.len();
+    if targets.is_empty() {
+        return Ok(0);
+    }
 
-    for acc in targets {
-        let aid = acc.account_id.unwrap_or(0);
-        match sync_cf_temp_mail_for_account(db, paths, logger, &acc, None).await {
-            Ok((_fetched, inserted, _det)) => {
-                total_inserted += inserted;
+    // 仅在入口解密 1 次 site_password、校验 1 次 Worker 域名 SSRF DNS 并构建 1 个共享 reqwest::Client
+    let site_pw = decrypt_optional_secret(db, &state.config.encrypted_site_password);
+    let effective_proxy = resolve_effective_cf_proxy(db, state.config.proxy_id, None)?;
+    let (shared_client, verified_url) =
+        build_verified_cf_http_client(&state.config.worker_url, effective_proxy.as_ref(), 25)?;
+
+    let target_total = targets.len();
+    let mut prepared_queue: std::collections::VecDeque<(
+        usize,
+        EmailAccount,
+        Result<String, String>,
+    )> = std::collections::VecDeque::with_capacity(target_total);
+
+    for (idx, acc) in targets.into_iter().enumerate() {
+        let jwt_res = match find_address_for_account(&state, &acc) {
+            Some(addr) => {
+                let jwt = decrypt_optional_secret(db, &addr.encrypted_jwt);
+                if jwt.is_empty() {
+                    Err(format!("{} 的 Address JWT 凭据为空或解密失败", acc.email))
+                } else {
+                    Ok(jwt)
+                }
             }
-            Err(err) => {
+            None => Err(format!(
+                "未找到 {} 对应的 Cloudflare Address JWT 记录",
+                acc.email
+            )),
+        };
+        prepared_queue.push_back((idx, acc, jwt_res));
+    }
+
+    let sem = tokio::sync::Semaphore::new(CF_BATCH_SYNC_CONCURRENCY);
+    let work_queue = Mutex::new(prepared_queue);
+    let outcomes: Mutex<Vec<(usize, Result<usize, String>)>> =
+        Mutex::new(Vec::with_capacity(target_total));
+
+    let run_worker = || async {
+        loop {
+            let next_item = {
+                let Ok(mut g) = work_queue.lock() else {
+                    break;
+                };
+                g.pop_front()
+            };
+            let Some((idx, acc, jwt_res)) = next_item else {
+                break;
+            };
+            let Ok(_permit) = sem.acquire().await else {
+                break;
+            };
+            let aid = acc.account_id.unwrap_or(0);
+            let sync_res = match jwt_res {
+                Ok(jwt) => sync_cf_temp_mail_with_shared_client(
+                    db,
+                    paths,
+                    logger,
+                    &acc,
+                    &jwt,
+                    &shared_client,
+                    &verified_url,
+                    &site_pw,
+                    effective_proxy.as_ref(),
+                )
+                .await
+                .map(|(_fetched, inserted, _det)| inserted),
+                Err(e) => Err(e),
+            };
+            if let Err(ref err) = sync_res {
                 let st = if err.contains("HTTP 401") || err.contains("HTTP 403") {
                     AccountStatus::AuthFailed
                 } else {
                     AccountStatus::NetworkError
                 };
                 if aid > 0 {
-                    let _ = db.update_account_status(aid, st, &err);
+                    let _ = db.update_account_status(aid, st, err);
                 }
+            }
+            if let Ok(mut out_g) = outcomes.lock() {
+                out_g.push((idx, sync_res));
+            }
+        }
+    };
+
+    tokio::join!(
+        run_worker(),
+        run_worker(),
+        run_worker(),
+        run_worker(),
+        run_worker()
+    );
+
+    let mut collected = outcomes
+        .into_inner()
+        .unwrap_or_else(|e| e.into_inner());
+    collected.sort_by_key(|(idx, _)| *idx);
+
+    let mut total_inserted = 0usize;
+    let mut first_err: Option<String> = None;
+    for (_idx, res) in collected {
+        match res {
+            Ok(inserted) => {
+                total_inserted += inserted;
+            }
+            Err(err) => {
                 if first_err.is_none() {
                     first_err = Some(err);
                 }
@@ -1961,6 +2272,188 @@ pub async fn sync_cf_temp_mail_inbox(
         }
     }
     Ok(total_inserted)
+}
+
+// ======================== 远端 Worker `DELETE /api/mails/{id}` 联动删信 ========================
+
+fn is_safe_cf_remote_mail_id(raw: &str) -> bool {
+    let t = raw.trim();
+    !t.is_empty()
+        && t.len() <= 128
+        && t.chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_'))
+}
+
+/// 从消息 `transport_id`（形如 `"cf-mail-{remote_id}"`）安全解析远端 Worker 邮件 ID（防路径穿越与参数注入）
+pub fn parse_cf_mail_remote_id(transport_id: &str) -> Option<String> {
+    let raw_id = transport_id
+        .trim()
+        .strip_prefix(CF_MAIL_TRANSPORT_PREFIX)?
+        .trim();
+    if is_safe_cf_remote_mail_id(raw_id) {
+        Some(raw_id.to_string())
+    } else {
+        None
+    }
+}
+
+fn normalize_cf_remote_id_input(id_or_tid: &str) -> Option<String> {
+    let trimmed = id_or_tid.trim();
+    if let Some(parsed) = parse_cf_mail_remote_id(trimmed) {
+        return Some(parsed);
+    }
+    if is_safe_cf_remote_mail_id(trimmed) {
+        Some(trimmed.to_string())
+    } else {
+        None
+    }
+}
+
+pub async fn delete_remote_cf_temp_mails_with_client(
+    client: &reqwest::Client,
+    verified_url: &str,
+    jwt: &str,
+    site_password: &str,
+    remote_ids: &[String],
+    logger: &AppLogger,
+    account_email: &str,
+) -> Result<usize, String> {
+    let mut unique_ids = Vec::with_capacity(remote_ids.len());
+    let mut seen = HashSet::new();
+    for raw in remote_ids {
+        if let Some(clean_id) = normalize_cf_remote_id_input(raw) {
+            if seen.insert(clean_id.clone()) {
+                unique_ids.push(clean_id);
+            }
+        }
+    }
+    if unique_ids.is_empty() {
+        return Ok(0);
+    }
+
+    let base = verified_url.trim_end_matches('/');
+    let clean_site_pw = site_password.trim();
+    let mut deleted_count = 0usize;
+    let mut first_hard_err: Option<String> = None;
+
+    for remote_id in unique_ids {
+        let url = format!("{base}/api/mails/{remote_id}");
+        let mut req = client
+            .delete(&url)
+            .header("Accept", "application/json")
+            .header("Authorization", format!("Bearer {jwt}"));
+        if !clean_site_pw.is_empty() {
+            req = req.header("x-custom-auth", clean_site_pw);
+        }
+
+        match req.send().await {
+            Ok(resp) => {
+                let status = resp.status();
+                if status.is_success() {
+                    deleted_count += 1;
+                } else if matches!(status.as_u16(), 401 | 403) {
+                    logger.info(format!(
+                        "[CF 临时邮] 站点未开启用户删信或鉴权受限 ({account_email}, HTTP {})，已跳过远端删信并保留本地删除结果",
+                        status.as_u16()
+                    ));
+                    break;
+                } else if status.as_u16() == 404 {
+                    logger.info(format!(
+                        "[CF 临时邮] 远端邮件已不存在或站点未开放删信接口 ({account_email}, mail_id={remote_id}, HTTP 404)，已忽略并继续"
+                    ));
+                } else {
+                    let snip: String = resp
+                        .text()
+                        .await
+                        .unwrap_or_default()
+                        .chars()
+                        .take(160)
+                        .collect();
+                    let msg = format!(
+                        "DELETE /api/mails/{remote_id} 返回 HTTP {}: {snip}",
+                        status.as_u16()
+                    );
+                    logger.warn(format!("[CF 临时邮] 远端删信失败 ({account_email}): {msg}"));
+                    if first_hard_err.is_none() {
+                        first_hard_err = Some(msg);
+                    }
+                }
+            }
+            Err(e) => {
+                let msg = format!("请求 DELETE /api/mails/{remote_id} 网络异常: {e}");
+                logger.warn(format!("[CF 临时邮] 远端删信网络异常 ({account_email}): {msg}"));
+                if first_hard_err.is_none() {
+                    first_hard_err = Some(msg);
+                }
+            }
+        }
+    }
+
+    if deleted_count == 0 {
+        if let Some(err) = first_hard_err {
+            return Err(err);
+        }
+    }
+    Ok(deleted_count)
+}
+
+/// 向 Cloudflare Worker 发送 `DELETE {worker_url}/api/mails/{remote_id}` 联动删除云端原件。
+/// 若站点未开启用户删信返回 `401/403/404`，记录友好日志而不中断本地删除。
+pub async fn delete_remote_cf_temp_mails(
+    db: &Database,
+    paths: &AppPaths,
+    account_id: i64,
+    remote_ids: &[String],
+) -> Result<usize, String> {
+    let logger = AppLogger::new(paths.log_file.clone());
+    if remote_ids.is_empty() {
+        return Ok(0);
+    }
+    if !plugins::is_cf_temp_mail_plugin_active(db, paths) {
+        logger.info("[CF 临时邮] 插件当前未启用，已跳过远端邮件删除");
+        return Ok(0);
+    }
+    let Some(acc) = db.get_account(account_id)? else {
+        return Ok(0);
+    };
+    let state = load_cf_state(db);
+    if state.config.worker_url.trim().is_empty() {
+        logger.info(format!(
+            "[CF 临时邮] Worker 地址未配置 ({})，已跳过远端邮件删除",
+            acc.email
+        ));
+        return Ok(0);
+    }
+    let Some(addr) = find_address_for_account(&state, &acc) else {
+        logger.warn(format!(
+            "[CF 临时邮] 未找到 {} 的 Address JWT 记录，已跳过远端邮件删除",
+            acc.email
+        ));
+        return Ok(0);
+    };
+    let jwt = decrypt_optional_secret(db, &addr.encrypted_jwt);
+    if jwt.is_empty() {
+        logger.warn(format!(
+            "[CF 临时邮] {} 的 Address JWT 解密为空，已跳过远端邮件删除",
+            acc.email
+        ));
+        return Ok(0);
+    }
+    let site_pw = decrypt_optional_secret(db, &state.config.encrypted_site_password);
+    let effective_proxy = resolve_effective_cf_proxy(db, state.config.proxy_id, None)?;
+    let (client, verified_url) =
+        build_verified_cf_http_client(&state.config.worker_url, effective_proxy.as_ref(), 20)?;
+
+    delete_remote_cf_temp_mails_with_client(
+        &client,
+        &verified_url,
+        &jwt,
+        &site_pw,
+        remote_ids,
+        &logger,
+        &acc.email,
+    )
+    .await
 }
 
 // ======================== `.mdbak` 全量加密备份导出与跨机还原 ========================

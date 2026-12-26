@@ -6,6 +6,22 @@ This document tracks all new features, UI/UX refinements, and security fixes acr
 
 ---
 
+## [v1.7.1] - 2026-12-26
+
+### ⚡ Full Workspace Keyboard Flow Restoration & Boundary Polish
+- **Fixed Permanent GPU Shader Warmup Blocking Workspace Shortcuts**: Switched the 2px persistent D3D11 backdrop-blur warmup node to a dedicated `.md-gpu-shader-backdrop` class so `.md-modal-backdrop` modal detection never false-triggers while no dialog is open — fully restoring **`↑ / ↓` account switching, `J / K` mail navigation, `F5` quick-refresh, `Ctrl+F` search focus, and direct `Ctrl+V` smart clipboard account import**.
+- **Account-Table Keyboard Filter & Zone Isolation**: Prevented `Ctrl+C` from copying an account hidden by an active search/group filter, auto-selected the first visible filtered account on `Enter`, blocked `↑ / ↓` event bubbling on empty account lists, and isolated `Delete` in the account pane from accidentally opening the mail deletion dialog.
+
+### ☁️ Cloudflare Domain Temp-Mail Suite Enhancements
+- **On-Demand Decrypted `Email----JWT` & CSV Credential Export**: Added a PIN-lock and plugin-state guarded credential export command powering 1-click `email----jwt` clipboard copy, `.txt` token dumps, and full `.csv` reports, plus instant sidebar group hiding on plugin disable.
+- **Automatic >30-Mail Pagination, 5x Concurrent HTTP/2 Sync & Remote Server Delete**: Automatically paginates `offset += 30` when fetching accounts with >30 messages (early-stopping on known IDs), upgrades **Sync All** to 5x concurrent fetching over a single shared Worker HTTP/2 connection pool, and calls Worker `DELETE /api/mails/{id}` when **"Also permanently delete from server"** is checked.
+
+### 🛡️ Zero Dependabot Alerts & CI Pipeline Refinements
+- **100% Zero Dependency Vulnerabilities**: Upgraded `zip` (`>= 9.0.5`) and `lru` (`>= 0.16.3`) in `Cargo.toml` / `Cargo.lock`, clearing all 4 GitHub Dependabot advisories alongside `0` `npm audit` issues.
+- **CI / Release Workflow Improvements**: Added `concurrency` auto-cancellation and `cargo check --bins` to `ci.yml`, and refined `[mac-only]` platform download table rendering in `release.yml`.
+
+---
+
 ## [v1.7.0] - 2026-12-26
 
 ### 🍎 Full Windows & macOS Cross-Platform Parity (`arm64` / `x64` / `universal`)

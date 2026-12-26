@@ -5,7 +5,7 @@ declare global {
 export const APP_VERSION: string =
   typeof __APP_VERSION__ !== "undefined" && __APP_VERSION__
     ? __APP_VERSION__
-    : "1.7.0";
+    : "1.7.1";
 
 export type ProtocolType = "imap" | "pop3" | "graph";
 export type SecurityMode = "ssl" | "starttls" | "plain";

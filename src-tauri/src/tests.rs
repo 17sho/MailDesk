@@ -6574,3 +6574,392 @@ fn macos_cross_platform_bundle_paths_launch_agent_and_wkwebview_profile_stubs() 
     let hk = GlobalHotkeyController::default();
     hk.set_enabled(false);
 }
+
+#[tokio::test]
+async fn cf_temp_mail_export_credentials_pagination_and_remote_delete() {
+    use crate::config::AppPaths;
+    use crate::{cf_temp_mail, plugins};
+    use base64::engine::general_purpose::URL_SAFE_NO_PAD;
+    use base64::Engine;
+    use serde_json::json;
+    use std::sync::{Arc, Mutex};
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    use tokio::net::TcpListener;
+
+    let make_fake_cf_jwt = |address: &str, addr_id: i64| -> String {
+        let header = URL_SAFE_NO_PAD.encode(r#"{"alg":"HS256","typ":"JWT"}"#);
+        let payload = URL_SAFE_NO_PAD.encode(
+            json!({
+                "address": address,
+                "address_id": addr_id,
+                "exp": 1999999999i64
+            })
+            .to_string(),
+        );
+        format!("{header}.{payload}.cf_sig_regression_{addr_id}")
+    };
+
+    let tmp = tempfile::tempdir().unwrap();
+    let paths = AppPaths::from_root(
+        tmp.path().to_path_buf(),
+        tmp.path().join("updates"),
+        false,
+    );
+    paths.ensure().unwrap();
+    let db = Database::new(
+        paths.database.clone(),
+        CredentialCipher::from_raw_key([0x6Cu8; 32]),
+    );
+    db.initialize().unwrap();
+    let logger = AppLogger::new(paths.log_file.clone());
+
+    plugins::install_marketplace_plugin(&db, &paths, "official.cloudflare-temp-mail")
+        .expect("install cf temp mail plugin");
+
+    // ======================== ① 验证 export_cf_temp_mail_credentials 按需解密导出 ========================
+    let jwt_1 = make_fake_cf_jwt("user1@mytemp.dev", 201);
+    let jwt_2 = make_fake_cf_jwt("user2@mytemp.dev", 202);
+    let jwt_3 = make_fake_cf_jwt("user3@mytemp.dev", 203);
+
+    let imp = cf_temp_mail::import_cf_temp_mail_jwt(
+        &db,
+        &paths,
+        &logger,
+        format!("{jwt_1}\n{jwt_2}\n{jwt_3}"),
+        "导出测试批次".to_string(),
+    )
+    .expect("import 3 cf jwts");
+    assert_eq!(imp.created_count, 3);
+
+    let id_by_email: std::collections::HashMap<String, String> = imp
+        .snapshot
+        .addresses
+        .iter()
+        .map(|a| (a.email.clone(), a.id.clone()))
+        .collect();
+    let id_1 = id_by_email["user1@mytemp.dev"].clone();
+    let id_2 = id_by_email["user2@mytemp.dev"].clone();
+    let id_3 = id_by_email["user3@mytemp.dev"].clone();
+
+    // address_ids == None -> 导出全部 3 个解密后的明文 JWT
+    let exported_all = cf_temp_mail::export_cf_temp_mail_credentials(&db, None)
+        .expect("export all cf credentials");
+    assert_eq!(exported_all.len(), 3);
+    assert_eq!(exported_all.get(&id_1), Some(&jwt_1));
+    assert_eq!(exported_all.get(&id_2), Some(&jwt_2));
+    assert_eq!(exported_all.get(&id_3), Some(&jwt_3));
+
+    // address_ids == Some(&[id_2]) -> 仅按需解密导出匹配的指定子号
+    let exported_subset =
+        cf_temp_mail::export_cf_temp_mail_credentials(&db, Some(std::slice::from_ref(&id_2)))
+            .expect("export subset cf credentials");
+    assert_eq!(exported_subset.len(), 1);
+    assert_eq!(exported_subset.get(&id_2), Some(&jwt_2));
+    assert!(!exported_subset.contains_key(&id_1));
+
+    // address_ids == Some(&[]) -> 空选择返回空表
+    let exported_empty = cf_temp_mail::export_cf_temp_mail_credentials(&db, Some(&[]))
+        .expect("export empty selection");
+    assert!(exported_empty.is_empty());
+
+    // ======================== ② 验证多页 (offset=30) 自动翻页、早停、count 总数展示与远端 DELETE ========================
+    assert_eq!(
+        cf_temp_mail::parse_cf_mail_remote_id("cf-mail-5065").as_deref(),
+        Some("5065")
+    );
+    assert_eq!(
+        cf_temp_mail::parse_cf_mail_remote_id("cf-mail-abc_123-xyz").as_deref(),
+        Some("abc_123-xyz")
+    );
+    assert!(
+        cf_temp_mail::parse_cf_mail_remote_id("cf-mail-../admin/delete_all").is_none(),
+        "必须拦截包含路径穿越字符的非法 remote_id"
+    );
+    assert!(
+        cf_temp_mail::parse_cf_mail_remote_id("cf-mail-5065?all=1").is_none(),
+        "必须拦截包含查询串注入的非法 remote_id"
+    );
+    assert!(cf_temp_mail::parse_cf_mail_remote_id("5065").is_none());
+    assert!(cf_temp_mail::parse_cf_mail_remote_id("cf-mail-").is_none());
+
+    let user1_acc = db
+        .list_accounts()
+        .unwrap()
+        .into_iter()
+        .find(|a| a.email == "user1@mytemp.dev")
+        .expect("user1 virtual account");
+    let user1_aid = user1_acc.account_id.unwrap();
+
+    // 启动本地模拟 Cloudflare Temp Mail Worker HTTP 服务
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let mock_worker_url = format!("http://127.0.0.1:{}", addr.port());
+
+    let recorded_requests: Arc<Mutex<Vec<String>>> = Arc::new(Mutex::new(Vec::new()));
+    let cloud_total_override: Arc<Mutex<usize>> = Arc::new(Mutex::new(65));
+    let req_log_clone = recorded_requests.clone();
+    let total_override_clone = cloud_total_override.clone();
+    let expected_auth = format!("Bearer {jwt_1}");
+
+    let server_handle = tokio::spawn(async move {
+        loop {
+            let Ok((mut stream, _)) = listener.accept().await else {
+                break;
+            };
+            let req_log = req_log_clone.clone();
+            let total_ov = total_override_clone.clone();
+            let exp_auth = expected_auth.clone();
+            tokio::spawn(async move {
+                let mut buf = vec![0u8; 8192];
+                let Ok(n) = stream.read(&mut buf).await else {
+                    return;
+                };
+                if n == 0 {
+                    return;
+                }
+                let req_str = String::from_utf8_lossy(&buf[..n]);
+                let first_line = req_str.lines().next().unwrap_or("").trim().to_string();
+                let has_valid_jwt = req_str.lines().any(|l| {
+                    let low = l.to_ascii_lowercase();
+                    low.starts_with("authorization:") && l.contains(&exp_auth)
+                });
+                let has_custom_auth = req_str.lines().any(|l| {
+                    let low = l.to_ascii_lowercase();
+                    low.starts_with("x-custom-auth:") && l.contains("site_pw_secret")
+                });
+                req_log.lock().unwrap().push(first_line.clone());
+
+                let (status_line, body_str) = if !has_valid_jwt || !has_custom_auth {
+                    ("401 Unauthorized", r#"{"error":"unauthorized"}"#.to_string())
+                } else if first_line.starts_with("GET /api/mails?limit=30&offset=0 ") {
+                    let items: Vec<serde_json::Value> = (0..30)
+                        .map(|i| {
+                            let id = 5065 - i;
+                            json!({
+                                "id": id,
+                                "source": "bot@notify.dev",
+                                "address": "user1@mytemp.dev",
+                                "subject": format!("Page1 Mail #{id} code {}", 100000 + id),
+                                "text": format!("Verification code is {}.", 100000 + id),
+                                "created_at": "2026-12-26 01:00:00"
+                            })
+                        })
+                        .collect();
+                    let reported_total = *total_ov.lock().unwrap();
+                    (
+                        "200 OK",
+                        json!({ "results": items, "count": reported_total }).to_string(),
+                    )
+                } else if first_line.starts_with("GET /api/mails?limit=30&offset=30 ") {
+                    let items: Vec<serde_json::Value> = (0..30)
+                        .map(|i| {
+                            let id = 5035 - i;
+                            json!({
+                                "id": id,
+                                "source": "bot@notify.dev",
+                                "address": "user1@mytemp.dev",
+                                "subject": format!("Page2 Mail #{id} code {}", 100000 + id),
+                                "text": format!("Verification code is {}.", 100000 + id),
+                                "created_at": "2026-12-26 00:50:00"
+                            })
+                        })
+                        .collect();
+                    // 模拟真实 cloudflare_temp_email 在 offset > 0 时返回 count: 0
+                    ("200 OK", json!({ "results": items, "count": 0 }).to_string())
+                } else if first_line.starts_with("GET /api/mails?limit=30&offset=60 ") {
+                    let items: Vec<serde_json::Value> = (0..5)
+                        .map(|i| {
+                            let id = 5005 - i;
+                            json!({
+                                "id": id,
+                                "source": "bot@notify.dev",
+                                "address": "user1@mytemp.dev",
+                                "subject": format!("Page3 Mail #{id} code {}", 100000 + id),
+                                "text": format!("Verification code is {}.", 100000 + id),
+                                "created_at": "2026-12-26 00:40:00"
+                            })
+                        })
+                        .collect();
+                    ("200 OK", json!({ "results": items }).to_string())
+                } else if first_line.starts_with("DELETE /api/mails/5065 ") {
+                    ("200 OK", r#"{"success":true}"#.to_string())
+                } else if first_line.starts_with("DELETE /api/mails/5064 ") {
+                    ("404 Not Found", r#"{"error":"mail not found"}"#.to_string())
+                } else if first_line.starts_with("DELETE /api/mails/5063 ") {
+                    ("403 Forbidden", r#"{"error":"user delete disabled"}"#.to_string())
+                } else if first_line.starts_with("DELETE /api/mails/5062 ") {
+                    ("200 OK", r#"{"success":true}"#.to_string())
+                } else {
+                    ("404 Not Found", r#"{"error":"unknown route"}"#.to_string())
+                };
+
+                let resp = format!(
+                    "HTTP/1.1 {status_line}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body_str}",
+                    body_str.len()
+                );
+                let _ = stream.write_all(resp.as_bytes()).await;
+            });
+        }
+    });
+
+    let client = reqwest::Client::builder()
+        .no_proxy()
+        .timeout(std::time::Duration::from_secs(10))
+        .build()
+        .unwrap();
+
+    // 首次拉取：第 1 页 (offset=0) 满 30 条含新邮件 -> 自动翻页 offset=30 (满 30 条) -> offset=60 (5 条 < 30 结束)
+    let (cloud_cnt, inserted_cnt, detail) = cf_temp_mail::sync_cf_temp_mail_with_shared_client(
+        &db,
+        &paths,
+        &logger,
+        &user1_acc,
+        &jwt_1,
+        &client,
+        &mock_worker_url,
+        "site_pw_secret",
+        None,
+    )
+    .await
+    .expect("paginated cf sync");
+    assert_eq!(cloud_cnt, 65);
+    assert_eq!(inserted_cnt, 65);
+    assert!(detail.contains("65"));
+    assert_eq!(
+        db.list_messages_with_plugins(Some(user1_aid), 200, false, true)
+            .unwrap()
+            .len(),
+        65
+    );
+
+    {
+        let reqs = recorded_requests.lock().unwrap();
+        assert_eq!(reqs.len(), 3, "应自动依次请求 offset=0, 30, 60 共 3 页");
+        assert!(reqs[0].contains("offset=0"));
+        assert!(reqs[1].contains("offset=30"));
+        assert!(reqs[2].contains("offset=60"));
+    }
+
+    // 二次拉取：第 1 页 (offset=0) 30 条全部已在本地库中，即使 count 升至 120 也必须立即早停，绝不再请求 offset=30
+    recorded_requests.lock().unwrap().clear();
+    *cloud_total_override.lock().unwrap() = 120;
+    let (cloud_cnt_2, inserted_cnt_2, detail_2) =
+        cf_temp_mail::sync_cf_temp_mail_with_shared_client(
+            &db,
+            &paths,
+            &logger,
+            &user1_acc,
+            &jwt_1,
+            &client,
+            &mock_worker_url,
+            "site_pw_secret",
+            None,
+        )
+        .await
+        .expect("early stop cf sync");
+    assert_eq!(inserted_cnt_2, 0);
+    assert_eq!(cloud_cnt_2, 120, "应准确识别并展示 JSON count 云端总邮件数");
+    assert!(detail_2.contains("120"));
+    assert_eq!(
+        recorded_requests.lock().unwrap().len(),
+        1,
+        "遇到整页 30 条均已入库时必须立即早停，不再翻页请求 offset=30"
+    );
+
+    // 验证最多翻 10 页 = 300 封安全上限
+    let mut fetched_offsets = Vec::new();
+    let (cap_cloud, cap_ins, _) = cf_temp_mail::sync_cf_mails_paginated_with_fetcher(
+        &db,
+        &paths,
+        &logger,
+        &user1_acc,
+        None,
+        |limit, offset| {
+            fetched_offsets.push((limit, offset));
+            async move {
+                let items: Vec<serde_json::Value> = (0..limit)
+                    .map(|i| {
+                        let id = 90000 + offset + i;
+                        json!({
+                            "id": id,
+                            "source": "bulk@notify.dev",
+                            "address": "user1@mytemp.dev",
+                            "subject": format!("Cap Mail #{id}"),
+                            "text": "Bulk message body",
+                            "created_at": "2026-12-26 01:05:00"
+                        })
+                    })
+                    .collect();
+                Ok(json!({ "results": items, "count": 500 }))
+            }
+        },
+    )
+    .await
+    .expect("10-page cap sync");
+    assert_eq!(fetched_offsets.len(), 10, "最多自动翻 10 页");
+    assert_eq!(fetched_offsets.last().copied(), Some((30, 270)));
+    assert_eq!(cap_ins, 300, "单次自动翻页上限应为 300 封");
+    assert_eq!(cap_cloud, 500);
+
+    // 验证本地删信目标提取 + 远端 DELETE /api/mails/{id}（200 成功计数、404 容错继续、403 未开启用户删信友好日志早停不报错）
+    let all_msgs = db
+        .list_messages_with_plugins(Some(user1_aid), 500, false, true)
+        .unwrap();
+    let target_tids = ["cf-mail-5065", "cf-mail-5064", "cf-mail-5063", "cf-mail-5062"];
+    let msg_ids_to_del: Vec<i64> = target_tids
+        .iter()
+        .map(|want_tid| {
+            all_msgs
+                .iter()
+                .find(|m| m.transport_id == *want_tid)
+                .expect("find target msg by transport_id")
+                .message_id
+        })
+        .collect();
+
+    let remote_targets = db.collect_remote_delete_targets(&msg_ids_to_del).unwrap();
+    let mut remote_ids: Vec<String> = Vec::new();
+    for want_tid in &target_tids {
+        let hit = remote_targets
+            .iter()
+            .find(|t| t.transport_id == *want_tid)
+            .unwrap();
+        remote_ids.push(cf_temp_mail::parse_cf_mail_remote_id(&hit.transport_id).unwrap());
+    }
+    assert_eq!(remote_ids, vec!["5065", "5064", "5063", "5062"]);
+
+    let local_deleted = db
+        .delete_messages_with_tombstone_mode(&msg_ids_to_del, false)
+        .unwrap();
+    assert_eq!(local_deleted, 4);
+
+    recorded_requests.lock().unwrap().clear();
+    let remote_deleted = cf_temp_mail::delete_remote_cf_temp_mails_with_client(
+        &client,
+        &mock_worker_url,
+        &jwt_1,
+        "site_pw_secret",
+        &remote_ids,
+        &logger,
+        &user1_acc.email,
+    )
+    .await
+    .expect("remote delete tolerates 404/403 without failing");
+    assert_eq!(remote_deleted, 1, "5065 返回 200 计入成功，5064(404) 与 5063(403) 容错不中断");
+
+    {
+        let del_reqs = recorded_requests.lock().unwrap();
+        assert_eq!(
+            del_reqs.len(),
+            3,
+            "5063 返回 403 站点禁删后应友好记录日志并停止后续多余请求 5062"
+        );
+        assert!(del_reqs[0].starts_with("DELETE /api/mails/5065 "));
+        assert!(del_reqs[1].starts_with("DELETE /api/mails/5064 "));
+        assert!(del_reqs[2].starts_with("DELETE /api/mails/5063 "));
+    }
+    let log_lines = logger.recent_lines().join("\n");
+    assert!(log_lines.contains("404") && log_lines.contains("403"));
+
+    server_handle.abort();
+}

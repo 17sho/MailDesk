@@ -1,6 +1,6 @@
 [package]
 name = "maildesk"
-version = "1.7.0"
+version = "1.7.1"
 description = "MailDesk - 轻量级高性能多邮箱桌面工作台 (Tauri v2)"
 authors = ["17sho"]
 license = "MIT"
@@ -41,8 +41,8 @@ native-tls = "0.2"
 tokio-native-tls = "0.3"
 reqwest = { version = "0.12", default-features = false, features = ["native-tls", "json", "socks", "stream"] }
 url = "2.5"
-zip = { version = "2.2", default-features = false, features = ["deflate"] }
-lru = "0.12"
+zip = { version = "9.0.5", default-features = false, features = ["deflate"] }
+lru = "0.16.3"
 arboard = "3.4"
 open = "5.3"
 

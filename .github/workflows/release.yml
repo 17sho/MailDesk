@@ -291,9 +291,12 @@ jobs:
         run: |
           ver="${{ needs.prepare.outputs.version }}"
           tag="${{ needs.prepare.outputs.tag }}"
+          build_win="${{ needs.prepare.outputs.build_windows }}"
           build_mac="${{ needs.prepare.outputs.build_macos }}"
-          if [[ "$build_mac" == "true" ]]; then
+          if [[ "$build_win" == "true" && "$build_mac" == "true" ]]; then
             title_suffix="Windows & macOS 双端正式版"
+          elif [[ "$build_mac" == "true" ]]; then
+            title_suffix="macOS 正式版"
           else
             title_suffix="Windows 正式版"
           fi
@@ -314,9 +317,11 @@ jobs:
             echo ""
             echo "| 平台与架构 (Platform) | 推荐安装包 (Asset) | 说明 (Description) |"
             echo "| :--- | :--- | :--- |"
-            echo "| **Windows 10 / 11 (x64)** | \`MailDesk-${tag}-windows-x64-portable.zip\` | **绿色便携版 / Portable ZIP (Recommended)**：解压即用，支持应用内无感自更新 / Unzip & run with in-app hot updates |"
-            echo "| **Windows 10 / 11 (x64)** | \`MailDesk-${tag}-windows-x64-setup.exe\` | 标准向导安装版 / Standard NSIS Installer |"
-            echo "| **Windows 10 / 11 (x64)** | \`MailDesk-${tag}-windows-x64-portable.7z\` | 极限高压缩便携包 / Ultra-compact LZMA2 portable archive |"
+            if [[ "$build_win" == "true" ]]; then
+              echo "| **Windows 10 / 11 (x64)** | \`MailDesk-${tag}-windows-x64-portable.zip\` | **绿色便携版 / Portable ZIP (Recommended)**：解压即用，支持应用内无感自更新 / Unzip & run with in-app hot updates |"
+              echo "| **Windows 10 / 11 (x64)** | \`MailDesk-${tag}-windows-x64-setup.exe\` | 标准向导安装版 / Standard NSIS Installer |"
+              echo "| **Windows 10 / 11 (x64)** | \`MailDesk-${tag}-windows-x64-portable.7z\` | 极限高压缩便携包 / Ultra-compact LZMA2 portable archive |"
+            fi
             if [[ "$build_mac" == "true" ]]; then
               echo "| **macOS Apple Silicon** | \`MailDesk-${tag}-macos-arm64.dmg\` | 适用于 **M1 / M2 / M3 / M4** 全系 Apple 芯片 Mac（体积仅 ~5 MB） |"
               echo "| **macOS Intel** | \`MailDesk-${tag}-macos-x64.dmg\` | 适用于 Intel 处理器 Mac |"

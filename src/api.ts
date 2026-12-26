@@ -729,4 +729,8 @@ export const api = {
     invoke<CfTempMailWorkspaceSnapshot>("delete_cf_temp_mail_address_cmd", {
       addressId,
     }),
+  exportCfTempMailCredentials: (addressIds?: string[] | null) =>
+    invoke<Record<string, string>>("export_cf_temp_mail_credentials_cmd", {
+      addressIds: addressIds ?? null,
+    }),
 };

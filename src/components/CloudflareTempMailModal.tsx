@@ -633,34 +633,61 @@ export const CloudflareTempMailModal: React.FC<CloudflareTempMailModalProps> = (
     return map;
   }, [accounts]);
 
-  const hasAnyJwtInAccounts = useMemo(
-    () =>
-      filteredAddresses.some(
-        (a) =>
-          a.maildeskAccountId != null &&
-          Boolean(accountSecretById.get(a.maildeskAccountId)),
-      ),
-    [accountSecretById, filteredAddresses],
+  const buildPlainAddressLines = useCallback(
+    (targetList: CfTempMailAddressView[]) =>
+      targetList.map((a) => a.email).join("\n"),
+    [],
   );
 
-  const buildAddressJwtLines = useCallback(
-    (withJwt: boolean) =>
-      filteredAddresses
+  const resolveAddressJwtMap = useCallback(
+    async (
+      targetList: CfTempMailAddressView[],
+    ): Promise<Record<string, string>> => {
+      if (targetList.length === 0) return {};
+      const credMap = await api.exportCfTempMailCredentials(
+        targetList.map((a) => a.id),
+      );
+      return credMap ?? {};
+    },
+    [],
+  );
+
+  const handleCopyAllAddressJwt = async () => {
+    const targetList = filteredAddresses;
+    setExportMenuOpen(false);
+    if (targetList.length === 0) {
+      onToast("当前列表没有可复制的临时邮箱");
+      return;
+    }
+    try {
+      const jwtMap = await resolveAddressJwtMap(targetList);
+      const lines = targetList
         .map((a) => {
-          if (!withJwt) return a.email;
-          const jwt =
-            a.maildeskAccountId != null
-              ? accountSecretById.get(a.maildeskAccountId) || ""
-              : "";
+          const jwt = (
+            jwtMap[a.id] ||
+            (a.maildeskAccountId != null
+              ? accountSecretById.get(a.maildeskAccountId)
+              : "") ||
+            ""
+          ).trim();
           return jwt ? `${a.email}----${jwt}` : a.email;
         })
-        .join("\n"),
-    [accountSecretById, filteredAddresses],
-  );
+        .join("\n");
+      await copyTextWithFeedback(
+        lines,
+        "copy-all-jwt",
+        `已复制 ${targetList.length} 条 邮箱----JWT 凭据`,
+        true,
+      );
+    } catch (err) {
+      onToast(`复制 JWT 凭据失败：${extractErrMsg(err)}`);
+    }
+  };
 
   const handleExportFile = async (format: "txt_jwt" | "txt_email" | "csv") => {
+    const targetList = filteredAddresses;
     setExportMenuOpen(false);
-    if (filteredAddresses.length === 0) {
+    if (targetList.length === 0) {
       onToast("当前列表没有可导出的临时邮箱");
       return;
     }
@@ -675,33 +702,46 @@ export const CloudflareTempMailModal: React.FC<CloudflareTempMailModalProps> = (
     try {
       let content = "";
       if (format === "txt_email") {
-        content = buildAddressJwtLines(false);
-      } else if (format === "txt_jwt") {
-        content = buildAddressJwtLines(true);
+        content = buildPlainAddressLines(targetList);
       } else {
-        const header =
-          "\uFEFF邮箱地址,域名,JWT凭证,备注,邮件数,未读数,最新验证码,最新主题,创建时间";
-        const rows = filteredAddresses.map((a) => {
-          const jwt =
-            a.maildeskAccountId != null
-              ? accountSecretById.get(a.maildeskAccountId) || ""
-              : "";
-          return [
-            escapeCsvField(a.email),
-            escapeCsvField(a.domain),
-            escapeCsvField(jwt),
-            escapeCsvField(a.note),
-            String(a.mailCount),
-            String(a.unreadCount),
-            escapeCsvField(a.latestCode),
-            escapeCsvField(a.latestSubject),
-            escapeCsvField(a.createdAt),
-          ].join(",");
-        });
-        content = [header, ...rows].join("\r\n");
+        const jwtMap = await resolveAddressJwtMap(targetList);
+        const pickJwt = (a: CfTempMailAddressView) =>
+          (
+            jwtMap[a.id] ||
+            (a.maildeskAccountId != null
+              ? accountSecretById.get(a.maildeskAccountId)
+              : "") ||
+            ""
+          ).trim();
+        if (format === "txt_jwt") {
+          content = targetList
+            .map((a) => {
+              const jwt = pickJwt(a);
+              return jwt ? `${a.email}----${jwt}` : a.email;
+            })
+            .join("\n");
+        } else {
+          const header =
+            "\uFEFF邮箱地址,域名,JWT凭证,备注,邮件数,未读数,最新验证码,最新主题,创建时间";
+          const rows = targetList.map((a) => {
+            const jwt = pickJwt(a);
+            return [
+              escapeCsvField(a.email),
+              escapeCsvField(a.domain),
+              escapeCsvField(jwt),
+              escapeCsvField(a.note),
+              String(a.mailCount),
+              String(a.unreadCount),
+              escapeCsvField(a.latestCode),
+              escapeCsvField(a.latestSubject),
+              escapeCsvField(a.createdAt),
+            ].join(",");
+          });
+          content = [header, ...rows].join("\r\n");
+        }
       }
       await api.saveRenderedExportFile(target, content);
-      onToast(`已成功导出 ${filteredAddresses.length} 条记录至 ${target}`);
+      onToast(`已成功导出 ${targetList.length} 条记录至 ${target}`);
     } catch (err) {
       onToast(`导出失败：${extractErrMsg(err)}`);
     }
@@ -1208,11 +1248,12 @@ export const CloudflareTempMailModal: React.FC<CloudflareTempMailModalProps> = (
                         <button
                           type="button"
                           onClick={() => {
+                            const targetList = filteredAddresses;
                             setExportMenuOpen(false);
                             copyTextWithFeedback(
-                              buildAddressJwtLines(false),
+                              buildPlainAddressLines(targetList),
                               "copy-all-emails",
-                              `已复制当前列表 ${filteredAddresses.length} 个邮箱地址`,
+                              `已复制当前列表 ${targetList.length} 个邮箱地址`,
                             );
                           }}
                           className="flex w-full items-center gap-2 rounded-xl px-2.5 py-2 text-left font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-white/[0.07] cursor-pointer"
@@ -1221,42 +1262,33 @@ export const CloudflareTempMailModal: React.FC<CloudflareTempMailModalProps> = (
                           <span>{`复制全部邮箱地址 (${filteredAddresses.length})`}</span>
                         </button>
 
-                        {hasAnyJwtInAccounts && (
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setExportMenuOpen(false);
-                              copyTextWithFeedback(
-                                buildAddressJwtLines(true),
-                                "copy-all-jwt",
-                                `已复制 ${filteredAddresses.length} 条 邮箱----JWT 凭据`,
-                                true,
-                              );
-                            }}
-                            className="flex w-full items-center gap-2 rounded-xl px-2.5 py-2 text-left font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-white/[0.07] cursor-pointer"
-                          >
-                            <KeyRound className="h-3.5 w-3.5 shrink-0 text-orange-500" />
-                            <span>复制全部 邮箱----JWT</span>
-                          </button>
-                        )}
+                        <button
+                          type="button"
+                          onClick={handleCopyAllAddressJwt}
+                          className="flex w-full items-center gap-2 rounded-xl px-2.5 py-2 text-left font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-white/[0.07] cursor-pointer"
+                        >
+                          <KeyRound className="h-3.5 w-3.5 shrink-0 text-orange-500" />
+                          <span>复制全部 邮箱----JWT</span>
+                        </button>
 
                         <div className="my-1 border-t border-slate-100 dark:border-white/8" />
 
                         <button
                           type="button"
-                          onClick={() =>
-                            handleExportFile(
-                              hasAnyJwtInAccounts ? "txt_jwt" : "txt_email",
-                            )
-                          }
+                          onClick={() => handleExportFile("txt_jwt")}
                           className="flex w-full items-center gap-2 rounded-xl px-2.5 py-2 text-left font-medium text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-white/[0.07] cursor-pointer"
                         >
                           <Download className="h-3.5 w-3.5 shrink-0 text-indigo-500" />
-                          <span>
-                            {hasAnyJwtInAccounts
-                              ? "导出地址与 JWT (.txt)"
-                              : "导出纯邮箱地址清单 (.txt)"}
-                          </span>
+                          <span>导出地址与 JWT (.txt)</span>
+                        </button>
+
+                        <button
+                          type="button"
+                          onClick={() => handleExportFile("txt_email")}
+                          className="flex w-full items-center gap-2 rounded-xl px-2.5 py-2 text-left font-medium text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-white/[0.07] cursor-pointer"
+                        >
+                          <Download className="h-3.5 w-3.5 shrink-0 text-sky-500" />
+                          <span>导出纯邮箱地址清单 (.txt)</span>
                         </button>
 
                         <button

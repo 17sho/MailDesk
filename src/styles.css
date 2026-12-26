@@ -242,7 +242,8 @@ body,
   background-color: var(--md-chrome-bg);
 }
 
-.md-modal-backdrop {
+.md-modal-backdrop,
+.md-gpu-shader-backdrop {
   backdrop-filter: blur(4px);
   -webkit-backdrop-filter: blur(4px);
   will-change: opacity;

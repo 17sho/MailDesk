@@ -2063,7 +2063,10 @@ export const App: React.FC = () => {
       }
       if (
         !installedCfTempMailPlugin &&
-        (g.name === "CF 临时邮箱" || g.name === "Cloudflare 临时邮箱")
+        (g.name === "Cloudflare 临时邮" ||
+          g.name === "CF 临时邮" ||
+          g.name === "CF 临时邮箱" ||
+          g.name === "Cloudflare 临时邮箱")
       ) {
         return false;
       }
@@ -4082,7 +4085,7 @@ export const App: React.FC = () => {
       {/* 常驻 2px 微图层保持 D3D11 backdrop-filter / 阴影 / 圆角裁剪着色器管线热态不驱逐 */}
       {shaderWarmupActive && (
         <div aria-hidden="true" className="md-gpu-shader-warmup">
-          <div className="md-modal-backdrop h-full w-full" />
+          <div className="md-gpu-shader-backdrop h-full w-full" />
           <div
             className="md-popover-surface h-2 w-2 rounded-2xl border border-slate-200/80 dark:border-white/10"
             style={{ transform: "translate3d(0, 1px, 0) scale(0.98)" }}

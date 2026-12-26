@@ -3901,10 +3901,31 @@ async fn delete_messages_with_options_cmd(
                 continue;
             }
             if cf_temp_mail::is_cf_temp_mail_account(&acc) {
-                remote_errors.push(format!(
-                    "{}: Cloudflare 域名临时邮箱不支持通过 IMAP 直接删除云端原件，已仅清理本地记录",
-                    acc.email
-                ));
+                let remote_ids: Vec<String> = items
+                    .iter()
+                    .filter_map(|it| cf_temp_mail::parse_cf_mail_remote_id(&it.transport_id))
+                    .collect();
+                if !remote_ids.is_empty() {
+                    match cf_temp_mail::delete_remote_cf_temp_mails(
+                        &state.db,
+                        &state.paths,
+                        aid,
+                        &remote_ids,
+                    )
+                    .await
+                    {
+                        Ok(cnt) => {
+                            remote_deleted += cnt;
+                        }
+                        Err(e) => {
+                            state.logger.warn(format!(
+                                "[CF 临时邮] 联动删除远端邮件失败 ({}): {e}",
+                                acc.email
+                            ));
+                            remote_errors.push(format!("{}: {e}", acc.email));
+                        }
+                    }
+                }
                 continue;
             }
             let proxy = match state.route_resolver.resolve(&state.db, &acc) {
@@ -6729,7 +6750,10 @@ pub(crate) fn stage_and_spawn_windows_portable_updater(
         if entry.is_dir() {
             continue;
         }
-        let norm_name = entry.name().replace('\\', "/");
+        let Ok(raw_name) = entry.name() else {
+            continue;
+        };
+        let norm_name = raw_name.replace('\\', "/");
         let lower = norm_name.to_ascii_lowercase();
         if lower.ends_with("maildesk.exe") && !lower.contains("unins") && !lower.contains("setup") {
             let mut buf = Vec::with_capacity(entry.size() as usize);
@@ -6751,7 +6775,10 @@ pub(crate) fn stage_and_spawn_windows_portable_updater(
         if entry.is_dir() {
             continue;
         }
-        let norm_name = entry.name().replace('\\', "/");
+        let Ok(raw_name) = entry.name() else {
+            continue;
+        };
+        let norm_name = raw_name.replace('\\', "/");
         let (parent_dir, base_name) = match norm_name.rsplit_once('/') {
             Some((dir, base)) => (dir, base),
             None => ("", norm_name.as_str()),
@@ -8071,6 +8098,16 @@ fn delete_cf_temp_mail_address_cmd(
     Ok(snap)
 }
 
+#[tauri::command]
+fn export_cf_temp_mail_credentials_cmd(
+    state: State<'_, AppState>,
+    address_ids: Option<Vec<String>>,
+) -> Result<std::collections::HashMap<String, String>, String> {
+    state.ensure_unlocked()?;
+    ensure_cf_temp_mail_plugin_enabled(&state)?;
+    cf_temp_mail::export_cf_temp_mail_credentials(&state.db, address_ids.as_deref())
+}
+
 fn theme_native_bg_color(theme_id: &str) -> tauri::window::Color {
     match theme_id.trim().to_ascii_lowercase().as_str() {
         "sand" => tauri::window::Color(250, 245, 236, 255),
@@ -9062,6 +9099,7 @@ pub fn run() {
             import_cf_temp_mail_jwt_cmd,
             sync_cf_temp_mail_inbox_cmd,
             delete_cf_temp_mail_address_cmd,
+            export_cf_temp_mail_credentials_cmd,
         ])
         .run(tauri::generate_context!())
         .expect("运行 MailDesk Tauri 应用失败");
