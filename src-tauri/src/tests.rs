@@ -5643,6 +5643,7 @@ async fn round4_existing_account_test_then_save_rt_rotation_and_lru_client_pool(
         let _proxy_guard = UPSTREAM_PROXY_GLOBAL_TEST_LOCK
             .lock()
             .unwrap_or_else(|p| p.into_inner());
+        let _exclusive_pool = crate::net_proxy::acquire_exclusive_http_pool_for_test();
         set_global_upstream_proxy(false, "");
         clear_http_client_cache();
         assert_eq!(http_client_cache_len(), 0);

@@ -42,8 +42,43 @@ static HTTP_CLIENT_POOL: LazyLock<Mutex<LruCache<HttpClientCacheKey, reqwest::Cl
         ))
     });
 
+#[cfg(test)]
+static EXCLUSIVE_HTTP_POOL_TEST_TID: Mutex<Option<std::thread::ThreadId>> = Mutex::new(None);
+
+#[cfg(test)]
+fn is_http_pool_mutation_allowed_in_test() -> bool {
+    EXCLUSIVE_HTTP_POOL_TEST_TID
+        .lock()
+        .map(|g| g.map(|tid| tid == std::thread::current().id()).unwrap_or(true))
+        .unwrap_or(true)
+}
+
+#[cfg(test)]
+pub struct ExclusiveHttpPoolTestGuard;
+
+#[cfg(test)]
+impl Drop for ExclusiveHttpPoolTestGuard {
+    fn drop(&mut self) {
+        if let Ok(mut g) = EXCLUSIVE_HTTP_POOL_TEST_TID.lock() {
+            *g = None;
+        }
+    }
+}
+
+#[cfg(test)]
+pub fn acquire_exclusive_http_pool_for_test() -> ExclusiveHttpPoolTestGuard {
+    if let Ok(mut g) = EXCLUSIVE_HTTP_POOL_TEST_TID.lock() {
+        *g = Some(std::thread::current().id());
+    }
+    ExclusiveHttpPoolTestGuard
+}
+
 /// 清空有界 LRU `reqwest::Client` 连接池缓存（在修改全局前置代理或清理/重置代理池时自动触发）
 pub fn clear_http_client_cache() {
+    #[cfg(test)]
+    if !is_http_pool_mutation_allowed_in_test() {
+        return;
+    }
     if let Ok(mut guard) = HTTP_CLIENT_POOL.lock() {
         guard.clear();
     }
@@ -912,8 +947,14 @@ pub fn build_http_client_with_options(
         .map_err(|e| format!("构建 HTTP 客户端失败: {e}"))?;
 
     if let Some(key) = cache_key {
-        if let Ok(mut guard) = HTTP_CLIENT_POOL.lock() {
-            guard.put(key, client.clone());
+        #[cfg(test)]
+        let allow_put = is_http_pool_mutation_allowed_in_test();
+        #[cfg(not(test))]
+        let allow_put = true;
+        if allow_put {
+            if let Ok(mut guard) = HTTP_CLIENT_POOL.lock() {
+                guard.put(key, client.clone());
+            }
         }
     }
     Ok(client)
