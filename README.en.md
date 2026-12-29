@@ -11,6 +11,7 @@
 [![Latest Release](https://img.shields.io/github/v/release/17sho/MailDesk?style=flat-square&logo=github&label=Latest%20Release&color=2563eb)](https://github.com/17sho/MailDesk/releases/latest)
 [![Languages](https://img.shields.io/badge/i18n-8%20Languages-8b5cf6?style=flat-square&logo=googletranslate&logoColor=white)](#8-language-ui--keyboard-first-ergonomics)
 [![Local REST API](https://img.shields.io/badge/Local%20API-HTTP%20REST-0ea5e9?style=flat-square&logo=fastapi&logoColor=white)](docs/LOCAL_API.en.md)
+[![MCP Server](https://img.shields.io/badge/MCP-AI%20Agent%20Ready-6366f1?style=flat-square&logo=anthropic&logoColor=white)](docs/MCP.en.md)
 [![Plugin System](https://img.shields.io/badge/Plugins-Web%20Worker%20Sandbox-10b981?style=flat-square&logo=puzzle&logoColor=white)](docs/PLUGINS.en.md)
 [![CI Status](https://img.shields.io/github/actions/workflow/status/17sho/MailDesk/ci.yml?branch=main&style=flat-square&logo=githubactions&label=CI)](https://github.com/17sho/MailDesk/actions/workflows/ci.yml)
 [![Windows](https://img.shields.io/badge/Windows-10%20%7C%2011%20(x64)-0078d4?style=flat-square&logo=windows11&logoColor=white)](https://github.com/17sho/MailDesk/releases/latest)
@@ -18,7 +19,7 @@
 [![Linux](https://img.shields.io/badge/Linux-.deb%20%7C%20.rpm%20%7C%20AppImage-FCC624?style=flat-square&logo=linux&logoColor=black)](docs/LINUX.en.md)
 [![License](https://img.shields.io/badge/License-MIT-f59e0b?style=flat-square)](LICENSE)
 
-[📦 Download](#download) · [🖼️ Live Screenshots](#live-screenshots) · [✨ Core Features](#core-features) · [🔌 Local API Docs](docs/LOCAL_API.en.md) · [🧩 Plugin Dev Guide](docs/PLUGINS.en.md) · [🍎 macOS Guide](docs/MACOS.en.md) · [🐧 Linux Guide](docs/LINUX.en.md) · [📝 Changelog](CHANGELOG.en.md)
+[📦 Download](#download) · [🖼️ Live Screenshots](#live-screenshots) · [✨ Core Features](#core-features) · [🤖 MCP AI Guide](docs/MCP.en.md) · [🔌 Local API Docs](docs/LOCAL_API.en.md) · [🧩 Plugin Dev Guide](docs/PLUGINS.en.md) · [🍎 macOS Guide](docs/MACOS.en.md) · [🐧 Linux Guide](docs/LINUX.en.md) · [📝 Changelog](CHANGELOG.en.md)
 
 <br />
 
@@ -96,6 +97,7 @@ Powered by a 4-tier failover batch translation engine with split-resistant OTP t
 
 ### 🎯 Sub-Second Push, Local HTTP REST API, Smart Slicing & Mail Merge
 - **`IMAP IDLE` Push & `< 2ms` Tray Control Center**: Persistent push listeners copy incoming OTPs automatically (or press `Ctrl+Alt+C` globally from any window); pre-warmed Windows tray control card avoids overlapping the Win11 tray overflow flyout.
+- **Native Full-Access Dual-Transport `MCP (Model Context Protocol)` Server ([MCP AI Guide ➔](docs/MCP.en.md))**: Enabled out of the box across **Streamable HTTP (`/mcp`), Legacy SSE (`/mcp/sse`), native `stdio` (`MailDesk --mcp`), and `POST /api/v1/tool`**, exposing **33 full-access AI tools & 8 live resources** covering 100% of MailDesk (full credential read/export & account editing, live OAuth2 `access_token` minting, full-workspace sync, OTP extraction, proxy-routed activation-link clicking, `2FA TOTP`, binary attachments, email sending & Mail Merge, translation, Outlook cloud rules & Junk rescue, proxy pool management, Plugin Marketplace install/toggle, Cloudflare Temp-Mail & iCloud Hide My Email full control, Webhooks, Automation Rules, Settings, and `.mdbak` backups).
 - **Local `HTTP REST API` for Automation ([Full API Docs ➔](docs/LOCAL_API.en.md))**: Localhost-only `127.0.0.1:{port}` service (`Bearer` / `?token=` constant-time auth + `HTTP 423` PIN lock boundary) for Python/Playwright scripts to live-refresh & fetch OTPs/links (`/api/v1/code`), Catch-All sub-account codes, live `2FA TOTP` tokens (`/api/v1/totp`), and bulk-import accounts (`/api/v1/accounts/import`).
 - **2-Hop Dynamic Proxy Chaining & Load Rotation**: Supports `Local ➔ Global Upstream Proxy ➔ Account Landing Proxy` chaining, dynamic proxy provider API auto-refill mid-batch when per-IP account quotas fill up, and inline `email----pass----ip:port:user:pass` dedicated proxy binding.
 - **Visual Multi-Condition Filter & Round-Robin Mail Merge**: `AND / OR` filtering, zero-regex `"Before ~ After"` delimiter slicing, `$1..$N` multi-capture columns, batch attachment export, and SSRF-guarded silent link visiting; multi-sender Mail Merge with `CSV / TXT` imports, `{{email}}` / `{{column}}` / `{{rand6}}` macros, and automatic failed-only recipient retention for 1-click retries.
@@ -156,6 +158,7 @@ ops02@outlook.com----Pass123----198.51.100.12:1080:proxyUser:proxyPass
 
 ## Developer Documentation
 
+- 🤖 **[MCP (Model Context Protocol) AI Integration Guide](docs/MCP.en.md)** (Claude Desktop, Claude Code, Cursor, Windsurf & Cherry Studio setup)
 - 🔌 **[Local HTTP REST API Developer Guide](docs/LOCAL_API.en.md)** (`curl`, `Python`, and `Playwright` examples)
 - 🧩 **[Plugin Architecture & 5-Minute Custom Plugin Guide](docs/PLUGINS.en.md)** (`manifest.json`, `Web Worker` sandbox API & remote registries)
 - 🍎 **[macOS Build, Packaging & Migration Guide](docs/MACOS.en.md)**

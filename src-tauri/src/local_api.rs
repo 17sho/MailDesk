@@ -75,6 +75,86 @@ pub fn render_mail_merge_template(tpl: &str, row: &MailMergeRecipientRow) -> Str
     out
 }
 
+#[derive(Clone, Default)]
+pub(crate) struct McpHttpHub {
+    sse_sessions:
+        std::sync::Arc<Mutex<HashMap<String, tokio::sync::mpsc::UnboundedSender<String>>>>,
+    mcp_sessions: std::sync::Arc<Mutex<std::collections::VecDeque<String>>>,
+}
+
+impl McpHttpHub {
+    pub(crate) fn new() -> Self {
+        Self {
+            sse_sessions: std::sync::Arc::new(Mutex::new(HashMap::new())),
+            mcp_sessions: std::sync::Arc::new(Mutex::new(std::collections::VecDeque::new())),
+        }
+    }
+
+    pub(crate) fn clear(&self) {
+        if let Ok(mut g) = self.sse_sessions.lock() {
+            g.clear();
+        }
+        if let Ok(mut g) = self.mcp_sessions.lock() {
+            g.clear();
+        }
+    }
+
+    pub(crate) fn resolve_or_create_session(&self, provided: Option<&str>) -> String {
+        if let Some(existing) = provided.map(str::trim).filter(|s| !s.is_empty()) {
+            return existing.to_string();
+        }
+        let sid = uuid::Uuid::new_v4().to_string();
+        if let Ok(mut g) = self.mcp_sessions.lock() {
+            if g.len() >= 256 {
+                g.pop_front();
+            }
+            g.push_back(sid.clone());
+        }
+        sid
+    }
+
+    pub(crate) fn remove_session(&self, sid: &str) {
+        if let Ok(mut g) = self.sse_sessions.lock() {
+            g.remove(sid);
+        }
+        if let Ok(mut g) = self.mcp_sessions.lock() {
+            g.retain(|s| s != sid);
+        }
+    }
+
+    pub(crate) fn register_sse_session(
+        &self,
+    ) -> (String, tokio::sync::mpsc::UnboundedReceiver<String>) {
+        let sid = uuid::Uuid::new_v4().to_string();
+        let (tx, rx) = tokio::sync::mpsc::unbounded_channel();
+        if let Ok(mut g) = self.sse_sessions.lock() {
+            g.insert(sid.clone(), tx);
+        }
+        (sid, rx)
+    }
+
+    pub(crate) fn get_sse_sender(
+        &self,
+        sid: &str,
+    ) -> Option<tokio::sync::mpsc::UnboundedSender<String>> {
+        self.sse_sessions
+            .lock()
+            .ok()
+            .and_then(|g| g.get(sid).cloned())
+    }
+}
+
+struct SseSessionDropGuard {
+    hub: McpHttpHub,
+    session_id: String,
+}
+
+impl Drop for SseSessionDropGuard {
+    fn drop(&mut self) {
+        self.hub.remove_session(&self.session_id);
+    }
+}
+
 struct RuntimeSlot {
     running: bool,
     port: u16,
@@ -84,6 +164,7 @@ struct RuntimeSlot {
 
 pub struct LocalApiController {
     slot: Mutex<RuntimeSlot>,
+    pub(crate) mcp_hub: McpHttpHub,
 }
 
 impl Default for LocalApiController {
@@ -101,6 +182,7 @@ impl LocalApiController {
                 error: String::new(),
                 stop_tx: None,
             }),
+            mcp_hub: McpHttpHub::new(),
         }
     }
 
@@ -115,12 +197,16 @@ impl LocalApiController {
             running,
             port,
             base_url: format!("http://127.0.0.1:{port}"),
+            mcp_url: format!("http://127.0.0.1:{port}/mcp"),
+            mcp_sse_url: format!("http://127.0.0.1:{port}/mcp/sse"),
+            exe_path: crate::config::resolve_current_executable_display_path(),
             token: token.to_string(),
             error,
         }
     }
 
     pub fn stop(&self) {
+        self.mcp_hub.clear();
         if let Ok(mut g) = self.slot.lock() {
             if let Some(tx) = g.stop_tx.take() {
                 let _ = tx.send(true);
@@ -154,6 +240,7 @@ impl LocalApiController {
             g.port = target_port;
             g.error.clear();
         }
+        self.mcp_hub.clear();
 
         let (stop_tx, mut stop_rx) = watch::channel(false);
         if let Ok(mut g) = self.slot.lock() {
@@ -171,9 +258,9 @@ impl LocalApiController {
                         g.port = target_port;
                         g.error.clear();
                     }
-                    let line = st_ok
-                        .logger
-                        .info(format!("本地 HTTP API 服务已启动：http://127.0.0.1:{target_port}/api/v1"));
+                    let line = st_ok.logger.info(format!(
+                        "本地 HTTP API & MCP 服务已启动：http://127.0.0.1:{target_port}/api/v1 | MCP: http://127.0.0.1:{target_port}/mcp"
+                    ));
                     let _ = app_c.emit("log-line", line);
                     l
                 }
@@ -206,9 +293,10 @@ impl LocalApiController {
                     } => {
                         if let Some((stream, permit)) = accepted {
                             let req_app = app_c.clone();
+                            let conn_stop_rx = stop_rx.clone();
                             tokio::spawn(async move {
                                 let _permit = permit;
-                                let _ = handle_http_connection(stream, req_app).await;
+                                let _ = handle_http_connection(stream, req_app, conn_stop_rx).await;
                             });
                         }
                     }
@@ -481,7 +569,7 @@ impl Drop for ActiveFetchIdGuard {
 }
 
 /// 单账号互斥防重取件：若主界面正在同步该账号则等待单账号异步锁释放并复用最新结果，绝不并发双连竞争游标
-async fn run_exclusive_single_fetch(
+pub(crate) async fn run_exclusive_single_fetch(
     st: &AppState,
     ent: &crate::domain::EnterpriseSettings,
     acc: EmailAccount,
@@ -533,32 +621,43 @@ async fn run_exclusive_single_fetch(
     )
 }
 
-async fn write_http_response(
+fn build_cors_header_block(req_origin: Option<&str>) -> String {
+    match req_origin.filter(|o| is_trusted_loopback_origin(o)) {
+        Some(allowed) => format!(
+            "Access-Control-Allow-Origin: {allowed}\r\nVary: Origin\r\nAccess-Control-Allow-Headers: Authorization, Content-Type, X-MailDesk-Token, Mcp-Session-Id, MCP-Protocol-Version\r\nAccess-Control-Expose-Headers: Mcp-Session-Id\r\nAccess-Control-Allow-Methods: GET, POST, DELETE, OPTIONS\r\n"
+        ),
+        None => String::new(),
+    }
+}
+
+async fn write_http_response_with_headers(
     stream: &mut TcpStream,
     status_code: u16,
     content_type: &str,
     body: &[u8],
     req_origin: Option<&str>,
+    extra_headers: &[(&str, &str)],
 ) -> Result<(), String> {
     let reason = match status_code {
         200 => "OK",
+        202 => "Accepted",
         204 => "No Content",
         400 => "Bad Request",
         401 => "Unauthorized",
         403 => "Forbidden",
         404 => "Not Found",
+        405 => "Method Not Allowed",
         423 => "Locked",
         500 => "Internal Server Error",
         _ => "OK",
     };
-    let cors_headers = match req_origin.filter(|o| is_trusted_loopback_origin(o)) {
-        Some(allowed) => format!(
-            "Access-Control-Allow-Origin: {allowed}\r\nVary: Origin\r\nAccess-Control-Allow-Headers: Authorization, Content-Type, X-MailDesk-Token\r\nAccess-Control-Allow-Methods: GET, POST, OPTIONS\r\n"
-        ),
-        None => String::new(),
-    };
+    let cors_headers = build_cors_header_block(req_origin);
+    let mut custom_hdrs = String::new();
+    for (k, v) in extra_headers {
+        custom_hdrs.push_str(&format!("{k}: {v}\r\n"));
+    }
     let head = format!(
-        "HTTP/1.1 {status_code} {reason}\r\nContent-Type: {content_type}\r\nContent-Length: {}\r\n{cors_headers}Connection: close\r\n\r\n",
+        "HTTP/1.1 {status_code} {reason}\r\nContent-Type: {content_type}\r\nContent-Length: {}\r\n{cors_headers}{custom_hdrs}Connection: close\r\n\r\n",
         body.len()
     );
     stream
@@ -570,6 +669,16 @@ async fn write_http_response(
     }
     let _ = stream.flush().await;
     Ok(())
+}
+
+async fn write_http_response(
+    stream: &mut TcpStream,
+    status_code: u16,
+    content_type: &str,
+    body: &[u8],
+    req_origin: Option<&str>,
+) -> Result<(), String> {
+    write_http_response_with_headers(stream, status_code, content_type, body, req_origin, &[]).await
 }
 
 async fn write_json_response(
@@ -585,6 +694,20 @@ async fn write_json_response(
 pub(crate) fn build_locked_api_response(method: &str, path: &str) -> (u16, Value) {
     if method == "GET" && path == "/api/v1/health" {
         (200, json!({ "ok": true, "locked": true }))
+    } else if path.starts_with("/mcp") {
+        (
+            423,
+            json!({
+                "jsonrpc": "2.0",
+                "id": Value::Null,
+                "ok": false,
+                "locked": true,
+                "error": {
+                    "code": -32023,
+                    "message": "应用处于隐私锁屏状态，Local API & MCP 已临时锁定 (423 Locked)"
+                }
+            }),
+        )
     } else {
         (
             423,
@@ -597,7 +720,439 @@ pub(crate) fn build_locked_api_response(method: &str, path: &str) -> (u16, Value
     }
 }
 
-async fn handle_http_connection(mut stream: TcpStream, app: AppHandle) -> Result<(), String> {
+pub(crate) fn is_mcp_http_path(path: &str) -> bool {
+    matches!(path, "/mcp" | "/mcp/" | "/mcp/sse" | "/mcp/messages")
+}
+
+/// 处理 MCP 双 HTTP 传输协议：Streamable HTTP (`/mcp`) 与 Legacy HTTP+SSE (`/mcp/sse` + `/mcp/messages`)
+pub(crate) async fn dispatch_mcp_http_route(
+    stream: &mut TcpStream,
+    req: &ParsedHttpReq,
+    origin_opt: Option<&str>,
+    expected_token: &str,
+    engine: &crate::mcp::McpEngine,
+    hub: &McpHttpHub,
+    mut stop_rx: watch::Receiver<bool>,
+) -> Result<(), String> {
+    match (req.method.as_str(), req.path.as_str()) {
+        // ======================== Streamable HTTP (/mcp) ========================
+        ("POST", "/mcp" | "/mcp/") => {
+            let sid = hub.resolve_or_create_session(req.headers.get("mcp-session-id").map(|s| s.as_str()));
+            let body_str = String::from_utf8_lossy(&req.body);
+            match engine.handle_raw_json(&body_str).await {
+                None => {
+                    write_http_response_with_headers(
+                        stream,
+                        202,
+                        "text/plain; charset=utf-8",
+                        b"",
+                        origin_opt,
+                        &[("Mcp-Session-Id", sid.as_str())],
+                    )
+                    .await
+                }
+                Some(resp_val) => {
+                    let bytes = serde_json::to_vec(&resp_val).unwrap_or_else(|_| b"{}".to_vec());
+                    write_http_response_with_headers(
+                        stream,
+                        200,
+                        "application/json; charset=utf-8",
+                        &bytes,
+                        origin_opt,
+                        &[("Mcp-Session-Id", sid.as_str())],
+                    )
+                    .await
+                }
+            }
+        }
+
+        ("GET", "/mcp" | "/mcp/") => {
+            let wants_sse = req
+                .headers
+                .get("accept")
+                .map(|a| a.to_ascii_lowercase().contains("text/event-stream"))
+                .unwrap_or(false);
+            if wants_sse {
+                let sid = hub.resolve_or_create_session(
+                    req.headers.get("mcp-session-id").map(|s| s.as_str()),
+                );
+                let cors_headers = build_cors_header_block(origin_opt);
+                let head = format!(
+                    "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nCache-Control: no-cache\r\nConnection: keep-alive\r\nMcp-Session-Id: {sid}\r\n{cors_headers}\r\n: connected\n\n"
+                );
+                stream
+                    .write_all(head.as_bytes())
+                    .await
+                    .map_err(|e| e.to_string())?;
+                let _ = stream.flush().await;
+
+                let mut ticker = tokio::time::interval(Duration::from_secs(15));
+                ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+                let _ = ticker.tick().await;
+                let mut eof_buf = [0u8; 64];
+
+                loop {
+                    tokio::select! {
+                        biased;
+                        _ = stop_rx.changed() => {
+                            if *stop_rx.borrow() {
+                                break;
+                            }
+                        }
+                        read_res = stream.read(&mut eof_buf) => {
+                            if matches!(read_res, Ok(0) | Err(_)) {
+                                break;
+                            }
+                        }
+                        _ = ticker.tick() => {
+                            if stream.write_all(b": keep-alive\n\n").await.is_err() {
+                                break;
+                            }
+                            if stream.flush().await.is_err() {
+                                break;
+                            }
+                        }
+                    }
+                }
+                Ok(())
+            } else {
+                write_json_response(
+                    stream,
+                    200,
+                    json!({
+                        "ok": true,
+                        "name": "maildesk-mcp",
+                        "version": env!("CARGO_PKG_VERSION"),
+                        "protocol": "mcp",
+                        "supportedProtocolVersions": crate::mcp::SUPPORTED_MCP_PROTOCOL_VERSIONS,
+                        "endpoints": {
+                            "streamableHttp": "/mcp",
+                            "sse": "/mcp/sse",
+                            "messages": "/mcp/messages"
+                        }
+                    }),
+                    origin_opt,
+                )
+                .await
+            }
+        }
+
+        ("DELETE", "/mcp" | "/mcp/") => {
+            if let Some(sid) = req.headers.get("mcp-session-id") {
+                hub.remove_session(sid.trim());
+            }
+            write_http_response(stream, 204, "text/plain", b"", origin_opt).await
+        }
+
+        // ======================== Legacy HTTP+SSE (/mcp/sse + /mcp/messages) ========================
+        ("GET", "/mcp/sse") => {
+            let (sid, mut rx) = hub.register_sse_session();
+            let _guard = SseSessionDropGuard {
+                hub: hub.clone(),
+                session_id: sid.clone(),
+            };
+            let encoded_tok: String =
+                url::form_urlencoded::byte_serialize(expected_token.as_bytes()).collect();
+            let cors_headers = build_cors_header_block(origin_opt);
+            let first_frame = format!(
+                "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nCache-Control: no-cache\r\nConnection: keep-alive\r\nMcp-Session-Id: {sid}\r\n{cors_headers}\r\nevent: endpoint\ndata: /mcp/messages?sessionId={sid}&token={encoded_tok}\n\n"
+            );
+            stream
+                .write_all(first_frame.as_bytes())
+                .await
+                .map_err(|e| e.to_string())?;
+            let _ = stream.flush().await;
+
+            let mut ticker = tokio::time::interval(Duration::from_secs(15));
+            ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+            let _ = ticker.tick().await;
+            let mut eof_buf = [0u8; 64];
+
+            loop {
+                tokio::select! {
+                    biased;
+                    _ = stop_rx.changed() => {
+                        if *stop_rx.borrow() {
+                            break;
+                        }
+                    }
+                    maybe_msg = rx.recv() => {
+                        match maybe_msg {
+                            Some(json_line) => {
+                                let clean_line = json_line.replace(['\r', '\n'], "");
+                                let frame = format!("event: message\ndata: {clean_line}\n\n");
+                                if stream.write_all(frame.as_bytes()).await.is_err() {
+                                    break;
+                                }
+                                if stream.flush().await.is_err() {
+                                    break;
+                                }
+                            }
+                            None => break,
+                        }
+                    }
+                    read_res = stream.read(&mut eof_buf) => {
+                        if matches!(read_res, Ok(0) | Err(_)) {
+                            break;
+                        }
+                    }
+                    _ = ticker.tick() => {
+                        if stream.write_all(b": keep-alive\n\n").await.is_err() {
+                            break;
+                        }
+                        if stream.flush().await.is_err() {
+                            break;
+                        }
+                    }
+                }
+            }
+            Ok(())
+        }
+
+        ("POST", "/mcp/messages") => {
+            let sid_opt = req
+                .query
+                .get("sessionId")
+                .map(|s| s.trim())
+                .filter(|s| !s.is_empty());
+            let sse_tx_opt = sid_opt.and_then(|sid| hub.get_sse_sender(sid));
+            let body_str = String::from_utf8_lossy(&req.body);
+            let resp_opt = engine.handle_raw_json(&body_str).await;
+
+            if let Some(tx) = sse_tx_opt {
+                match resp_opt {
+                    Some(resp_val) => {
+                        let compact =
+                            serde_json::to_string(&resp_val).unwrap_or_else(|_| "{}".to_string());
+                        if tx.send(compact).is_ok() {
+                            write_http_response(
+                                stream,
+                                202,
+                                "text/plain; charset=utf-8",
+                                b"",
+                                origin_opt,
+                            )
+                            .await
+                        } else {
+                            write_json_response(stream, 200, resp_val, origin_opt).await
+                        }
+                    }
+                    None => {
+                        write_http_response(
+                            stream,
+                            202,
+                            "text/plain; charset=utf-8",
+                            b"",
+                            origin_opt,
+                        )
+                        .await
+                    }
+                }
+            } else {
+                // 未传或未找到活跃 SSE sessionId 时回退为直接 HTTP JSON 响应，兼顾无状态客户端容错
+                match resp_opt {
+                    Some(resp_val) => write_json_response(stream, 200, resp_val, origin_opt).await,
+                    None => {
+                        write_http_response(
+                            stream,
+                            202,
+                            "text/plain; charset=utf-8",
+                            b"",
+                            origin_opt,
+                        )
+                        .await
+                    }
+                }
+            }
+        }
+
+        _ => {
+            write_json_response(
+                stream,
+                405,
+                json!({ "ok": false, "error": "Method not allowed on MCP endpoint" }),
+                origin_opt,
+            )
+            .await
+        }
+    }
+}
+
+/// 供无窗口真实环回 TCP 集成测试复用的同源 MCP HTTP/SSE 连接处理器（完整覆盖 Origin 校验、OPTIONS 预检、Token 常量时间鉴权、423 锁屏拦截与 MCP 路由）
+#[cfg(test)]
+pub(crate) async fn handle_mcp_http_connection_for_test(
+    mut stream: TcpStream,
+    engine: crate::mcp::McpEngine,
+    hub: McpHttpHub,
+    expected_token: String,
+    is_locked: bool,
+    stop_rx: watch::Receiver<bool>,
+) -> Result<(), String> {
+    let req = match read_http_request(&mut stream).await {
+        Ok(r) => r,
+        Err(e) => {
+            if e != "连接已关闭" {
+                let _ = write_json_response(
+                    &mut stream,
+                    400,
+                    json!({ "ok": false, "error": e }),
+                    None,
+                )
+                .await;
+            }
+            return Err(e);
+        }
+    };
+    let origin_header = req.headers.get("origin").cloned();
+    let origin_opt = origin_header.as_deref();
+    if let Some(orig) = origin_opt {
+        if !is_trusted_loopback_origin(orig) {
+            return write_http_response(
+                &mut stream,
+                403,
+                "application/json; charset=utf-8",
+                br#"{"ok":false,"error":"Cross-origin browser request denied"}"#,
+                None,
+            )
+            .await;
+        }
+    }
+    if req.method == "OPTIONS" {
+        return write_http_response(&mut stream, 204, "text/plain", b"", origin_opt).await;
+    }
+
+    let provided_token = req
+        .headers
+        .get("authorization")
+        .and_then(|h| h.strip_prefix("Bearer ").or_else(|| h.strip_prefix("bearer ")))
+        .map(str::trim)
+        .or_else(|| req.headers.get("x-maildesk-token").map(|s| s.as_str()))
+        .or_else(|| req.query.get("token").map(|s| s.as_str()))
+        .unwrap_or("");
+
+    if !constant_time_token_eq(provided_token, expected_token.trim()) {
+        return write_json_response(
+            &mut stream,
+            401,
+            json!({ "ok": false, "error": "Unauthorized: invalid or missing API token" }),
+            origin_opt,
+        )
+        .await;
+    }
+
+    if is_locked {
+        let (status_code, payload) =
+            build_locked_api_response(req.method.as_str(), req.path.as_str());
+        return write_json_response(&mut stream, status_code, payload, origin_opt).await;
+    }
+
+    if is_mcp_http_path(&req.path) {
+        return dispatch_mcp_http_route(
+            &mut stream,
+            &req,
+            origin_opt,
+            expected_token.trim(),
+            &engine,
+            &hub,
+            stop_rx,
+        )
+        .await;
+    }
+
+    if req.method == "POST" && req.path == "/api/v1/tool" {
+        return dispatch_rest_tool_call(&mut stream, &req, origin_opt, &engine).await;
+    }
+
+    write_json_response(
+        &mut stream,
+        404,
+        json!({ "ok": false, "error": "Unknown endpoint" }),
+        origin_opt,
+    )
+    .await
+}
+
+/// 通用 REST 工具直调端点 `POST /api/v1/tool`：支持普通 HTTP 脚本直接执行全部 33 项 MCP 工具
+pub(crate) async fn dispatch_rest_tool_call(
+    stream: &mut TcpStream,
+    req: &ParsedHttpReq,
+    origin_opt: Option<&str>,
+    engine: &crate::mcp::McpEngine,
+) -> Result<(), String> {
+    let body_json: Value = match serde_json::from_slice::<Value>(&req.body) {
+        Ok(v) if v.is_object() => v,
+        Ok(_) => {
+            return write_json_response(
+                stream,
+                400,
+                json!({ "ok": false, "error": "请求体 JSON 必须为对象格式" }),
+                origin_opt,
+            )
+            .await;
+        }
+        Err(e) => {
+            return write_json_response(
+                stream,
+                400,
+                json!({ "ok": false, "error": format!("请求体 JSON 解析失败: {e}") }),
+                origin_opt,
+            )
+            .await;
+        }
+    };
+
+    let Some(tool_name) = body_json
+        .get("name")
+        .or_else(|| body_json.get("tool"))
+        .and_then(|v| v.as_str())
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    else {
+        return write_json_response(
+            stream,
+            400,
+            json!({ "ok": false, "error": "缺少工具名称字段 'name'（或别名 'tool'）" }),
+            origin_opt,
+        )
+        .await;
+    };
+
+    let args_map = match body_json
+        .get("arguments")
+        .or_else(|| body_json.get("args"))
+    {
+        None | Some(Value::Null) => serde_json::Map::new(),
+        Some(Value::Object(m)) => m.clone(),
+        Some(_) => {
+            return write_json_response(
+                stream,
+                400,
+                json!({ "ok": false, "error": "工具参数 'arguments' 必须为 JSON 对象" }),
+                origin_opt,
+            )
+            .await;
+        }
+    };
+
+    match engine.call_tool_rest(tool_name, &args_map).await {
+        Ok(payload) => write_json_response(stream, 200, payload, origin_opt).await,
+        Err((status_code, err_msg)) => {
+            write_json_response(
+                stream,
+                status_code,
+                json!({ "ok": false, "tool": tool_name, "error": err_msg }),
+                origin_opt,
+            )
+            .await
+        }
+    }
+}
+
+async fn handle_http_connection(
+    mut stream: TcpStream,
+    app: AppHandle,
+    stop_rx: watch::Receiver<bool>,
+) -> Result<(), String> {
     let req = match read_http_request(&mut stream).await {
         Ok(r) => r,
         Err(e) => {
@@ -667,6 +1222,26 @@ async fn handle_http_connection(mut stream: TcpStream, app: AppHandle) -> Result
         let (status_code, payload) =
             build_locked_api_response(req.method.as_str(), req.path.as_str());
         return write_json_response(&mut stream, status_code, payload, origin_opt).await;
+    }
+
+    if is_mcp_http_path(&req.path) {
+        let mcp_engine = crate::mcp::McpEngine::from_app(app.clone());
+        let hub = st.local_api.mcp_hub.clone();
+        return dispatch_mcp_http_route(
+            &mut stream,
+            &req,
+            origin_opt,
+            expected_token,
+            &mcp_engine,
+            &hub,
+            stop_rx,
+        )
+        .await;
+    }
+
+    if req.method == "POST" && req.path == "/api/v1/tool" {
+        let mcp_engine = crate::mcp::McpEngine::from_app(app.clone());
+        return dispatch_rest_tool_call(&mut stream, &req, origin_opt, &mcp_engine).await;
     }
 
     let hme_active = crate::plugins::is_icloud_hme_plugin_active(&st.db, &st.paths);
@@ -1262,7 +1837,7 @@ async fn handle_http_connection(mut stream: TcpStream, app: AppHandle) -> Result
                 404,
                 json!({
                     "ok": false,
-                    "error": "Unknown endpoint. Supported: GET /api/v1/ping, /api/v1/code, /api/v1/messages, /api/v1/accounts, /api/v1/totp, POST /api/v1/accounts/import, POST /api/v1/fetch"
+                    "error": "Unknown endpoint. Supported: GET /api/v1/ping, /api/v1/code, /api/v1/messages, /api/v1/accounts, /api/v1/totp, POST /api/v1/accounts/import, POST /api/v1/fetch, POST /api/v1/tool, MCP /mcp & /mcp/sse"
                 }),
                 origin_opt,
             )

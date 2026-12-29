@@ -237,9 +237,18 @@ const GUIDE_SECTIONS: GuideSectionSpec[] = [
         actionKey: "open_settings",
       },
       {
+        badge: "AI 智能体",
+        title: "MCP 协议接入（默认全开 · 33 项全权限工具 & 8 项资源）",
+        desc: "默认已开启 Streamable HTTP (/mcp)、SSE (/mcp/sse)、命令行 stdio (--mcp) 与通用直调接口 (/api/v1/tool)，全量开放 33 项全权限工具与 8 项资源（涵盖凭据读写、OAuth2 换票、收发信、激活链接自动点击、Outlook 规则、代理池、插件市场与云端别名全控），一键接入 Claude Desktop、Claude Code、Cursor、Windsurf 与 Cherry Studio，也可随时切回只读模式。",
+        codeSample:
+          "http://127.0.0.1:17880/mcp  |  POST http://127.0.0.1:17880/api/v1/tool  |  MailDesk --mcp",
+        actionLabel: "前往配置 MCP",
+        actionKey: "open_settings",
+      },
+      {
         badge: "自动化对接",
         title: "本地 HTTP 极速取码 API 服务",
-        desc: "在「设置 → 本地 API」开启后（仅监听本机 127.0.0.1 并受 Bearer Token 与锁屏保护），在任意账号或泛解析子号右键即可「复制专属取码 API 直链」供 Python / 自动化脚本调用。",
+        desc: "默认已开启（仅监听本机 127.0.0.1 并受 Bearer Token 与锁屏保护），在任意账号或泛解析子号右键即可「复制专属取码 API 直链」，也可通过 POST /api/v1/tool 让 Python / 自动化脚本直接调用全部 33 项 MCP 工具。",
         codeSample: "GET http://127.0.0.1:17880/api/v1/code?email=xxx&refresh=1",
       },
       {

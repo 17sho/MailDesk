@@ -11,6 +11,7 @@
 [![Latest Release](https://img.shields.io/github/v/release/17sho/MailDesk?style=flat-square&logo=github&label=Latest%20Release&color=2563eb)](https://github.com/17sho/MailDesk/releases/latest)
 [![Languages](https://img.shields.io/badge/i18n-8%20Languages-8b5cf6?style=flat-square&logo=googletranslate&logoColor=white)](#全球八国界面语言与高定主题)
 [![Local REST API](https://img.shields.io/badge/Local%20API-HTTP%20REST-0ea5e9?style=flat-square&logo=fastapi&logoColor=white)](docs/LOCAL_API.md)
+[![MCP Server](https://img.shields.io/badge/MCP-AI%20Agent%20Ready-6366f1?style=flat-square&logo=anthropic&logoColor=white)](docs/MCP.md)
 [![Plugin System](https://img.shields.io/badge/Plugins-Web%20Worker%20Sandbox-10b981?style=flat-square&logo=puzzle&logoColor=white)](docs/PLUGINS.md)
 [![CI Status](https://img.shields.io/github/actions/workflow/status/17sho/MailDesk/ci.yml?branch=main&style=flat-square&logo=githubactions&label=CI)](https://github.com/17sho/MailDesk/actions/workflows/ci.yml)
 [![Windows](https://img.shields.io/badge/Windows-10%20%7C%2011%20(x64)-0078d4?style=flat-square&logo=windows11&logoColor=white)](https://github.com/17sho/MailDesk/releases/latest)
@@ -18,7 +19,7 @@
 [![Linux](https://img.shields.io/badge/Linux-.deb%20%7C%20.rpm%20%7C%20AppImage-FCC624?style=flat-square&logo=linux&logoColor=black)](docs/LINUX.md)
 [![License](https://img.shields.io/badge/License-MIT-f59e0b?style=flat-square)](LICENSE)
 
-[📦 立即下载](#立即下载) · [🖼️ 实机界面演示](#实机界面演示) · [✨ 核心特性](#核心特性) · [🔌 本地 API 文档](docs/LOCAL_API.md) · [🧩 插件开发指南](docs/PLUGINS.md) · [🍎 macOS 指南](docs/MACOS.md) · [🐧 Linux 指南](docs/LINUX.md) · [📝 更新日志](CHANGELOG.md)
+[📦 立即下载](#立即下载) · [🖼️ 实机界面演示](#实机界面演示) · [✨ 核心特性](#核心特性) · [🤖 MCP 智能体接入](docs/MCP.md) · [🔌 本地 API 文档](docs/LOCAL_API.md) · [🧩 插件开发指南](docs/PLUGINS.md) · [🍎 macOS 指南](docs/MACOS.md) · [🐧 Linux 指南](docs/LINUX.md) · [📝 更新日志](CHANGELOG.md)
 
 <br />
 
@@ -96,6 +97,7 @@
 
 ### 🎯 秒级接码、本地自动化 REST API、智能截取与轮换群发
 - **`IMAP IDLE` 秒级推送与现代化托盘控制中心**：重点账号长连接实时接码自动写入剪贴板（或全局按 `Ctrl+Alt+C` 免切窗口盲复）；Windows 托盘右键 `< 2ms` 秒开圆角卡片控制面板（自动避让系统托盘溢出面板）。
+- **原生 `MCP (Model Context Protocol)` 全权限双通道 AI 智能体控制（[查看 MCP 接入指南 ➔](docs/MCP.md)）**：默认开箱即启用 **Streamable HTTP (`/mcp`)、Legacy SSE (`/mcp/sse`)、本地进程 `stdio` (`MailDesk --mcp`) 与通用工具直调 (`POST /api/v1/tool`)**，全量开放 **33 项高内聚 AI 工具与 8 项实时资源**（100% 覆盖明文凭据读写与全字段改号、OAuth2 换票取 `AccessToken`、全库并发收信、秒取验证码、代理隔离自动点击激活链接、`2FA TOTP`、附件提取、带附件发信与多号轮换群发、邮件翻译、Outlook 云端规则与捞垃圾箱、代理池动态补池测速、插件市场一键安装启停、Cloudflare 临时邮与 iCloud 隐藏别名全控，以及 Webhook / 自动化规则 / 系统设置 / 加密备份）。
 - **本地 `HTTP REST API` 自动化对接（[查看完整 API 文档 ➔](docs/LOCAL_API.md)）**：仅安全绑定 `127.0.0.1:{port}`（常量时间 `Bearer` 鉴权 + 锁屏 `423` 硬边界），一行请求实时刷信并秒取验证码/激活链接（`/api/v1/code`）、泛解析子号定向取码、实时 `2FA` 动态码（`/api/v1/totp`）及批量带代理导号（`/api/v1/accounts/import`）。
 - **二级链式动态代理池与单 IP 带载轮换**：支持 `本机 ➔ 全局前置中转代理 ➔ 账号落地代理` 二级串联、代理商动态 API 提取、单批次满载中途自动补池，以及 `邮箱----密码----IP:端口:账号:密码` 同行内联绑定专属代理。
 - **多条件可视化筛选、零正则截取与多发件号轮换群发**：筛选中心支持 `AND / OR` 组合、「前特征词 ~ 后特征词」免正则截取、正则多捕获组 `$1..$N` 分列、批量导出命中附件及代理隔离静默激活链接；写信工作台支持导入 `CSV / TXT` 名单多发件号轮换投递与 `{{email}}` / `{{列名}}` / `{{rand6}}` 变量宏（部分失败自动仅保留未成功收件人一键重试）。
@@ -159,6 +161,7 @@ ops02@outlook.com----Pass123----198.51.100.12:1080:proxyUser:proxyPass
 
 ## 开发者文档索引
 
+- 🤖 **[MCP (Model Context Protocol) AI 智能体双通道接入指南](docs/MCP.md)**（适配 Claude Desktop / Claude Code / Cursor / Windsurf / Cherry Studio）
 - 🔌 **[本地 HTTP REST API 自动化开发指南](docs/LOCAL_API.md)**（含 `curl` / `Python` / `Playwright` 接码与导号完整示例）
 - 🧩 **[插件系统架构与 5 分钟自定义插件开发指南](docs/PLUGINS.md)**（含 `manifest.json` 规范、`Web Worker` 沙箱接口与远程源格式）
 - 🍎 **[macOS 版编译打包与跨设备迁移指南](docs/MACOS.md)**

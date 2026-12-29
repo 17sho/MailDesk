@@ -9,6 +9,7 @@ pub mod icloud_hme;
 pub mod importer;
 pub mod local_api;
 pub mod mail_parser;
+pub mod mcp;
 pub mod net_proxy;
 pub mod oauth;
 pub mod outlook_helper;
@@ -334,7 +335,7 @@ fn map_bcp47_to_locale(lower: &str) -> &'static str {
     }
 }
 
-fn resolve_rust_locale(pref: &str) -> &'static str {
+pub(crate) fn resolve_rust_locale(pref: &str) -> &'static str {
     match pref {
         "zh-CN" => "zh-CN",
         "zh-TW" => "zh-TW",
@@ -348,7 +349,7 @@ fn resolve_rust_locale(pref: &str) -> &'static str {
     }
 }
 
-fn localized_window_title(locale: &str) -> &'static str {
+pub(crate) fn localized_window_title(locale: &str) -> &'static str {
     match locale {
         "zh-TW" => "MailDesk · 郵箱工作台",
         "en" => "MailDesk · Email Workspace",
@@ -408,7 +409,7 @@ pub(crate) fn format_tray_tooltip_summary_localized(
     full.chars().take(120).collect()
 }
 
-fn sanitize_enterprise_for_frontend(mut ent: EnterpriseSettings) -> EnterpriseSettings {
+pub(crate) fn sanitize_enterprise_for_frontend(mut ent: EnterpriseSettings) -> EnterpriseSettings {
     if !ent.app_lock_pin_hash.trim().is_empty() {
         ent.app_lock_pin_hash = "__PIN_CONFIGURED__".to_string();
     }
@@ -416,7 +417,7 @@ fn sanitize_enterprise_for_frontend(mut ent: EnterpriseSettings) -> EnterpriseSe
 }
 
 /// 动态刷新系统托盘悬停摘要与全部 5 项右键菜单多语言文案（锁屏状态下自动隐藏验证码明文）
-fn refresh_tray_dynamic_labels(app: &AppHandle) {
+pub(crate) fn refresh_tray_dynamic_labels(app: &AppHandle) {
     let st = app.state::<AppState>();
     let is_locked = st.app_locked.load(Ordering::SeqCst);
     let locale = st
@@ -574,14 +575,14 @@ fn now_epoch_ms() -> u64 {
         .unwrap_or(0)
 }
 
-fn is_dark_theme_id(theme_id: &str) -> bool {
+pub(crate) fn is_dark_theme_id(theme_id: &str) -> bool {
     matches!(
         theme_id.trim().to_ascii_lowercase().as_str(),
         "obsidian" | "aurora" | "amethyst" | "oled"
     )
 }
 
-fn build_tray_menu_state_payload(app: &AppHandle) -> TrayMenuStatePayload {
+pub(crate) fn build_tray_menu_state_payload(app: &AppHandle) -> TrayMenuStatePayload {
     let st = app.state::<AppState>();
     let ent = st.db.load_enterprise_settings();
     let ui = st.db.load_ui_preferences();
@@ -1280,7 +1281,7 @@ fn copy_latest_code_and_notify(app: &AppHandle, system_notify: bool) {
 }
 
 /// 解析本地任意 `.eml` 文件并封装为可直接送入前端沙箱阅读器的 MailMessageDetail
-fn parse_eml_path_to_detail(
+pub(crate) fn parse_eml_path_to_detail(
     eml_path: &Path,
     ent: &EnterpriseSettings,
 ) -> Result<MailMessageDetail, String> {
@@ -3357,6 +3358,15 @@ async fn fetch_single_account_quick_cmd(
 }
 
 /// 对单个账号执行轻量握手鉴权测活（零文件夹扫描、零邮件下载，自动分类存活/失效/风控/网络异常）
+pub(crate) async fn check_single_account_alive(
+    db: &Database,
+    route_resolver: &RouteResolver,
+    throttle: &ComplianceThrottle,
+    account: EmailAccount,
+) -> AccountAliveCheckItem {
+    probe_single_account_alive(db, route_resolver, throttle, account).await
+}
+
 async fn probe_single_account_alive(
     db: &Database,
     route_resolver: &RouteResolver,
@@ -3856,29 +3866,24 @@ fn delete_messages_cmd(
     Ok(n)
 }
 
-#[tauri::command]
-async fn delete_messages_with_options_cmd(
-    app: AppHandle,
-    state: State<'_, AppState>,
-    message_ids: Vec<i64>,
+pub(crate) async fn delete_messages_with_options_core(
+    db: &Database,
+    paths: &AppPaths,
+    logger: &AppLogger,
+    route_resolver: &RouteResolver,
+    message_ids: &[i64],
     delete_remote: bool,
     skip_tombstone: Option<bool>,
 ) -> Result<crate::domain::DeleteMessagesOutcome, String> {
-    state.ensure_unlocked()?;
     let remote_targets = if delete_remote {
-        state.db.collect_remote_delete_targets(&message_ids)?
+        db.collect_remote_delete_targets(message_ids)?
     } else {
         Vec::new()
     };
     let remote_requested = remote_targets.len();
 
     let allow_re_receive = !delete_remote && skip_tombstone.unwrap_or(false);
-    let local_deleted = state
-        .db
-        .delete_messages_with_tombstone_mode(&message_ids, allow_re_receive)?;
-    if local_deleted > 0 {
-        refresh_tray_dynamic_labels(&app);
-    }
+    let local_deleted = db.delete_messages_with_tombstone_mode(message_ids, allow_re_receive)?;
 
     let mut remote_deleted = 0usize;
     let mut remote_errors = Vec::new();
@@ -3890,7 +3895,7 @@ async fn delete_messages_with_options_cmd(
         }
 
         for (aid, items) in by_account {
-            let Ok(Some(acc)) = state.db.get_account(aid) else {
+            let Ok(Some(acc)) = db.get_account(aid) else {
                 continue;
             };
             if icloud_hme::is_icloud_hme_alias_account(&acc) {
@@ -3906,19 +3911,14 @@ async fn delete_messages_with_options_cmd(
                     .filter_map(|it| cf_temp_mail::parse_cf_mail_remote_id(&it.transport_id))
                     .collect();
                 if !remote_ids.is_empty() {
-                    match cf_temp_mail::delete_remote_cf_temp_mails(
-                        &state.db,
-                        &state.paths,
-                        aid,
-                        &remote_ids,
-                    )
-                    .await
+                    match cf_temp_mail::delete_remote_cf_temp_mails(db, paths, aid, &remote_ids)
+                        .await
                     {
                         Ok(cnt) => {
                             remote_deleted += cnt;
                         }
                         Err(e) => {
-                            state.logger.warn(format!(
+                            logger.warn(format!(
                                 "[CF 临时邮] 联动删除远端邮件失败 ({}): {e}",
                                 acc.email
                             ));
@@ -3928,7 +3928,7 @@ async fn delete_messages_with_options_cmd(
                 }
                 continue;
             }
-            let proxy = match state.route_resolver.resolve(&state.db, &acc) {
+            let proxy = match route_resolver.resolve(db, &acc) {
                 Ok(route) => route.proxy,
                 Err(e) => {
                     remote_errors.push(format!("{}: {e}", acc.email));
@@ -4009,6 +4009,31 @@ async fn delete_messages_with_options_cmd(
         remote_deleted,
         remote_errors,
     })
+}
+
+#[tauri::command]
+async fn delete_messages_with_options_cmd(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    message_ids: Vec<i64>,
+    delete_remote: bool,
+    skip_tombstone: Option<bool>,
+) -> Result<crate::domain::DeleteMessagesOutcome, String> {
+    state.ensure_unlocked()?;
+    let out = delete_messages_with_options_core(
+        &state.db,
+        &state.paths,
+        &state.logger,
+        &state.route_resolver,
+        &message_ids,
+        delete_remote,
+        skip_tombstone,
+    )
+    .await?;
+    if out.local_deleted > 0 {
+        refresh_tray_dynamic_labels(&app);
+    }
+    Ok(out)
 }
 
 #[tauri::command]
@@ -4304,9 +4329,10 @@ fn export_message_eml(
     fs::write(&target_path, synthetic.as_bytes()).map_err(|e| format!("写出 EML 文件失败: {e}"))
 }
 
-async fn deliver_single_draft_for_account(
-    app: &AppHandle,
-    state: &AppState,
+pub(crate) async fn deliver_single_draft_core(
+    db: &Database,
+    logger: &AppLogger,
+    route_resolver: &RouteResolver,
     acc: EmailAccount,
     draft: &OutgoingDraft,
 ) -> AccountSendOutcome {
@@ -4319,12 +4345,11 @@ async fn deliver_single_draft_for_account(
             detail: "只收虚拟邮箱账号（iCloud 隐藏别名 / Cloudflare 临时邮）不支持直接作为发件箱发送邮件".to_string(),
         };
     }
-    let route = match state.route_resolver.resolve(&state.db, &acc) {
+    let route = match route_resolver.resolve(db, &acc) {
         Ok(r) => r,
         Err(e) => {
-            state
-                .db
-                .record_audit("send", "proxy_unavailable", &e, Some(aid));
+            db.record_audit("send", "proxy_unavailable", &e, Some(aid));
+            logger.warn(format!("发件账号 {} 代理不可用: {e}", acc.email));
             return AccountSendOutcome {
                 account_id: aid,
                 email: acc.email,
@@ -4343,7 +4368,8 @@ async fn deliver_single_draft_for_account(
             let smtp_acc = acc.with_outlook_imap_defaults(None);
             let (s_st, s_det) = send_via_smtp(&smtp_acc, draft, route.proxy.as_ref()).await;
             if s_st.is_success() {
-                let _ = state.db.heal_account_transport(aid, &smtp_acc);
+                let _ = db.heal_account_transport(aid, &smtp_acc);
+                logger.info(format!("{} 发件通道已自动适配自愈为 SMTP OAuth2", acc.email));
                 (s_st, format!("{s_det}（已自动适配 SMTP OAuth2 通道）"))
             } else {
                 (g_st, format!("Graph ({g_det}) / SMTP ({s_det})"))
@@ -4369,14 +4395,14 @@ async fn deliver_single_draft_for_account(
             (s_st, s_det)
         }
     };
-    state.db.record_audit(
+    db.record_audit(
         "send",
         st.as_str(),
         &format!("{} status={} detail={det}", acc.email, st.as_str()),
         Some(aid),
     );
     if st.is_success() && aid > 0 {
-        let ent = state.db.load_enterprise_settings();
+        let ent = db.load_enterprise_settings();
         let plain = if !draft.text_body.trim().is_empty() {
             draft.text_body.clone()
         } else {
@@ -4419,15 +4445,36 @@ async fn deliver_single_draft_for_account(
             raw_eml: Vec::new(),
             eml_path: String::new(),
         };
-        let _ = state.db.save_local_sent_message_and_mark_read(aid, &sent_msg);
+        let _ = db.save_local_sent_message_and_mark_read(aid, &sent_msg);
     }
-    state.emit_log(app, "INFO", &format!("发件 {} -> {}", acc.email, det));
     AccountSendOutcome {
         account_id: aid,
         email: acc.email,
         status: st,
         detail: det,
     }
+}
+
+async fn deliver_single_draft_for_account(
+    app: &AppHandle,
+    state: &AppState,
+    acc: EmailAccount,
+    draft: &OutgoingDraft,
+) -> AccountSendOutcome {
+    let outcome = deliver_single_draft_core(
+        &state.db,
+        &state.logger,
+        &state.route_resolver,
+        acc,
+        draft,
+    )
+    .await;
+    state.emit_log(
+        app,
+        "INFO",
+        &format!("发件 {} -> {}", outcome.email, outcome.detail),
+    );
+    outcome
 }
 
 #[tauri::command]
@@ -5715,7 +5762,7 @@ pub(crate) fn is_account_token_refresh_due(acc: &EmailAccount, interval_hours: u
     }
 }
 
-async fn execute_single_account_token_refresh(
+pub(crate) async fn execute_single_account_token_refresh(
     db: &Database,
     route_resolver: &RouteResolver,
     throttle: &ComplianceThrottle,
@@ -5832,7 +5879,7 @@ async fn execute_single_account_token_refresh(
     }
 }
 
-async fn execute_batch_oauth_token_refresh(
+pub(crate) async fn execute_batch_oauth_token_refresh(
     db: Database,
     route_resolver: Arc<RouteResolver>,
     logger: Arc<AppLogger>,
@@ -6061,7 +6108,7 @@ fn list_webhooks(state: State<'_, AppState>) -> Result<Vec<WebhookConfig>, Strin
 }
 
 /// 标准化推送 URL，并在用户主动配置自建 HTTPS 域名时验证公网解析后自动登记进白名单
-fn prepare_and_authorize_webhook(
+pub(crate) fn prepare_and_authorize_webhook(
     db: &Database,
     mut webhook: WebhookConfig,
 ) -> Result<(WebhookConfig, Vec<String>), String> {
@@ -7368,7 +7415,7 @@ fn dir_bytes_and_count(dir: &Path) -> (u64, usize) {
     (bytes, count)
 }
 
-fn compute_storage_stats(paths: &AppPaths) -> StorageStats {
+pub(crate) fn compute_storage_stats(paths: &AppPaths) -> StorageStats {
     let mut db_bytes = 0u64;
     for suffix in ["", "-wal", "-shm"] {
         let mut p = paths.database.as_os_str().to_os_string();
@@ -7538,7 +7585,7 @@ fn get_plugin_workspace_cmd(
     plugins::get_plugin_workspace_snapshot(&state.db, &state.paths)
 }
 
-fn sync_after_plugin_lifecycle_change(app: &AppHandle, state: &AppState) {
+pub(crate) fn sync_after_plugin_lifecycle_change(app: &AppHandle, state: &AppState) {
     let _ = icloud_hme::reconcile_icloud_hme_to_maildesk_accounts(&state.db, &state.paths);
     let _ = cf_temp_mail::reconcile_cf_temp_mail_to_maildesk_accounts(&state.db, &state.paths);
     icloud_hme::sync_scheduler_with_persisted_state(
@@ -8219,7 +8266,7 @@ fn export_cf_temp_mail_credentials_cmd(
     cf_temp_mail::export_cf_temp_mail_credentials(&state.db, address_ids.as_deref())
 }
 
-fn theme_native_bg_color(theme_id: &str) -> tauri::window::Color {
+pub(crate) fn theme_native_bg_color(theme_id: &str) -> tauri::window::Color {
     match theme_id.trim().to_ascii_lowercase().as_str() {
         "sand" => tauri::window::Color(250, 245, 236, 255),
         "mint" => tauri::window::Color(241, 250, 246, 255),
@@ -8322,6 +8369,21 @@ pub(crate) fn should_disable_webkit_dmabuf_renderer(
     is_wayland || has_nvidia_driver
 }
 
+/// 存量数据库一次性迁移：首次升级到全量开放版时自动启用本地 API/MCP 读写能力并生成 Token（后续若用户在设置界面主动关闭则尊重用户选择）
+pub(crate) fn ensure_mcp_full_open_v1_migrated(db: &Database) {
+    if matches!(db.get_setting::<bool>("mcp_full_open_v1"), Ok(Some(true))) {
+        return;
+    }
+    let mut ent = db.load_enterprise_settings();
+    ent.local_api_enabled = true;
+    ent.mcp_allow_write = true;
+    if ent.local_api_token.trim().is_empty() {
+        ent.local_api_token = crate::local_api::generate_local_api_token();
+    }
+    let _ = db.save_enterprise_settings(&ent);
+    let _ = db.set_setting("mcp_full_open_v1", &true);
+}
+
 pub fn run() {
     #[cfg(target_os = "linux")]
     {
@@ -8352,6 +8414,11 @@ pub fn run() {
         }
     }
 
+    if mcp::has_mcp_stdio_cli_flag(&std::env::args().collect::<Vec<_>>()) {
+        mcp::run_stdio_mcp_cli();
+        return;
+    }
+
     let paths = AppPaths::resolve();
     if let Err(e) = paths.ensure() {
         eprintln!("MailDesk 数据目录初始化失败: {e}");
@@ -8378,6 +8445,7 @@ pub fn run() {
         eprintln!("MailDesk 数据库初始化失败: {e}");
         return;
     }
+    ensure_mcp_full_open_v1_migrated(&db);
     let _ = icloud_hme::reconcile_icloud_hme_to_maildesk_accounts(&db, &paths);
     let _ = cf_temp_mail::reconcile_cf_temp_mail_to_maildesk_accounts(&db, &paths);
 

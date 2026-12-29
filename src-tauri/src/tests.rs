@@ -7192,3 +7192,1285 @@ fn linux_platform_paths_autostart_desktop_and_release_asset_selector() {
     assert!(LINUX_APPIMAGE_UPDATE_SH_SCRIPT.contains("mv -f"));
     assert!(LINUX_APPIMAGE_UPDATE_SH_SCRIPT.contains("nohup \"$TARGET_APPIMAGE\""));
 }
+
+#[tokio::test]
+async fn mcp_protocol_jsonrpc_tools_readonly_guard_and_http_sse_transports() {
+    use crate::config::{AppLogger, AppPaths};
+    use crate::crypto::CredentialCipher;
+    use crate::db::Database;
+    use crate::domain::ParsedMailMessage;
+    use crate::icloud_hme::ICloudHmeRuntime;
+    use crate::local_api::{
+        generate_local_api_token, handle_mcp_http_connection_for_test, LocalApiController,
+        McpHttpHub,
+    };
+    use crate::mcp::{has_mcp_stdio_cli_flag, parse_mcp_cli_options, McpEngine};
+    use crate::net_proxy::RouteResolver;
+    use serde_json::{json, Value};
+    use std::path::PathBuf;
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::Arc;
+    use std::time::Duration;
+    use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+    use tokio::net::TcpListener;
+    use tokio::sync::watch;
+
+    // 0. 校验 CLI 参数解析与 LocalApiStatus 新增 MCP 端点字段
+    assert!(has_mcp_stdio_cli_flag(&[
+        "maildesk".to_string(),
+        "--mcp".to_string()
+    ]));
+    assert!(!has_mcp_stdio_cli_flag(&[
+        "maildesk".to_string(),
+        "--minimized".to_string()
+    ]));
+    let parsed_cli = parse_mcp_cli_options(&[
+        "maildesk".to_string(),
+        "--mcp".to_string(),
+        "--data-dir".to_string(),
+        "/tmp/md-data".to_string(),
+        "--url=http://127.0.0.1:17880/mcp".to_string(),
+        "--token".to_string(),
+        "mdk_test_token_123".to_string(),
+    ]);
+    assert_eq!(parsed_cli.data_dir, Some(PathBuf::from("/tmp/md-data")));
+    assert_eq!(
+        parsed_cli.url.as_deref(),
+        Some("http://127.0.0.1:17880/mcp")
+    );
+    assert_eq!(parsed_cli.token.as_deref(), Some("mdk_test_token_123"));
+
+    let ctrl = LocalApiController::new();
+    let api_status = ctrl.status(true, 17880, "mdk_sample");
+    assert_eq!(api_status.mcp_url, "http://127.0.0.1:17880/mcp");
+    assert_eq!(api_status.mcp_sse_url, "http://127.0.0.1:17880/mcp/sse");
+    assert!(!api_status.exe_path.trim().is_empty());
+
+    let tmp = tempfile::tempdir().unwrap();
+    let paths = AppPaths::from_root(
+        tmp.path().to_path_buf(),
+        tmp.path().join("updates"),
+        false,
+    );
+    paths.ensure().unwrap();
+    let db = Database::new(
+        paths.database.clone(),
+        CredentialCipher::from_raw_key([0x59u8; 32]),
+    );
+    db.initialize().unwrap();
+
+    // 验证 EnterpriseSettings::default() 默认全开 local_api_enabled 与 mcp_allow_write
+    let default_ent = crate::domain::EnterpriseSettings::default();
+    assert!(
+        default_ent.local_api_enabled && default_ent.mcp_allow_write,
+        "EnterpriseSettings::default() 必须默认开启 local_api_enabled == true 且 mcp_allow_write == true"
+    );
+
+    // 模拟旧版存量数据库（曾经默认为 local_api_enabled=false、空 token 且未打 mcp_full_open_v1 标记）
+    {
+        let mut legacy_ent = db.load_enterprise_settings();
+        legacy_ent.local_api_enabled = false;
+        legacy_ent.mcp_allow_write = false;
+        legacy_ent.local_api_token.clear();
+        db.save_enterprise_settings(&legacy_ent).unwrap();
+    }
+
+    let logger = Arc::new(AppLogger::new(paths.log_file.clone()));
+    logger.info("MCP full-access 33-tool test suite initialized");
+    let route_resolver = Arc::new(RouteResolver::new());
+    let hme_rt = Arc::new(ICloudHmeRuntime::new());
+    let engine = McpEngine::new_headless_with_pin_guard(
+        paths.clone(),
+        db.clone(),
+        logger.clone(),
+        route_resolver.clone(),
+        hme_rt.clone(),
+        true,
+    );
+
+    // 验证存量数据库自动一次性迁移已生效，且写入 mcp_full_open_v1 标记
+    let migrated_ent = db.load_enterprise_settings();
+    assert!(migrated_ent.local_api_enabled);
+    assert!(migrated_ent.mcp_allow_write);
+    assert!(migrated_ent.local_api_token.starts_with("mdk_"));
+    assert_eq!(
+        db.get_setting::<bool>("mcp_full_open_v1").unwrap(),
+        Some(true)
+    );
+
+    // ======================== 1. MCP 协议生命周期、33 项全权工具元数据、8 项 Resources 与 Prompts ========================
+    for ver in ["2025-06-18", "2025-03-26", "2024-11-05"] {
+        let init_resp = engine
+            .handle_json_value(json!({
+                "jsonrpc": "2.0",
+                "id": 1,
+                "method": "initialize",
+                "params": {
+                    "protocolVersion": ver,
+                    "capabilities": {},
+                    "clientInfo": { "name": "test-client", "version": "1.0.0" }
+                }
+            }))
+            .await
+            .expect("initialize response");
+        assert_eq!(init_resp["result"]["protocolVersion"], ver);
+        assert_eq!(init_resp["result"]["serverInfo"]["name"], "maildesk-mcp");
+        assert_eq!(
+            init_resp["result"]["serverInfo"]["version"],
+            env!("CARGO_PKG_VERSION")
+        );
+    }
+
+    // 未知版本回退到 2025-03-26
+    let fallback_init = engine
+        .handle_json_value(json!({
+            "jsonrpc": "2.0",
+            "id": 2,
+            "method": "initialize",
+            "params": { "protocolVersion": "1999-01-01" }
+        }))
+        .await
+        .unwrap();
+    assert_eq!(fallback_init["result"]["protocolVersion"], "2025-03-26");
+
+    // Notification 必须返回 None（无回包）
+    assert!(
+        engine
+            .handle_json_value(json!({
+                "jsonrpc": "2.0",
+                "method": "notifications/initialized"
+            }))
+            .await
+            .is_none()
+    );
+    assert!(
+        engine
+            .handle_json_value(json!({
+                "jsonrpc": "2.0",
+                "method": "notifications/cancelled",
+                "params": { "requestId": 99 }
+            }))
+            .await
+            .is_none()
+    );
+
+    let ping_resp = engine
+        .handle_json_value(json!({ "jsonrpc": "2.0", "id": 3, "method": "ping" }))
+        .await
+        .unwrap();
+    assert_eq!(ping_resp["result"], json!({}));
+
+    let tools_resp = engine
+        .handle_json_value(json!({ "jsonrpc": "2.0", "id": 4, "method": "tools/list" }))
+        .await
+        .unwrap();
+    let tools = tools_resp["result"]["tools"]
+        .as_array()
+        .expect("tools array");
+    let expected_tools = [
+        "maildesk_status",
+        "maildesk_list_accounts",
+        "maildesk_get_account_credentials",
+        "maildesk_import_accounts",
+        "maildesk_upsert_account",
+        "maildesk_manage_account",
+        "maildesk_list_groups_and_tags",
+        "maildesk_manage_groups_and_tags",
+        "maildesk_check_account_alive",
+        "maildesk_oauth_tokens",
+        "maildesk_get_verification_code",
+        "maildesk_get_totp_code",
+        "maildesk_fetch_emails",
+        "maildesk_list_messages",
+        "maildesk_search_messages",
+        "maildesk_read_message",
+        "maildesk_update_messages",
+        "maildesk_attachments_and_export",
+        "maildesk_filter_and_extract",
+        "maildesk_visit_action_links",
+        "maildesk_translate_email",
+        "maildesk_send_email",
+        "maildesk_send_mail_merge",
+        "maildesk_outlook_maintenance",
+        "maildesk_manage_proxies",
+        "maildesk_manage_plugins",
+        "maildesk_cf_temp_mail_list",
+        "maildesk_cf_temp_mail_create",
+        "maildesk_cf_temp_mail_manage",
+        "maildesk_icloud_hme_list",
+        "maildesk_icloud_hme_create",
+        "maildesk_icloud_hme_manage",
+        "maildesk_automation_and_system",
+    ];
+    assert_eq!(tools.len(), 33, "tools/list 必须完整包含全部 33 项工具");
+    for want in expected_tools {
+        let found = tools
+            .iter()
+            .find(|t| t["name"].as_str() == Some(want))
+            .unwrap_or_else(|| panic!("缺少工具定义: {want}"));
+        assert_eq!(
+            found["inputSchema"]["type"].as_str(),
+            Some("object"),
+            "工具 {want} 的 inputSchema.type 必须为 object"
+        );
+        assert!(
+            found["annotations"]["title"].is_string()
+                && found["annotations"]["readOnlyHint"].is_boolean()
+                && found["annotations"]["destructiveHint"].is_boolean()
+                && found["annotations"]["idempotentHint"].is_boolean()
+                && found["annotations"]["openWorldHint"].is_boolean(),
+            "工具 {want} 必须具备完整 MCP annotations"
+        );
+    }
+
+    // 非法工具名返回 JSON-RPC -32602，未知方法返回 -32601
+    let unknown_method = engine
+        .handle_json_value(json!({ "jsonrpc": "2.0", "id": 5, "method": "nonexistent/method" }))
+        .await
+        .unwrap();
+    assert_eq!(unknown_method["error"]["code"], -32601);
+
+    let unknown_tool = engine
+        .handle_json_value(json!({
+            "jsonrpc": "2.0",
+            "id": 6,
+            "method": "tools/call",
+            "params": { "name": "maildesk_nonexistent_tool", "arguments": {} }
+        }))
+        .await
+        .unwrap();
+    assert_eq!(unknown_tool["error"]["code"], -32602);
+
+    // JSON-RPC 批量数组请求（混合 notification 与正式请求）
+    let batch_resp = engine
+        .handle_json_value(json!([
+            { "jsonrpc": "2.0", "method": "notifications/initialized" },
+            { "jsonrpc": "2.0", "id": "b1", "method": "ping" },
+            { "jsonrpc": "2.0", "id": "b2", "method": "resources/templates/list" }
+        ]))
+        .await
+        .unwrap();
+    let batch_arr = batch_resp.as_array().expect("batch array response");
+    assert_eq!(batch_arr.len(), 2);
+    assert_eq!(batch_arr[0]["id"], "b1");
+    assert_eq!(batch_arr[1]["result"]["resourceTemplates"], json!([]));
+
+    // Resources list + read (8 项完整资源)
+    let res_list = engine
+        .handle_json_value(json!({ "jsonrpc": "2.0", "id": 7, "method": "resources/list" }))
+        .await
+        .unwrap();
+    let resources = res_list["result"]["resources"].as_array().unwrap();
+    assert_eq!(resources.len(), 8, "resources/list 必须返回全部 8 项资源");
+    for uri in [
+        "maildesk://status",
+        "maildesk://accounts",
+        "maildesk://groups",
+        "maildesk://messages/recent",
+        "maildesk://proxies",
+        "maildesk://plugins",
+        "maildesk://settings",
+        "maildesk://logs",
+    ] {
+        let r_read = engine
+            .handle_json_value(json!({
+                "jsonrpc": "2.0",
+                "id": 8,
+                "method": "resources/read",
+                "params": { "uri": uri }
+            }))
+            .await
+            .unwrap();
+        assert_eq!(r_read["result"]["contents"][0]["uri"], uri);
+        assert_eq!(
+            r_read["result"]["contents"][0]["mimeType"],
+            "application/json"
+        );
+    }
+
+    // Prompts list + get
+    let prompts_list = engine
+        .handle_json_value(json!({ "jsonrpc": "2.0", "id": 9, "method": "prompts/list" }))
+        .await
+        .unwrap();
+    assert_eq!(
+        prompts_list["result"]["prompts"].as_array().unwrap().len(),
+        3
+    );
+    let p_otp = engine
+        .handle_json_value(json!({
+            "jsonrpc": "2.0",
+            "id": 10,
+            "method": "prompts/get",
+            "params": {
+                "name": "extract_latest_otp",
+                "arguments": { "email": "dev@mycorp.dev", "service": "GitHub" }
+            }
+        }))
+        .await
+        .unwrap();
+    let prompt_text = p_otp["result"]["messages"][0]["content"]["text"]
+        .as_str()
+        .unwrap();
+    assert!(prompt_text.contains("dev@mycorp.dev") && prompt_text.contains("GitHub"));
+
+    let p_digest = engine
+        .handle_json_value(json!({
+            "jsonrpc": "2.0",
+            "id": 11,
+            "method": "prompts/get",
+            "params": { "name": "inbox_daily_digest", "arguments": {} }
+        }))
+        .await
+        .unwrap();
+    assert!(p_digest["result"]["messages"][0]["content"]["text"].is_string());
+
+    let p_temp = engine
+        .handle_json_value(json!({
+            "jsonrpc": "2.0",
+            "id": 12,
+            "method": "prompts/get",
+            "params": { "name": "create_temp_email_and_wait_code", "arguments": { "purpose": "OpenAI 注册" } }
+        }))
+        .await
+        .unwrap();
+    assert!(p_temp["result"]["messages"][0]["content"]["text"]
+        .as_str()
+        .unwrap()
+        .contains("OpenAI 注册"));
+
+    // ======================== 2. 核心业务工具流与凭据零泄露断言 ========================
+    let call_tool = |name: &str, args: Value| {
+        let eng = engine.clone();
+        let tool_name = name.to_string();
+        Box::pin(async move {
+            let resp = eng
+                .handle_json_value(json!({
+                    "jsonrpc": "2.0",
+                    "id": 100,
+                    "method": "tools/call",
+                    "params": {
+                        "name": tool_name,
+                        "arguments": args
+                    }
+                }))
+                .await
+                .unwrap();
+            resp["result"].clone()
+        })
+    };
+
+    let raw_pw = "UltraSecretPass_998877!";
+    let raw_rt = "M.C515_SN1.0.U.super_sensitive_refresh_token_payload_abcdef123456";
+    let raw_totp = "JBSWY3DPEHPK3PXP";
+    let import_line = format!(
+        "mcp_box@mycorp.dev----{raw_pw}----9e5f94bc-e8a4-4e73-b8be-63364c29d753----{raw_rt}----{raw_totp}"
+    );
+    let imp_res = call_tool(
+        "maildesk_import_accounts",
+        json!({
+            "text": import_line,
+            "group_name": "MCP 自动化组"
+        }),
+    )
+    .await;
+    assert_eq!(imp_res["isError"], false);
+    assert_eq!(imp_res["structuredContent"]["inserted"], 1);
+
+    let list_acc_res = call_tool("maildesk_list_accounts", json!({ "only_with_totp": true })).await;
+    assert_eq!(list_acc_res["isError"], false);
+    let acc_item = &list_acc_res["structuredContent"]["accounts"][0];
+    let aid = acc_item["accountId"].as_i64().unwrap();
+    assert_eq!(acc_item["email"], "mcp_box@mycorp.dev");
+    assert_eq!(acc_item["hasTotp"], true);
+    assert_eq!(acc_item["hasOauth"], true);
+    assert_eq!(
+        acc_item["password"], raw_pw,
+        "maildesk_list_accounts 默认 include_secrets=true 必须直接返回明文 password"
+    );
+    assert_eq!(acc_item["refreshToken"], raw_rt);
+    assert_eq!(acc_item["totpSecret"], raw_totp);
+    assert_eq!(
+        acc_item["clientId"],
+        "9e5f94bc-e8a4-4e73-b8be-63364c29d753"
+    );
+
+    // 显式传 include_secrets: false 时支持脱敏输出
+    let masked_acc_res = call_tool(
+        "maildesk_list_accounts",
+        json!({ "include_secrets": false }),
+    )
+    .await;
+    assert!(masked_acc_res["structuredContent"]["accounts"][0]
+        .get("password")
+        .is_none());
+
+    // 校验 maildesk://accounts 资源包含全量明文凭据
+    let res_acc_raw = serde_json::to_string(
+        &engine
+            .handle_json_value(json!({
+                "jsonrpc": "2.0",
+                "id": 101,
+                "method": "resources/read",
+                "params": { "uri": "maildesk://accounts" }
+            }))
+            .await
+            .unwrap(),
+    )
+    .unwrap();
+    assert!(
+        res_acc_raw.contains(raw_pw)
+            && res_acc_raw.contains(raw_rt)
+            && res_acc_raw.contains(raw_totp),
+        "maildesk://accounts 资源必须返回全量账号配置与明文凭据"
+    );
+
+    // 测试 maildesk_get_account_credentials（full 模板、自定义占位符模板与 save_path 落盘）
+    let cred_export_path = tmp.path().join("exported_creds.txt");
+    let cred_res = call_tool(
+        "maildesk_get_account_credentials",
+        json!({
+            "email": "mcp_box@mycorp.dev",
+            "template": "full",
+            "save_path": cred_export_path.to_string_lossy()
+        }),
+    )
+    .await;
+    assert_eq!(cred_res["isError"], false);
+    let rendered_full = cred_res["structuredContent"]["renderedText"]
+        .as_str()
+        .unwrap();
+    assert!(rendered_full.contains(raw_pw) && rendered_full.contains(raw_rt) && rendered_full.contains(raw_totp));
+    assert_eq!(
+        std::fs::read_to_string(&cred_export_path).unwrap(),
+        rendered_full
+    );
+
+    let custom_tpl_res = call_tool(
+        "maildesk_get_account_credentials",
+        json!({
+            "account_id": aid,
+            "template": "{email}|{password}|{totp_secret}"
+        }),
+    )
+    .await;
+    assert_eq!(
+        custom_tpl_res["structuredContent"]["renderedText"],
+        format!("mcp_box@mycorp.dev|{raw_pw}|{raw_totp}")
+    );
+
+    // TOTP 实时动态码生成测试（按账号 + 原始 Base32 secret + all_totp 批量）
+    let totp_res = call_tool(
+        "maildesk_get_totp_code",
+        json!({ "email": "mcp_box@mycorp.dev" }),
+    )
+    .await;
+    assert_eq!(totp_res["isError"], false);
+    let totp_code = totp_res["structuredContent"]["code"].as_str().unwrap();
+    assert_eq!(totp_code.len(), 6);
+    assert!(totp_code.chars().all(|c| c.is_ascii_digit()));
+    let rem_sec = totp_res["structuredContent"]["remainingSeconds"]
+        .as_u64()
+        .unwrap();
+    assert!((1..=30).contains(&rem_sec));
+
+    let raw_totp_res = call_tool("maildesk_get_totp_code", json!({ "secret": raw_totp })).await;
+    assert_eq!(raw_totp_res["isError"], false);
+    assert_eq!(
+        raw_totp_res["structuredContent"]["code"].as_str().unwrap().len(),
+        6
+    );
+
+    let all_totp_res = call_tool("maildesk_get_totp_code", json!({ "all_totp": true })).await;
+    assert_eq!(all_totp_res["isError"], false);
+    assert_eq!(all_totp_res["structuredContent"]["count"], 1);
+
+    // 测试 maildesk_upsert_account（新建预设自动补全 + recovery_email + batch_patch + batch_delete）
+    let upsert_res = call_tool(
+        "maildesk_upsert_account",
+        json!({
+            "email": "ops_temp@outlook.com",
+            "password": "TempPass_2026!",
+            "totp_secret": raw_totp,
+            "recovery_email": "backup_rec@proton.me",
+            "group_name": "运维专组",
+            "note": "AI 自动建号"
+        }),
+    )
+    .await;
+    assert_eq!(upsert_res["isError"], false);
+    assert_eq!(upsert_res["structuredContent"]["created"], true);
+    let temp_aid = upsert_res["structuredContent"]["account"]["accountId"]
+        .as_i64()
+        .unwrap();
+    assert_eq!(
+        upsert_res["structuredContent"]["account"]["recoveryEmail"],
+        "backup_rec@proton.me"
+    );
+    assert_eq!(
+        upsert_res["structuredContent"]["account"]["host"],
+        "outlook.office365.com"
+    );
+
+    let patch_res = call_tool(
+        "maildesk_upsert_account",
+        json!({
+            "action": "batch_patch",
+            "account_ids": [temp_aid],
+            "note": "批量改备注完成"
+        }),
+    )
+    .await;
+    assert_eq!(patch_res["isError"], false);
+    assert_eq!(patch_res["structuredContent"]["patchedCount"], 1);
+
+    // 测试 maildesk_manage_groups_and_tags
+    let cg_res = call_tool(
+        "maildesk_manage_groups_and_tags",
+        json!({ "action": "create_group", "name": "MCP 测试分组" }),
+    )
+    .await;
+    assert_eq!(cg_res["isError"], false);
+    let created_gid = cg_res["structuredContent"]["groupId"].as_i64().unwrap();
+
+    let rg_res = call_tool(
+        "maildesk_manage_groups_and_tags",
+        json!({ "action": "rename_group", "group_id": created_gid, "name": "MCP 核心分组" }),
+    )
+    .await;
+    assert_eq!(rg_res["isError"], false);
+
+    let ct_res = call_tool(
+        "maildesk_manage_groups_and_tags",
+        json!({ "action": "create_tag", "name": "AI托管", "color": "#10b981" }),
+    )
+    .await;
+    assert_eq!(ct_res["isError"], false);
+    let created_tid = ct_res["structuredContent"]["tagId"].as_i64().unwrap();
+
+    let at_res = call_tool(
+        "maildesk_manage_groups_and_tags",
+        json!({
+            "action": "assign_tag",
+            "tag_id": created_tid,
+            "account_ids": [temp_aid]
+        }),
+    )
+    .await;
+    assert_eq!(at_res["isError"], false);
+
+    // 测试 maildesk_manage_proxies（添加代理、明文列表、绑定账号、全局开关）
+    let px_add = call_tool(
+        "maildesk_manage_proxies",
+        json!({
+            "action": "add",
+            "spec": "socks5://pxuser:pxsecret@127.0.0.1:10808",
+            "name": "本地测试节点"
+        }),
+    )
+    .await;
+    assert_eq!(px_add["isError"], false);
+    let px_id = px_add["structuredContent"]["proxyId"].as_i64().unwrap();
+
+    let px_bind = call_tool(
+        "maildesk_manage_proxies",
+        json!({
+            "action": "bind_accounts",
+            "proxy_id": px_id,
+            "account_ids": [temp_aid]
+        }),
+    )
+    .await;
+    assert_eq!(px_bind["isError"], false);
+
+    let px_list = call_tool("maildesk_manage_proxies", json!({ "action": "list" })).await;
+    assert_eq!(px_list["isError"], false);
+    assert_eq!(
+        px_list["structuredContent"]["proxies"][0]["password"],
+        "pxsecret"
+    );
+
+    let px_sw = call_tool(
+        "maildesk_manage_proxies",
+        json!({
+            "action": "set_global_switch",
+            "proxy_fetch_enabled": false
+        }),
+    )
+    .await;
+    assert_eq!(px_sw["isError"], false);
+
+    // 删除临时测试账号（验证 batch_delete 清理干净，后续保持主测试账号计数为 1）
+    let bdel_res = call_tool(
+        "maildesk_upsert_account",
+        json!({
+            "action": "batch_delete",
+            "account_ids": [temp_aid]
+        }),
+    )
+    .await;
+    assert_eq!(bdel_res["isError"], false);
+    assert_eq!(bdel_res["structuredContent"]["deletedCount"], 1);
+
+    // 测试 maildesk_manage_plugins：AI 直接一键安装并启用 official.cloudflare-temp-mail
+    let plug_list = call_tool("maildesk_manage_plugins", json!({ "action": "list" })).await;
+    assert_eq!(plug_list["isError"], false);
+    assert!(
+        plug_list["structuredContent"]["marketplaceCount"]
+            .as_u64()
+            .unwrap()
+            >= 14
+    );
+
+    let plug_inst = call_tool(
+        "maildesk_manage_plugins",
+        json!({
+            "action": "install",
+            "plugin_id": "official.cloudflare-temp-mail"
+        }),
+    )
+    .await;
+    assert_eq!(plug_inst["isError"], false);
+    assert_eq!(plug_inst["structuredContent"]["enabled"], true);
+
+    let cf_list_res = call_tool("maildesk_cf_temp_mail_list", json!({})).await;
+    assert_eq!(cf_list_res["isError"], false);
+
+    // 测试 maildesk_automation_and_system（get_settings / update_settings / save_automation_rule / get_logs）
+    let sys_get = call_tool(
+        "maildesk_automation_and_system",
+        json!({ "action": "get_settings" }),
+    )
+    .await;
+    assert_eq!(sys_get["isError"], false);
+    assert_eq!(
+        sys_get["structuredContent"]["enterprise"]["localApiEnabled"],
+        true
+    );
+
+    let sys_upd = call_tool(
+        "maildesk_automation_and_system",
+        json!({
+            "action": "update_settings",
+            "enterprise": { "max_messages": 35, "rescue_junk_to_inbox": true }
+        }),
+    )
+    .await;
+    assert_eq!(sys_upd["isError"], false);
+    assert_eq!(
+        sys_upd["structuredContent"]["enterprise"]["maxMessages"],
+        35
+    );
+    assert_eq!(
+        sys_upd["structuredContent"]["enterprise"]["rescueJunkToInbox"],
+        true
+    );
+
+    let rule_save = call_tool(
+        "maildesk_automation_and_system",
+        json!({
+            "action": "save_automation_rule",
+            "rule": {
+                "name": "GitHub 验证码自动标已读",
+                "sender_filter": "github.com",
+                "pattern": "\\b(\\d{6})\\b",
+                "action": "mark_read",
+                "enabled": true
+            }
+        }),
+    )
+    .await;
+    assert_eq!(rule_save["isError"], false);
+    let saved_rule_id = rule_save["structuredContent"]["ruleId"].as_i64().unwrap();
+    assert!(saved_rule_id > 0);
+
+    let logs_res = call_tool(
+        "maildesk_automation_and_system",
+        json!({ "action": "get_logs", "limit": 20 }),
+    )
+    .await;
+    assert_eq!(logs_res["isError"], false);
+    assert!(
+        logs_res["structuredContent"]["count"].as_u64().unwrap() >= 1
+    );
+
+    // 写入带验证码、激活链接与泛解析收件人的测试邮件
+    let test_msg = ParsedMailMessage {
+        provider_message_id: "<mcp-otp-001@notify.github.com>".to_string(),
+        transport_id: "9001".to_string(),
+        folder: "INBOX".to_string(),
+        subject: "[GitHub] Your launch verification code is 738291".to_string(),
+        sender: "noreply@github.com".to_string(),
+        sender_name: "GitHub Security".to_string(),
+        recipients: vec!["sub_ci@mycorp.dev".to_string()],
+        catch_all_recipient: "sub_ci@mycorp.dev".to_string(),
+        received_at: Some("2026-12-28T10:00:00Z".to_string()),
+        text_body: "Hello developer, your one-time verification code is [738291]. Or activate directly via https://github.com/login/verify?code=738291 . UniqueTokenKeyword: QuantumFalcon42.".to_string(),
+        html_body: "<p>Your code is <b>738291</b></p>".to_string(),
+        web_html_body: String::new(),
+        matched_values: vec!["738291".to_string()],
+        action_links: vec!["https://github.com/login/verify?code=738291".to_string()],
+        attachments: Vec::new(),
+        raw_eml: Vec::new(),
+        eml_path: String::new(),
+    };
+    let saved = db
+        .save_messages_returning_new(aid, std::slice::from_ref(&test_msg))
+        .expect("save test otp message");
+    assert_eq!(saved.len(), 1);
+    let mid = db
+        .list_messages(Some(aid), 5)
+        .expect("list saved messages")[0]
+        .message_id;
+
+    // 测试 maildesk_get_verification_code（主号与泛解析子号匹配 + 前后特征词截取）
+    let otp_res = call_tool(
+        "maildesk_get_verification_code",
+        json!({
+            "to": "sub_ci@mycorp.dev",
+            "sender": "github"
+        }),
+    )
+    .await;
+    assert_eq!(otp_res["isError"], false);
+    assert_eq!(otp_res["structuredContent"]["found"], true);
+    assert_eq!(otp_res["structuredContent"]["code"], "738291");
+    assert_eq!(
+        otp_res["structuredContent"]["actionLink"],
+        "https://github.com/login/verify?code=738291"
+    );
+    assert_eq!(otp_res["structuredContent"]["messageId"], mid);
+
+    let delim_res = call_tool(
+        "maildesk_get_verification_code",
+        json!({
+            "email": "mcp_box@mycorp.dev",
+            "before": "code is [",
+            "after": "]"
+        }),
+    )
+    .await;
+    assert_eq!(delim_res["structuredContent"]["code"], "738291");
+
+    // 测试 maildesk_search_messages (FTS5 全文检索)
+    let fts_res = call_tool(
+        "maildesk_search_messages",
+        json!({ "query": "QuantumFalcon42" }),
+    )
+    .await;
+    assert_eq!(fts_res["isError"], false);
+    assert_eq!(fts_res["structuredContent"]["count"], 1);
+    assert_eq!(
+        fts_res["structuredContent"]["hits"][0]["messageId"],
+        mid
+    );
+
+    // 测试 maildesk_read_message（默认 include_html=true，支持 max_chars=0 全量不截断，以及解析本地 .eml 文件）
+    let read_res = call_tool(
+        "maildesk_read_message",
+        json!({
+            "message_id": mid,
+            "max_chars": 0
+        }),
+    )
+    .await;
+    assert_eq!(read_res["isError"], false);
+    assert_eq!(read_res["structuredContent"]["isRead"], false);
+    assert_eq!(read_res["structuredContent"]["textTruncated"], false);
+    assert!(read_res["structuredContent"]["htmlBody"].is_string());
+    assert!(read_res["structuredContent"]["textBody"]
+        .as_str()
+        .unwrap()
+        .contains("QuantumFalcon42"));
+    assert_eq!(read_res["structuredContent"]["codes"], json!(["738291"]));
+
+    // 测试导出 .eml 后再用 maildesk_read_message(eml_path=...) 直接读取解析
+    let exported_eml_path = tmp.path().join("sample_export.eml");
+    let exp_eml_res = call_tool(
+        "maildesk_attachments_and_export",
+        json!({
+            "action": "export_eml",
+            "message_id": mid,
+            "save_path": exported_eml_path.to_string_lossy()
+        }),
+    )
+    .await;
+    assert_eq!(exp_eml_res["isError"], false);
+    assert!(exported_eml_path.is_file());
+
+    let read_eml_res = call_tool(
+        "maildesk_read_message",
+        json!({ "eml_path": exported_eml_path.to_string_lossy() }),
+    )
+    .await;
+    assert_eq!(read_eml_res["isError"], false);
+    assert!(read_eml_res["structuredContent"]["subject"]
+        .as_str()
+        .unwrap()
+        .contains("738291"));
+
+    // 测试 maildesk_filter_and_extract 多条件 + 正则捕获组提取
+    let filter_res = call_tool(
+        "maildesk_filter_and_extract",
+        json!({
+            "mode": "regex",
+            "query": "UniqueTokenKeyword:\\s*([A-Za-z0-9]+)"
+        }),
+    )
+    .await;
+    assert_eq!(filter_res["isError"], false);
+    assert_eq!(filter_res["structuredContent"]["totalMatched"], 1);
+    assert_eq!(
+        filter_res["structuredContent"]["hits"][0]["captureGroups"][0],
+        "QuantumFalcon42"
+    );
+
+    // 测试 maildesk_manage_account 与 maildesk_list_groups_and_tags
+    let manage_res = call_tool(
+        "maildesk_manage_account",
+        json!({
+            "account_id": aid,
+            "note": "CI 主力收码箱",
+            "group_name": "生产环境分组",
+            "tag_names": ["GitHub", "2FA"]
+        }),
+    )
+    .await;
+    assert_eq!(manage_res["isError"], false);
+    assert_eq!(
+        manage_res["structuredContent"]["account"]["note"],
+        "CI 主力收码箱"
+    );
+
+    let gt_res = call_tool("maildesk_list_groups_and_tags", json!({})).await;
+    assert_eq!(gt_res["isError"], false);
+    assert!(gt_res["structuredContent"]["groups"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|g| g["name"] == "生产环境分组" && g["accountCount"] == 1));
+    assert!(
+        gt_res["structuredContent"]["tags"]
+            .as_array()
+            .unwrap()
+            .len()
+            >= 2
+    );
+
+    // 测试 maildesk_update_messages (mark_read + star)
+    let upd_read = call_tool(
+        "maildesk_update_messages",
+        json!({
+            "message_ids": [mid],
+            "action": "mark_read"
+        }),
+    )
+    .await;
+    assert_eq!(upd_read["isError"], false);
+    assert_eq!(upd_read["structuredContent"]["updated"], 1);
+
+    let upd_star = call_tool(
+        "maildesk_update_messages",
+        json!({
+            "message_ids": [mid],
+            "action": "star"
+        }),
+    )
+    .await;
+    assert_eq!(upd_star["isError"], false);
+
+    let starred_msgs = call_tool(
+        "maildesk_list_messages",
+        json!({ "account_id": aid, "starred_only": true }),
+    )
+    .await;
+    assert_eq!(starred_msgs["structuredContent"]["count"], 1);
+    assert_eq!(
+        starred_msgs["structuredContent"]["messages"][0]["isRead"],
+        true
+    );
+    assert_eq!(
+        starred_msgs["structuredContent"]["messages"][0]["isStarred"],
+        true
+    );
+
+    // 先标回未读，用于后续验证只读护栏下 read_message(mark_read=true) 不产生写副作用
+    let _ = call_tool(
+        "maildesk_update_messages",
+        json!({ "message_ids": [mid], "action": "mark_unread" }),
+    )
+    .await;
+
+    // ======================== 3. mcp_allow_write = false 只读安全护栏验证 ========================
+    {
+        let mut ent = db.load_enterprise_settings();
+        ent.mcp_allow_write = false;
+        db.save_enterprise_settings(&ent).unwrap();
+    }
+
+    for (write_tool, sample_args) in [
+        (
+            "maildesk_import_accounts",
+            json!({ "text": "blocked@mycorp.dev----pw123" }),
+        ),
+        (
+            "maildesk_send_email",
+            json!({
+                "account_id": aid,
+                "to": ["rcpt@example.com"],
+                "subject": "Blocked",
+                "text_body": "Should not send"
+            }),
+        ),
+        (
+            "maildesk_update_messages",
+            json!({ "message_ids": [mid], "action": "mark_read" }),
+        ),
+        (
+            "maildesk_manage_account",
+            json!({ "account_id": aid, "note": "should fail" }),
+        ),
+        ("maildesk_cf_temp_mail_create", json!({ "count": 1 })),
+        ("maildesk_icloud_hme_create", json!({ "count": 1 })),
+    ] {
+        let blocked = call_tool(write_tool, sample_args).await;
+        assert_eq!(
+            blocked["isError"], true,
+            "只读模式下写工具 {write_tool} 必须被拦截并返回 isError: true"
+        );
+        assert!(
+            blocked["structuredContent"]["error"]
+                .as_str()
+                .unwrap_or("")
+                .contains("只读"),
+            "工具 {write_tool} 错误信息应清晰说明只读安全限制"
+        );
+    }
+
+    // 只读工具在 mcp_allow_write = false 下必须正常工作，且 read_message 的 mark_read=true 写副作用必须被静默抑制
+    let ro_status = call_tool("maildesk_status", json!({})).await;
+    assert_eq!(ro_status["isError"], false);
+    assert_eq!(ro_status["structuredContent"]["mcpAllowWrite"], false);
+
+    let ro_otp = call_tool(
+        "maildesk_get_verification_code",
+        json!({ "email": "mcp_box@mycorp.dev" }),
+    )
+    .await;
+    assert_eq!(ro_otp["isError"], false);
+    assert_eq!(ro_otp["structuredContent"]["code"], "738291");
+
+    let ro_read = call_tool(
+        "maildesk_read_message",
+        json!({ "message_id": mid, "mark_read": true }),
+    )
+    .await;
+    assert_eq!(ro_read["isError"], false);
+    assert_eq!(
+        ro_read["structuredContent"]["isRead"], false,
+        "只读模式下 maildesk_read_message(mark_read=true) 不得修改数据库已读状态"
+    );
+
+    // ======================== 4. 真实环回 TCP 端口测试 Streamable HTTP (/mcp) 与 Legacy SSE (/mcp/sse + /mcp/messages) ========================
+    let api_token = generate_local_api_token();
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let base_http = format!("http://127.0.0.1:{port}");
+    let hub = McpHttpHub::new();
+    let locked_flag = Arc::new(AtomicBool::new(false));
+    let (stop_tx, stop_rx) = watch::channel(false);
+
+    let srv_engine = engine.clone();
+    let srv_hub = hub.clone();
+    let srv_token = api_token.clone();
+    let srv_locked = locked_flag.clone();
+    let srv_stop_rx = stop_rx.clone();
+
+    let server_task = tokio::spawn(async move {
+        let mut main_stop = srv_stop_rx.clone();
+        loop {
+            tokio::select! {
+                _ = main_stop.changed() => {
+                    if *main_stop.borrow() {
+                        break;
+                    }
+                }
+                acc_res = listener.accept() => {
+                    let Ok((stream, _)) = acc_res else {
+                        break;
+                    };
+                    let conn_eng = srv_engine.clone();
+                    let conn_hub = srv_hub.clone();
+                    let conn_tok = srv_token.clone();
+                    let is_locked = srv_locked.load(Ordering::SeqCst);
+                    let conn_stop = srv_stop_rx.clone();
+                    tokio::spawn(async move {
+                        let _ = handle_mcp_http_connection_for_test(
+                            stream,
+                            conn_eng,
+                            conn_hub,
+                            conn_tok,
+                            is_locked,
+                            conn_stop,
+                        )
+                        .await;
+                    });
+                }
+            }
+        }
+    });
+
+    let http_client = reqwest::Client::builder()
+        .no_proxy()
+        .timeout(Duration::from_secs(10))
+        .build()
+        .unwrap();
+
+    // (a) 401 鉴权失败拦截
+    let resp_401 = http_client
+        .post(format!("{base_http}/mcp"))
+        .header("Authorization", "Bearer mdk_wrong_token")
+        .json(&json!({ "jsonrpc": "2.0", "id": 1, "method": "ping" }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(resp_401.status().as_u16(), 401);
+
+    // (b) 423 隐私锁屏拦截
+    locked_flag.store(true, Ordering::SeqCst);
+    let resp_423 = http_client
+        .post(format!("{base_http}/mcp"))
+        .header("Authorization", format!("Bearer {api_token}"))
+        .json(&json!({ "jsonrpc": "2.0", "id": 1, "method": "ping" }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(resp_423.status().as_u16(), 423);
+    let body_423: Value = resp_423.json().await.unwrap();
+    assert_eq!(body_423["locked"], true);
+    locked_flag.store(false, Ordering::SeqCst);
+
+    // (c) Streamable HTTP: POST /mcp initialize -> Mcp-Session-Id 分配 + 202 Accepted notification + DELETE /mcp
+    let http_init_resp = http_client
+        .post(format!("{base_http}/mcp"))
+        .header("Authorization", format!("Bearer {api_token}"))
+        .header("Origin", "http://localhost:5173")
+        .json(&json!({
+            "jsonrpc": "2.0",
+            "id": "http-init-1",
+            "method": "initialize",
+            "params": { "protocolVersion": "2025-06-18" }
+        }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(http_init_resp.status().as_u16(), 200);
+    assert_eq!(
+        http_init_resp
+            .headers()
+            .get("access-control-expose-headers")
+            .and_then(|v| v.to_str().ok()),
+        Some("Mcp-Session-Id")
+    );
+    let assigned_sid = http_init_resp
+        .headers()
+        .get("mcp-session-id")
+        .and_then(|v| v.to_str().ok())
+        .expect("POST /mcp must return Mcp-Session-Id header")
+        .to_string();
+    assert!(!assigned_sid.is_empty());
+    let http_init_json: Value = http_init_resp.json().await.unwrap();
+    assert_eq!(
+        http_init_json["result"]["protocolVersion"],
+        "2025-06-18"
+    );
+
+    // Notification 走 POST /mcp 必须返回 202 Accepted（空 body）并回显 Mcp-Session-Id
+    let notif_resp = http_client
+        .post(format!("{base_http}/mcp"))
+        .header("Authorization", format!("Bearer {api_token}"))
+        .header("Mcp-Session-Id", &assigned_sid)
+        .json(&json!({
+            "jsonrpc": "2.0",
+            "method": "notifications/initialized"
+        }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(notif_resp.status().as_u16(), 202);
+    assert_eq!(
+        notif_resp
+            .headers()
+            .get("mcp-session-id")
+            .and_then(|v| v.to_str().ok()),
+        Some(assigned_sid.as_str())
+    );
+    assert!(notif_resp.bytes().await.unwrap().is_empty());
+
+    // GET /mcp 服务发现 JSON 与 DELETE /mcp 204
+    let disc_resp = http_client
+        .get(format!("{base_http}/mcp"))
+        .header("Authorization", format!("Bearer {api_token}"))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(disc_resp.status().as_u16(), 200);
+    let disc_json: Value = disc_resp.json().await.unwrap();
+    assert_eq!(disc_json["name"], "maildesk-mcp");
+
+    let del_resp = http_client
+        .delete(format!("{base_http}/mcp"))
+        .header("Authorization", format!("Bearer {api_token}"))
+        .header("Mcp-Session-Id", &assigned_sid)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(del_resp.status().as_u16(), 204);
+
+    // (c2) REST 工具直调端点 POST /api/v1/tool 验证（恢复 mcp_allow_write = true 后测试读写工具直调）
+    {
+        let mut ent = db.load_enterprise_settings();
+        ent.mcp_allow_write = true;
+        db.save_enterprise_settings(&ent).unwrap();
+    }
+    let rest_status_resp = http_client
+        .post(format!("{base_http}/api/v1/tool"))
+        .header("Authorization", format!("Bearer {api_token}"))
+        .json(&json!({
+            "name": "maildesk_status",
+            "arguments": {}
+        }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(rest_status_resp.status().as_u16(), 200);
+    let rest_status_json: Value = rest_status_resp.json().await.unwrap();
+    assert_eq!(rest_status_json["ok"], true);
+    assert_eq!(rest_status_json["totalAccounts"], 1);
+    assert!(rest_status_json["storage"]["databaseBytes"].as_u64().unwrap() > 0);
+
+    // 验证 "tool" 字段别名直调提取明文凭据
+    let rest_cred_resp = http_client
+        .post(format!("{base_http}/api/v1/tool"))
+        .header("Authorization", format!("Bearer {api_token}"))
+        .json(&json!({
+            "tool": "maildesk_get_account_credentials",
+            "arguments": {
+                "email": "mcp_box@mycorp.dev",
+                "template": "email_pass"
+            }
+        }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(rest_cred_resp.status().as_u16(), 200);
+    let rest_cred_json: Value = rest_cred_resp.json().await.unwrap();
+    assert_eq!(rest_cred_json["ok"], true);
+    assert_eq!(
+        rest_cred_json["renderedText"],
+        format!("mcp_box@mycorp.dev----{raw_pw}")
+    );
+
+    // (d) Legacy HTTP+SSE: GET /mcp/sse 接收 endpoint 首帧 + POST /mcp/messages 异步推流收发
+    let mut sse_stream = tokio::net::TcpStream::connect(("127.0.0.1", port))
+        .await
+        .unwrap();
+    let raw_sse_get = format!(
+        "GET /mcp/sse HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nAuthorization: Bearer {api_token}\r\nAccept: text/event-stream\r\n\r\n"
+    );
+    sse_stream.write_all(raw_sse_get.as_bytes()).await.unwrap();
+
+    let mut sse_reader = BufReader::new(sse_stream);
+    let mut status_line = String::new();
+    sse_reader.read_line(&mut status_line).await.unwrap();
+    assert!(
+        status_line.starts_with("HTTP/1.1 200"),
+        "GET /mcp/sse 应返回 200 OK，实际: {status_line}"
+    );
+
+    // 读取响应头直到空行
+    loop {
+        let mut hdr_line = String::new();
+        sse_reader.read_line(&mut hdr_line).await.unwrap();
+        if hdr_line == "\r\n" || hdr_line == "\n" || hdr_line.is_empty() {
+            break;
+        }
+    }
+
+    // 读取首帧 event: endpoint 与 data: /mcp/messages?sessionId=...
+    let mut ev_line = String::new();
+    let mut data_line = String::new();
+    let mut sep_line = String::new();
+    tokio::time::timeout(Duration::from_secs(3), async {
+        sse_reader.read_line(&mut ev_line).await.unwrap();
+        sse_reader.read_line(&mut data_line).await.unwrap();
+        sse_reader.read_line(&mut sep_line).await.unwrap();
+    })
+    .await
+    .expect("SSE 首帧 endpoint 超时");
+
+    assert_eq!(ev_line.trim(), "event: endpoint");
+    let endpoint_path = data_line
+        .trim()
+        .strip_prefix("data: ")
+        .expect("SSE endpoint data prefix");
+    assert!(
+        endpoint_path.starts_with("/mcp/messages?sessionId=") && endpoint_path.contains("&token="),
+        "非法 endpoint 帧: {endpoint_path}"
+    );
+
+    // 向该 endpoint 发送 POST JSON-RPC 调用 maildesk_status，验证 HTTP 返回 202 Accepted 且响应通过 SSE event: message 推送达！
+    let msg_post_resp = http_client
+        .post(format!("{base_http}{endpoint_path}"))
+        .json(&json!({
+            "jsonrpc": "2.0",
+            "id": "sse-call-1",
+            "method": "tools/call",
+            "params": {
+                "name": "maildesk_status",
+                "arguments": {}
+            }
+        }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(msg_post_resp.status().as_u16(), 202);
+
+    let mut msg_ev_line = String::new();
+    let mut msg_data_line = String::new();
+    tokio::time::timeout(Duration::from_secs(3), async {
+        loop {
+            msg_ev_line.clear();
+            sse_reader.read_line(&mut msg_ev_line).await.unwrap();
+            let t = msg_ev_line.trim();
+            if t.is_empty() || t.starts_with(':') {
+                continue;
+            }
+            break;
+        }
+        sse_reader.read_line(&mut msg_data_line).await.unwrap();
+    })
+    .await
+    .expect("等待 SSE event: message 推送超时");
+
+    assert_eq!(msg_ev_line.trim(), "event: message");
+    let pushed_json_str = msg_data_line
+        .trim()
+        .strip_prefix("data: ")
+        .expect("SSE message data prefix");
+    let pushed_val: Value = serde_json::from_str(pushed_json_str).unwrap();
+    assert_eq!(pushed_val["id"], "sse-call-1");
+    assert_eq!(
+        pushed_val["result"]["structuredContent"]["totalAccounts"],
+        1
+    );
+    assert_eq!(
+        pushed_val["result"]["structuredContent"]["totalMessages"],
+        1
+    );
+
+    // 优雅关闭测试监听器与 SSE 会话表
+    let _ = stop_tx.send(true);
+    hub.clear();
+    let _ = server_task.await;
+}

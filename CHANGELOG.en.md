@@ -6,6 +6,21 @@ This document tracks all new features, UI/UX refinements, and security fixes acr
 
 ---
 
+## [v1.8.1] - 2026-12-29
+
+### 🤖 Native Full-Access Dual-Transport `MCP (Model Context Protocol)` AI Server
+- **Zero-Dependency Tri-Channel AI Connectivity**: Natively embeds **Streamable HTTP (`http://127.0.0.1:17880/mcp`), Legacy HTTP+SSE (`/mcp/sse`), native `stdio` CLI (`MailDesk --mcp`), and Universal HTTP Tool RPC (`POST /api/v1/tool`)** across Windows, macOS, and Linux — connecting directly to **Claude Desktop, Claude Code, Cursor, Windsurf, Cline, Cherry Studio, and Codex** (bi-directionally syncing with the live desktop UI when open, or operating headlessly against the local encrypted SQLite vault when closed).
+- **33 Full-Access MCP Tools + 8 Live Resources + 3 Workflow Prompts (100% Feature & Credential Coverage)**:
+  - **Accounts & Full Plaintext Credentials**: Full-field account creation, deep editing, `batch_patch`, `batch_delete`, customizable plaintext credential export (`password`, `ClientID`, `RefreshToken`, `2FA` seeds, proxies), bulk import, 100-account live connectivity probing, and DoH `MX` corporate discovery;
+  - **OAuth2 Minting, Live Sync & Auto-Activation**: Force-refresh Microsoft/Google tokens (returning fresh plaintext `access_token` + rotated `refresh_token`), Microsoft Device Code login, full-workspace concurrent sync, OTP/magic-link extraction, batch `2FA TOTP` generation, and **proxy-isolated automatic verification-link visiting**;
+  - **Search, Attachments, Compose & Translation**: `FTS5` full-text search, un-truncated text/HTML & `.eml` reading, binary `Base64` attachment extraction, dual-stack `Graph ⇄ SMTP` sending with attachments, multi-sender **Mail Merge**, and 4-tier failover email translation;
+  - **Outlook Rules, Proxy Pool, Plugins & System Control**: Outlook security rule audits, cloud forwarding rule management & `Junk`-to-`Inbox` rescue, dynamic proxy API refill & speed testing, **1-click Plugin Marketplace install/toggle**, full **Cloudflare Temp-Mail** & **iCloud Hide My Email** management, plus full control over system settings, Webhooks, Automation Rules, Schedules, `.mdbak` encrypted backups, logs, and clipboard.
+
+### ⚙️ Settings "Local API & MCP" 1-Click Config Generator & Bilingual Guide
+- **Out-of-the-Box Readiness & 1-Click `mcp.json` Snippets**: Upgraded **Settings ➔ Local API & MCP** and the interactive User Guide with default auto-enabled `127.0.0.1` loopback listening and full read/write AI permissions (with an optional 1-click Read-Only safety switch and `Ctrl+L` PIN-lock boundary), pre-filled `MCP (HTTP)` & `MCP (stdio)` copyable JSON configs, and standalone bilingual documentation ([MCP.md](docs/MCP.md) / [MCP.en.md](docs/MCP.en.md)).
+
+---
+
 ## [v1.8.0] - 2026-12-26
 
 ### 🐧 Official Linux Desktop Support (`.deb`, `.rpm` & `.AppImage`)

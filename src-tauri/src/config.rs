@@ -107,6 +107,21 @@ impl AppPaths {
     }
 }
 
+/// 解析当前 MailDesk 可执行文件真实外部路径（Linux `.AppImage` 模式下优先返回 `APPIMAGE` 环境变量路径，供 MCP `stdio` 配置展示）
+pub fn resolve_current_executable_display_path() -> String {
+    if cfg!(target_os = "linux") {
+        if let Ok(appimage) = env::var("APPIMAGE") {
+            let trimmed = appimage.trim();
+            if !trimmed.is_empty() {
+                return trimmed.to_string();
+            }
+        }
+    }
+    env::current_exe()
+        .map(|p| p.to_string_lossy().into_owned())
+        .unwrap_or_else(|_| "maildesk".to_string())
+}
+
 /// 解析 Linux `.AppImage` 真实外部所在父目录（绕过 `/tmp/.mount_MailDeXXXXXX` FUSE 临时只读挂载点，实现便携目录同级落盘）
 pub fn resolve_linux_appimage_outer_path(appimage_env: Option<&str>) -> Option<PathBuf> {
     let raw = appimage_env?.trim();

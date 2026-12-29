@@ -1005,6 +1005,9 @@ pub struct LocalApiStatus {
     pub running: bool,
     pub port: u16,
     pub base_url: String,
+    pub mcp_url: String,
+    pub mcp_sse_url: String,
+    pub exe_path: String,
     pub token: String,
     pub error: String,
 }
@@ -1165,7 +1168,7 @@ pub struct EnterpriseSettings {
     pub proxy_api_replace_pool: bool,
     #[serde(default)]
     pub proxy_max_accounts_per_ip: usize,
-    #[serde(default)]
+    #[serde(default = "default_true")]
     pub local_api_enabled: bool,
     #[serde(default = "default_local_api_port")]
     pub local_api_port: u16,
@@ -1179,6 +1182,8 @@ pub struct EnterpriseSettings {
     pub log_retention_days: u16,
     #[serde(default)]
     pub rescue_junk_to_inbox: bool,
+    #[serde(default = "default_true")]
+    pub mcp_allow_write: bool,
 }
 
 fn default_log_retention_days() -> u16 {
@@ -1282,13 +1287,14 @@ impl Default for EnterpriseSettings {
             proxy_api_url: String::new(),
             proxy_api_replace_pool: true,
             proxy_max_accounts_per_ip: 0,
-            local_api_enabled: false,
+            local_api_enabled: true,
             local_api_port: 17880,
             local_api_token: String::new(),
             upstream_proxy_enabled: false,
             upstream_proxy_url: String::new(),
             log_retention_days: 7,
             rescue_junk_to_inbox: false,
+            mcp_allow_write: true,
         }
     }
 }

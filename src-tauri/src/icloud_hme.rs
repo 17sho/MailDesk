@@ -3423,6 +3423,16 @@ pub fn configure_icloud_hme_scheduler(
     db: Database,
     runtime: Arc<ICloudHmeRuntime>,
     logger: Arc<AppLogger>,
+    config: ICloudHmeSchedulerConfig,
+) -> Result<ICloudHmeWorkspaceSnapshot, String> {
+    configure_icloud_hme_scheduler_opt(Some(app), db, runtime, logger, config)
+}
+
+pub fn configure_icloud_hme_scheduler_opt(
+    app: Option<AppHandle>,
+    db: Database,
+    runtime: Arc<ICloudHmeRuntime>,
+    logger: Arc<AppLogger>,
     mut config: ICloudHmeSchedulerConfig,
 ) -> Result<ICloudHmeWorkspaceSnapshot, String> {
     config.interval_minutes = config.interval_minutes.clamp(5, 1440);
@@ -3474,7 +3484,7 @@ pub fn configure_icloud_hme_scheduler(
         let db_clone = db.clone();
         let log_clone = logger.clone();
         let app_clone = app.clone();
-        tauri::async_runtime::spawn(async move {
+        let loop_fut = async move {
             loop {
                 let wait_dur = Duration::from_secs(config.interval_minutes as u64 * 60);
                 tokio::select! {
@@ -3488,16 +3498,26 @@ pub fn configure_icloud_hme_scheduler(
                 if *rx.borrow() {
                     break;
                 }
-                let _ = run_one_scheduler_round(Some(&app_clone), &db_clone, &rt_clone, &log_clone).await;
-                let next_ts = (Local::now() + ChronoDuration::minutes(config.interval_minutes as i64))
-                    .format("%H:%M:%S")
-                    .to_string();
+                let _ =
+                    run_one_scheduler_round(app_clone.as_ref(), &db_clone, &rt_clone, &log_clone)
+                        .await;
+                let next_ts =
+                    (Local::now() + ChronoDuration::minutes(config.interval_minutes as i64))
+                        .format("%H:%M:%S")
+                        .to_string();
                 if let Ok(mut ng) = rt_clone.next_round_at.lock() {
                     *ng = Some(next_ts);
                 }
-                let _ = app_clone.emit("icloud-hme-updated", ());
+                if let Some(ref ah) = app_clone {
+                    let _ = ah.emit("icloud-hme-updated", ());
+                }
             }
-        });
+        };
+        if app.is_some() {
+            tauri::async_runtime::spawn(loop_fut);
+        } else if let Ok(handle) = tokio::runtime::Handle::try_current() {
+            handle.spawn(loop_fut);
+        }
     } else {
         runtime.push_log(&logger, "已停止后台定时自动产号调度器");
     }

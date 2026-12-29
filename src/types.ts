@@ -5,7 +5,7 @@ declare global {
 export const APP_VERSION: string =
   typeof __APP_VERSION__ !== "undefined" && __APP_VERSION__
     ? __APP_VERSION__
-    : "1.8.0";
+    : "1.8.1";
 
 export type ProtocolType = "imap" | "pop3" | "graph";
 export type SecurityMode = "ssl" | "starttls" | "plain";
@@ -498,6 +498,9 @@ export interface LocalApiStatus {
   baseUrl: string;
   token: string;
   error: string;
+  mcpUrl?: string;
+  mcpSseUrl?: string;
+  exePath?: string;
 }
 
 export interface DeleteMessagesOutcome {
@@ -622,6 +625,7 @@ export interface EnterpriseSettings {
   localApiEnabled?: boolean;
   localApiPort?: number;
   localApiToken?: string;
+  mcpAllowWrite?: boolean;
   upstreamProxyEnabled?: boolean;
   upstreamProxyUrl?: string;
   logRetentionDays?: number;

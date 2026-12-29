@@ -130,7 +130,7 @@ const NAV_GROUPS: Array<{
     items: [
       { id: "webhook", label: "手机强提醒", icon: Webhook },
       { id: "automation", label: "自动化规则", icon: Workflow },
-      { id: "local_api", label: "本地 API", icon: Server },
+      { id: "local_api", label: "本地 API & MCP", icon: Server },
     ],
   },
   {
@@ -527,8 +527,8 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   );
   const [showApiToken, setShowApiToken] = useState(false);
   const [apiGuideTab, setApiGuideTab] = useState<
-    "direct" | "catchall" | "python"
-  >("direct");
+    "mcp_http" | "mcp_stdio" | "direct" | "catchall" | "python"
+  >("mcp_http");
 
   // 文本列表输入与渐进展开控制
   const [foldersInput, setFoldersInput] = useState(ent.folders.join(", "));
@@ -663,6 +663,8 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
         65534,
         17880,
       ),
+      localApiEnabled: ent.localApiEnabled ?? true,
+      mcpAllowWrite: ent.mcpAllowWrite ?? true,
       appLockAutoMinutes: readNumDraftOrVal(
         "appLockAutoMinutes",
         ent.appLockAutoMinutes ?? 0,
@@ -3674,7 +3676,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   );
                 })()}
 
-              {/* ==================== 9. 本地 API ==================== */}
+              {/* ==================== 9. 本地 API & MCP ==================== */}
               {activeNav === "local_api" &&
                 (() => {
                   const portNum = ent.localApiPort || 17880;
@@ -3695,6 +3697,53 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                       ? rawTok
                       : "••••••"
                     : "<API_TOKEN>";
+                  const mcpHttpEndpoint = `http://127.0.0.1:${portNum}/mcp`;
+                  const mcpSseEndpoint = `http://127.0.0.1:${portNum}/mcp/sse`;
+                  const universalToolEndpoint = `http://127.0.0.1:${portNum}/api/v1/tool`;
+                  const resolvedExePath =
+                    (localApiStatus?.exePath || "").trim() || "MailDesk.exe";
+                  const mcpHttpCopyJson = JSON.stringify(
+                    {
+                      mcpServers: {
+                        maildesk: {
+                          type: "streamable-http",
+                          url: mcpHttpEndpoint,
+                          headers: {
+                            Authorization: `Bearer ${sampleTok}`,
+                          },
+                        },
+                      },
+                    },
+                    null,
+                    2,
+                  );
+                  const mcpHttpDisplayJson = JSON.stringify(
+                    {
+                      mcpServers: {
+                        maildesk: {
+                          type: "streamable-http",
+                          url: mcpHttpEndpoint,
+                          headers: {
+                            Authorization: `Bearer ${shownTokInCode}`,
+                          },
+                        },
+                      },
+                    },
+                    null,
+                    2,
+                  );
+                  const mcpStdioJson = JSON.stringify(
+                    {
+                      mcpServers: {
+                        maildesk: {
+                          command: resolvedExePath,
+                          args: ["--mcp"],
+                        },
+                      },
+                    },
+                    null,
+                    2,
+                  );
                   const sampleDirectUrl = `http://127.0.0.1:${portNum}/api/v1/code?email=example@outlook.com&refresh=1&token=${sampleTok}`;
                   const sampleCatchAllUrl = `http://127.0.0.1:${portNum}/api/v1/code?to=sub01@yourdomain.com&format=text&token=${sampleTok}`;
                   const samplePy = `import requests\nr = requests.get("http://127.0.0.1:${portNum}/api/v1/code", params={"email": "example@outlook.com", "refresh": "1"}, headers={"Authorization": "Bearer ${sampleTok}"})\nprint(r.json()["code"])`;
@@ -3702,17 +3751,17 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   return (
                     <>
                       <PaneHeader
-                        title="本地 HTTP API"
-                        subtitle="供本机外部脚本、指纹浏览器自动化导号、刷信与秒取验证码"
+                        title="本地 API 与 AI (MCP) 接入"
+                        subtitle="供 AI 智能体（Claude / Cursor / Windsurf / Cherry Studio）与自动化脚本安全控制邮箱、刷信与秒取验证码"
                         extra={
                           localApiStatus?.running ? (
                             <span className="md-fs-2xs inline-flex items-center gap-1.5 rounded-full bg-emerald-500/15 px-2.5 py-1 font-bold text-emerald-600 dark:text-emerald-300">
                               <span className="h-1.5 w-1.5 rounded-full bg-emerald-500 animate-pulse" />
-                              监听中 127.0.0.1:{localApiStatus.port}
+                              {`监听中 127.0.0.1:${localApiStatus.port} · REST + MCP`}
                             </span>
                           ) : (
                             <span className="md-fs-2xs rounded-full bg-slate-200/80 dark:bg-white/10 px-2.5 py-1 font-semibold text-slate-500 dark:text-slate-400">
-                              {ent.localApiEnabled
+                              {(ent.localApiEnabled ?? true)
                                 ? "保存设置后立即启动"
                                 : "未启用"}
                             </span>
@@ -3722,19 +3771,37 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 
                       <SettingGroup title="服务监听与访问令牌">
                         <SettingRow
-                          title="启用本地 HTTP 接口"
-                          desc="仅安全绑定本机环回地址 127.0.0.1，拒绝局域网外部访问"
+                          title="启用本地 HTTP API 与 MCP 服务"
+                          desc="默认已开启（仅安全绑定本机 127.0.0.1），同时开放 /mcp、/api/v1/tool 与 REST 全量控制接口"
                           onClickRow={() =>
                             setEnt({
                               ...ent,
-                              localApiEnabled: !(ent.localApiEnabled ?? false),
+                              localApiEnabled: !(ent.localApiEnabled ?? true),
                             })
                           }
                         >
                           <UiSwitch
-                            checked={ent.localApiEnabled ?? false}
+                            checked={ent.localApiEnabled ?? true}
                             onChange={(on) =>
                               setEnt({ ...ent, localApiEnabled: on })
+                            }
+                          />
+                        </SettingRow>
+
+                        <SettingRow
+                          title="允许 AI (MCP) 全权限读写与操作"
+                          desc="默认已开启：AI 可完整访问与操作账号明文凭据、OAuth2 换票、收发邮件、Outlook 规则、代理池、插件安装启停、云端临时邮及系统设置（关闭后退回只读模式）"
+                          onClickRow={() =>
+                            setEnt({
+                              ...ent,
+                              mcpAllowWrite: !(ent.mcpAllowWrite ?? true),
+                            })
+                          }
+                        >
+                          <UiSwitch
+                            checked={ent.mcpAllowWrite ?? true}
+                            onChange={(on) =>
+                              setEnt({ ...ent, mcpAllowWrite: on })
                             }
                           />
                         </SettingRow>
@@ -3852,14 +3919,104 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                             </div>
                           )}
                         </div>
+
+                        <div className="px-4 py-2.5 bg-white/40 dark:bg-black/15 grid grid-cols-1 sm:grid-cols-2 gap-2">
+                          <div className="flex items-center justify-between gap-2 rounded-xl border border-slate-200/80 dark:border-white/10 bg-white/90 dark:bg-white/[0.03] px-2.5 py-1.5">
+                            <div className="min-w-0">
+                              <div
+                                data-no-i18n="true"
+                                className="md-fs-2xs font-bold text-slate-500 dark:text-slate-400"
+                              >
+                                MCP Streamable HTTP
+                              </div>
+                              <div
+                                data-no-i18n="true"
+                                className="truncate font-mono md-fs-xs font-semibold text-slate-800 dark:text-slate-100 select-all"
+                              >
+                                {mcpHttpEndpoint}
+                              </div>
+                            </div>
+                            <button
+                              type="button"
+                              onClick={async () => {
+                                await api.writeClipboardText(mcpHttpEndpoint);
+                                onToast("已复制 MCP Streamable HTTP 端点");
+                              }}
+                              className="md-fs-2xs shrink-0 inline-flex items-center gap-1 rounded-lg border border-slate-200 dark:border-white/10 px-2 py-1 font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-white/8 cursor-pointer"
+                            >
+                              <Copy className="h-3 w-3" /> 复制
+                            </button>
+                          </div>
+
+                          <div className="flex items-center justify-between gap-2 rounded-xl border border-slate-200/80 dark:border-white/10 bg-white/90 dark:bg-white/[0.03] px-2.5 py-1.5">
+                            <div className="min-w-0">
+                              <div
+                                data-no-i18n="true"
+                                className="md-fs-2xs font-bold text-slate-500 dark:text-slate-400"
+                              >
+                                MCP Legacy SSE
+                              </div>
+                              <div
+                                data-no-i18n="true"
+                                className="truncate font-mono md-fs-xs font-semibold text-slate-800 dark:text-slate-100 select-all"
+                              >
+                                {mcpSseEndpoint}
+                              </div>
+                            </div>
+                            <button
+                              type="button"
+                              onClick={async () => {
+                                await api.writeClipboardText(mcpSseEndpoint);
+                                onToast("已复制 MCP Legacy SSE 端点");
+                              }}
+                              className="md-fs-2xs shrink-0 inline-flex items-center gap-1 rounded-lg border border-slate-200 dark:border-white/10 px-2 py-1 font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-white/8 cursor-pointer"
+                            >
+                              <Copy className="h-3 w-3" /> 复制
+                            </button>
+                          </div>
+
+                          <div className="sm:col-span-2 flex items-center justify-between gap-2 rounded-xl border border-slate-200/80 dark:border-white/10 bg-white/90 dark:bg-white/[0.03] px-2.5 py-1.5">
+                            <div className="min-w-0">
+                              <div className="md-fs-2xs font-bold text-slate-500 dark:text-slate-400">
+                                通用工具直调接口（普通脚本也可直接调用全部 33 项 MCP 工具）
+                              </div>
+                              <div
+                                data-no-i18n="true"
+                                className="truncate font-mono md-fs-xs font-semibold text-slate-800 dark:text-slate-100 select-all"
+                              >
+                                {`POST ${universalToolEndpoint}`}
+                              </div>
+                            </div>
+                            <button
+                              type="button"
+                              onClick={async () => {
+                                await api.writeClipboardText(
+                                  universalToolEndpoint,
+                                );
+                                onToast("已复制通用工具直调接口地址");
+                              }}
+                              className="md-fs-2xs shrink-0 inline-flex items-center gap-1 rounded-lg border border-slate-200 dark:border-white/10 px-2 py-1 font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-white/8 cursor-pointer"
+                            >
+                              <Copy className="h-3 w-3" /> 复制
+                            </button>
+                          </div>
+                        </div>
                       </SettingGroup>
 
                       <SettingGroup
-                        title="快速接入示例（右键任意邮箱也可直接复制专属直链）"
+                        title="快速接入示例"
                         extra={
-                          <div className="inline-flex items-center rounded-xl bg-slate-200/70 dark:bg-white/[0.06] p-0.5">
+                          <div className="inline-flex flex-wrap items-center rounded-xl bg-slate-200/70 dark:bg-white/[0.06] p-0.5">
                             {(
                               [
+                                {
+                                  id: "mcp_http" as const,
+                                  label: "MCP (HTTP)",
+                                },
+                                {
+                                  id: "mcp_stdio" as const,
+                                  label: "MCP (stdio)",
+                                },
                                 { id: "direct" as const, label: "单号取码" },
                                 {
                                   id: "catchall" as const,
@@ -3874,7 +4031,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                                   key={tab.id}
                                   type="button"
                                   onClick={() => setApiGuideTab(tab.id)}
-                                  className={`md-fs-2xs relative rounded-lg px-2.5 py-1 font-bold transition cursor-pointer ${
+                                  className={`md-fs-2xs relative rounded-lg px-2 py-1 font-bold transition cursor-pointer ${
                                     active
                                       ? "md-text-accent"
                                       : "text-slate-500 dark:text-slate-400 hover:text-slate-800 dark:hover:text-slate-200"
@@ -3901,6 +4058,60 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                         }
                       >
                         <div className="p-3.5 space-y-2">
+                          {apiGuideTab === "mcp_http" && (
+                            <>
+                              <div className="flex items-center justify-between gap-2">
+                                <span className="md-fs-xs text-slate-500 dark:text-slate-400">
+                                  适用于 Cursor / Windsurf / Claude Code / Cherry Studio / Cline 等支持 Streamable HTTP 的 AI 客户端
+                                </span>
+                                <button
+                                  type="button"
+                                  onClick={async () => {
+                                    await api.writeClipboardText(
+                                      mcpHttpCopyJson,
+                                    );
+                                    onToast("已复制 MCP 配置到剪贴板");
+                                  }}
+                                  className="md-text-accent md-fs-xs shrink-0 font-semibold hover:underline cursor-pointer"
+                                >
+                                  复制 MCP 配置
+                                </button>
+                              </div>
+                              <pre
+                                data-no-i18n="true"
+                                className="rounded-xl bg-slate-900/95 text-emerald-300 px-3 py-2.5 font-mono md-fs-2xs whitespace-pre-wrap break-all"
+                              >
+                                {mcpHttpDisplayJson}
+                              </pre>
+                            </>
+                          )}
+
+                          {apiGuideTab === "mcp_stdio" && (
+                            <>
+                              <div className="flex items-center justify-between gap-2">
+                                <span className="md-fs-xs text-slate-500 dark:text-slate-400">
+                                  适用于 Claude Desktop / Codex 等本地进程直连模式（无需提前打开界面也可后台静默运行）
+                                </span>
+                                <button
+                                  type="button"
+                                  onClick={async () => {
+                                    await api.writeClipboardText(mcpStdioJson);
+                                    onToast("已复制 stdio 配置到剪贴板");
+                                  }}
+                                  className="md-text-accent md-fs-xs shrink-0 font-semibold hover:underline cursor-pointer"
+                                >
+                                  复制 stdio 配置
+                                </button>
+                              </div>
+                              <pre
+                                data-no-i18n="true"
+                                className="rounded-xl bg-slate-900/95 text-sky-300 px-3 py-2.5 font-mono md-fs-2xs whitespace-pre-wrap break-all"
+                              >
+                                {mcpStdioJson}
+                              </pre>
+                            </>
+                          )}
+
                           {apiGuideTab === "direct" && (
                             <>
                               <div className="flex items-center justify-between">
@@ -3992,6 +4203,55 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                               </pre>
                             </>
                           )}
+
+                          {(apiGuideTab === "direct" ||
+                            apiGuideTab === "catchall" ||
+                            apiGuideTab === "python") && (
+                            <div className="md-fs-2xs flex flex-wrap items-center gap-1.5 pt-0.5 text-slate-500 dark:text-slate-400">
+                              <span>
+                                普通脚本也可直接调用全部 33 项 MCP 工具：
+                              </span>
+                              <code
+                                data-no-i18n="true"
+                                className="rounded bg-slate-200/75 dark:bg-white/10 px-1.5 py-0.5 font-mono font-semibold text-slate-700 dark:text-slate-200 select-all"
+                              >
+                                {`POST http://127.0.0.1:${portNum}/api/v1/tool`}
+                              </code>
+                            </div>
+                          )}
+                        </div>
+                      </SettingGroup>
+
+                      <SettingGroup title="已全量开放 33 项 MCP 工具（100% 覆盖应用全部功能与凭据操作）">
+                        <div className="p-3.5 space-y-2.5">
+                          <div className="flex flex-wrap gap-1.5">
+                            {[
+                              "账号全字段增删改与明文凭据导出",
+                              "OAuth2 强制换票取 AccessToken 与设备码登录",
+                              "全库并发收信、秒取验证码与批量 2FA 动态码",
+                              "FTS5 全文搜信、无截断读信与附件/EML 提取",
+                              "带附件智能发信与多发件号轮换群发",
+                              "激活链接代理自动访问、高级筛选与邮件翻译",
+                              "Outlook 安全审计、云端转发规则与垃圾箱捞信",
+                              "代理池管理、API 动态补池、测速与二级链式代理",
+                              "插件市场一键安装启停、CF 临时邮与 iCloud 别名全控",
+                              "Webhook、自动化规则、定时计划、全局设置与加密备份",
+                            ].map((cap) => (
+                              <span
+                                key={cap}
+                                className="md-fs-2xs inline-flex items-center gap-1 rounded-lg border border-slate-200/85 dark:border-white/10 bg-white/90 dark:bg-white/[0.04] px-2.5 py-1 font-semibold text-slate-700 dark:text-slate-200"
+                              >
+                                <span className="h-1.5 w-1.5 rounded-full bg-emerald-500 shrink-0" />
+                                {cap}
+                              </span>
+                            ))}
+                          </div>
+                          <div className="md-fs-2xs flex items-center gap-1.5 text-slate-500 dark:text-slate-400">
+                            <Lock className="h-3 w-3 shrink-0 text-amber-500" />
+                            <span>
+                              所有 MCP 与工具直调接口均仅限本机 127.0.0.1 + Token 鉴权，并受应用 PIN 隐私锁屏与只读开关保护
+                            </span>
+                          </div>
                         </div>
                       </SettingGroup>
                     </>
