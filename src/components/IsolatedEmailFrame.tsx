@@ -188,6 +188,9 @@ function renderEnhancedPlainText(
       const cleanUrl = trailMatch ? seg.slice(0, -trailMatch[0].length) : seg;
       const trailPunct = trailMatch ? trailMatch[0] : "";
       if (!cleanUrl) return <React.Fragment key={i}>{seg}</React.Fragment>;
+      const linkCls = forceLightSurface
+        ? "text-blue-600 hover:text-blue-700 underline decoration-blue-600/45 underline-offset-2 hover:decoration-blue-700 break-all cursor-pointer"
+        : "md-text-accent underline decoration-current/45 underline-offset-2 hover:decoration-current break-all cursor-pointer";
       return (
         <React.Fragment key={i}>
           <a
@@ -197,7 +200,7 @@ function renderEnhancedPlainText(
               onExternalLink(cleanUrl);
             }}
             title={`在系统默认浏览器打开：${cleanUrl}`}
-            className="md-text-accent underline decoration-current/45 underline-offset-2 hover:decoration-current break-all cursor-pointer"
+            className={linkCls}
           >
             {cleanUrl}
           </a>
@@ -351,23 +354,75 @@ export const IsolatedEmailFrame: React.FC<IsolatedEmailFrameProps> = ({
         return false;
       }
       let patchedAny = false;
+      const patchedImgEls: HTMLImageElement[] = [];
       for (let i = 0; i < liveImgs.length; i++) {
         const nextSrc = nextImgs[i].getAttribute("src") || "";
         const curSrc = liveImgs[i].getAttribute("src") || "";
+        let imgUpdated = false;
         if (nextSrc && nextSrc !== curSrc) {
           liveImgs[i].setAttribute("src", nextSrc);
           patchedAny = true;
+          imgUpdated = true;
         }
         const nextSrcset = nextImgs[i].getAttribute("srcset");
         if (nextSrcset === null && liveImgs[i].hasAttribute("srcset")) {
           liveImgs[i].removeAttribute("srcset");
           patchedAny = true;
+          imgUpdated = true;
         } else if (
           nextSrcset !== null &&
           nextSrcset !== liveImgs[i].getAttribute("srcset")
         ) {
           liveImgs[i].setAttribute("srcset", nextSrcset);
           patchedAny = true;
+          imgUpdated = true;
+        }
+        if (imgUpdated) {
+          patchedImgEls.push(liveImgs[i]);
+        }
+      }
+      if (patchedAny) {
+        const activeKw = (highlightKeywordRef.current || "").trim();
+        if (activeKw) {
+          // 原地换图后若当前 DOM 意外缺失搜索高亮标记，立即补调恢复关键词高亮
+          if (!doc.body.querySelector("mark[data-md-hl]")) {
+            applyIframeKeywordHighlights(doc, activeKw);
+          } else if (patchedImgEls.length > 0) {
+            // 若远程图片加载撑开布局高度导致首个高亮词偏离当前视口，在图片加载完成后平滑对齐一次
+            let realigned = false;
+            const realignFirstMarkIfOutOfView = () => {
+              if (realigned) return;
+              const curKw = (highlightKeywordRef.current || "").trim();
+              if (!curKw || !doc.body) return;
+              const firstMark = doc.body.querySelector(
+                "mark[data-md-hl]",
+              ) as HTMLElement | null;
+              if (!firstMark) {
+                realigned = true;
+                applyIframeKeywordHighlights(doc, curKw);
+                return;
+              }
+              const viewH =
+                doc.defaultView?.innerHeight ||
+                doc.documentElement?.clientHeight ||
+                0;
+              if (viewH > 0) {
+                const rect = firstMark.getBoundingClientRect();
+                if (rect.top < 0 || rect.bottom > viewH) {
+                  realigned = true;
+                  firstMark.scrollIntoView({
+                    behavior: "smooth",
+                    block: "center",
+                  });
+                }
+              }
+            };
+            for (const imgEl of patchedImgEls) {
+              imgEl.addEventListener("load", realignFirstMarkIfOutOfView, {
+                once: true,
+              });
+            }
+          }
         }
       }
       return patchedAny;
@@ -435,7 +490,9 @@ export const IsolatedEmailFrame: React.FC<IsolatedEmailFrameProps> = ({
           return;
         }
         const lowHref = href.toLowerCase();
-        if (
+        if (href.startsWith("//") && href.length > 2) {
+          onExternalLink?.(`https:${href}`);
+        } else if (
           lowHref.startsWith("http://") ||
           lowHref.startsWith("https://") ||
           lowHref.startsWith("mailto:")

@@ -1349,13 +1349,15 @@ pub fn extract_between_delimiters(text: &str, before: &str, after: &str) -> Vec<
     out
 }
 
-/// 受控 SSRF 防护的验证/激活链接静默访问（自动阻断内网/本机/云元数据 IP，可选绑定邮箱代理出口）
+/// 受控 SSRF 防护的验证/激活链接静默访问（最多 6 跳重定向追踪、沿途保持轻量会话 Cookie、每跳阻断内网/本机/云元数据 IP，仅最终落地页 2xx 判定成功）
 pub async fn visit_activation_link_safely(
     url_str: &str,
     proxy: Option<&ProxyConfig>,
 ) -> BatchLinkVisitItem {
+    const MAX_REDIRECT_HOPS: usize = 6;
+
     let trimmed = url_str.trim();
-    let parsed = match Url::parse(trimmed) {
+    let mut current_url = match Url::parse(trimmed) {
         Ok(u) if matches!(u.scheme(), "http" | "https") => u,
         _ => {
             return BatchLinkVisitItem {
@@ -1366,65 +1368,168 @@ pub async fn visit_activation_link_safely(
             };
         }
     };
-    let Some(host) = parsed.host_str() else {
-        return BatchLinkVisitItem {
-            url: trimmed.to_string(),
-            ok: false,
-            status_code: 0,
-            detail: "链接缺少有效域名".to_string(),
-        };
-    };
-    let port = parsed.port_or_known_default().unwrap_or(443);
-    let via_proxy = proxy.is_some() || crate::net_proxy::current_upstream_proxy().is_some();
-    let pinned_addrs = match resolve_verified_outbound_addrs(host, port, via_proxy) {
-        Ok(addrs) => addrs,
-        Err(e) => {
-            return BatchLinkVisitItem {
-                url: trimmed.to_string(),
-                ok: false,
-                status_code: 0,
-                detail: format!("安全阻断: {e}"),
-            };
-        }
-    };
-    let client = match build_http_client_pinned(proxy, 15, Some((host, &pinned_addrs))) {
-        Ok(c) => c,
-        Err(e) => {
-            return BatchLinkVisitItem {
-                url: trimmed.to_string(),
-                ok: false,
-                status_code: 0,
-                detail: e,
-            };
-        }
-    };
 
-    match client
-        .get(trimmed)
-        .header("User-Agent", BROWSER_TRANSLATE_UA)
-        .header(
-            "Accept",
-            "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
-        )
-        .send()
-        .await
-    {
-        Ok(resp) => {
-            let code = resp.status().as_u16();
-            let ok = resp.status().is_success() || resp.status().is_redirection();
-            BatchLinkVisitItem {
+    let via_proxy = proxy.is_some() || crate::net_proxy::current_upstream_proxy().is_some();
+    let mut cookie_map: HashMap<String, String> = HashMap::new();
+
+    for hop in 0..=MAX_REDIRECT_HOPS {
+        if !matches!(current_url.scheme(), "http" | "https") {
+            return BatchLinkVisitItem {
                 url: trimmed.to_string(),
-                ok,
-                status_code: code,
-                detail: format!("HTTP {code}"),
+                ok: false,
+                status_code: 0,
+                detail: "安全阻断: 仅允许 http:// 或 https:// 协议链接".to_string(),
+            };
+        }
+        let Some(host_str) = current_url.host_str() else {
+            return BatchLinkVisitItem {
+                url: trimmed.to_string(),
+                ok: false,
+                status_code: 0,
+                detail: "链接缺少有效域名".to_string(),
+            };
+        };
+        let host = host_str.to_string();
+        let port = current_url
+            .port_or_known_default()
+            .unwrap_or(if current_url.scheme() == "http" { 80 } else { 443 });
+        let pinned_addrs = match resolve_verified_outbound_addrs(&host, port, via_proxy) {
+            Ok(addrs) => addrs,
+            Err(e) => {
+                return BatchLinkVisitItem {
+                    url: trimmed.to_string(),
+                    ok: false,
+                    status_code: 0,
+                    detail: format!("安全阻断: {e}"),
+                };
+            }
+        };
+        let client = match build_http_client_pinned(proxy, 15, Some((&host, &pinned_addrs))) {
+            Ok(c) => c,
+            Err(e) => {
+                return BatchLinkVisitItem {
+                    url: trimmed.to_string(),
+                    ok: false,
+                    status_code: 0,
+                    detail: e,
+                };
+            }
+        };
+
+        let mut req = client
+            .get(current_url.as_str())
+            .header("User-Agent", BROWSER_TRANSLATE_UA)
+            .header(
+                "Accept",
+                "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+            );
+        if !cookie_map.is_empty() {
+            let mut pairs: Vec<String> = cookie_map
+                .iter()
+                .map(|(k, v)| format!("{k}={v}"))
+                .collect();
+            pairs.sort();
+            req = req.header("Cookie", pairs.join("; "));
+        }
+
+        match req.send().await {
+            Ok(resp) => {
+                for val in resp.headers().get_all(reqwest::header::SET_COOKIE) {
+                    if let Ok(raw_cookie) = val.to_str() {
+                        let first_seg = raw_cookie.split(';').next().unwrap_or("").trim();
+                        if let Some((ck_name, ck_val)) = first_seg.split_once('=') {
+                            let clean_name = ck_name.trim();
+                            let clean_val = ck_val.trim();
+                            if !clean_name.is_empty() {
+                                if clean_val.is_empty() {
+                                    cookie_map.remove(clean_name);
+                                } else {
+                                    cookie_map
+                                        .insert(clean_name.to_string(), clean_val.to_string());
+                                }
+                            }
+                        }
+                    }
+                }
+
+                let status = resp.status();
+                let code = status.as_u16();
+                if matches!(code, 301 | 302 | 303 | 307 | 308) {
+                    if hop >= MAX_REDIRECT_HOPS {
+                        return BatchLinkVisitItem {
+                            url: trimmed.to_string(),
+                            ok: false,
+                            status_code: code,
+                            detail: "验证链接重定向次数过多 (>6 跳)".to_string(),
+                        };
+                    }
+                    let Some(loc) = resp
+                        .headers()
+                        .get(reqwest::header::LOCATION)
+                        .and_then(|h| h.to_str().ok())
+                        .map(str::trim)
+                        .filter(|s| !s.is_empty())
+                    else {
+                        return BatchLinkVisitItem {
+                            url: trimmed.to_string(),
+                            ok: false,
+                            status_code: code,
+                            detail: format!("HTTP {code} 重定向缺少 Location 响应头"),
+                        };
+                    };
+                    let next_url = match current_url.join(loc) {
+                        Ok(u) if matches!(u.scheme(), "http" | "https") => u,
+                        Ok(_) => {
+                            return BatchLinkVisitItem {
+                                url: trimmed.to_string(),
+                                ok: false,
+                                status_code: code,
+                                detail: "安全阻断: 重定向目标仅允许 http:// 或 https:// 协议"
+                                    .to_string(),
+                            };
+                        }
+                        Err(e) => {
+                            return BatchLinkVisitItem {
+                                url: trimmed.to_string(),
+                                ok: false,
+                                status_code: code,
+                                detail: format!("重定向地址解析失败: {e}"),
+                            };
+                        }
+                    };
+                    current_url = next_url;
+                    continue;
+                }
+
+                let ok = status.is_success();
+                let detail = if hop > 0 {
+                    format!("HTTP {code}（经 {hop} 次跳转）")
+                } else {
+                    format!("HTTP {code}")
+                };
+                return BatchLinkVisitItem {
+                    url: trimmed.to_string(),
+                    ok,
+                    status_code: code,
+                    detail,
+                };
+            }
+            Err(e) => {
+                return BatchLinkVisitItem {
+                    url: trimmed.to_string(),
+                    ok: false,
+                    status_code: 0,
+                    detail: format!("请求失败: {e}"),
+                };
             }
         }
-        Err(e) => BatchLinkVisitItem {
-            url: trimmed.to_string(),
-            ok: false,
-            status_code: 0,
-            detail: format!("请求失败: {e}"),
-        },
+    }
+
+    BatchLinkVisitItem {
+        url: trimmed.to_string(),
+        ok: false,
+        status_code: 0,
+        detail: "验证链接重定向次数过多 (>6 跳)".to_string(),
     }
 }
 
@@ -2088,13 +2193,32 @@ fn cache_put_segment(lang: &str, seg: &str, translated: &str) {
     }
 }
 
+fn looks_like_translate_lang_tag(s: &str) -> bool {
+    let t = s.trim();
+    (2..=8).contains(&t.len())
+        && !t.starts_with('-')
+        && !t.ends_with('-')
+        && t.chars().all(|c| c.is_ascii_alphabetic() || c == '-')
+}
+
 pub fn parse_batch_translate_t_json(payload: &Value, expected_len: usize) -> Option<Vec<String>> {
     if expected_len == 0 {
         return Some(Vec::new());
     }
     let arr = payload.as_array()?;
-    // 标准多段返回: [["译文1","en"], ["译文2","en"]] 或 ["译文1", "译文2"]
+    // 标准多段返回: [["译文1","en"], ["译文2","en"]] 或指定源语言返回 ["译文1", "译文2"]
     if arr.len() == expected_len {
+        // 防御 expected_len == 2 时 Google 单条扁平响应 ["译文", "en"] 将源语言代码误作第 2 段译文污染缓存
+        if expected_len >= 2
+            && arr.iter().all(Value::is_string)
+            && expected_len == 2
+            && arr[1]
+                .as_str()
+                .map(looks_like_translate_lang_tag)
+                .unwrap_or(false)
+        {
+            return None;
+        }
         let mut out = Vec::with_capacity(expected_len);
         for item in arr {
             if let Some(s) = item.as_str() {
@@ -3332,37 +3456,113 @@ pub fn export_audit_report_zip(
 const DEFAULT_REPO: &str = "17sho/MailDesk";
 const MANIFEST_ASSET: &str = "MailDesk-update-manifest-v1.json";
 const SIGNATURE_ASSET: &str = "MailDesk-update-manifest-v1.sig";
+const MAX_UPDATE_BYTES: u64 = 250 * 1024 * 1024;
 const TRUSTED_PUBKEYS_B64: &[&str] = &[
     "xZ00QQ7CYhZo/w9O1qn4cjW1kHTPKMKwssndumoNpQo=",
     "/mMJmCQYNZ58XMog58hjXRNZWEHCQjT+nnuISeotU4c=",
     "ZGx6G4ac2jh9UG+/NIEKLKKYTM8MdNt52IfHuNoiRts=",
 ];
-const TRUSTED_GITHUB_HOSTS: &[&str] = &[
-    "api.github.com",
-    "github.com",
+const TRUSTED_GITHUB_CDN_HOSTS: &[&str] = &[
     "github-releases.githubusercontent.com",
     "objects.githubusercontent.com",
     "release-assets.githubusercontent.com",
 ];
 
-fn verify_trusted_github_url(raw_url: &str) -> Result<Url, String> {
-    let parsed = Url::parse(raw_url).map_err(|_| "无效的更新下载链接".to_string())?;
-    if parsed.scheme() != "https" || !parsed.username().is_empty() || parsed.password().is_some() {
-        return Err("更新链接必须为无凭据的 HTTPS 地址".to_string());
+fn parse_clean_https_update_url(raw_url: &str) -> Result<Url, String> {
+    let trimmed = raw_url.trim();
+    if trimmed.contains("..") {
+        return Err("更新链接包含非法路径穿越片段".to_string());
     }
-    let host = parsed
-        .host_str()
-        .unwrap_or("")
-        .to_ascii_lowercase();
-    if !TRUSTED_GITHUB_HOSTS.contains(&host.as_str()) {
-        return Err(format!("不受信任的更新域名: {host}"));
+    let parsed = Url::parse(trimmed).map_err(|_| "无效的更新下载链接".to_string())?;
+    if parsed.scheme() != "https"
+        || !parsed.username().is_empty()
+        || parsed.password().is_some()
+        || parsed.port().is_some()
+    {
+        return Err("更新链接必须为无凭据、默认端口的 HTTPS 地址".to_string());
+    }
+    if parsed.path().split('/').any(|seg| seg == "..") {
+        return Err("更新链接包含非法路径穿越片段".to_string());
     }
     Ok(parsed)
 }
 
-async fn fetch_trusted_bytes(raw_url: &str, max_bytes: usize) -> Result<Vec<u8>, String> {
-    let client = build_http_client(None, 30)?;
-    let mut current = verify_trusted_github_url(raw_url)?;
+/// 校验起始 GitHub API 地址（严格锁定 `https://api.github.com/repos/17sho/MailDesk/` 前缀）
+fn verify_trusted_github_api_url(raw_url: &str) -> Result<Url, String> {
+    let parsed = parse_clean_https_update_url(raw_url)?;
+    let host = parsed.host_str().unwrap_or("").to_ascii_lowercase();
+    let expected_prefix = format!("/repos/{DEFAULT_REPO}/");
+    if host != "api.github.com" || !parsed.path().starts_with(&expected_prefix) {
+        return Err(format!(
+            "不受信任的更新 API 地址（必须归属 https://api.github.com/repos/{DEFAULT_REPO}/）"
+        ));
+    }
+    Ok(parsed)
+}
+
+/// 校验起始 GitHub Release 资产下载地址（严格锁定 `https://github.com/17sho/MailDesk/releases/download/` 前缀）
+fn verify_trusted_github_asset_url(raw_url: &str) -> Result<Url, String> {
+    let parsed = parse_clean_https_update_url(raw_url)?;
+    let host = parsed.host_str().unwrap_or("").to_ascii_lowercase();
+    let expected_prefix = format!("/{DEFAULT_REPO}/releases/download/");
+    if host != "github.com"
+        || !parsed.path().starts_with(&expected_prefix)
+        || parsed.path().len() <= expected_prefix.len()
+    {
+        return Err(format!(
+            "不受信任的更新下载地址（必须归属 https://github.com/{DEFAULT_REPO}/releases/download/）"
+        ));
+    }
+    Ok(parsed)
+}
+
+/// 校验重定向跳转目标：API 仅允许同仓库 API 路径；资产下载允许本仓库 Release 路径或 GitHub 官方资产 CDN
+fn verify_trusted_github_redirect_url(raw_url: &str, is_api: bool) -> Result<Url, String> {
+    if is_api {
+        return verify_trusted_github_api_url(raw_url);
+    }
+    let parsed = parse_clean_https_update_url(raw_url)?;
+    let host = parsed.host_str().unwrap_or("").to_ascii_lowercase();
+    if host == "github.com" {
+        return verify_trusted_github_asset_url(raw_url);
+    }
+    if !TRUSTED_GITHUB_CDN_HOSTS.contains(&host.as_str()) {
+        return Err(format!("不受信任的更新重定向 CDN 域名: {host}"));
+    }
+    Ok(parsed)
+}
+
+fn validate_update_integrity_meta(
+    expected_size: u64,
+    expected_sha256: &str,
+) -> Result<String, String> {
+    if expected_size == 0 {
+        return Err("签名清单声明的更新包体积无效（不能为 0 字节）".to_string());
+    }
+    if expected_size > MAX_UPDATE_BYTES {
+        return Err(format!(
+            "更新包声明体积超出安全上限（{expected_size} > {MAX_UPDATE_BYTES} 字节）"
+        ));
+    }
+    let clean_sha = expected_sha256.trim().to_ascii_lowercase();
+    if clean_sha.len() != 64 || !clean_sha.chars().all(|c| c.is_ascii_hexdigit()) {
+        return Err("更新包 SHA-256 摘要格式无效（必须为 64 位合法十六进制字符串）".to_string());
+    }
+    Ok(clean_sha)
+}
+
+async fn fetch_trusted_bytes(
+    raw_url: &str,
+    max_bytes: usize,
+    is_api: bool,
+    proxy: Option<&ProxyConfig>,
+) -> Result<Vec<u8>, String> {
+    let client = build_http_client(proxy, 30)?;
+    let mut current = if is_api {
+        verify_trusted_github_api_url(raw_url)?
+    } else {
+        verify_trusted_github_asset_url(raw_url)?
+    };
     for _ in 0..=4 {
         let mut resp = client
             .get(current.as_str())
@@ -3378,7 +3578,7 @@ async fn fetch_trusted_bytes(raw_url: &str, max_bytes: usize) -> Result<Vec<u8>,
                 .and_then(|h| h.to_str().ok())
                 .ok_or_else(|| "更新重定向缺少 Location".to_string())?;
             let next = current.join(loc).map_err(|_| "重定向地址无效".to_string())?;
-            current = verify_trusted_github_url(next.as_str())?;
+            current = verify_trusted_github_redirect_url(next.as_str(), is_api)?;
             continue;
         }
         if !(200..300).contains(&code) {
@@ -3448,9 +3648,16 @@ pub fn verify_manifest_ed25519(manifest_bytes: &[u8], sig_bytes: &[u8]) -> Resul
 }
 
 pub async fn check_github_update(is_packaged: bool) -> Result<UpdateCheckOutcome, String> {
+    check_github_update_with_proxy(is_packaged, None).await
+}
+
+pub async fn check_github_update_with_proxy(
+    is_packaged: bool,
+    proxy: Option<&ProxyConfig>,
+) -> Result<UpdateCheckOutcome, String> {
     let current_ver = env!("CARGO_PKG_VERSION").to_string();
     let api_url = format!("https://api.github.com/repos/{DEFAULT_REPO}/releases/latest");
-    let raw = fetch_trusted_bytes(&api_url, 2 * 1024 * 1024).await?;
+    let raw = fetch_trusted_bytes(&api_url, 2 * 1024 * 1024, true, proxy).await?;
     let rel: Value =
         serde_json::from_slice(&raw).map_err(|e| format!("解析 GitHub Release JSON 失败: {e}"))?;
 
@@ -3522,8 +3729,8 @@ pub async fn check_github_update(is_packaged: bool) -> Result<UpdateCheckOutcome
     let sig_url =
         find_asset_url(SIGNATURE_ASSET).ok_or_else(|| "Release 缺少 Ed25519 签名文件".to_string())?;
 
-    let manifest_bytes = fetch_trusted_bytes(&manifest_url, 256 * 1024).await?;
-    let sig_bytes = fetch_trusted_bytes(&sig_url, 1024).await?;
+    let manifest_bytes = fetch_trusted_bytes(&manifest_url, 256 * 1024, false, proxy).await?;
+    let sig_bytes = fetch_trusted_bytes(&sig_url, 1024, false, proxy).await?;
     verify_manifest_ed25519(&manifest_bytes, &sig_bytes)?;
 
     let manifest: Value =
@@ -3552,17 +3759,18 @@ pub async fn check_github_update(is_packaged: bool) -> Result<UpdateCheckOutcome
         .and_then(|v| v.as_str())
         .unwrap_or("")
         .to_string();
+    let _ = verify_trusted_github_asset_url(&asset_url)?;
 
     let meta = manifest
         .get("assets")
         .and_then(|m| m.get(&asset_name))
         .ok_or_else(|| "发行包未记录在受信任的 Ed25519 签名清单中".to_string())?;
-    let expected_sha256 = meta
+    let raw_sha256 = meta
         .get("sha256")
         .and_then(|v| v.as_str())
-        .unwrap_or("")
-        .to_lowercase();
+        .unwrap_or("");
     let expected_size = meta.get("size").and_then(|v| v.as_u64()).unwrap_or(0);
+    let expected_sha256 = validate_update_integrity_meta(expected_size, raw_sha256)?;
 
     let resolved_notes = manifest
         .get("releaseNotes")
@@ -3626,22 +3834,50 @@ pub async fn download_verified_update<F>(
     asset_url: &str,
     expected_size: u64,
     expected_sha256: &str,
+    on_progress: F,
+) -> Result<PathBuf, String>
+where
+    F: FnMut(u64, u64),
+{
+    download_verified_update_with_proxy(
+        updates_dir,
+        asset_name,
+        asset_url,
+        expected_size,
+        expected_sha256,
+        None,
+        on_progress,
+    )
+    .await
+}
+
+pub async fn download_verified_update_with_proxy<F>(
+    updates_dir: &Path,
+    asset_name: &str,
+    asset_url: &str,
+    expected_size: u64,
+    expected_sha256: &str,
+    proxy: Option<&ProxyConfig>,
     mut on_progress: F,
 ) -> Result<PathBuf, String>
 where
     F: FnMut(u64, u64),
 {
+    let verified_sha256 = validate_update_integrity_meta(expected_size, expected_sha256)?;
+    let mut current = verify_trusted_github_asset_url(asset_url)?;
+
     fs::create_dir_all(updates_dir).map_err(|e| format!("无法创建更新目录: {e}"))?;
     cleanup_stale_updates_dir(updates_dir, None);
     let safe_name = asset_name
         .rsplit(['/', '\\'])
         .next()
+        .map(str::trim)
+        .filter(|s| !s.is_empty() && *s != "." && *s != "..")
         .unwrap_or("update.pkg");
     let target = updates_dir.join(safe_name);
     let tmp = updates_dir.join(format!("{safe_name}.part"));
 
-    let client = build_http_client(None, 300)?;
-    let mut current = verify_trusted_github_url(asset_url)?;
+    let client = build_http_client(proxy, 300)?;
     let mut resp_opt = None;
     for _ in 0..=4 {
         let r = client
@@ -3658,7 +3894,7 @@ where
                 .and_then(|h| h.to_str().ok())
                 .ok_or_else(|| "下载重定向无效".to_string())?;
             let next = current.join(loc).map_err(|_| "重定向 URL 无效".to_string())?;
-            current = verify_trusted_github_url(next.as_str())?;
+            current = verify_trusted_github_redirect_url(next.as_str(), false)?;
             continue;
         }
         if !(200..300).contains(&code) {
@@ -3679,7 +3915,7 @@ where
         .map_err(|e| format!("下载中断: {e}"))?
     {
         downloaded += chunk.len() as u64;
-        if expected_size > 0 && downloaded > expected_size {
+        if downloaded > expected_size || downloaded > MAX_UPDATE_BYTES {
             let _ = fs::remove_file(&tmp);
             return Err("下载字节数超出签名清单声明体积，已中止".to_string());
         }
@@ -3691,12 +3927,12 @@ where
     file.flush().map_err(|e| e.to_string())?;
     drop(file);
 
-    if expected_size > 0 && downloaded != expected_size {
+    if downloaded != expected_size {
         let _ = fs::remove_file(&tmp);
         return Err("下载文件大小与签名清单不一致".to_string());
     }
     let actual_sha = hex::encode(hasher.finalize());
-    if !actual_sha.eq_ignore_ascii_case(expected_sha256) {
+    if actual_sha != verified_sha256 {
         let _ = fs::remove_file(&tmp);
         return Err("更新包 SHA-256 完整性校验失败，文件可能已损坏".to_string());
     }
@@ -4056,6 +4292,8 @@ struct PortableGroupSchedule {
     group_id: Option<i64>,
     #[serde(default)]
     group_name: Option<String>,
+    #[serde(default)]
+    group_path: Option<String>,
     interval_minutes: u32,
     enabled: bool,
 }
@@ -4072,6 +4310,8 @@ struct PortableBackupArchive {
     tags: Vec<Tag>,
     proxies: Vec<ProxyConfig>,
     accounts: Vec<EmailAccount>,
+    #[serde(default)]
+    pub recovery_emails: HashMap<String, String>,
     webhooks: Vec<WebhookConfig>,
     automation_rules: Vec<AutomationRule>,
     #[serde(default)]
@@ -4084,6 +4324,36 @@ struct PortableBackupArchive {
     plugin_manager_portable_json: Option<String>,
     #[serde(default)]
     plugin_bundles: Vec<crate::plugins::PortablePluginBundle>,
+}
+
+/// 构造每个分组的完整层级路径（形如 `"Parent\u{1f}Child"`），防止同名子分组在跨库恢复时发生扁平重名覆盖
+fn build_group_full_paths(groups: &[Group]) -> HashMap<i64, String> {
+    let by_id: HashMap<i64, (&str, Option<i64>)> = groups
+        .iter()
+        .filter_map(|g| g.group_id.map(|id| (id, (g.name.trim(), g.parent_id))))
+        .collect();
+    let mut paths = HashMap::with_capacity(by_id.len());
+    for &gid in by_id.keys() {
+        let mut chain: Vec<&str> = Vec::new();
+        let mut visited: HashSet<i64> = HashSet::new();
+        let mut cur = Some(gid);
+        while let Some(cid) = cur {
+            if !visited.insert(cid) || chain.len() >= 32 {
+                break;
+            }
+            if let Some(&(name, pid)) = by_id.get(&cid) {
+                chain.push(name);
+                cur = pid;
+            } else {
+                break;
+            }
+        }
+        chain.reverse();
+        if !chain.is_empty() {
+            paths.insert(gid, chain.join("\u{1f}"));
+        }
+    }
+    paths
 }
 
 pub fn export_encrypted_backup_file(
@@ -4106,6 +4376,7 @@ pub fn export_encrypted_backup_file_with_paths(
         .iter()
         .filter_map(|g| g.group_id.map(|id| (id, g.name.clone())))
         .collect();
+    let group_path_by_id = build_group_full_paths(&groups);
     let group_schedules: Vec<PortableGroupSchedule> = db
         .list_schedules()
         .unwrap_or_default()
@@ -4115,6 +4386,7 @@ pub fn export_encrypted_backup_file_with_paths(
             Some(PortableGroupSchedule {
                 group_id: Some(gid),
                 group_name: group_name_by_id.get(&gid).cloned(),
+                group_path: group_path_by_id.get(&gid).cloned(),
                 interval_minutes: s.interval_minutes,
                 enabled: s.enabled,
             })
@@ -4125,7 +4397,7 @@ pub fn export_encrypted_backup_file_with_paths(
     let (plugin_manager_portable_json, plugin_bundles) =
         crate::plugins::export_portable_plugin_state(db, paths)?;
     let archive = PortableBackupArchive {
-        version: "1.4.0".to_string(),
+        version: "1.5.0".to_string(),
         exported_at: Utc::now().to_rfc3339(),
         enterprise_settings: db.load_enterprise_settings(),
         ui_preferences: db.load_ui_preferences(),
@@ -4136,6 +4408,7 @@ pub fn export_encrypted_backup_file_with_paths(
         tags: db.list_tags()?,
         proxies: db.list_proxies()?,
         accounts: accounts.clone(),
+        recovery_emails: db.load_account_recovery_emails(),
         webhooks: db.list_webhooks()?,
         automation_rules: db.list_automation_rules()?,
         group_schedules,
@@ -4275,7 +4548,19 @@ pub fn import_encrypted_backup_file_with_paths(
         }
     }
 
-    // 5. 恢复系统设置、外观偏好、全局与分组定时计划、Webhook 及自动化规则
+    // 5. 恢复辅助邮箱绑定表、系统设置、外观偏好、全局与分组定时计划、Webhook 及自动化规则
+    if !archive.recovery_emails.is_empty() {
+        let mut merged_recovery = db.load_account_recovery_emails();
+        for (email, rec) in &archive.recovery_emails {
+            let key = email.trim().to_ascii_lowercase();
+            let val = rec.trim();
+            if !key.is_empty() && !val.is_empty() {
+                merged_recovery.insert(key, val.to_string());
+            }
+        }
+        db.save_account_recovery_emails(&merged_recovery)?;
+    }
+
     let _ = db.save_enterprise_settings(&archive.enterprise_settings);
     let _ = db.save_ui_preferences(&archive.ui_preferences);
     let _ = db.set_setting("hidden_account_columns", &archive.hidden_columns);
@@ -4285,25 +4570,49 @@ pub fn import_encrypted_backup_file_with_paths(
         archive.enterprise_settings.schedule_enabled,
     );
 
-    let group_name_map: HashMap<String, i64> = db
-        .list_groups()
-        .unwrap_or_default()
+    let restored_groups = db.list_groups().unwrap_or_default();
+    let new_paths_by_id = build_group_full_paths(&restored_groups);
+    let group_path_map: HashMap<String, i64> = new_paths_by_id
         .into_iter()
-        .filter_map(|g| g.group_id.map(|id| (g.name, id)))
+        .map(|(gid, path)| (path, gid))
         .collect();
+    let archive_paths_by_old_id = build_group_full_paths(&archive.groups);
+    let mut unique_leaf_name_map: HashMap<String, Option<i64>> = HashMap::new();
+    for g in &restored_groups {
+        if let Some(gid) = g.group_id {
+            unique_leaf_name_map
+                .entry(g.name.trim().to_string())
+                .and_modify(|slot| *slot = None)
+                .or_insert(Some(gid));
+        }
+    }
     for gs in &archive.group_schedules {
-        let target_gid = gs
+        let resolved_by_id = gs
+            .group_id
+            .and_then(|old_id| group_id_map.get(&old_id).copied());
+        let resolved_by_path = gs
+            .group_path
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .and_then(|p| group_path_map.get(p).copied())
+            .or_else(|| {
+                gs.group_id
+                    .and_then(|old_id| archive_paths_by_old_id.get(&old_id))
+                    .and_then(|p| group_path_map.get(p).copied())
+            });
+        let resolved_by_name = gs
             .group_name
             .as_deref()
             .map(str::trim)
             .filter(|s| !s.is_empty())
             .and_then(|gname| {
-                // 若同时提供了 old group_id 且映射后名称一致则优先精确匹配，否则按 group_name 查找新库分组 ID
-                gs.group_id
-                    .and_then(|old_id| group_id_map.get(&old_id).copied())
-                    .or_else(|| group_name_map.get(gname).copied())
-            })
-            .or_else(|| gs.group_id.and_then(|old_id| group_id_map.get(&old_id).copied()));
+                group_path_map
+                    .get(gname)
+                    .copied()
+                    .or_else(|| unique_leaf_name_map.get(gname).and_then(|v| *v))
+            });
+        let target_gid = resolved_by_id.or(resolved_by_path).or(resolved_by_name);
         if let Some(new_gid) = target_gid {
             let _ = db.upsert_schedule(Some(new_gid), gs.interval_minutes, gs.enabled);
         }

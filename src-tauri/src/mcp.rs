@@ -34,6 +34,7 @@ use crate::net_proxy::{
 use crate::oauth::{
     clear_all_cached_oauth_tokens, consume_rotated_unsaved_rt, invalidate_cached_oauth_token,
     poll_standalone_microsoft_device_code, register_latest_oauth_cred_loader,
+    register_token_rotation_hook,
 };
 use crate::protocols_mail::{discover_custom_imap, rescue_imap_junk_to_inbox_now, send_smtp_probe};
 use crate::providers::{
@@ -1842,6 +1843,144 @@ impl McpEngine {
             let hme = crate::plugins::is_icloud_hme_plugin_active(r.db, r.paths);
             let cf = crate::plugins::is_cf_temp_mail_plugin_active(r.db, r.paths);
             (hme, cf)
+        })
+    }
+
+    /// 校验目标 `message_ids` 所属邮箱账号在当前激活插件下均可见；若任一邮件归属于已停用插件的隐藏虚拟账号则拒绝访问
+    fn ensure_messages_all_visible(&self, message_ids: &[i64]) -> Result<(), String> {
+        if message_ids.is_empty() {
+            return Ok(());
+        }
+        let (hme_active, cf_active) = self.visible_flags();
+        if hme_active && cf_active {
+            return Ok(());
+        }
+        self.with_refs(|r| {
+            use rusqlite::OptionalExtension;
+            let conn = r.db.read_conn()?;
+            let mut stmt = conn
+                .prepare("SELECT account_id FROM messages WHERE id = ?1")
+                .map_err(|e| e.to_string())?;
+            let mut vis_cache: HashMap<i64, bool> = HashMap::new();
+            for &mid in message_ids {
+                let Some(aid) = stmt
+                    .query_row(rusqlite::params![mid], |row| row.get::<_, i64>(0))
+                    .optional()
+                    .map_err(|e| e.to_string())?
+                else {
+                    continue;
+                };
+                let is_vis = if let Some(&cached) = vis_cache.get(&aid) {
+                    cached
+                } else {
+                    let owner_acc = r
+                        .db
+                        .get_account(aid)?
+                        .ok_or_else(|| "该邮件所属的邮箱账号不存在".to_string())?;
+                    let v = is_account_visible_with_plugins(&owner_acc, hme_active, cf_active);
+                    vis_cache.insert(aid, v);
+                    v
+                };
+                if !is_vis {
+                    return Err(
+                        "该邮件所属的插件虚拟账号当前已停用，拒绝读取、修改或导出其隐私邮件内容"
+                            .to_string(),
+                    );
+                }
+            }
+            Ok(())
+        })
+    }
+
+    /// 在批量附件/HTML 归档导出中自动过滤排除归属于已停用插件隐藏虚拟账号的邮件；若目标全部属于已停用插件隐藏账号则直接拒绝
+    fn filter_visible_message_ids_for_export(
+        &self,
+        message_ids: &[i64],
+    ) -> Result<Vec<i64>, String> {
+        if message_ids.is_empty() {
+            return Ok(Vec::new());
+        }
+        let (hme_active, cf_active) = self.visible_flags();
+        if hme_active && cf_active {
+            return Ok(message_ids.to_vec());
+        }
+        self.with_refs(|r| {
+            use rusqlite::OptionalExtension;
+            let conn = r.db.read_conn()?;
+            let mut stmt = conn
+                .prepare("SELECT account_id FROM messages WHERE id = ?1")
+                .map_err(|e| e.to_string())?;
+            let mut vis_cache: HashMap<i64, bool> = HashMap::new();
+            let mut allowed = Vec::with_capacity(message_ids.len());
+            let mut blocked_hidden = 0usize;
+            for &mid in message_ids {
+                let Some(aid) = stmt
+                    .query_row(rusqlite::params![mid], |row| row.get::<_, i64>(0))
+                    .optional()
+                    .map_err(|e| e.to_string())?
+                else {
+                    allowed.push(mid);
+                    continue;
+                };
+                let is_vis = if let Some(&cached) = vis_cache.get(&aid) {
+                    cached
+                } else {
+                    let v = r
+                        .db
+                        .get_account(aid)?
+                        .map(|acc| is_account_visible_with_plugins(&acc, hme_active, cf_active))
+                        .unwrap_or(false);
+                    vis_cache.insert(aid, v);
+                    v
+                };
+                if is_vis {
+                    allowed.push(mid);
+                } else {
+                    blocked_hidden += 1;
+                }
+            }
+            if allowed.is_empty() && blocked_hidden > 0 {
+                return Err(
+                    "目标邮件所属的插件虚拟账号当前已停用，拒绝导出其隐私邮件或附件".to_string(),
+                );
+            }
+            Ok(allowed)
+        })
+    }
+
+    /// 校验指定 `attachment_id` 所属邮件对应的邮箱账号在当前激活插件下是否可见
+    fn ensure_attachment_visible(&self, attachment_id: i64) -> Result<(), String> {
+        let (hme_active, cf_active) = self.visible_flags();
+        if hme_active && cf_active {
+            return Ok(());
+        }
+        self.with_refs(|r| {
+            use rusqlite::OptionalExtension;
+            let conn = r.db.read_conn()?;
+            let aid_opt: Option<i64> = conn
+                .query_row(
+                    "SELECT m.account_id
+                     FROM attachments a
+                     JOIN messages m ON m.id = a.message_id
+                     WHERE a.id = ?1",
+                    rusqlite::params![attachment_id],
+                    |row| row.get(0),
+                )
+                .optional()
+                .map_err(|e| e.to_string())?;
+            if let Some(aid) = aid_opt {
+                let owner_acc = r
+                    .db
+                    .get_account(aid)?
+                    .ok_or_else(|| "该附件所属的邮箱账号不存在".to_string())?;
+                if !is_account_visible_with_plugins(&owner_acc, hme_active, cf_active) {
+                    return Err(
+                        "该附件所属的插件虚拟账号当前已停用，拒绝读取或导出其隐私附件内容"
+                            .to_string(),
+                    );
+                }
+            }
+            Ok(())
         })
     }
 
@@ -4653,6 +4792,7 @@ impl McpEngine {
                     })?;
                     json!({ "ok": true, "action": "mark_read", "updated": updated })
                 } else {
+                    self.ensure_messages_all_visible(&message_ids)?;
                     let updated =
                         self.with_refs(|r| r.db.set_messages_read_batch(&message_ids, true))?;
                     json!({ "ok": true, "action": "mark_read", "updated": updated })
@@ -4662,6 +4802,7 @@ impl McpEngine {
                 if message_ids.is_empty() {
                     return Err("mark_unread 需要提供非空的 message_ids".to_string());
                 }
+                self.ensure_messages_all_visible(&message_ids)?;
                 let updated =
                     self.with_refs(|r| r.db.set_messages_read_batch(&message_ids, false))?;
                 json!({ "ok": true, "action": "mark_unread", "updated": updated })
@@ -4670,6 +4811,7 @@ impl McpEngine {
                 if message_ids.is_empty() {
                     return Err("star 需要提供非空的 message_ids".to_string());
                 }
+                self.ensure_messages_all_visible(&message_ids)?;
                 let updated =
                     self.with_refs(|r| r.db.set_messages_starred_batch(&message_ids, true))?;
                 json!({ "ok": true, "action": "star", "updated": updated })
@@ -4678,6 +4820,7 @@ impl McpEngine {
                 if message_ids.is_empty() {
                     return Err("unstar 需要提供非空的 message_ids".to_string());
                 }
+                self.ensure_messages_all_visible(&message_ids)?;
                 let updated =
                     self.with_refs(|r| r.db.set_messages_starred_batch(&message_ids, false))?;
                 json!({ "ok": true, "action": "unstar", "updated": updated })
@@ -4686,6 +4829,7 @@ impl McpEngine {
                 if message_ids.is_empty() {
                     return Err("update_note 需要提供 message_id 或 message_ids".to_string());
                 }
+                self.ensure_messages_all_visible(&message_ids)?;
                 let note = get_opt_str(args, "note");
                 let mut updated = 0usize;
                 self.with_refs(|r| -> Result<(), String> {
@@ -4701,6 +4845,7 @@ impl McpEngine {
                 if message_ids.is_empty() {
                     return Err("delete 需要提供非空的 message_ids".to_string());
                 }
+                self.ensure_messages_all_visible(&message_ids)?;
                 let delete_remote = get_opt_bool(args, "delete_remote").unwrap_or(false);
                 let (db, paths, logger, rr, _) = self.clone_core_handles();
                 let del_out = delete_messages_with_options_core(
@@ -4778,6 +4923,7 @@ impl McpEngine {
                 let att_id = get_opt_i64(args, "attachment_id")
                     .filter(|&id| id > 0)
                     .ok_or_else(|| "get_attachment 需要提供有效的 attachment_id".to_string())?;
+                self.ensure_attachment_visible(att_id)?;
                 let (filename, content_type, size_bytes, bytes) = self.with_refs(|r| {
                     r.db.get_attachment_full(att_id)?
                         .ok_or_else(|| format!("未找到 ID 为 {att_id} 的附件或附件超出内联上限"))
@@ -4826,8 +4972,9 @@ impl McpEngine {
                 if target_dir.is_empty() {
                     return Err("export_attachments 需要提供 target_dir 目录路径".to_string());
                 }
+                let visible_mids = self.filter_visible_message_ids_for_export(&mids)?;
                 let outcome = self.with_refs(|r| {
-                    export_matched_attachments_to_dir(r.db, &mids, Path::new(&target_dir))
+                    export_matched_attachments_to_dir(r.db, &visible_mids, Path::new(&target_dir))
                 })?;
                 Ok(json!({
                     "ok": true,
@@ -4842,6 +4989,7 @@ impl McpEngine {
                 let mid = get_opt_i64(args, "message_id")
                     .filter(|&id| id > 0)
                     .ok_or_else(|| "export_eml 需要提供有效的 message_id".to_string())?;
+                self.ensure_messages_all_visible(&[mid])?;
                 let raw_eml_bytes = self.with_refs(|r| -> Result<Vec<u8>, String> {
                     let detail = r
                         .db
@@ -4891,8 +5039,9 @@ impl McpEngine {
                 if target_dir.is_empty() {
                     return Err("export_html_archive 需要提供 target_dir 目录路径".to_string());
                 }
+                let visible_mids = self.filter_visible_message_ids_for_export(&mids)?;
                 let outcome = self.with_refs(|r| {
-                    export_messages_html_archive_to_dir(r.db, &mids, Path::new(&target_dir))
+                    export_messages_html_archive_to_dir(r.db, &visible_mids, Path::new(&target_dir))
                 })?;
                 Ok(json!({
                     "ok": true,
@@ -7152,7 +7301,13 @@ impl McpEngine {
                     &app_pw,
                 )
                 .await?;
+                let _ = crate::icloud_hme::reconcile_icloud_hme_to_maildesk_accounts(&db, &paths);
                 self.notify_gui_mutation(true, true);
+                self.with_refs(|r| {
+                    if let Some(app) = r.app {
+                        let _ = app.emit("icloud-hme-updated", ());
+                    }
+                });
                 Ok(json!({
                     "ok": true,
                     "action": "bind_imap",
@@ -7410,9 +7565,7 @@ impl McpEngine {
                         );
                     }
                 });
-                if rule_changed {
-                    self.notify_gui_mutation(false, true);
-                }
+                self.notify_gui_mutation(false, true);
 
                 Ok(json!({
                     "ok": true,
@@ -7530,18 +7683,20 @@ impl McpEngine {
                     .clamp(1, 10080) as u32;
                 let enabled = get_opt_bool(args, "enabled").unwrap_or(true);
                 db.upsert_schedule(group_id, interval, enabled)?;
-                let mut ent = db.load_enterprise_settings();
-                ent.schedule_enabled = enabled;
-                ent.schedule_interval = interval;
-                let _ = db.save_enterprise_settings(&ent);
-                self.with_refs(|r| {
-                    if let Some(app) = r.app {
-                        let _ = app.emit(
-                            "enterprise-settings-updated",
-                            crate::sanitize_enterprise_for_frontend(ent.clone()),
-                        );
-                    }
-                });
+                if group_id.is_none() {
+                    let mut ent = db.load_enterprise_settings();
+                    ent.schedule_enabled = enabled;
+                    ent.schedule_interval = interval;
+                    let _ = db.save_enterprise_settings(&ent);
+                    self.with_refs(|r| {
+                        if let Some(app) = r.app {
+                            let _ = app.emit(
+                                "enterprise-settings-updated",
+                                crate::sanitize_enterprise_for_frontend(ent.clone()),
+                            );
+                        }
+                    });
+                }
                 self.notify_gui_mutation(false, false);
                 Ok(json!({
                     "ok": true,
@@ -7629,6 +7784,9 @@ impl McpEngine {
                 let _ = crate::cf_temp_mail::reconcile_cf_temp_mail_to_maildesk_accounts(&db, &paths);
                 self.with_refs(|r| {
                     r.route_resolver.reset_ip_loads();
+                    if let Some(ref st) = r.app_state {
+                        st.remote_image_cache.clear();
+                    }
                     if let (Some(app), Some(ref st)) = (r.app, r.app_state.as_ref()) {
                         let next_locked = !restored_ent.app_lock_pin_hash.trim().is_empty();
                         st.app_locked
@@ -8024,6 +8182,22 @@ pub fn run_stdio_mcp_cli() {
                     .ok()
                     .flatten()
                     .map(|a| (a.client_id, a.refresh_token, a.tenant))
+            }));
+        }
+        {
+            // 注册独立无界面 MCP 进程的 OAuth Refresh Token 轮换实时落盘钩子，防止离线刷票后新 RT 丢失
+            let db_for_rotation = Arc::new(db.clone());
+            let logger_for_rotation = logger.clone();
+            register_token_rotation_hook(Arc::new(move |account_id, new_rt, channel| {
+                if let Ok((rotated, _, _)) =
+                    db_for_rotation.persist_refreshed_oauth_token(account_id, new_rt, None)
+                {
+                    if rotated {
+                        logger_for_rotation.info(format!(
+                            "MCP 无界面引擎：账号 #{account_id} ({channel}) 已自动捕获并加密持久化微软轮换的最新 Refresh Token"
+                        ));
+                    }
+                }
             }));
         }
 

@@ -20,6 +20,7 @@ import {
 } from "./components/BrandLogo";
 import { DashboardTab } from "./components/DashboardTab";
 import {
+  getActiveModalStackCount,
   ModalWarmupContext,
   ModalZIndexOverrideContext,
   SPRING_FAST,
@@ -85,6 +86,7 @@ import {
   type MailAttachment,
   type MailMessageDetail,
   type MailMessageSummary,
+  type OutlookAssistantTab,
   type PluginExecutionOutcome,
   type PluginWorkspaceSnapshot,
   type ProviderPreset,
@@ -342,6 +344,51 @@ function readBootUiFromLocalStorage(): UiPreferences {
 }
 
 const DEFAULT_UI: UiPreferences = readBootUiFromLocalStorage();
+
+/**
+ * 原子级全量同步外观、字号、语言与开场动画偏好至 DOM 与 localStorage，
+ * 显式写回全部 9 个持久化键，确保系统托盘小窗（TrayMenuApp）与下次冷启动 100% 同步无残留。
+ */
+function syncFullUiToDomAndLocalStorage(rawUi: UiPreferences): UiPreferences {
+  const normUi = normalizeUiThemePreferences(rawUi);
+  const resolvedLocale = resolveAppLocale(normUi.language);
+  setCurrentLocale(resolvedLocale, true);
+  applyThemeToDom(normUi.themeId);
+  const metrics = applyFontPreferencesToDom(normUi);
+  persistThemePrefsToLocalStorage(normUi);
+  try {
+    const themeDef = getThemeById(normUi.themeId);
+    const resolvedMode: ThemeMode =
+      normUi.themeMode === "system" ||
+      normUi.themeMode === "light" ||
+      normUi.themeMode === "dark"
+        ? normUi.themeMode
+        : themeDef.isDark
+          ? "dark"
+          : "light";
+    const resolvedLight: ThemeId =
+      normUi.preferredLightTheme ??
+      (themeDef.isDark ? PAIRED_THEME_MAP[themeDef.id] : themeDef.id);
+    const resolvedDark: ThemeId =
+      normUi.preferredDarkTheme ??
+      (themeDef.isDark ? themeDef.id : PAIRED_THEME_MAP[themeDef.id]);
+    localStorage.setItem("md.themeId", normUi.themeId);
+    localStorage.setItem("md.themeMode", resolvedMode);
+    localStorage.setItem("md.preferredLightTheme", resolvedLight);
+    localStorage.setItem("md.preferredDarkTheme", resolvedDark);
+    localStorage.setItem("md.fontSize", String(metrics.pt));
+    localStorage.setItem("md.fontWeight", String(normUi.fontWeight || 500));
+    localStorage.setItem("md.fontFamily", normUi.fontFamily || "");
+    localStorage.setItem("md.language", normUi.language || "system");
+    localStorage.setItem(
+      "md.launchAnimation",
+      normUi.launchAnimation === false ? "0" : "1",
+    );
+  } catch {
+    // ignore
+  }
+  return normUi;
+}
 
 const TAB_ORDER: Record<"dashboard" | "workspace" | "plugins", number> = {
   dashboard: 0,
@@ -692,6 +739,49 @@ export const App: React.FC = () => {
     useState<ThemeId | null>(null);
   const themeTransitionSeqRef = useRef<number>(0);
 
+  // 常驻面板稳定回调上下文引用：始终同步最新瞬时状态，使传给 DashboardTab / WorkspaceTab / PluginsTab 的全部回调恒定不变
+  const workspaceCbCtxRef = useRef<{
+    dialog: ReturnType<typeof useDialog>;
+    ui: UiPreferences;
+    enterprise: EnterpriseSettings;
+    accounts: EmailAccount[];
+    effectiveAccounts: EmailAccount[];
+    realSendableAccounts: EmailAccount[];
+    messages: MailMessageSummary[];
+    effectiveMessages: MailMessageSummary[];
+    hiddenColumns: string[];
+    selectedAccountId: number | null;
+    selectedMessageId: number | null;
+    selectedMessageDetail: MailMessageDetail | null;
+    messageQuery: string;
+    concurrency: number;
+    quickFetchingIds: Set<number>;
+    refreshingTokens: boolean;
+    runningReaderPluginId: string | null;
+    installedICloudHmePlugin: InstalledPluginView | null;
+    installedCfTempMailPlugin: InstalledPluginView | null;
+  }>({
+    dialog,
+    ui,
+    enterprise,
+    accounts,
+    effectiveAccounts: accounts,
+    realSendableAccounts: accounts,
+    messages,
+    effectiveMessages: messages,
+    hiddenColumns,
+    selectedAccountId,
+    selectedMessageId,
+    selectedMessageDetail,
+    messageQuery,
+    concurrency,
+    quickFetchingIds,
+    refreshingTokens,
+    runningReaderPluginId,
+    installedICloudHmePlugin: null,
+    installedCfTempMailPlugin: null,
+  });
+
   useEffect(() => {
     if (typeof document !== "undefined") {
       document.documentElement.setAttribute(
@@ -700,6 +790,7 @@ export const App: React.FC = () => {
       );
     }
     if (appLocked && typeof window !== "undefined") {
+      setToasts([]);
       setIsDraggingFile(false);
       if (pluginAbortControllerRef.current) {
         pluginAbortControllerRef.current.abort();
@@ -869,23 +960,37 @@ export const App: React.FC = () => {
     [ui.themeId],
   );
 
-  // 原子级无竞态回滚实时外观/语言预览状态（不弹切换提示 Toast，作废任何在途 startViewTransition 回调）
+  // 原子级无竞态回滚实时外观/语言预览状态（不弹切换提示 Toast，作废任何在途 startViewTransition 回调，并全量还原 localStorage 基准键）
   const handleRestoreUiLive = useCallback((restoredUi: UiPreferences) => {
     themeTransitionSeqRef.current += 1;
     previewUiDraftRef.current = null;
     setLivePreviewUi(null);
-    const normUi = normalizeUiThemePreferences(restoredUi);
-    latestSavedUiRef.current = normUi;
     setPreviewLanguage(null);
+    applyThemeToDom(restoredUi.themeId);
+    applyFontPreferencesToDom(restoredUi);
+    persistThemePrefsToLocalStorage(restoredUi);
+    setCurrentLocale(resolveAppLocale(restoredUi.language), true);
+    const normUi = syncFullUiToDomAndLocalStorage(restoredUi);
+    latestSavedUiRef.current = normUi;
     const nextLocale = resolveAppLocale(normUi.language);
-    setCurrentLocale(nextLocale, true);
-    applyThemeToDom(normUi.themeId);
-    applyFontPreferencesToDom(normUi);
-    persistThemePrefsToLocalStorage(normUi);
     setUi(normUi);
     api.syncWindowThemeBg(normUi.themeId).catch(() => {});
     api.syncAppLanguage(nextLocale).catch(() => {});
     api.saveUiPreferences(normUi).catch(() => {});
+
+    // 防御设置弹窗退场动画期间残余微任务/动画帧覆写，确保系统托盘小窗与下次冷启动 100% 同步回滚
+    const guardRollback = () => {
+      if (previewUiDraftRef.current === null) {
+        syncFullUiToDomAndLocalStorage(latestSavedUiRef.current);
+      }
+    };
+    queueMicrotask(guardRollback);
+    if (typeof requestAnimationFrame === "function") {
+      requestAnimationFrame(() => {
+        guardRollback();
+        requestAnimationFrame(guardRollback);
+      });
+    }
   }, []);
 
   const handleSelectThemeWithRipple = useCallback(
@@ -919,8 +1024,9 @@ export const App: React.FC = () => {
   );
 
   const handleToggleEmailDarkAdapt = useCallback(async () => {
-    const nextMode = ui.emailDarkMode === "light" ? "auto" : "light";
-    const nextUi: UiPreferences = { ...ui, emailDarkMode: nextMode };
+    const curUi = workspaceCbCtxRef.current.ui;
+    const nextMode = curUi.emailDarkMode === "light" ? "auto" : "light";
+    const nextUi: UiPreferences = { ...curUi, emailDarkMode: nextMode };
     setUi(nextUi);
     await api.saveUiPreferences(nextUi).catch(() => {});
     showToast(
@@ -928,7 +1034,7 @@ export const App: React.FC = () => {
         ? "已开启 HTML 邮件智能护眼暗色适配"
         : "已切换为 HTML 邮件原色白底纸张",
     );
-  }, [showToast, ui]);
+  }, [showToast]);
 
   const reloadCoreData = useCallback(async () => {
     const [ov, accs, grps, tgs, prxs] = await Promise.all([
@@ -1074,6 +1180,7 @@ export const App: React.FC = () => {
         const bootHasPin = Boolean(snap.enterprise.appLockPinHash?.trim());
         setHasLockPin(bootHasPin);
         if (bootHasPin) {
+          setToasts([]);
           setAppLocked(true);
         } else {
           api.getPluginWorkspace().then(setPluginSnapshot).catch(() => {});
@@ -1262,10 +1369,8 @@ export const App: React.FC = () => {
           setHasLockPin(Boolean(lockSt.hasPin || true));
           setLockPinInput("");
           setLockPinError("");
+          setToasts([]);
           setAppLocked(true);
-          showToast("加密备份已成功恢复，请输入备份包的隐私 PIN 码解锁", {
-            durationMs: 5600,
-          });
           return;
         }
         const [ent, uiPref, hidden] = await api.getAllSettings();
@@ -1583,6 +1688,7 @@ export const App: React.FC = () => {
           setLockPinInput("");
           setLockPinError("");
           setIsDraggingFile(false);
+          setToasts([]);
         }
         setAppLocked(locked);
       }),
@@ -1967,76 +2073,109 @@ export const App: React.FC = () => {
     }
   }, [showToast]);
 
-  const handleExportBundle = async (
-    kind: "accounts_csv" | "accounts_txt" | "messages_csv" | "audit_zip",
-    specificAccountIds: number[] | null = null,
-  ) => {
-    if (kind === "accounts_txt") {
-      openCredentialExportModal(
-        specificAccountIds,
-        specificAccountIds && specificAccountIds.length > 0
-          ? `已选 ${specificAccountIds.length} 个账号`
-          : `全部 ${accounts.length} 个账号`,
-      );
-      return;
-    }
-    const defaults: Record<typeof kind, { name: string; ext: string }> = {
-      accounts_csv: { name: "maildesk-accounts-credentials.csv", ext: "csv" },
-      messages_csv: { name: "maildesk-messages.csv", ext: "csv" },
-      audit_zip: { name: "maildesk-audit-report.zip", ext: "zip" },
-    };
-    const cfg = defaults[kind];
-    const target = await saveDialog({
-      defaultPath: cfg.name,
-      filters: [{ name: cfg.ext.toUpperCase(), extensions: [cfg.ext] }],
-    });
-    if (!target) return;
-    try {
-      await api.exportDataBundle(
-        kind,
-        target,
-        selectedAccountId,
-        specificAccountIds,
-      );
-      showToast(`已导出至 ${target}`);
-    } catch (e) {
-      showToast(`导出失败：${String(e)}`);
-    }
-  };
+  const openCredentialExportModal = useCallback(
+    (accountIds: number[] | null, scopeLabel: string) => {
+      const { effectiveAccounts: effAccs, accounts: allAccs } =
+        workspaceCbCtxRef.current;
+      const totalCount =
+        accountIds && accountIds.length > 0
+          ? accountIds.length
+          : effAccs.length;
+      if (totalCount === 0) {
+        showToast("当前没有可导出的邮箱账号");
+        return;
+      }
+      const scopedIds =
+        accountIds && accountIds.length > 0
+          ? accountIds
+          : effAccs.length < allAccs.length
+            ? effAccs
+                .map((a) => a.accountId)
+                .filter((id): id is number => id != null)
+            : null;
+      setCredExportModal({ accountIds: scopedIds, scopeLabel, totalCount });
+    },
+    [showToast],
+  );
+
+  const handleExportBundle = useCallback(
+    async (
+      kind: "accounts_csv" | "accounts_txt" | "messages_csv" | "audit_zip",
+      specificAccountIds: number[] | null = null,
+    ) => {
+      const { accounts: allAccs, selectedAccountId: curAid } =
+        workspaceCbCtxRef.current;
+      if (kind === "accounts_txt") {
+        openCredentialExportModal(
+          specificAccountIds,
+          specificAccountIds && specificAccountIds.length > 0
+            ? `已选 ${specificAccountIds.length} 个账号`
+            : `全部 ${allAccs.length} 个账号`,
+        );
+        return;
+      }
+      const defaults: Record<typeof kind, { name: string; ext: string }> = {
+        accounts_csv: { name: "maildesk-accounts-credentials.csv", ext: "csv" },
+        messages_csv: { name: "maildesk-messages.csv", ext: "csv" },
+        audit_zip: { name: "maildesk-audit-report.zip", ext: "zip" },
+      };
+      const cfg = defaults[kind];
+      const target = await saveDialog({
+        defaultPath: cfg.name,
+        filters: [{ name: cfg.ext.toUpperCase(), extensions: [cfg.ext] }],
+      });
+      if (!target) return;
+      try {
+        await api.exportDataBundle(
+          kind,
+          target,
+          curAid,
+          specificAccountIds,
+        );
+        showToast(`已导出至 ${target}`);
+      } catch (e) {
+        showToast(`导出失败：${String(e)}`);
+      }
+    },
+    [openCredentialExportModal, showToast],
+  );
 
   const handleStartFetch = useCallback(
     async (ids: number[] = []) => {
       try {
-        await api.startBatchFetch(ids, concurrency);
+        await api.startBatchFetch(ids, workspaceCbCtxRef.current.concurrency);
         setFetchRunning(true);
         setFetchStopping(false);
       } catch (e) {
         showToast(String(e));
       }
     },
-    [concurrency, showToast],
+    [showToast],
   );
 
-  const handleStopFetch = async () => {
+  const handleStopFetch = useCallback(async () => {
     setFetchStopping(true);
     await api.stopBatchFetch();
-  };
+  }, []);
 
   const handleToggleGlobalProxy = useCallback(async () => {
-    const updated = await api.setGlobalProxyFetch(!enterprise.proxyFetchEnabled);
+    const updated = await api.setGlobalProxyFetch(
+      !workspaceCbCtxRef.current.enterprise.proxyFetchEnabled,
+    );
     setEnterprise(updated);
     showToast(
       updated.proxyFetchEnabled
         ? "已开启全局代理池取件"
         : "已关闭全局代理池取件",
     );
-  }, [enterprise.proxyFetchEnabled, showToast]);
+  }, [showToast]);
 
   const handleLockApp = useCallback(() => {
     if (!hasLockPin) return;
     setLockPinInput("");
     setLockPinError("");
     setIsDraggingFile(false);
+    setToasts([]);
     setAppLocked(true);
     api.setAppLocked(true).catch(() => {});
   }, [hasLockPin]);
@@ -2267,6 +2406,29 @@ export const App: React.FC = () => {
     );
   }, [hiddenICloudHmeIds, messages]);
 
+  // 每次渲染同步最新状态快照，供全部稳定化常驻面板回调零闭包过期地读取最新值
+  workspaceCbCtxRef.current = {
+    dialog,
+    ui,
+    enterprise,
+    accounts,
+    effectiveAccounts,
+    realSendableAccounts,
+    messages,
+    effectiveMessages,
+    hiddenColumns,
+    selectedAccountId,
+    selectedMessageId,
+    selectedMessageDetail,
+    messageQuery,
+    concurrency,
+    quickFetchingIds,
+    refreshingTokens,
+    runningReaderPluginId,
+    installedICloudHmePlugin,
+    installedCfTempMailPlugin,
+  };
+
   const effectiveOverview = useMemo(() => {
     if (!overview || hiddenICloudHmeIds.size === 0) return overview;
     const hiddenAccs = accounts.filter(
@@ -2354,33 +2516,49 @@ export const App: React.FC = () => {
       if (!e.ctrlKey && !e.metaKey) return;
       if (e.altKey) return;
       if (appLocked) return;
+      const modalStackCount = getActiveModalStackCount();
+      const hasAnyModalOpen =
+        hasActiveNonPaletteModal ||
+        modalStackCount > (commandPaletteOpen ? 1 : 0);
       const k = e.key.toLowerCase();
       if (k === "k") {
-        if (!commandPaletteOpen && hasActiveNonPaletteModal) return;
+        // 仅在无任何子弹窗打开，或命令面板自身正处于最顶层用于关闭自己时放行 Ctrl+K
+        if (hasAnyModalOpen || (!commandPaletteOpen && modalStackCount > 0)) {
+          return;
+        }
         e.preventDefault();
         setCommandPaletteOpen((v) => !v);
       } else if (e.key === "," && !e.shiftKey) {
-        if (hasActiveNonPaletteModal && !settingsOpen) return;
+        // 存在任何子组件弹窗或更高层确认框遮挡时拦截，防止在确认框/密码框底下叠出设置页
+        if (hasAnyModalOpen && !(settingsOpen && modalStackCount <= 1)) return;
         e.preventDefault();
         setCommandPaletteOpen(false);
         setSettingsOpen(true);
       } else if (k === "n") {
-        if (hasActiveNonPaletteModal) return;
+        if (hasAnyModalOpen || (!commandPaletteOpen && modalStackCount > 0)) {
+          return;
+        }
         e.preventDefault();
         setCommandPaletteOpen(false);
         setAddAccountModal({ open: true, editing: null });
       } else if (k === "i" && e.shiftKey) {
-        if (hasActiveNonPaletteModal) return;
+        if (hasAnyModalOpen || (!commandPaletteOpen && modalStackCount > 0)) {
+          return;
+        }
         e.preventDefault();
         setCommandPaletteOpen(false);
         setImportModal({ open: true, rows: null });
       } else if (k === "i") {
-        if (hasActiveNonPaletteModal) return;
+        if (hasAnyModalOpen || (!commandPaletteOpen && modalStackCount > 0)) {
+          return;
+        }
         e.preventDefault();
         setCommandPaletteOpen(false);
         handleImportFromFile();
       } else if (k === "m") {
-        if (hasActiveNonPaletteModal) return;
+        if (hasAnyModalOpen || (!commandPaletteOpen && modalStackCount > 0)) {
+          return;
+        }
         e.preventDefault();
         if (realSendableAccounts.length > 0) {
           setCommandPaletteOpen(false);
@@ -2395,8 +2573,10 @@ export const App: React.FC = () => {
           showToast("请先添加至少一个邮箱账号后再写信");
         }
       } else if (k === "r" && !e.shiftKey) {
-        if (hasActiveNonPaletteModal) return;
         e.preventDefault();
+        if (hasAnyModalOpen || (!commandPaletteOpen && modalStackCount > 0)) {
+          return;
+        }
         if (!fetchRunning) handleStartFetch([]);
       } else if (k === "l" && e.shiftKey) {
         e.preventDefault();
@@ -2445,6 +2625,7 @@ export const App: React.FC = () => {
       if (
         appLocked ||
         hasActivePrimaryModal ||
+        getActiveModalStackCount() > 0 ||
         Boolean(document.querySelector(".md-modal-backdrop"))
       ) {
         return;
@@ -2485,9 +2666,10 @@ export const App: React.FC = () => {
         ),
       );
 
+      const curSelectedDetail = workspaceCbCtxRef.current.selectedMessageDetail;
       let baseDetail: MailMessageDetail | null = null;
       try {
-        if (!forceRemote || selectedMessageDetail?.summary.messageId !== messageId) {
+        if (!forceRemote || curSelectedDetail?.summary.messageId !== messageId) {
           // 第一阶段：走只读 WAL 连接 < 1ms 瞬时渲染本地正文与已命中内存缓存的图片，绝不等待外网 HTTP 或写锁
           const localDetail = await api.getMessageDetail(messageId, false);
           if (seq !== msgReqSeqRef.current) return;
@@ -2495,12 +2677,12 @@ export const App: React.FC = () => {
           baseDetail = localDetail;
           api.getDashboardOverview().then(setOverview).catch(() => {});
         } else {
-          baseDetail = selectedMessageDetail;
+          baseDetail = curSelectedDetail;
         }
 
         // 第二阶段：后台异步并行拉取未缓存远程图片，下载完成后无感热替换，不阻塞任何点击交互
         const shouldHydrate =
-          (forceRemote || enterprise.autoLoadImages) &&
+          (forceRemote || workspaceCbCtxRef.current.enterprise.autoLoadImages) &&
           Boolean(baseDetail && baseDetail.remoteImageUrls.length > 0);
         if (shouldHydrate) {
           setHydratingRemoteImages(true);
@@ -2523,7 +2705,7 @@ export const App: React.FC = () => {
         }
       }
     },
-    [enterprise.autoLoadImages, selectedMessageDetail, showToast],
+    [showToast],
   );
 
   const handleToggleMessageRead = useCallback(
@@ -2717,23 +2899,27 @@ export const App: React.FC = () => {
           skipTombstone,
         );
         if (out.localDeleted === 0) return;
+        const {
+          messages: curMessages,
+          selectedMessageDetail: curDetail,
+          selectedMessageId: curMid,
+        } = workspaceCbCtxRef.current;
         const delSet = new Set(messageIds);
-        const activeTargetId =
-          selectedMessageDetail?.summary.messageId ?? selectedMessageId;
+        const activeTargetId = curDetail?.summary.messageId ?? curMid;
         const deletingActive =
           activeTargetId != null && delSet.has(activeTargetId);
         let nextSelectId: number | null = null;
         if (deletingActive) {
-          const curIdx = messages.findIndex(
+          const curIdx = curMessages.findIndex(
             (m) => m.messageId === activeTargetId,
           );
           const survivingBefore =
             curIdx > 0
-              ? messages
+              ? curMessages
                   .slice(0, curIdx)
                   .filter((m) => !delSet.has(m.messageId)).length
               : 0;
-          const remaining = messages.filter((m) => !delSet.has(m.messageId));
+          const remaining = curMessages.filter((m) => !delSet.has(m.messageId));
           if (remaining.length > 0 && curIdx >= 0) {
             nextSelectId =
               remaining[Math.min(survivingBefore, remaining.length - 1)]
@@ -2774,19 +2960,23 @@ export const App: React.FC = () => {
         showToast(`删除邮件失败：${String(e)}`);
       }
     },
-    [handleSelectMessage, messages, selectedMessageDetail, selectedMessageId, showToast],
+    [handleSelectMessage, showToast],
   );
 
   const handleClearJunkMessages = useCallback(
     async (accountId: number | null) => {
       try {
         const n = await api.clearJunkMessages(accountId);
-        await reloadMessages(selectedAccountId, messageQuery);
+        const {
+          selectedAccountId: curAid,
+          messageQuery: curQ,
+          selectedMessageDetail: curDetail,
+        } = workspaceCbCtxRef.current;
+        await reloadMessages(curAid, curQ);
         api.getDashboardOverview().then(setOverview).catch(() => {});
         if (
-          selectedMessageDetail &&
-          (accountId == null ||
-            selectedMessageDetail.summary.accountId === accountId)
+          curDetail &&
+          (accountId == null || curDetail.summary.accountId === accountId)
         ) {
           msgReqSeqRef.current += 1;
           setSelectedMessageId(null);
@@ -2798,38 +2988,43 @@ export const App: React.FC = () => {
         showToast(`清空垃圾箱失败：${String(e)}`);
       }
     },
-    [messageQuery, reloadMessages, selectedAccountId, selectedMessageDetail, showToast],
+    [reloadMessages, showToast],
   );
 
   const handleClearAccountMessages = useCallback(
     async (accountId: number) => {
       try {
         const n = await api.clearAccountMessages(accountId);
-        if (selectedMessageDetail?.summary.accountId === accountId) {
+        const {
+          selectedAccountId: curAid,
+          messageQuery: curQ,
+          selectedMessageDetail: curDetail,
+        } = workspaceCbCtxRef.current;
+        if (curDetail?.summary.accountId === accountId) {
           msgReqSeqRef.current += 1;
           setSelectedMessageId(null);
           setSelectedMessageDetail(null);
           setHydratingRemoteImages(false);
         }
-        await reloadMessages(selectedAccountId, messageQuery);
+        await reloadMessages(curAid, curQ);
         api.getDashboardOverview().then(setOverview).catch(() => {});
         showToast(`已清空该邮箱的 ${n} 封本地邮件缓存（账号与凭据已保留）`);
       } catch (e) {
         showToast(`清空缓存失败：${String(e)}`);
       }
     },
-    [messageQuery, reloadMessages, selectedAccountId, selectedMessageDetail, showToast],
+    [reloadMessages, showToast],
   );
 
   // 一键回复 / 转发邮件构造器（自动跳过只收隐私别名，优先选择归属实体收件箱发信）
   const handleReplyMessage = useCallback(
     (detail: MailMessageDetail) => {
+      const { realSendableAccounts: sendable, selectedAccountId: curAid } =
+        workspaceCbCtxRef.current;
       const senderAcc =
-        realSendableAccounts.find(
-          (a) => a.accountId === detail.summary.accountId,
-        ) ??
-        realSendableAccounts.find((a) => a.accountId === selectedAccountId) ??
-        realSendableAccounts[0];
+        sendable.find((a) => a.accountId === detail.summary.accountId) ??
+        sendable.find((a) => a.accountId === curAid) ??
+        sendable[0];
       if (!senderAcc) {
         showToast("当前仅包含只收隐私别名，请先添加支持发信的常规邮箱账号");
         return;
@@ -2849,17 +3044,17 @@ export const App: React.FC = () => {
         },
       });
     },
-    [realSendableAccounts, selectedAccountId, showToast],
+    [showToast],
   );
 
   const handleForwardMessage = useCallback(
     (detail: MailMessageDetail) => {
+      const { realSendableAccounts: sendable, selectedAccountId: curAid } =
+        workspaceCbCtxRef.current;
       const senderAcc =
-        realSendableAccounts.find(
-          (a) => a.accountId === detail.summary.accountId,
-        ) ??
-        realSendableAccounts.find((a) => a.accountId === selectedAccountId) ??
-        realSendableAccounts[0];
+        sendable.find((a) => a.accountId === detail.summary.accountId) ??
+        sendable.find((a) => a.accountId === curAid) ??
+        sendable[0];
       if (!senderAcc) {
         showToast("当前仅包含只收隐私别名，请先添加支持发信的常规邮箱账号");
         return;
@@ -2881,100 +3076,88 @@ export const App: React.FC = () => {
         },
       });
     },
-    [realSendableAccounts, selectedAccountId, showToast],
+    [showToast],
   );
 
-  const handleSaveAttachment = async (att: MailAttachment) => {
-    if (!att.attachmentId) return;
-    const target = await saveDialog({ defaultPath: att.filename });
-    if (!target) return;
-    try {
-      await api.saveAttachmentToDisk(att.attachmentId, target);
-      showToast(`附件已保存：${target}`);
-    } catch (e) {
-      showToast(`保存附件失败：${String(e)}`);
-    }
-  };
+  const handleSaveAttachment = useCallback(
+    async (att: MailAttachment) => {
+      if (!att.attachmentId) return;
+      const target = await saveDialog({ defaultPath: att.filename });
+      if (!target) return;
+      try {
+        await api.saveAttachmentToDisk(att.attachmentId, target);
+        showToast(`附件已保存：${target}`);
+      } catch (e) {
+        showToast(`保存附件失败：${String(e)}`);
+      }
+    },
+    [showToast],
+  );
 
-  const handlePreviewOrSaveAttachment = async (att: MailAttachment) => {
-    if (!att.attachmentId) {
-      await handleSaveAttachment(att);
-      return;
-    }
-    try {
-      const payload = await api.previewAttachment(att.attachmentId);
-      if (payload.kind === "image" || payload.kind === "text") {
-        setAttachmentPreviewState({ att, payload });
-      } else {
+  const handlePreviewOrSaveAttachment = useCallback(
+    async (att: MailAttachment) => {
+      if (!att.attachmentId) {
+        await handleSaveAttachment(att);
+        return;
+      }
+      try {
+        const payload = await api.previewAttachment(att.attachmentId);
+        if (payload.kind === "image" || payload.kind === "text") {
+          setAttachmentPreviewState({ att, payload });
+        } else {
+          await handleSaveAttachment(att);
+        }
+      } catch {
         await handleSaveAttachment(att);
       }
-    } catch {
-      await handleSaveAttachment(att);
-    }
-  };
+    },
+    [handleSaveAttachment],
+  );
 
-  const openCredentialExportModal = (
-    accountIds: number[] | null,
-    scopeLabel: string,
-  ) => {
-    const totalCount =
-      accountIds && accountIds.length > 0
-        ? accountIds.length
-        : effectiveAccounts.length;
-    if (totalCount === 0) {
-      showToast("当前没有可导出的邮箱账号");
-      return;
-    }
-    const scopedIds =
-      accountIds && accountIds.length > 0
-        ? accountIds
-        : effectiveAccounts.length < accounts.length
-          ? effectiveAccounts
-              .map((a) => a.accountId)
-              .filter((id): id is number => id != null)
-          : null;
-    setCredExportModal({ accountIds: scopedIds, scopeLabel, totalCount });
-  };
-
-  const handleExportEml = async (messageId: number) => {
-    const target = await saveDialog({
-      defaultPath: `message-${messageId}.eml`,
-      filters: [{ name: "EML", extensions: ["eml"] }],
-    });
-    if (!target) return;
-    try {
-      await api.exportMessageEml(messageId, target);
-      showToast(`EML 已导出：${target}`);
-    } catch (e) {
-      showToast(`导出 EML 失败：${String(e)}`);
-    }
-  };
-
-  const handleTranslateDetail = async (
-    detail: MailMessageDetail,
-  ): Promise<TranslatedMailResult | null> => {
-    if (enterprise.translationConfirm) {
-      const ok = await dialog.confirm({
-        title: "发送外部翻译请求",
-        message: `确认将当前邮件文本节点发送至翻译服务（目标语言：${enterprise.translationLanguage}，将无损保留原邮件排版样式）吗？`,
-        confirmLabel: "开始翻译",
+  const handleExportEml = useCallback(
+    async (messageId: number) => {
+      const target = await saveDialog({
+        defaultPath: `message-${messageId}.eml`,
+        filters: [{ name: "EML", extensions: ["eml"] }],
       });
-      if (!ok) return null;
-    }
-    try {
-      return await translateMailDetailPreservingStyle(
-        detail,
-        enterprise.translationLanguage,
-      );
-    } catch (e) {
-      showToast(`翻译失败：${String(e)}`);
-      return null;
-    }
-  };
+      if (!target) return;
+      try {
+        await api.exportMessageEml(messageId, target);
+        showToast(`EML 已导出：${target}`);
+      } catch (e) {
+        showToast(`导出 EML 失败：${String(e)}`);
+      }
+    },
+    [showToast],
+  );
+
+  const handleTranslateDetail = useCallback(
+    async (detail: MailMessageDetail): Promise<TranslatedMailResult | null> => {
+      const { dialog: dlg, enterprise: curEnt } = workspaceCbCtxRef.current;
+      if (curEnt.translationConfirm) {
+        const ok = await dlg.confirm({
+          title: "发送外部翻译请求",
+          message: `确认将当前邮件文本节点发送至翻译服务（目标语言：${curEnt.translationLanguage}，将无损保留原邮件排版样式）吗？`,
+          confirmLabel: "开始翻译",
+        });
+        if (!ok) return null;
+      }
+      try {
+        return await translateMailDetailPreservingStyle(
+          detail,
+          curEnt.translationLanguage,
+        );
+      } catch (e) {
+        showToast(`翻译失败：${String(e)}`);
+        return null;
+      }
+    },
+    [showToast],
+  );
 
   const handleExternalLink = useCallback(
     async (url: string) => {
-      const ok = await dialog.confirm({
+      const ok = await workspaceCbCtxRef.current.dialog.confirm({
         title: "打开外部链接",
         message: `将在系统默认浏览器中打开以下外部网址：\n${url}`,
         confirmLabel: "在浏览器打开",
@@ -2987,7 +3170,7 @@ export const App: React.FC = () => {
         }
       }
     },
-    [dialog, showToast],
+    [showToast],
   );
 
   const handleDashboardQuickAction = useCallback(
@@ -3036,7 +3219,7 @@ export const App: React.FC = () => {
   );
 
   const handleRetryAbnormalAccounts = useCallback(() => {
-    const abIds = effectiveAccounts
+    const abIds = workspaceCbCtxRef.current.effectiveAccounts
       .filter(
         (a) =>
           a.accountId != null &&
@@ -3048,13 +3231,14 @@ export const App: React.FC = () => {
     if (abIds.length > 0) {
       handleStartFetch(abIds);
     }
-  }, [effectiveAccounts, handleStartFetch]);
+  }, [handleStartFetch]);
 
   const handleOpenRecentMessage = useCallback(
     (msg: MailMessageSummary) => {
+      const effAccs = workspaceCbCtxRef.current.effectiveAccounts;
       const acc =
-        effectiveAccounts.find((a) => a.accountId === msg.accountId) ??
-        effectiveAccounts.find(
+        effAccs.find((a) => a.accountId === msg.accountId) ??
+        effAccs.find(
           (a) =>
             (msg.catchAllRecipient &&
               a.email.toLowerCase() ===
@@ -3075,7 +3259,7 @@ export const App: React.FC = () => {
         handleSelectMessage(msg.messageId);
       }
     },
-    [effectiveAccounts, handleSelectMessage, setActiveTab],
+    [handleSelectMessage, setActiveTab],
   );
 
   const handleManualCheckUpdate = async () => {
@@ -3098,7 +3282,26 @@ export const App: React.FC = () => {
     }
   };
 
-  const handleStartUpdateDownload = async () => {
+  const handleApplyStagedUpdate = useCallback(async () => {
+    try {
+      const autoReplacing = await api.applyStagedUpdateAndRestart();
+      if (autoReplacing) {
+        showToast("更新包校验通过，正在免卸载自动静默替换并重启…");
+      } else {
+        showToast("已打开更新安装包，请完成覆盖安装后重启软件", {
+          durationMs: 6000,
+        });
+        setUpdateModalOpen(false);
+      }
+    } catch (e) {
+      const errMsg = String(e);
+      setUpdateState("error");
+      setUpdateError(errMsg);
+      showToast(`应用更新失败：${errMsg}`);
+    }
+  }, [showToast]);
+
+  const handleStartUpdateDownload = useCallback(async () => {
     if (!updateInfo) return;
     setUpdateState("downloading");
     setUpdateError("");
@@ -3110,13 +3313,13 @@ export const App: React.FC = () => {
         updateInfo.expectedSha256,
       );
       setUpdateState("ready");
-      showToast("更新包校验通过，正在免卸载自动静默替换并重启…");
-      await api.applyStagedUpdateAndRestart();
     } catch (e) {
       setUpdateState("error");
       setUpdateError(String(e));
+      return;
     }
-  };
+    await handleApplyStagedUpdate();
+  }, [handleApplyStagedUpdate, updateInfo]);
 
   const activeAccount = useMemo(
     () =>
@@ -3353,7 +3556,8 @@ export const App: React.FC = () => {
 
   const openICloudHmeWorkspace = useCallback(
     (plugin?: InstalledPluginView | null) => {
-      const target = plugin ?? installedICloudHmePlugin;
+      const target =
+        plugin ?? workspaceCbCtxRef.current.installedICloudHmePlugin;
       const host =
         typeof target?.settings?.defaultHost === "string"
           ? target.settings.defaultHost
@@ -3367,12 +3571,13 @@ export const App: React.FC = () => {
         defaultBatchCount: batchCnt,
       });
     },
-    [installedICloudHmePlugin],
+    [],
   );
 
   const openCfTempMailWorkspace = useCallback(
     (plugin?: InstalledPluginView | null) => {
-      const target = plugin ?? installedCfTempMailPlugin;
+      const target =
+        plugin ?? workspaceCbCtxRef.current.installedCfTempMailPlugin;
       const batchCnt =
         typeof target?.settings?.defaultBatchCount === "number"
           ? target.settings.defaultBatchCount
@@ -3381,7 +3586,31 @@ export const App: React.FC = () => {
         defaultBatchCount: batchCnt,
       });
     },
-    [installedCfTempMailPlugin],
+    [],
+  );
+
+  const handleOpenICloudHmeFromWorkspace = useCallback(() => {
+    openICloudHmeWorkspace(workspaceCbCtxRef.current.installedICloudHmePlugin);
+  }, [openICloudHmeWorkspace]);
+
+  const handleOpenCfTempMailFromWorkspace = useCallback(() => {
+    openCfTempMailWorkspace(
+      workspaceCbCtxRef.current.installedCfTempMailPlugin,
+    );
+  }, [openCfTempMailWorkspace]);
+
+  const hasInstalledICloudHme = Boolean(installedICloudHmePlugin);
+  const workspaceOpenICloudHme = useMemo(
+    () =>
+      hasInstalledICloudHme ? handleOpenICloudHmeFromWorkspace : undefined,
+    [handleOpenICloudHmeFromWorkspace, hasInstalledICloudHme],
+  );
+
+  const hasInstalledCfTempMail = Boolean(installedCfTempMailPlugin);
+  const workspaceOpenCfTempMail = useMemo(
+    () =>
+      hasInstalledCfTempMail ? handleOpenCfTempMailFromWorkspace : undefined,
+    [handleOpenCfTempMailFromWorkspace, hasInstalledCfTempMail],
   );
 
   const enabledReaderPlugins = useMemo(
@@ -3394,7 +3623,12 @@ export const App: React.FC = () => {
 
   const handleRunReaderPlugin = useCallback(
     async (plugin: InstalledPluginView, detail: MailMessageDetail) => {
-      if (runningReaderPluginId) return;
+      const {
+        runningReaderPluginId: curRunningId,
+        effectiveAccounts: curEffAccs,
+        messages: curMsgs,
+      } = workspaceCbCtxRef.current;
+      if (curRunningId) return;
       const ac = new AbortController();
       pluginAbortControllerRef.current = ac;
       setRunningReaderPluginId(plugin.manifest.id);
@@ -3402,8 +3636,8 @@ export const App: React.FC = () => {
         const outcome = await executePluginInWorkerSandbox({
           plugin,
           message: detail,
-          accounts: effectiveAccounts,
-          messages,
+          accounts: curEffAccs,
+          messages: curMsgs,
           signal: ac.signal,
         });
         if (ac.signal.aborted || appLockedRef.current) return;
@@ -3428,8 +3662,460 @@ export const App: React.FC = () => {
         setRunningReaderPluginId(null);
       }
     },
-    [effectiveAccounts, messages, runningReaderPluginId, showToast],
+    [showToast],
   );
+
+  // ==================== 固化 WorkspaceTab / PluginsTab 常驻面板全部回调 ====================
+
+  const handleClearExternalFilter = useCallback(() => {
+    setExternalStatusFilter("");
+    setExternalMailFilter("");
+  }, []);
+
+  const handleExportWorkspaceAccounts = useCallback(
+    (kind: "accounts_txt" | "accounts_csv", ids: number[] | null) => {
+      void handleExportBundle(kind, ids);
+    },
+    [handleExportBundle],
+  );
+
+  const handleToggleHiddenColumn = useCallback(async (col: string) => {
+    const curCols = workspaceCbCtxRef.current.hiddenColumns;
+    const next = curCols.includes(col)
+      ? curCols.filter((c) => c !== col)
+      : [...curCols, col];
+    setHiddenColumns(next);
+    await api.saveHiddenColumns(next);
+  }, []);
+
+  const handleCreateGroup = useCallback(
+    async (name: string, parentId: number | null) => {
+      try {
+        await api.createGroup(name, parentId);
+        reloadCoreData();
+      } catch (e) {
+        showToast(String(e));
+      }
+    },
+    [reloadCoreData, showToast],
+  );
+
+  const handleRenameGroup = useCallback(
+    async (gid: number, name: string) => {
+      try {
+        await api.renameGroup(gid, name);
+        reloadCoreData();
+      } catch (e) {
+        showToast(String(e));
+      }
+    },
+    [reloadCoreData, showToast],
+  );
+
+  const handleDeleteGroup = useCallback(
+    async (gid: number) => {
+      try {
+        await api.deleteGroup(gid);
+        reloadCoreData();
+      } catch (e) {
+        showToast(String(e));
+      }
+    },
+    [reloadCoreData, showToast],
+  );
+
+  const handleCreateTag = useCallback(
+    async (name: string, color: string) => {
+      try {
+        await api.createTag(name, color);
+        reloadCoreData();
+      } catch (e) {
+        showToast(String(e));
+      }
+    },
+    [reloadCoreData, showToast],
+  );
+
+  const handleDeleteTag = useCallback(
+    async (tid: number) => {
+      await api.deleteTag(tid);
+      reloadCoreData();
+    },
+    [reloadCoreData],
+  );
+
+  const handleAssignTag = useCallback(
+    async (aids: number[], tid: number, assign: boolean) => {
+      await api.assignTagToAccounts(aids, tid, assign);
+      reloadCoreData();
+    },
+    [reloadCoreData],
+  );
+
+  const handleMoveGroup = useCallback(
+    async (aids: number[], gid: number | null) => {
+      await api.moveAccountsToGroup(aids, gid);
+      reloadCoreData();
+      showToast("账号分组已更新");
+    },
+    [reloadCoreData, showToast],
+  );
+
+  const handleBindProxy = useCallback(
+    async (aids: number[], pid: number | null) => {
+      await api.bindAccountsProxy(aids, pid);
+      reloadCoreData();
+      showToast(pid ? "已绑定固定代理" : "已解除代理绑定");
+    },
+    [reloadCoreData, showToast],
+  );
+
+  const handleDeleteAccounts = useCallback(
+    async (aids: number[]) => {
+      try {
+        await api.deleteAccounts(aids);
+        const curAid = workspaceCbCtxRef.current.selectedAccountId;
+        const deletingCurrent = Boolean(curAid && aids.includes(curAid));
+        const nextAid = deletingCurrent ? null : curAid;
+        if (deletingCurrent) {
+          msgReqSeqRef.current += 1;
+          setSelectedAccountId(null);
+          setSelectedMessageId(null);
+          setSelectedMessageDetail(null);
+          setHydratingRemoteImages(false);
+        }
+        await reloadCoreData();
+        await reloadMessages(nextAid, workspaceCbCtxRef.current.messageQuery);
+        showToast("所选账号已删除");
+      } catch (e) {
+        showToast(String(e));
+      }
+    },
+    [reloadCoreData, reloadMessages, showToast],
+  );
+
+  const handleFetchWorkspaceAccounts = useCallback(
+    (aids: number[]) => {
+      void handleStartFetch(aids);
+    },
+    [handleStartFetch],
+  );
+
+  const handleQuickFetchAccount = useCallback(
+    async (aid: number) => {
+      if (workspaceCbCtxRef.current.quickFetchingIds.has(aid)) return;
+      setQuickFetchingIds((prev) => {
+        const next = new Set(prev);
+        next.add(aid);
+        return next;
+      });
+      try {
+        const out = await api.fetchSingleAccountQuick(aid);
+        await reloadCoreData();
+        await reloadMessages(
+          selectedAccountIdRef.current,
+          messageQueryRef.current,
+        );
+        if (out.summary.status === "success") {
+          if (out.summary.insertedCount > 0) {
+            const firstNew = out.newMessages[0];
+            const firstCode = firstNew?.matchedValues?.[0];
+            showToast(
+              firstCode
+                ? `⚡ ${out.summary.email} 新收 ${out.summary.insertedCount} 封邮件 · 验证码 ${firstCode}`
+                : `⚡ ${out.summary.email} 新收 ${out.summary.insertedCount} 封邮件`,
+            );
+            if (
+              firstNew &&
+              (selectedAccountIdRef.current === aid ||
+                selectedAccountIdRef.current === null)
+            ) {
+              handleSelectMessage(firstNew.messageId);
+            }
+          } else {
+            showToast(`✅ ${out.summary.email} 已是最新（暂无新邮件）`);
+          }
+        } else {
+          showToast(`刷新失败 (${out.summary.email})：${out.summary.detail}`);
+        }
+      } catch (e) {
+        showToast(String(e));
+      } finally {
+        setQuickFetchingIds((prev) => {
+          const next = new Set(prev);
+          next.delete(aid);
+          return next;
+        });
+      }
+    },
+    [handleSelectMessage, reloadCoreData, reloadMessages, showToast],
+  );
+
+  const handleOpenAliveCheck = useCallback((cids?: number[]) => {
+    setAliveCheckSeedIds(new Set(cids ?? []));
+    setAliveCheckOpen(true);
+  }, []);
+
+  const handleColumnWidthsChange = useCallback(
+    (widths: Record<string, number>) => {
+      setUi((prev) => ({ ...prev, accountColumnWidths: widths }));
+      api.saveAccountColumnWidths(widths).catch(() => {});
+    },
+    [],
+  );
+
+  const handleConsumeExternalCheckedIds = useCallback(() => {
+    setExternalCheckedAccountIds(null);
+  }, []);
+
+  const handleEditAccount = useCallback((acc: EmailAccount) => {
+    setAddAccountModal({ open: true, editing: acc });
+  }, []);
+
+  const handleBatchEditAccounts = useCallback((aids: number[]) => {
+    if (aids.length > 0) setBatchEditAccountIds(aids);
+  }, []);
+
+  const handleComposeForAccounts = useCallback(
+    (aids: number[]) => {
+      const chosen = workspaceCbCtxRef.current.realSendableAccounts.filter(
+        (a) => a.accountId && aids.includes(a.accountId),
+      );
+      if (chosen.length > 0) {
+        setComposeState({ senders: chosen, seed: null });
+      } else {
+        showToast(
+          "只收虚拟邮箱 / 隐私别名不支持直接发信，请选择常规邮箱账号",
+        );
+      }
+    },
+    [showToast],
+  );
+
+  const handleCopyTotp = useCallback(
+    async (aid: number) => {
+      try {
+        await api.copyAccountTotp(aid);
+        showToast("2FA 动态码已复制，30 秒后自动清除");
+      } catch (e) {
+        showToast(String(e));
+      }
+    },
+    [showToast],
+  );
+
+  const handleRefreshOauthTokens = useCallback(
+    async (aids: number[], outlookOnly?: boolean) => {
+      if (workspaceCbCtxRef.current.refreshingTokens) return;
+      setRefreshingTokens(true);
+      try {
+        const out = await api.refreshOauthTokensBatch(
+          aids,
+          outlookOnly ?? false,
+        );
+        await reloadCoreData();
+        if (out.total === 1 && out.items[0]) {
+          const it = out.items[0];
+          if (it.ok) {
+            showToast(
+              it.rotated
+                ? `✨ ${it.email} 已自动刷新并更新最新 Refresh Token`
+                : `✅ ${it.email} OAuth Token 刷新校验有效`,
+            );
+          } else {
+            showToast(`刷新 Token 失败 (${it.email})：${it.error}`);
+          }
+        } else {
+          showToast(
+            out.failed > 0
+              ? `Token 刷新完成：成功 ${out.succeeded}/${out.total}（更新新 RT ${out.rotatedCount} 个，失败 ${out.failed} 个）`
+              : `Token 刷新完成：成功 ${out.succeeded}/${out.total}（更新新 RT ${out.rotatedCount} 个）`,
+            { durationMs: 5200 },
+          );
+        }
+      } catch (e) {
+        showToast(`刷新 Token 失败：${String(e)}`);
+      } finally {
+        setRefreshingTokens(false);
+      }
+    },
+    [reloadCoreData, showToast],
+  );
+
+  const handleCopyFreshAccessToken = useCallback(
+    async (aid: number) => {
+      try {
+        showToast("正在刷新并获取最新 Access Token…");
+        const out = await api.copyFreshOauthAccessToken(aid);
+        await reloadCoreData();
+        const validMins = Math.round(out.expiresIn / 60);
+        showToast(
+          out.rotated
+            ? `✅ 已复制 ${out.email} 的最新 Access Token（有效期 ${validMins} 分钟，已同步保存新 Refresh Token）`
+            : `✅ 已复制 ${out.email} 的最新 Access Token（有效期 ${validMins} 分钟）`,
+          { durationMs: 5000 },
+        );
+      } catch (e) {
+        showToast(`获取 Access Token 失败：${String(e)}`);
+      }
+    },
+    [reloadCoreData, showToast],
+  );
+
+  const handleDiscoverServer = useCallback(
+    async (aid: number) => {
+      showToast("正在探测自定义域名 IMAP 服务器…");
+      try {
+        const msg = await api.discoverAccountServer(aid);
+        await reloadCoreData();
+        showToast(msg);
+      } catch (e) {
+        showToast(String(e));
+      }
+    },
+    [reloadCoreData, showToast],
+  );
+
+  const handleSmtpProbe = useCallback(
+    async (aid: number) => {
+      const ok = await workspaceCbCtxRef.current.dialog.confirm({
+        title: "SMTP 发件权限自检",
+        message:
+          "将向该邮箱自身地址发送一封带随机 UUID 的 SMTP 权限自检邮件，是否继续？",
+        confirmLabel: "开始自检",
+      });
+      if (!ok) return;
+      try {
+        const out = await api.probeAccountSmtp(aid, true);
+        showToast(`SMTP 自检：${out.detail}`);
+      } catch (e) {
+        showToast(String(e));
+      }
+    },
+    [showToast],
+  );
+
+  const handleSecurityAudit = useCallback((acc: EmailAccount) => {
+    setAuditAccount(acc);
+  }, []);
+
+  const handleOpenOutlookAssistant = useCallback(
+    (targets: EmailAccount[], initialTab?: OutlookAssistantTab) => {
+      setOutlookAssistantState({ targets, initialTab });
+    },
+    [],
+  );
+
+  const handleOpenWebmail = useCallback(
+    async (aid: number) => {
+      try {
+        await api.openAccountWebmail(aid);
+      } catch (e) {
+        showToast(String(e));
+      }
+    },
+    [showToast],
+  );
+
+  const handleOpenStandaloneViewer = useCallback(
+    (acc: EmailAccount, mid?: number) => {
+      setViewerState({ account: acc, messageId: mid });
+    },
+    [],
+  );
+
+  const handleOpenContentFilter = useCallback((aid: number | null) => {
+    setFilterAccountId(aid);
+  }, []);
+
+  const handleSelectWorkspaceAccount = useCallback((aid: number | null) => {
+    msgReqSeqRef.current += 1;
+    setReaderHighlightQuery("");
+    setSelectedAccountId(aid);
+    setSelectedMessageId(null);
+    setSelectedMessageDetail(null);
+    setHydratingRemoteImages(false);
+  }, []);
+
+  const handleSelectWorkspaceMessage = useCallback(
+    (mid: number, forceImg?: boolean) => {
+      if (mid !== workspaceCbCtxRef.current.selectedMessageId) {
+        setReaderHighlightQuery("");
+      }
+      void handleSelectMessage(mid, forceImg);
+    },
+    [handleSelectMessage],
+  );
+
+  const handleToggleRealtimeIdle = useCallback(
+    async (aid: number, enabled: boolean) => {
+      try {
+        await api.toggleAccountRealtimeIdle(aid, enabled);
+        await reloadCoreData();
+        showToast(
+          enabled
+            ? "⚡ 已开启秒级接码监听 (IMAP IDLE)"
+            : "已关闭秒级接码监听",
+        );
+      } catch (e) {
+        showToast(String(e));
+      }
+    },
+    [reloadCoreData, showToast],
+  );
+
+  const handleBatchToggleRealtimeIdle = useCallback(
+    async (aids: number[], enabled: boolean) => {
+      try {
+        const n = await api.batchToggleRealtimeIdle(aids, enabled);
+        await reloadCoreData();
+        showToast(
+          enabled
+            ? `⚡ 已为 ${n} 个 IMAP 账号开启实时接码监听`
+            : `已关闭 ${n} 个账号的实时接码监听`,
+        );
+      } catch (e) {
+        showToast(String(e));
+      }
+    },
+    [reloadCoreData, showToast],
+  );
+
+  const handleUpdateAccountNote = useCallback(
+    async (aid: number, noteText: string) => {
+      try {
+        const saved = await api.updateAccountNote(aid, noteText);
+        setAccounts((prev) =>
+          prev.map((a) => (a.accountId === aid ? { ...a, note: saved } : a)),
+        );
+        showToast(saved ? "备注已更新" : "备注已清空");
+      } catch (e) {
+        showToast(`保存备注失败：${String(e)}`);
+      }
+    },
+    [showToast],
+  );
+
+  const handleReloadWorkspaceAfterRescan = useCallback(async () => {
+    await reloadCoreData();
+    const {
+      selectedAccountId: curAid,
+      messageQuery: curQ,
+      selectedMessageId: curMid,
+    } = workspaceCbCtxRef.current;
+    await reloadMessages(curAid, curQ);
+    if (curMid != null) {
+      const refreshedDetail = await api
+        .getMessageDetail(curMid, false)
+        .catch(() => null);
+      if (
+        refreshedDetail &&
+        workspaceCbCtxRef.current.selectedMessageId === curMid
+      ) {
+        setSelectedMessageDetail(refreshedDetail);
+      }
+    }
+  }, [reloadCoreData, reloadMessages]);
 
   return (
     <I18nProvider locale={effectiveLocale}>
@@ -3649,308 +4335,54 @@ export const App: React.FC = () => {
                     hiddenColumns={hiddenColumns}
                     statusFilterExternal={externalStatusFilter}
                     mailFilterExternal={externalMailFilter}
-                    onClearExternalFilter={() => {
-                      setExternalStatusFilter("");
-                      setExternalMailFilter("");
-                    }}
-                    onExportAccounts={(kind, ids) =>
-                      handleExportBundle(kind, ids)
-                    }
+                    onClearExternalFilter={handleClearExternalFilter}
+                    onExportAccounts={handleExportWorkspaceAccounts}
                     onOpenCredentialExport={openCredentialExportModal}
-                    onToggleHiddenColumn={async (col) => {
-                      const next = hiddenColumns.includes(col)
-                        ? hiddenColumns.filter((c) => c !== col)
-                        : [...hiddenColumns, col];
-                      setHiddenColumns(next);
-                      await api.saveHiddenColumns(next);
-                    }}
-                    onCreateGroup={async (name, parentId) => {
-                      try {
-                        await api.createGroup(name, parentId);
-                        reloadCoreData();
-                      } catch (e) {
-                        showToast(String(e));
-                      }
-                    }}
-                    onRenameGroup={async (gid, name) => {
-                      try {
-                        await api.renameGroup(gid, name);
-                        reloadCoreData();
-                      } catch (e) {
-                        showToast(String(e));
-                      }
-                    }}
-                    onDeleteGroup={async (gid) => {
-                      try {
-                        await api.deleteGroup(gid);
-                        reloadCoreData();
-                      } catch (e) {
-                        showToast(String(e));
-                      }
-                    }}
-                    onCreateTag={async (name, color) => {
-                      try {
-                        await api.createTag(name, color);
-                        reloadCoreData();
-                      } catch (e) {
-                        showToast(String(e));
-                      }
-                    }}
-                    onDeleteTag={async (tid) => {
-                      await api.deleteTag(tid);
-                      reloadCoreData();
-                    }}
-                    onAssignTag={async (aids, tid, assign) => {
-                      await api.assignTagToAccounts(aids, tid, assign);
-                      reloadCoreData();
-                    }}
-                    onMoveGroup={async (aids, gid) => {
-                      await api.moveAccountsToGroup(aids, gid);
-                      reloadCoreData();
-                      showToast("账号分组已更新");
-                    }}
-                    onBindProxy={async (aids, pid) => {
-                      await api.bindAccountsProxy(aids, pid);
-                      reloadCoreData();
-                      showToast(pid ? "已绑定固定代理" : "已解除代理绑定");
-                    }}
-                    onDeleteAccounts={async (aids) => {
-                      try {
-                        await api.deleteAccounts(aids);
-                        const deletingCurrent = Boolean(
-                          selectedAccountId && aids.includes(selectedAccountId),
-                        );
-                        const nextAid = deletingCurrent
-                          ? null
-                          : selectedAccountId;
-                        if (deletingCurrent) {
-                          msgReqSeqRef.current += 1;
-                          setSelectedAccountId(null);
-                          setSelectedMessageId(null);
-                          setSelectedMessageDetail(null);
-                          setHydratingRemoteImages(false);
-                        }
-                        await reloadCoreData();
-                        await reloadMessages(nextAid, messageQuery);
-                        showToast("所选账号已删除");
-                      } catch (e) {
-                        showToast(String(e));
-                      }
-                    }}
-                    onFetchAccounts={(aids) => handleStartFetch(aids)}
+                    onToggleHiddenColumn={handleToggleHiddenColumn}
+                    onCreateGroup={handleCreateGroup}
+                    onRenameGroup={handleRenameGroup}
+                    onDeleteGroup={handleDeleteGroup}
+                    onCreateTag={handleCreateTag}
+                    onDeleteTag={handleDeleteTag}
+                    onAssignTag={handleAssignTag}
+                    onMoveGroup={handleMoveGroup}
+                    onBindProxy={handleBindProxy}
+                    onDeleteAccounts={handleDeleteAccounts}
+                    onFetchAccounts={handleFetchWorkspaceAccounts}
                     quickFetchingIds={quickFetchingIds}
-                    onQuickFetchAccount={async (aid) => {
-                      if (quickFetchingIds.has(aid)) return;
-                      setQuickFetchingIds((prev) => {
-                        const next = new Set(prev);
-                        next.add(aid);
-                        return next;
-                      });
-                      try {
-                        const out = await api.fetchSingleAccountQuick(aid);
-                        await reloadCoreData();
-                        await reloadMessages(
-                          selectedAccountIdRef.current,
-                          messageQueryRef.current,
-                        );
-                        if (out.summary.status === "success") {
-                          if (out.summary.insertedCount > 0) {
-                            const firstNew = out.newMessages[0];
-                            const firstCode = firstNew?.matchedValues?.[0];
-                            showToast(
-                              firstCode
-                                ? `⚡ ${out.summary.email} 新收 ${out.summary.insertedCount} 封邮件 · 验证码 ${firstCode}`
-                                : `⚡ ${out.summary.email} 新收 ${out.summary.insertedCount} 封邮件`,
-                            );
-                            if (
-                              firstNew &&
-                              (selectedAccountIdRef.current === aid ||
-                                selectedAccountIdRef.current === null)
-                            ) {
-                              handleSelectMessage(firstNew.messageId);
-                            }
-                          } else {
-                            showToast(`✅ ${out.summary.email} 已是最新（暂无新邮件）`);
-                          }
-                        } else {
-                          showToast(
-                            `刷新失败 (${out.summary.email})：${out.summary.detail}`,
-                          );
-                        }
-                      } catch (e) {
-                        showToast(String(e));
-                      } finally {
-                        setQuickFetchingIds((prev) => {
-                          const next = new Set(prev);
-                          next.delete(aid);
-                          return next;
-                        });
-                      }
-                    }}
-                    onOpenAliveCheck={(cids) => {
-                      setAliveCheckSeedIds(new Set(cids ?? []));
-                      setAliveCheckOpen(true);
-                    }}
+                    onQuickFetchAccount={handleQuickFetchAccount}
+                    onOpenAliveCheck={handleOpenAliveCheck}
                     customColWidths={ui.accountColumnWidths}
-                    onColumnWidthsChange={(widths) => {
-                      setUi((prev) => ({ ...prev, accountColumnWidths: widths }));
-                      api.saveAccountColumnWidths(widths).catch(() => {});
-                    }}
+                    onColumnWidthsChange={handleColumnWidthsChange}
                     externalCheckedIds={externalCheckedAccountIds}
-                    onConsumeExternalCheckedIds={() =>
-                      setExternalCheckedAccountIds(null)
+                    onConsumeExternalCheckedIds={
+                      handleConsumeExternalCheckedIds
                     }
-                    onEditAccount={(acc) =>
-                      setAddAccountModal({ open: true, editing: acc })
-                    }
-                    onBatchEditAccounts={(aids) => {
-                      if (aids.length > 0) setBatchEditAccountIds(aids);
-                    }}
-                    onComposeForAccounts={(aids) => {
-                      const chosen = realSendableAccounts.filter(
-                        (a) => a.accountId && aids.includes(a.accountId),
-                      );
-                      if (chosen.length > 0) {
-                        setComposeState({ senders: chosen, seed: null });
-                      } else {
-                        showToast(
-                          "只收虚拟邮箱 / 隐私别名不支持直接发信，请选择常规邮箱账号",
-                        );
-                      }
-                    }}
-                    onCopyTotp={async (aid) => {
-                      try {
-                        await api.copyAccountTotp(aid);
-                        showToast("2FA 动态码已复制，30 秒后自动清除");
-                      } catch (e) {
-                        showToast(String(e));
-                      }
-                    }}
+                    onEditAccount={handleEditAccount}
+                    onBatchEditAccounts={handleBatchEditAccounts}
+                    onComposeForAccounts={handleComposeForAccounts}
+                    onCopyTotp={handleCopyTotp}
                     totpPreviews={totpPreviews}
                     totpRemainingSec={undefined}
                     refreshingTokens={refreshingTokens}
-                    onRefreshOauthTokens={async (aids, outlookOnly) => {
-                      if (refreshingTokens) return;
-                      setRefreshingTokens(true);
-                      try {
-                        const out = await api.refreshOauthTokensBatch(
-                          aids,
-                          outlookOnly ?? false,
-                        );
-                        await reloadCoreData();
-                        if (out.total === 1 && out.items[0]) {
-                          const it = out.items[0];
-                          if (it.ok) {
-                            showToast(
-                              it.rotated
-                                ? `✨ ${it.email} 已自动刷新并更新最新 Refresh Token`
-                                : `✅ ${it.email} OAuth Token 刷新校验有效`,
-                            );
-                          } else {
-                            showToast(
-                              `刷新 Token 失败 (${it.email})：${it.error}`,
-                            );
-                          }
-                        } else {
-                          showToast(
-                            out.failed > 0
-                              ? `Token 刷新完成：成功 ${out.succeeded}/${out.total}（更新新 RT ${out.rotatedCount} 个，失败 ${out.failed} 个）`
-                              : `Token 刷新完成：成功 ${out.succeeded}/${out.total}（更新新 RT ${out.rotatedCount} 个）`,
-                            { durationMs: 5200 },
-                          );
-                        }
-                      } catch (e) {
-                        showToast(`刷新 Token 失败：${String(e)}`);
-                      } finally {
-                        setRefreshingTokens(false);
-                      }
-                    }}
-                    onCopyFreshAccessToken={async (aid) => {
-                      try {
-                        showToast("正在刷新并获取最新 Access Token…");
-                        const out = await api.copyFreshOauthAccessToken(aid);
-                        await reloadCoreData();
-                        const validMins = Math.round(out.expiresIn / 60);
-                        showToast(
-                          out.rotated
-                            ? `✅ 已复制 ${out.email} 的最新 Access Token（有效期 ${validMins} 分钟，已同步保存新 Refresh Token）`
-                            : `✅ 已复制 ${out.email} 的最新 Access Token（有效期 ${validMins} 分钟）`,
-                          { durationMs: 5000 },
-                        );
-                      } catch (e) {
-                        showToast(`获取 Access Token 失败：${String(e)}`);
-                      }
-                    }}
-                    onDiscoverServer={async (aid) => {
-                      showToast("正在探测自定义域名 IMAP 服务器…");
-                      try {
-                        const msg = await api.discoverAccountServer(aid);
-                        await reloadCoreData();
-                        showToast(msg);
-                      } catch (e) {
-                        showToast(String(e));
-                      }
-                    }}
-                    onSmtpProbe={async (aid) => {
-                      const ok = await dialog.confirm({
-                        title: "SMTP 发件权限自检",
-                        message:
-                          "将向该邮箱自身地址发送一封带随机 UUID 的 SMTP 权限自检邮件，是否继续？",
-                        confirmLabel: "开始自检",
-                      });
-                      if (!ok) return;
-                      try {
-                        const out = await api.probeAccountSmtp(aid, true);
-                        showToast(`SMTP 自检：${out.detail}`);
-                      } catch (e) {
-                        showToast(String(e));
-                      }
-                    }}
-                    onSecurityAudit={(acc) => setAuditAccount(acc)}
-                    onOpenOutlookAssistant={(targets, initialTab) =>
-                      setOutlookAssistantState({ targets, initialTab })
-                    }
-                    onOpenICloudHme={
-                      installedICloudHmePlugin
-                        ? () => openICloudHmeWorkspace(installedICloudHmePlugin)
-                        : undefined
-                    }
-                    onOpenCfTempMail={
-                      installedCfTempMailPlugin
-                        ? () =>
-                            openCfTempMailWorkspace(installedCfTempMailPlugin)
-                        : undefined
-                    }
-                    onOpenWebmail={async (aid) => {
-                      try {
-                        await api.openAccountWebmail(aid);
-                      } catch (e) {
-                        showToast(String(e));
-                      }
-                    }}
-                    onOpenStandaloneViewer={(acc, mid) =>
-                      setViewerState({ account: acc, messageId: mid })
-                    }
-                    onOpenContentFilter={(aid) => setFilterAccountId(aid)}
+                    onRefreshOauthTokens={handleRefreshOauthTokens}
+                    onCopyFreshAccessToken={handleCopyFreshAccessToken}
+                    onDiscoverServer={handleDiscoverServer}
+                    onSmtpProbe={handleSmtpProbe}
+                    onSecurityAudit={handleSecurityAudit}
+                    onOpenOutlookAssistant={handleOpenOutlookAssistant}
+                    onOpenICloudHme={workspaceOpenICloudHme}
+                    onOpenCfTempMail={workspaceOpenCfTempMail}
+                    onOpenWebmail={handleOpenWebmail}
+                    onOpenStandaloneViewer={handleOpenStandaloneViewer}
+                    onOpenContentFilter={handleOpenContentFilter}
                     messages={effectiveMessages}
                     selectedAccountId={selectedAccountId}
-                    onSelectAccount={(aid) => {
-                      msgReqSeqRef.current += 1;
-                      setReaderHighlightQuery("");
-                      setSelectedAccountId(aid);
-                      setSelectedMessageId(null);
-                      setSelectedMessageDetail(null);
-                      setHydratingRemoteImages(false);
-                    }}
+                    onSelectAccount={handleSelectWorkspaceAccount}
                     selectedMessageId={selectedMessageId}
                     selectedMessageDetail={selectedMessageDetail}
                     hydratingRemoteImages={hydratingRemoteImages}
-                    onSelectMessage={(mid, forceImg) => {
-                      if (mid !== selectedMessageId) {
-                        setReaderHighlightQuery("");
-                      }
-                      handleSelectMessage(mid, forceImg);
-                    }}
+                    onSelectMessage={handleSelectWorkspaceMessage}
                     messageQuery={messageQuery}
                     onMessageQueryChange={setMessageQuery}
                     readerHighlightQuery={readerHighlightQuery}
@@ -3962,48 +4394,9 @@ export const App: React.FC = () => {
                     isDarkTheme={currentTheme.isDark}
                     emailDarkAdapt={emailDarkAdapt}
                     onToggleEmailDarkAdapt={handleToggleEmailDarkAdapt}
-                    onToggleRealtimeIdle={async (aid, enabled) => {
-                      try {
-                        await api.toggleAccountRealtimeIdle(aid, enabled);
-                        await reloadCoreData();
-                        showToast(
-                          enabled
-                            ? "⚡ 已开启秒级接码监听 (IMAP IDLE)"
-                            : "已关闭秒级接码监听",
-                        );
-                      } catch (e) {
-                        showToast(String(e));
-                      }
-                    }}
-                    onBatchToggleRealtimeIdle={async (aids, enabled) => {
-                      try {
-                        const n = await api.batchToggleRealtimeIdle(
-                          aids,
-                          enabled,
-                        );
-                        await reloadCoreData();
-                        showToast(
-                          enabled
-                            ? `⚡ 已为 ${n} 个 IMAP 账号开启实时接码监听`
-                            : `已关闭 ${n} 个账号的实时接码监听`,
-                        );
-                      } catch (e) {
-                        showToast(String(e));
-                      }
-                    }}
-                    onUpdateAccountNote={async (aid, noteText) => {
-                      try {
-                        const saved = await api.updateAccountNote(aid, noteText);
-                        setAccounts((prev) =>
-                          prev.map((a) =>
-                            a.accountId === aid ? { ...a, note: saved } : a,
-                          ),
-                        );
-                        showToast(saved ? "备注已更新" : "备注已清空");
-                      } catch (e) {
-                        showToast(`保存备注失败：${String(e)}`);
-                      }
-                    }}
+                    onToggleRealtimeIdle={handleToggleRealtimeIdle}
+                    onBatchToggleRealtimeIdle={handleBatchToggleRealtimeIdle}
+                    onUpdateAccountNote={handleUpdateAccountNote}
                     onReplyMessage={handleReplyMessage}
                     onForwardMessage={handleForwardMessage}
                     onToggleMessageRead={handleToggleMessageRead}
@@ -4064,18 +4457,7 @@ export const App: React.FC = () => {
                   onSnapshotChange={setPluginSnapshot}
                   accounts={effectiveAccounts}
                   messages={effectiveMessages}
-                  onReloadWorkspaceAfterRescan={async () => {
-                    await reloadCoreData();
-                    await reloadMessages(selectedAccountId, messageQuery);
-                    if (selectedMessageId != null) {
-                      const refreshedDetail = await api
-                        .getMessageDetail(selectedMessageId, false)
-                        .catch(() => null);
-                      if (refreshedDetail) {
-                        setSelectedMessageDetail(refreshedDetail);
-                      }
-                    }
-                  }}
+                  onReloadWorkspaceAfterRescan={handleReloadWorkspaceAfterRescan}
                   onOpenICloudHmeWorkspace={openICloudHmeWorkspace}
                   onOpenCfTempMailWorkspace={openCfTempMailWorkspace}
                   onToast={showToast}
@@ -4252,8 +4634,11 @@ export const App: React.FC = () => {
         )}
       </AnimatePresence>
 
-      {/* 右下角 Sonner 风格堆叠式弹簧通知中心 */}
-      <ToastStack toasts={toasts} onDismiss={dismissToast} />
+      {/* 右下角 Sonner 风格堆叠式弹簧通知中心（锁屏态立即遮蔽隐藏，杜绝明文验证码与收件通知外泄） */}
+      <ToastStack
+        toasts={appLocked ? [] : toasts}
+        onDismiss={dismissToast}
+      />
 
       {/* 常驻 2px 微图层保持 D3D11 backdrop-filter / 阴影 / 圆角裁剪着色器管线热态不驱逐 */}
       {shaderWarmupActive && (
@@ -4802,7 +5187,7 @@ export const App: React.FC = () => {
                 setLivePreviewUi(null);
                 setPreviewLanguage(null);
                 setSettingsInitialTab(undefined);
-                applyFontPreferencesToDom(latestSavedUiRef.current);
+                syncFullUiToDomAndLocalStorage(latestSavedUiRef.current);
                 setSettingsOpen(false);
               }}
               onSaved={(newEnt, newUi) => {
@@ -4816,12 +5201,10 @@ export const App: React.FC = () => {
                   newEnt.extractKeywords.some(
                     (kw, idx) => kw !== enterprise.extractKeywords[idx],
                   );
-                const normUi = normalizeUiThemePreferences(newUi);
+                const normUi = syncFullUiToDomAndLocalStorage(newUi);
                 latestSavedUiRef.current = normUi;
                 setEnterprise(newEnt);
                 setUi(normUi);
-                applyFontPreferencesToDom(normUi);
-                persistThemePrefsToLocalStorage(normUi);
                 if (ruleChanged) {
                   scheduleExternalSync({ core: true, messages: true });
                 }
@@ -4891,7 +5274,7 @@ export const App: React.FC = () => {
               state={updateState}
               errorMsg={updateError}
               onStartDownload={handleStartUpdateDownload}
-              onInstallRestart={() => api.applyStagedUpdateAndRestart()}
+              onInstallRestart={handleApplyStagedUpdate}
               onSkipVersion={async () => {
                 await api.skipUpdateVersion(updateInfo.latestVersion);
                 setUpdateInfo(null);

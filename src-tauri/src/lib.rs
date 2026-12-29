@@ -39,9 +39,9 @@ use crate::domain::{
     WebhookConfig, WindowBoundsState,
 };
 use crate::enterprise::{
-    audit_outlook_security_rules, batch_visit_action_links, check_github_update,
-    copy_text_with_optional_burn, copy_totp_with_auto_clear, download_remote_images_for_html,
-    download_verified_update, export_accounts_csv_file, export_accounts_txt_file,
+    audit_outlook_security_rules, batch_visit_action_links, copy_text_with_optional_burn,
+    copy_totp_with_auto_clear, download_remote_images_for_html, export_accounts_csv_file,
+    export_accounts_txt_file,
     export_audit_report_zip, export_encrypted_backup_file_with_paths,
     export_matched_attachments_to_dir, export_messages_csv_file,
     export_messages_html_archive_to_dir, filter_messages_advanced, filter_messages_content,
@@ -78,7 +78,7 @@ use crate::oauth::{
 use crate::protocols_mail::{
     classify_protocol_error, discover_custom_imap, fetch_imap_account, fetch_pop3_account,
     rescue_imap_junk_to_inbox_now, send_smtp_probe, send_via_smtp, test_imap_connection,
-    test_pop3_connection, wait_imap_idle_signal, ImapIdleSignal,
+    test_pop3_connection, wait_imap_idle_signal_with_cursor, ImapIdleSignal,
 };
 use crate::providers::{
     official_webmail_url, resolve_email_provider_smart, ProviderPreset, ResolvedProviderSuggestion,
@@ -130,7 +130,9 @@ pub struct AppState {
     pub idle_watchers: Arc<Mutex<HashMap<i64, (String, tokio::sync::watch::Sender<bool>)>>>,
     pub app_locked: Arc<AtomicBool>,
     pub force_exit: Arc<AtomicBool>,
+    pub verified_update_offer: Arc<Mutex<Option<UpdateCheckOutcome>>>,
     pub staged_update_path: Arc<Mutex<Option<PathBuf>>>,
+    pub mail_merge_cancel: Arc<AtomicBool>,
     pub window_revealed: Arc<AtomicBool>,
     pub pending_initial_maximize: AtomicBool,
     pub started_minimized: bool,
@@ -239,6 +241,7 @@ fn prepare_full_app_shutdown(app: &AppHandle, state: &AppState) {
     state.force_exit.store(true, Ordering::SeqCst);
     state.fetch_cancel.store(true, Ordering::SeqCst);
     state.alive_check_cancel.store(true, Ordering::SeqCst);
+    state.mail_merge_cancel.store(true, Ordering::SeqCst);
     release_single_instance_lock(&state.paths.root);
     state.local_api.stop();
     if let Ok(mut watchers) = state.idle_watchers.lock() {
@@ -2421,6 +2424,7 @@ pub(crate) fn sync_idle_watchers(app: &AppHandle) {
             let line = log_c.info(format!("已启动 IMAP IDLE 实时接码监听: {init_email}"));
             let _ = app_c.emit("log-line", line);
             let mut last_email_label = init_email;
+            let mut idle_observed_cursor: Option<(u32, u32)> = None;
 
             loop {
                 if *stop_rx.borrow() {
@@ -2453,78 +2457,120 @@ pub(crate) fn sync_idle_watchers(app: &AppHandle) {
                     }
                 };
 
-                match wait_imap_idle_signal(&fresh_acc, route.proxy.as_ref(), stop_rx.clone()).await
+                let db_cursor = db_c
+                    .get_folder_sync_state(aid, "INBOX")
+                    .ok()
+                    .filter(|&(uv, uid)| uv > 0 && uid > 0);
+                let effective_cursor = match (db_cursor, idle_observed_cursor) {
+                    (Some((db_uv, db_uid)), Some((obs_uv, obs_uid))) => {
+                        if db_uv == obs_uv {
+                            Some((db_uv, db_uid.max(obs_uid)))
+                        } else {
+                            // 数据库 UIDVALIDITY 已切换（如远端重建邮箱目录），以数据库最新游标为准
+                            idle_observed_cursor = Some((db_uv, db_uid));
+                            Some((db_uv, db_uid))
+                        }
+                    }
+                    (Some(dbc), None) => Some(dbc),
+                    (None, obs) => obs,
+                };
+
+                match wait_imap_idle_signal_with_cursor(
+                    &fresh_acc,
+                    route.proxy.as_ref(),
+                    effective_cursor,
+                    stop_rx.clone(),
+                )
+                .await
                 {
-                    Ok(ImapIdleSignal::Stopped) => break,
-                    Ok(ImapIdleSignal::Heartbeat) => continue,
-                    Ok(ImapIdleSignal::NewMail) => {
-                        let ent = db_c.load_enterprise_settings();
-                        let mut req = build_fetch_request_from_settings(&ent);
-                        req.folders = vec!["INBOX".to_string()];
-                        req.max_messages = req.max_messages.clamp(5, 30);
-                        let thr = ComplianceThrottle::new(1, 0, 0);
-
-                        let summary = execute_single_account_fetch(
-                            &db_c, &paths_c, &log_c, &rr_c, &thr, fresh_acc, &req,
-                        )
-                        .await;
-
-                        if summary.inserted_count > 0 {
-                            let is_locked = locked_c.load(Ordering::SeqCst);
-                            let latest = db_c
-                                .list_messages(Some(aid), summary.inserted_count.min(5))
-                                .unwrap_or_default();
-                            let first_msg = latest.first();
-                            let subject = if is_locked {
-                                String::new()
-                            } else {
-                                first_msg.map(|m| m.subject.clone()).unwrap_or_default()
+                    Ok((sig, next_cursor)) => {
+                        if let Some((uv, uid)) = next_cursor {
+                            idle_observed_cursor = match idle_observed_cursor {
+                                Some((prev_uv, prev_uid)) if prev_uv == uv => {
+                                    Some((uv, prev_uid.max(uid)))
+                                }
+                                _ => Some((uv, uid)),
                             };
-                            let code = if is_locked {
-                                String::new()
-                            } else {
-                                latest
-                                    .iter()
-                                    .flat_map(|m| m.matched_values.iter())
-                                    .find(|v| v.chars().any(|c| c.is_ascii_digit()))
-                                    .or_else(|| {
+                        }
+                        match sig {
+                            ImapIdleSignal::Stopped => break,
+                            ImapIdleSignal::Heartbeat => continue,
+                            ImapIdleSignal::NewMail => {
+                                let ent = db_c.load_enterprise_settings();
+                                let mut req = build_fetch_request_from_settings(&ent);
+                                req.folders = vec!["INBOX".to_string()];
+                                req.max_messages = req.max_messages.clamp(5, 30);
+                                let thr = ComplianceThrottle::new(1, 0, 0);
+
+                                let summary = execute_single_account_fetch(
+                                    &db_c, &paths_c, &log_c, &rr_c, &thr, fresh_acc, &req,
+                                )
+                                .await;
+
+                                if summary.inserted_count > 0 {
+                                    let is_locked = locked_c.load(Ordering::SeqCst);
+                                    let latest = db_c
+                                        .list_messages(Some(aid), summary.inserted_count.min(5))
+                                        .unwrap_or_default();
+                                    let first_msg = latest.first();
+                                    let subject = if is_locked {
+                                        String::new()
+                                    } else {
+                                        first_msg.map(|m| m.subject.clone()).unwrap_or_default()
+                                    };
+                                    let code = if is_locked {
+                                        String::new()
+                                    } else {
                                         latest
                                             .iter()
                                             .flat_map(|m| m.matched_values.iter())
-                                            .next()
-                                    })
-                                    .cloned()
-                                    .unwrap_or_default()
-                            };
+                                            .find(|v| v.chars().any(|c| c.is_ascii_digit()))
+                                            .or_else(|| {
+                                                latest
+                                                    .iter()
+                                                    .flat_map(|m| m.matched_values.iter())
+                                                    .next()
+                                            })
+                                            .cloned()
+                                            .unwrap_or_default()
+                                    };
 
-                            let mut auto_copied = false;
-                            if !is_locked && ent.auto_copy_code_on_idle && !code.is_empty() {
-                                if copy_text_with_optional_burn(&code, ent.clipboard_burn_seconds).is_ok() {
-                                    auto_copied = true;
-                                }
-                            }
-                            refresh_tray_dynamic_labels(&app_c);
-                            if !code.is_empty() {
-                                if let Some(w) = app_c.get_webview_window("main") {
-                                    if !w.is_focused().unwrap_or(true) {
-                                        let _ = w.request_user_attention(Some(
-                                            UserAttentionType::Informational,
-                                        ));
+                                    let mut auto_copied = false;
+                                    if !is_locked && ent.auto_copy_code_on_idle && !code.is_empty()
+                                    {
+                                        if copy_text_with_optional_burn(
+                                            &code,
+                                            ent.clipboard_burn_seconds,
+                                        )
+                                        .is_ok()
+                                        {
+                                            auto_copied = true;
+                                        }
                                     }
+                                    refresh_tray_dynamic_labels(&app_c);
+                                    if !code.is_empty() {
+                                        if let Some(w) = app_c.get_webview_window("main") {
+                                            if !w.is_focused().unwrap_or(true) {
+                                                let _ = w.request_user_attention(Some(
+                                                    UserAttentionType::Informational,
+                                                ));
+                                            }
+                                        }
+                                    }
+
+                                    let _ = app_c.emit(
+                                        "idle-new-mail",
+                                        IdleNewMailEvent {
+                                            account_id: aid,
+                                            email: last_email_label.clone(),
+                                            subject,
+                                            code,
+                                            auto_copied,
+                                            inserted_count: summary.inserted_count,
+                                        },
+                                    );
                                 }
                             }
-
-                            let _ = app_c.emit(
-                                "idle-new-mail",
-                                IdleNewMailEvent {
-                                    account_id: aid,
-                                    email: last_email_label.clone(),
-                                    subject,
-                                    code,
-                                    auto_copied,
-                                    inserted_count: summary.inserted_count,
-                                },
-                            );
                         }
                     }
                     Err(e) => {
@@ -4220,6 +4266,7 @@ async fn import_encrypted_backup_cmd(
     );
 
     // 热同步全部后台内存状态与系统级控制器，无需重启客户端即可立即生效
+    state.remote_image_cache.clear();
     set_global_upstream_proxy(
         restored_ent.upstream_proxy_enabled,
         &restored_ent.upstream_proxy_url,
@@ -4593,6 +4640,12 @@ async fn send_mail_batch(
     Ok(outcomes)
 }
 
+#[tauri::command]
+fn stop_mail_merge_cmd(state: State<'_, AppState>) -> Result<(), String> {
+    state.mail_merge_cancel.store(true, Ordering::SeqCst);
+    Ok(())
+}
+
 /// 多发件箱轮换投递 + CSV 变量宏替换 + 随机间隔节流批量发信
 #[tauri::command]
 async fn send_mail_merge_batch_cmd(
@@ -4601,6 +4654,7 @@ async fn send_mail_merge_batch_cmd(
     request: MailMergeBatchRequest,
 ) -> Result<MailMergeBatchOutcome, String> {
     state.ensure_unlocked()?;
+    state.mail_merge_cancel.store(false, Ordering::SeqCst);
     if request.sender_account_ids.is_empty() {
         return Err("请至少选择一个发件邮箱账号".to_string());
     }
@@ -4633,8 +4687,13 @@ async fn send_mail_merge_batch_cmd(
     let mut items = Vec::with_capacity(total);
     let mut succeeded = 0usize;
     let mut failed = 0usize;
+    let mut cancelled = false;
 
-    for (idx, row) in request.recipients.iter().enumerate() {
+    'merge_loop: for (idx, row) in request.recipients.iter().enumerate() {
+        if state.mail_merge_cancel.load(Ordering::SeqCst) {
+            cancelled = true;
+            break 'merge_loop;
+        }
         let to_addr = row.to.trim();
         if to_addr.is_empty() || !to_addr.contains('@') {
             failed += 1;
@@ -4677,7 +4736,8 @@ async fn send_mail_merge_batch_cmd(
         }
         items.push(outcome);
 
-        let completed = idx + 1;
+        let completed = items.len();
+        let is_last = completed == total;
         let _ = app.emit(
             "mail-merge-progress",
             MailMergeProgressEvent {
@@ -4687,25 +4747,58 @@ async fn send_mail_merge_batch_cmd(
                 failed,
                 current_to: to_addr.to_string(),
                 sender_email,
-                finished: completed == total,
+                finished: is_last,
             },
         );
 
-        if completed < total && max_d > 0.0 {
+        if state.mail_merge_cancel.load(Ordering::SeqCst) {
+            if !is_last {
+                cancelled = true;
+            }
+            break 'merge_loop;
+        }
+
+        if !is_last && max_d > 0.0 {
             let sleep_secs = if (max_d - min_d).abs() < f64::EPSILON {
                 min_d
             } else {
                 use rand::Rng;
                 rand::thread_rng().gen_range(min_d..=max_d)
             };
-            if sleep_secs > 0.0 {
-                tokio::time::sleep(Duration::from_secs_f64(sleep_secs)).await;
+            let mut remaining_ms = (sleep_secs * 1000.0).round().max(0.0) as u64;
+            while remaining_ms > 0 {
+                if state.mail_merge_cancel.load(Ordering::SeqCst) {
+                    cancelled = true;
+                    break 'merge_loop;
+                }
+                let step_ms = remaining_ms.min(150);
+                tokio::time::sleep(Duration::from_millis(step_ms)).await;
+                remaining_ms = remaining_ms.saturating_sub(step_ms);
+            }
+            if state.mail_merge_cancel.load(Ordering::SeqCst) {
+                cancelled = true;
+                break 'merge_loop;
             }
         }
     }
 
+    if cancelled {
+        let _ = app.emit(
+            "mail-merge-progress",
+            MailMergeProgressEvent {
+                completed: items.len(),
+                total,
+                succeeded,
+                failed,
+                current_to: String::new(),
+                sender_email: String::new(),
+                finished: true,
+            },
+        );
+    }
+
     Ok(MailMergeBatchOutcome {
-        total,
+        total: items.len(),
         succeeded,
         failed,
         items,
@@ -6601,13 +6694,52 @@ fn clear_recent_logs(state: State<'_, AppState>) -> Result<(), String> {
 
 // ======================== 在线更新与关闭窗口命令 ========================
 
+/// 解析系统在线更新可用的默认代理节点（当开启全局代理或前置中转代理时优先使用代理池，支持异常回退直连）
+fn resolve_default_update_proxy(state: &AppState) -> Option<ProxyConfig> {
+    let ent = state.db.load_enterprise_settings();
+    if ent.proxy_fetch_enabled {
+        let proxies = state.db.list_proxies().unwrap_or_default();
+        if let Some(chosen) = proxies
+            .iter()
+            .find(|p| p.enabled && p.is_default)
+            .cloned()
+            .or_else(|| proxies.into_iter().find(|p| p.enabled))
+        {
+            return Some(chosen);
+        }
+    }
+    if ent.upstream_proxy_enabled && !ent.upstream_proxy_url.trim().is_empty() {
+        return parse_single_proxy_spec(&ent.upstream_proxy_url, ProxyType::Socks5);
+    }
+    None
+}
+
 #[tauri::command]
 async fn check_app_update(
     state: State<'_, AppState>,
     ignore_skipped: bool,
 ) -> Result<UpdateCheckOutcome, String> {
     state.ensure_unlocked()?;
-    let mut out = check_github_update(state.paths.is_packaged).await?;
+    let update_proxy = resolve_default_update_proxy(&state);
+    let mut out = match enterprise::check_github_update_with_proxy(
+        state.paths.is_packaged,
+        update_proxy.as_ref(),
+    )
+    .await
+    {
+        Ok(res) => Ok(res),
+        Err(_) if update_proxy.is_some() => {
+            enterprise::check_github_update_with_proxy(state.paths.is_packaged, None).await
+        }
+        Err(e) => Err(e),
+    }?;
+    if let Ok(mut g) = state.verified_update_offer.lock() {
+        if out.has_update {
+            *g = Some(out.clone());
+        } else {
+            *g = None;
+        }
+    }
     if !ignore_skipped && out.has_update {
         let skipped: Option<String> = state.db.get_setting("skipped_update_version")?;
         if skipped.as_deref() == Some(out.latest_version.as_str()) {
@@ -6633,30 +6765,69 @@ async fn download_app_update(
     expected_sha256: String,
 ) -> Result<String, String> {
     state.ensure_unlocked()?;
-    let app_c = app.clone();
-    let pkg_path = download_verified_update(
+    let offer = state
+        .verified_update_offer
+        .lock()
+        .ok()
+        .and_then(|g| g.clone())
+        .filter(|offer| {
+            offer.has_update
+                && offer.asset_name == asset_name
+                && offer.asset_url == asset_url
+                && offer.asset_size > 0
+                && offer.asset_size == expected_size
+                && offer.expected_sha256.len() == 64
+                && offer.expected_sha256.eq_ignore_ascii_case(&expected_sha256)
+        })
+        .ok_or_else(|| {
+            "更新包未经后端 Ed25519 签名清单核验，请先重新检查更新".to_string()
+        })?;
+
+    let update_proxy = resolve_default_update_proxy(&state);
+    let emit_progress = |ah: &AppHandle, dl: u64, tot: u64| {
+        let pct = if tot > 0 {
+            ((dl.saturating_mul(100)) / tot).min(100) as u8
+        } else {
+            0
+        };
+        let _ = ah.emit(
+            "update-progress",
+            UpdateProgressEvent {
+                downloaded: dl,
+                total: tot,
+                percent: pct,
+            },
+        );
+    };
+
+    let app_c1 = app.clone();
+    let pkg_path = match enterprise::download_verified_update_with_proxy(
         &state.paths.updates_dir,
-        &asset_name,
-        &asset_url,
-        expected_size,
-        &expected_sha256,
-        move |dl, tot| {
-            let pct = if tot > 0 {
-                ((dl.saturating_mul(100)) / tot).min(100) as u8
-            } else {
-                0
-            };
-            let _ = app_c.emit(
-                "update-progress",
-                UpdateProgressEvent {
-                    downloaded: dl,
-                    total: tot,
-                    percent: pct,
-                },
-            );
-        },
+        &offer.asset_name,
+        &offer.asset_url,
+        offer.asset_size,
+        &offer.expected_sha256,
+        update_proxy.as_ref(),
+        move |dl, tot| emit_progress(&app_c1, dl, tot),
     )
-    .await?;
+    .await
+    {
+        Ok(path) => Ok(path),
+        Err(_) if update_proxy.is_some() => {
+            let app_c2 = app.clone();
+            enterprise::download_verified_update_with_proxy(
+                &state.paths.updates_dir,
+                &offer.asset_name,
+                &offer.asset_url,
+                offer.asset_size,
+                &offer.expected_sha256,
+                None,
+                move |dl, tot| emit_progress(&app_c2, dl, tot),
+            )
+            .await
+        }
+        Err(e) => Err(e),
+    }?;
 
     let path_str = pkg_path.to_string_lossy().into_owned();
     if let Ok(mut g) = state.staged_update_path.lock() {
@@ -6882,6 +7053,9 @@ pub(crate) fn stage_and_spawn_windows_portable_updater(
     use std::io::Read;
     use std::os::windows::process::CommandExt;
     const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+    const MAX_PORTABLE_EXE_ENTRY_BYTES: u64 = 80 * 1024 * 1024;
+    const MAX_PORTABLE_DLL_ENTRY_BYTES: u64 = 64 * 1024 * 1024;
+    const MAX_SAFE_PREALLOC_BYTES: u64 = 16 * 1024 * 1024;
 
     let current_exe = std::env::current_exe().map_err(|e| format!("无法获取当前程序路径: {e}"))?;
     let target_writable = current_exe
@@ -6905,10 +7079,16 @@ pub(crate) fn stage_and_spawn_windows_portable_updater(
         let norm_name = raw_name.replace('\\', "/");
         let lower = norm_name.to_ascii_lowercase();
         if lower.ends_with("maildesk.exe") && !lower.contains("unins") && !lower.contains("setup") {
-            let mut buf = Vec::with_capacity(entry.size() as usize);
-            entry
+            if entry.size() > MAX_PORTABLE_EXE_ENTRY_BYTES {
+                return Err("更新压缩包内主程序声明体积超出安全上限".to_string());
+            }
+            let mut buf = Vec::with_capacity(entry.size().min(MAX_SAFE_PREALLOC_BYTES) as usize);
+            std::io::Read::take(&mut entry, MAX_PORTABLE_EXE_ENTRY_BYTES + 1)
                 .read_to_end(&mut buf)
                 .map_err(|e| format!("解压新版主程序失败: {e}"))?;
+            if (buf.len() as u64) > MAX_PORTABLE_EXE_ENTRY_BYTES {
+                return Err("解压出的新版主程序体积超出安全上限".to_string());
+            }
             exe_zip_dir = norm_name
                 .rsplit_once('/')
                 .map(|(dir, _)| dir.to_string())
@@ -6936,12 +7116,15 @@ pub(crate) fn stage_and_spawn_windows_portable_updater(
             || base_name.is_empty()
             || base_name.contains("..")
             || !base_name.to_ascii_lowercase().ends_with(".dll")
-            || entry.size() > 64 * 1024 * 1024
+            || entry.size() > MAX_PORTABLE_DLL_ENTRY_BYTES
         {
             continue;
         }
-        let mut dll_buf = Vec::with_capacity(entry.size() as usize);
-        if entry.read_to_end(&mut dll_buf).is_ok()
+        let mut dll_buf = Vec::with_capacity(entry.size().min(8 * 1024 * 1024) as usize);
+        if std::io::Read::take(&mut entry, MAX_PORTABLE_DLL_ENTRY_BYTES + 1)
+            .read_to_end(&mut dll_buf)
+            .is_ok()
+            && (dll_buf.len() as u64) <= MAX_PORTABLE_DLL_ENTRY_BYTES
             && dll_buf.len() >= 1024
             && &dll_buf[..2] == b"MZ"
         {
@@ -7345,19 +7528,37 @@ fn stage_and_spawn_linux_appimage_updater(
     Ok(true)
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum StagedUpdateOutcome {
+    Missing,
+    AutoReplacing,
+    ManualOpened,
+}
+
 /// 执行已校验更新包的后台静默安装（relaunch=true 用于立即重启生效；relaunch=false 用于用户正常退出时静默自动升级）
-fn spawn_staged_update_installer(state: &AppState, relaunch: bool) -> Result<bool, String> {
+fn spawn_staged_update_installer(
+    state: &AppState,
+    relaunch: bool,
+) -> Result<StagedUpdateOutcome, String> {
     let maybe_staged = state
         .staged_update_path
         .lock()
         .ok()
         .and_then(|mut g| g.take());
     let Some(staged) = maybe_staged else {
-        return Ok(false);
+        return Ok(StagedUpdateOutcome::Missing);
     };
     if !staged.is_file() {
         return Err("更新安装包不存在".to_string());
     }
+
+    let restore_staged_path = || {
+        if let Ok(mut g) = state.staged_update_path.lock() {
+            if g.is_none() {
+                *g = Some(staged.clone());
+            }
+        }
+    };
 
     let ext = staged
         .extension()
@@ -7366,55 +7567,62 @@ fn spawn_staged_update_installer(state: &AppState, relaunch: bool) -> Result<boo
         .to_ascii_lowercase();
 
     #[cfg(windows)]
-    {
-        if ext == "zip" {
-            stage_and_spawn_windows_portable_updater(&staged, &state.paths.updates_dir, relaunch)?;
-        } else if ext == "exe" {
-            stage_and_spawn_windows_nsis_updater(&staged, &state.paths.updates_dir, relaunch)?;
-        } else if relaunch {
-            let _ = open::that(&staged);
-        }
-    }
+    let auto_replace_res: Result<bool, String> = if ext == "zip" {
+        stage_and_spawn_windows_portable_updater(&staged, &state.paths.updates_dir, relaunch)
+            .map(|_| true)
+    } else if ext == "exe" {
+        stage_and_spawn_windows_nsis_updater(&staged, &state.paths.updates_dir, relaunch)
+            .map(|_| true)
+    } else {
+        Ok(false)
+    };
 
     #[cfg(target_os = "macos")]
-    {
-        if ext == "zip" {
-            let replaced =
-                stage_and_spawn_macos_app_updater(&staged, &state.paths.updates_dir, relaunch)?;
-            if !replaced && relaunch {
-                let _ = open::that(&staged);
-            }
-        } else if relaunch {
-            let _ = open::that(&staged);
-        }
-    }
+    let auto_replace_res: Result<bool, String> = if ext == "zip" {
+        stage_and_spawn_macos_app_updater(&staged, &state.paths.updates_dir, relaunch)
+    } else {
+        Ok(false)
+    };
 
     #[cfg(target_os = "linux")]
-    {
-        let mut replaced = false;
-        if ext == "appimage" {
-            replaced = stage_and_spawn_linux_appimage_updater(
-                &staged,
-                &state.paths.updates_dir,
-                relaunch,
-            )?;
+    let auto_replace_res: Result<bool, String> = if ext == "appimage" {
+        stage_and_spawn_linux_appimage_updater(&staged, &state.paths.updates_dir, relaunch)
+    } else {
+        Ok(false)
+    };
+
+    #[cfg(not(any(windows, target_os = "macos", target_os = "linux")))]
+    let auto_replace_res: Result<bool, String> = {
+        let _ = ext;
+        Ok(false)
+    };
+
+    let auto_replaced = match auto_replace_res {
+        Ok(flag) => flag,
+        Err(e) => {
+            restore_staged_path();
+            return Err(e);
         }
-        if !replaced && relaunch && open::that(&staged).is_err() {
+    };
+
+    if auto_replaced {
+        return Ok(StagedUpdateOutcome::AutoReplacing);
+    }
+
+    // 未能自动热替换（如 Linux .deb/.rpm、macOS .dmg 或只读 /Applications 下的 .zip）：
+    // 将 staged 路径放回 state.staged_update_path，避免用户关闭手动安装器后再次点击安装时提示更新包不存在
+    restore_staged_path();
+
+    if relaunch {
+        if open::that(&staged).is_err() {
             if let Some(parent) = staged.parent() {
                 let _ = open::that(parent);
             }
         }
+        Ok(StagedUpdateOutcome::ManualOpened)
+    } else {
+        Ok(StagedUpdateOutcome::Missing)
     }
-
-    #[cfg(not(any(windows, target_os = "macos", target_os = "linux")))]
-    {
-        let _ = ext;
-        if relaunch {
-            let _ = open::that(&staged);
-        }
-    }
-
-    Ok(true)
 }
 
 fn try_apply_staged_update_on_exit(state: &AppState) {
@@ -7427,15 +7635,17 @@ fn try_apply_staged_update_on_exit(state: &AppState) {
 fn apply_staged_update_and_restart(
     app: AppHandle,
     state: State<'_, AppState>,
-) -> Result<(), String> {
+) -> Result<bool, String> {
     state.ensure_unlocked()?;
-    let applied = spawn_staged_update_installer(&state, true)?;
-    if !applied {
-        return Err("没有已下载并校验通过的更新包".to_string());
+    match spawn_staged_update_installer(&state, true)? {
+        StagedUpdateOutcome::Missing => Err("没有已下载并校验通过的更新包".to_string()),
+        StagedUpdateOutcome::AutoReplacing => {
+            prepare_full_app_shutdown(&app, &state);
+            app.exit(0);
+            Ok(true)
+        }
+        StagedUpdateOutcome::ManualOpened => Ok(false),
     }
-    prepare_full_app_shutdown(&app, &state);
-    app.exit(0);
-    Ok(())
 }
 
 #[tauri::command]
@@ -8616,7 +8826,9 @@ pub fn run() {
         idle_watchers: Arc::new(Mutex::new(HashMap::new())),
         app_locked: Arc::new(AtomicBool::new(boot_locked)),
         force_exit: Arc::new(AtomicBool::new(false)),
+        verified_update_offer: Arc::new(Mutex::new(None)),
         staged_update_path: Arc::new(Mutex::new(None)),
+        mail_merge_cancel: Arc::new(AtomicBool::new(false)),
         window_revealed: window_revealed.clone(),
         pending_initial_maximize: AtomicBool::new(false),
         started_minimized,
@@ -9353,6 +9565,7 @@ pub fn run() {
             export_message_eml,
             send_mail_batch,
             send_mail_merge_batch_cmd,
+            stop_mail_merge_cmd,
             probe_account_smtp,
             discover_account_server,
             copy_account_totp,

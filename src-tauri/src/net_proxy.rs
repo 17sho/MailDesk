@@ -647,7 +647,42 @@ async fn handshake_proxy_on_stream(
     }
 }
 
+/// 为底层 TCP 套接字启用操作系统级 Keepalive 心跳探测（60 秒空闲触发，15 秒探测间隔），
+/// 消除系统休眠唤醒、NAT 会话静默老化或切网后的半开死连接。
+pub fn apply_tcp_keepalive(stream: &TcpStream) {
+    #[cfg(any(windows, unix))]
+    {
+        let sock_ref = socket2::SockRef::from(stream);
+        let ka = socket2::TcpKeepalive::new().with_time(Duration::from_secs(60));
+        #[cfg(any(
+            windows,
+            target_os = "linux",
+            target_os = "macos",
+            target_os = "freebsd",
+            target_os = "netbsd",
+            target_os = "dragonfly",
+            target_os = "illumos",
+            target_os = "android",
+            target_os = "ios",
+        ))]
+        let ka = ka.with_interval(Duration::from_secs(15));
+        if sock_ref.set_tcp_keepalive(&ka).is_err() {
+            let _ = sock_ref.set_keepalive(true);
+        }
+    }
+}
+
 async fn connect_raw_tcp(
+    target_host: &str,
+    target_port: u16,
+    proxy: Option<&ProxyConfig>,
+) -> Result<TcpStream, String> {
+    let stream = connect_raw_tcp_inner(target_host, target_port, proxy).await?;
+    apply_tcp_keepalive(&stream);
+    Ok(stream)
+}
+
+async fn connect_raw_tcp_inner(
     target_host: &str,
     target_port: u16,
     proxy: Option<&ProxyConfig>,
@@ -789,6 +824,7 @@ fn ensure_local_chain_bridge(
                         else {
                             return;
                         };
+                        apply_tcp_keepalive(&outbound);
                         if timeout(
                             Duration::from_secs(12),
                             handshake_proxy_on_stream(&mut outbound, &up, &lh, land_port),

@@ -3383,6 +3383,15 @@ pub async fn run_one_scheduler_round(
     runtime: &ICloudHmeRuntime,
     logger: &AppLogger,
 ) -> Result<ICloudHmeBatchCreateOutcome, String> {
+    if let Some(handle) = app {
+        if let Some(st) = handle.try_state::<crate::AppState>() {
+            if !plugins::is_icloud_hme_plugin_active(db, &st.paths) {
+                runtime.stop_scheduler();
+                return Err("iCloud 隐藏别名插件已停用".to_string());
+            }
+        }
+    }
+
     let cfg = load_hme_state(db).scheduler_config;
     let outcome = create_icloud_hme_aliases_batch(
         db,
@@ -3420,8 +3429,17 @@ pub async fn run_one_scheduler_round(
         save_hme_state(db, &state)?;
     }
 
+    let _ = if outcome.created_count > 0 || outcome.failed_count > 0 {
+        reconcile_icloud_hme_entries_to_db(db)
+    } else {
+        Ok(false)
+    };
+
     if let Some(handle) = app {
+        crate::refresh_tray_dynamic_labels(handle);
         let _ = handle.emit("icloud-hme-updated", ());
+        let _ = handle.emit("accounts-updated", ());
+        let _ = handle.emit("local-api-mutated", ());
     }
     Ok(get_icloud_hme_workspace_batch_wrap(db, runtime, outcome))
 }
@@ -3999,17 +4017,19 @@ pub fn resolve_bound_forwarding_account(
     None
 }
 
-/// 将已登录 iCloud+ 账号下的隐藏邮件别名（以及主 @icloud.com 收件箱）自动同步到主界面「邮箱」菜单；
-/// 若 `official.icloud-hme-suite` 插件未安装或暂时停用，仅停止后台定时产号调度器，绝不物理删除 `icloud_hme` 虚拟账号及本地历史邮件/备注/`.eml`！
-pub fn reconcile_icloud_hme_to_maildesk_accounts(
-    db: &Database,
-    paths: &AppPaths,
-) -> Result<bool, String> {
-    if !plugins::is_icloud_hme_plugin_active(db, paths) {
-        global_runtime().stop_scheduler();
-        return Ok(false);
-    }
+fn reconcile_icloud_hme_entries_to_db(db: &Database) -> Result<bool, String> {
+    let eml_dir = db
+        .path()
+        .parent()
+        .unwrap_or_else(|| std::path::Path::new("."))
+        .join("eml");
+    reconcile_icloud_hme_entries_with_eml_dir(db, &eml_dir)
+}
 
+fn reconcile_icloud_hme_entries_with_eml_dir(
+    db: &Database,
+    eml_dir: &std::path::Path,
+) -> Result<bool, String> {
     let existing_accounts = db.list_accounts()?;
 
     let state = load_hme_state(db);
@@ -4066,7 +4086,7 @@ pub fn reconcile_icloud_hme_to_maildesk_accounts(
         .filter_map(|a| a.account_id)
         .collect();
     if !stale_ids.is_empty() {
-        let _ = db.delete_accounts(&stale_ids, &paths.eml_dir)?;
+        let _ = db.delete_accounts(&stale_ids, eml_dir)?;
         changed = true;
     }
 
@@ -4194,6 +4214,19 @@ pub fn reconcile_icloud_hme_to_maildesk_accounts(
     }
 
     Ok(changed)
+}
+
+/// 将已登录 iCloud+ 账号下的隐藏邮件别名（以及主 @icloud.com 收件箱）自动同步到主界面「邮箱」菜单；
+/// 若 `official.icloud-hme-suite` 插件未安装或暂时停用，仅停止后台定时产号调度器，绝不物理删除 `icloud_hme` 虚拟账号及本地历史邮件/备注/`.eml`！
+pub fn reconcile_icloud_hme_to_maildesk_accounts(
+    db: &Database,
+    paths: &AppPaths,
+) -> Result<bool, String> {
+    if !plugins::is_icloud_hme_plugin_active(db, paths) {
+        global_runtime().stop_scheduler();
+        return Ok(false);
+    }
+    reconcile_icloud_hme_entries_with_eml_dir(db, &paths.eml_dir)
 }
 
 #[derive(Debug, Clone)]

@@ -2799,7 +2799,7 @@ async fn fetch_remote_registry_manifests(raw_url: &str) -> Result<(String, Vec<P
     .map_err(|e| format!("DNS 安全校验任务异常: {e}"))??;
 
     let client = build_http_client_pinned(None, 12, Some((&host, &pinned_addrs)))?;
-    let resp = client
+    let mut resp = client
         .get(parsed.as_str())
         .header("Accept", "application/json")
         .header("User-Agent", "MailDesk-PluginMarket/1.6")
@@ -2809,12 +2809,25 @@ async fn fetch_remote_registry_manifests(raw_url: &str) -> Result<(String, Vec<P
     if !resp.status().is_success() {
         return Err(format!("远程插件市场源返回 HTTP {}", resp.status()));
     }
-    let bytes = resp
-        .bytes()
+    if let Some(len) = resp.content_length() {
+        if len > MAX_REMOTE_REGISTRY_BYTES as u64 {
+            return Err("远程插件市场 JSON 超过 1 MiB 上限".to_string());
+        }
+    }
+    let init_cap = resp
+        .content_length()
+        .map(|l| (l as usize).min(MAX_REMOTE_REGISTRY_BYTES))
+        .unwrap_or(16 * 1024);
+    let mut bytes = Vec::with_capacity(init_cap);
+    while let Some(chunk) = resp
+        .chunk()
         .await
-        .map_err(|e| format!("读取远程市场响应失败: {e}"))?;
-    if bytes.len() > MAX_REMOTE_REGISTRY_BYTES {
-        return Err("远程插件市场 JSON 超过 1 MiB 上限".to_string());
+        .map_err(|e| format!("读取远程市场响应失败: {e}"))?
+    {
+        if bytes.len().saturating_add(chunk.len()) > MAX_REMOTE_REGISTRY_BYTES {
+            return Err("远程插件市场 JSON 超过 1 MiB 上限".to_string());
+        }
+        bytes.extend_from_slice(&chunk);
     }
 
     // 同时兼容 `{ "name": "...", "plugins": [...] }` 与直接 `[...]` 数组两种市场 JSON 结构
@@ -3153,14 +3166,25 @@ pub fn rescan_stored_messages_with_plugins(
     let mut total_updated: usize = 0;
 
     loop {
-        let rows: Vec<(i64, String, String, String, String, String, String, String)> = {
+        let rows: Vec<(
+            i64,
+            String,
+            String,
+            String,
+            String,
+            String,
+            String,
+            String,
+            String,
+        )> = {
             let conn = db.read_conn()?;
             let mut stmt = conn
                 .prepare(
                     "SELECT m.id, COALESCE(m.sender, ''), COALESCE(m.sender_name, ''), m.subject,
                             COALESCE(b.text_body, ''), COALESCE(b.html_body, ''),
                             COALESCE(b.web_html_body, ''),
-                            m.matched_values_json || '|||' || COALESCE(m.action_links_json, '[]')
+                            COALESCE(m.matched_values_json, '[]'),
+                            COALESCE(m.action_links_json, '[]')
                      FROM messages m
                      LEFT JOIN message_bodies b ON b.message_id = m.id
                      WHERE m.id > ?1
@@ -3179,6 +3203,7 @@ pub fn rescan_stored_messages_with_plugins(
                         r.get::<_, String>(5)?,
                         r.get::<_, String>(6)?,
                         r.get::<_, String>(7)?,
+                        r.get::<_, String>(8)?,
                     ))
                 })
                 .map_err(|e| e.to_string())?;
@@ -3196,24 +3221,70 @@ pub fn rescan_stored_messages_with_plugins(
         }
 
         let mut updates: Vec<(i64, String, String)> = Vec::new();
-        for (mid, sender, sender_name, subject, text_body, html_body, web_html_body, old_pair) in
-            rows
+        for (
+            mid,
+            sender,
+            sender_name,
+            subject,
+            text_body,
+            html_body,
+            web_html_body,
+            old_matched,
+            old_links,
+        ) in rows
         {
-            let (old_matched, old_links) = old_pair
-                .split_once("|||")
-                .unwrap_or((old_pair.as_str(), "[]"));
-
-            let combined = format!("{subject}\n{text_body}");
+            let html_src = if !html_body.trim().is_empty() {
+                html_body.as_str()
+            } else {
+                web_html_body.as_str()
+            };
+            let capped_html = truncate_utf8_bytes(html_src, HTML_LINK_SCAN_MAX_BYTES);
+            // 与 mail_parser::parse_raw_email 对齐：当 HTML 正文非空时叠加 html_to_text 转换文本，
+            // 确保纯 HTML 验证邮件或 text_body 仅为 "View in HTML client" 占位符的邮件不漏提验证码与插件字段
+            let html_plain = if !html_src.trim().is_empty() {
+                crate::mail_parser::html_to_text(capped_html)
+            } else {
+                String::new()
+            };
+            let combined = if !html_plain.trim().is_empty() {
+                format!("{subject}\n{text_body}\n{html_plain}")
+            } else {
+                format!("{subject}\n{text_body}")
+            };
             let mut codes =
                 extract_matches(&combined, &ent.extract_keywords, &ent.extract_pattern)
                     .unwrap_or_default();
-            let html_src = if !html_body.trim().is_empty() {
-                &html_body
+            if !html_plain.trim().is_empty()
+                && combined.len() > crate::mail_parser::MATCH_TEXT_LIMIT
+            {
+                let html_combined = format!("{subject}\n{html_plain}");
+                if let Ok(extra_codes) =
+                    extract_matches(&html_combined, &ent.extract_keywords, &ent.extract_pattern)
+                {
+                    let cap_limit = if ent.extract_pattern.trim().is_empty() {
+                        4usize
+                    } else {
+                        usize::MAX
+                    };
+                    for m in extra_codes {
+                        if codes.len() >= cap_limit {
+                            break;
+                        }
+                        if !codes.iter().any(|ex| ex.eq_ignore_ascii_case(&m)) {
+                            codes.push(m);
+                        }
+                    }
+                }
+            }
+
+            let scan_body_for_plugins = if html_plain.trim().is_empty() {
+                text_body.clone()
+            } else if text_body.trim().is_empty() {
+                html_plain
             } else {
-                &web_html_body
+                format!("{text_body}\n{html_plain}")
             };
-            let capped_html = truncate_utf8_bytes(html_src, HTML_LINK_SCAN_MAX_BYTES);
-            let mut links = extract_action_links(&subject, &text_body, capped_html);
+            let mut links = extract_action_links(&subject, &scan_body_for_plugins, capped_html);
 
             let sender_full = if sender_name.is_empty() {
                 sender
@@ -3224,14 +3295,41 @@ pub fn rescan_stored_messages_with_plugins(
                 &extractors,
                 &sender_full,
                 &subject,
-                &text_body,
+                &scan_body_for_plugins,
                 capped_html,
                 &mut codes,
                 &mut links,
             );
 
-            let new_matched = serde_json::to_string(&codes).unwrap_or_else(|_| "[]".to_string());
-            let new_links = serde_json::to_string(&links).unwrap_or_else(|_| "[]".to_string());
+            // 兜底保护：若历史邮件无本地正文（如仅存摘要的外部导入）且重扫结果为空，保留原记录已有的非空 matched_values
+            let has_no_stored_body = text_body.trim().is_empty() && html_src.trim().is_empty();
+            let new_matched = if has_no_stored_body && codes.is_empty() {
+                let had_non_empty_prev = serde_json::from_str::<Vec<String>>(&old_matched)
+                    .map(|v| !v.is_empty())
+                    .unwrap_or_else(|_| {
+                        let t = old_matched.trim();
+                        !t.is_empty() && t != "[]"
+                    });
+                if had_non_empty_prev {
+                    old_matched.clone()
+                } else {
+                    "[]".to_string()
+                }
+            } else {
+                serde_json::to_string(&codes).unwrap_or_else(|_| "[]".to_string())
+            };
+            let new_links = if has_no_stored_body && links.is_empty() {
+                let had_non_empty_links = serde_json::from_str::<Vec<String>>(&old_links)
+                    .map(|v| !v.is_empty())
+                    .unwrap_or(false);
+                if had_non_empty_links {
+                    old_links.clone()
+                } else {
+                    "[]".to_string()
+                }
+            } else {
+                serde_json::to_string(&links).unwrap_or_else(|_| "[]".to_string())
+            };
             if new_matched != old_matched || new_links != old_links {
                 updates.push((mid, new_matched, new_links));
             }

@@ -47,6 +47,7 @@ import {
   getThemeById,
   normalizeUiThemePreferences,
   PAIRED_THEME_MAP,
+  persistThemePrefsToLocalStorage,
   THEMES,
 } from "../themes";
 import {
@@ -825,12 +826,15 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
         fontFamily: snap.fontFamily,
         language: snap.language,
       };
+      uiDraftRef.current = restoredUi;
+      setUi(restoredUi);
       if (onRestoreUiLive) {
         onRestoreUiLive(restoredUi);
       } else {
-        applyFontPreferencesToDom(restoredUi);
         api.saveUiPreferences(restoredUi).catch(() => {});
       }
+      persistThemePrefsToLocalStorage(restoredUi);
+      applyFontPreferencesToDom(restoredUi);
     }
     onClose();
   };
@@ -839,6 +843,9 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     const nextEnt = buildCleanedEnterprise();
     try {
       await api.saveAllSettings(nextEnt, ui, null);
+      persistThemePrefsToLocalStorage(ui);
+      applyFontPreferencesToDom(ui);
+      syncInitialAppearanceSnapshot(ui);
       onSaved(nextEnt, ui);
       onToast("系统设置与主题偏好已保存");
       onClose();

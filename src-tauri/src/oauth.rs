@@ -589,6 +589,85 @@ pub fn parse_oauth_token_response_payload(
     })
 }
 
+pub(crate) fn parse_retry_after_header_secs(headers: &reqwest::header::HeaderMap) -> Option<u64> {
+    headers
+        .get(reqwest::header::RETRY_AFTER)
+        .and_then(|v| v.to_str().ok())
+        .and_then(|s| s.trim().parse::<u64>().ok())
+}
+
+pub(crate) fn format_oauth_http_error(
+    status: reqwest::StatusCode,
+    payload: &Value,
+    retry_after_secs: Option<u64>,
+) -> (u16, String, String) {
+    let code_u16 = status.as_u16();
+    let raw_err = payload
+        .get("error")
+        .and_then(|v| v.as_str())
+        .map(str::trim)
+        .unwrap_or("");
+    let raw_desc = payload
+        .get("error_description")
+        .and_then(|v| v.as_str())
+        .map(str::trim)
+        .unwrap_or("");
+
+    let base_detail = match (!raw_err.is_empty(), !raw_desc.is_empty()) {
+        (true, true) if !raw_desc.contains(raw_err) => format!("{raw_err}: {raw_desc}"),
+        (_, true) => raw_desc.to_string(),
+        (true, false) => raw_err.to_string(),
+        (false, false) => status
+            .canonical_reason()
+            .unwrap_or("请求失败")
+            .to_string(),
+    };
+    let detail = match retry_after_secs {
+        Some(secs) if secs > 0 => format!("{base_detail} (Retry-After: {secs}s)"),
+        _ => base_detail,
+    };
+
+    if code_u16 == 429 {
+        let err_tag = if raw_err.is_empty() {
+            "rate_limited".to_string()
+        } else {
+            raw_err.to_string()
+        };
+        (
+            code_u16,
+            err_tag,
+            format!("OAuth 请求过于频繁被限流 (HTTP 429): {detail}"),
+        )
+    } else if (500..=599).contains(&code_u16) {
+        let err_tag = if raw_err.is_empty() {
+            "server_error".to_string()
+        } else {
+            raw_err.to_string()
+        };
+        (
+            code_u16,
+            err_tag,
+            format!("OAuth 服务端暂时不可用 (HTTP {code_u16}): {detail}"),
+        )
+    } else {
+        let err_tag = if raw_err.is_empty() {
+            "oauth_error".to_string()
+        } else {
+            raw_err.to_string()
+        };
+        let cred_detail = if !raw_desc.is_empty() && !raw_err.is_empty() && !raw_desc.contains(raw_err) {
+            format!("{raw_err}: {raw_desc}")
+        } else {
+            detail
+        };
+        (
+            code_u16,
+            err_tag,
+            format!("OAuth 鉴权失败 ({code_u16}): {cred_detail}"),
+        )
+    }
+}
+
 async fn post_oauth_form_once(
     client: &reqwest::Client,
     url: &str,
@@ -596,32 +675,31 @@ async fn post_oauth_form_once(
     provider_label: &str,
     channel: &'static str,
 ) -> Result<OAuthTokenExchange, (u16, String, String)> {
-    let response = client.post(url).form(params).send().await.map_err(|e| {
-        (
-            0u16,
-            "network_error".to_string(),
-            format!("请求 {provider_label} OAuth 令牌失败: {e}"),
-        )
-    })?;
-    let status = response.status();
-    let payload: Value = response.json().await.unwrap_or_else(|_| json!({}));
-    if !status.is_success() {
-        let err_code = payload
-            .get("error")
-            .and_then(|v| v.as_str())
-            .unwrap_or("oauth_error")
-            .to_string();
-        let desc = payload
-            .get("error_description")
-            .and_then(|v| v.as_str())
-            .unwrap_or("")
-            .to_string();
-        let formatted = format!("OAuth 鉴权失败 ({status} {err_code}): {desc}");
-        return Err((status.as_u16(), err_code, formatted));
-    }
+    for attempt in 0..2u8 {
+        let response = client.post(url).form(params).send().await.map_err(|e| {
+            (
+                0u16,
+                "network_error".to_string(),
+                format!("请求 {provider_label} OAuth 令牌失败: {e}"),
+            )
+        })?;
+        let status = response.status();
+        let retry_after = parse_retry_after_header_secs(response.headers());
+        if status.as_u16() == 429 && attempt == 0 {
+            if let Some(secs) = retry_after.filter(|&s| s <= 3) {
+                tokio::time::sleep(Duration::from_secs(secs.max(1))).await;
+                continue;
+            }
+        }
+        let payload: Value = response.json().await.unwrap_or_else(|_| json!({}));
+        if !status.is_success() {
+            return Err(format_oauth_http_error(status, &payload, retry_after));
+        }
 
-    parse_oauth_token_response_payload(&payload, channel)
-        .map_err(|msg| (status.as_u16(), "empty_token".to_string(), msg))
+        return parse_oauth_token_response_payload(&payload, channel)
+            .map_err(|msg| (status.as_u16(), "empty_token".to_string(), msg));
+    }
+    unreachable!()
 }
 
 pub fn is_hard_expired_grant(err_msg: &str) -> bool {
@@ -631,6 +709,64 @@ pub fn is_hard_expired_grant(err_msg: &str) -> bool {
         || err_msg.contains("AADSTS50173")
         || err_msg.contains("AADSTS50076")
         || err_msg.contains("invalid_grant")
+}
+
+fn contains_isolated_http_code(low: &str, code: &str) -> bool {
+    let bytes = low.as_bytes();
+    let code_len = code.len();
+    let mut from = 0usize;
+    while let Some(rel) = low[from..].find(code) {
+        let pos = from + rel;
+        let end = pos + code_len;
+        let prev_alnum = pos > 0 && bytes[pos - 1].is_ascii_alphanumeric();
+        let next_alnum = end < bytes.len() && bytes[end].is_ascii_alphanumeric();
+        let looks_like_uuid_seg =
+            pos > 0 && bytes[pos - 1] == b'-' && end < bytes.len() && bytes[end] == b'-';
+        if !prev_alnum && !next_alnum && !looks_like_uuid_seg {
+            return true;
+        }
+        from = pos + 1;
+    }
+    false
+}
+
+/// 判断 OAuth 错误是否属于临时限流 (HTTP 429)、服务端故障 (HTTP 5xx) 或底层网络超时/连接异常；
+/// 一旦命中必须立即短路回退链，严禁继续级联轰炸后续 OAuth 端点加剧 IP/账号封锁。
+pub fn is_oauth_transient_or_rate_limited(err: &str) -> bool {
+    if is_hard_expired_grant(err) {
+        return false;
+    }
+    let low = err.to_ascii_lowercase();
+    low.contains("http 429")
+        || contains_isolated_http_code(&low, "429")
+        || low.contains("too many requests")
+        || low.contains("rate limit")
+        || low.contains("rate_limit")
+        || err.contains("限流")
+        || err.contains("请求过于频繁")
+        || low.contains("throttl")
+        || low.contains("temporarily_unavailable")
+        || low.contains("temporarily unavailable")
+        || low.contains("server_busy")
+        || low.contains("server busy")
+        || low.contains("http 50")
+        || contains_isolated_http_code(&low, "500")
+        || contains_isolated_http_code(&low, "502")
+        || contains_isolated_http_code(&low, "503")
+        || contains_isolated_http_code(&low, "504")
+        || err.contains("服务端暂时不可用")
+        || err.contains("暂时不可用")
+        || low.contains("bad gateway")
+        || low.contains("service unavailable")
+        || low.contains("gateway timeout")
+        || err.contains("超时")
+        || low.contains("timed out")
+        || low.contains("timeout")
+        || err.contains("连接重置")
+        || low.contains("connection reset")
+        || low.contains("connection refused")
+        || low.contains("connect error")
+        || (err.contains("请求 ") && err.contains(" OAuth 令牌失败:"))
 }
 
 pub async fn exchange_refresh_token_tracked(
@@ -728,9 +864,8 @@ pub async fn exchange_refresh_token_tracked(
                 Ok(ok) => ok,
                 Err((code, _, primary_msg)) => {
                     if code == 0
-                        || primary_msg.contains("AADSTS70000")
-                        || primary_msg.contains("AADSTS70008")
-                        || primary_msg.contains("AADSTS50173")
+                        || is_hard_expired_grant(&primary_msg)
+                        || is_oauth_transient_or_rate_limited(&primary_msg)
                     {
                         return Err(primary_msg);
                     }
@@ -748,7 +883,13 @@ pub async fn exchange_refresh_token_tracked(
                         "microsoft_graph_default",
                     )
                     .await
-                    .map_err(|_| primary_msg)?
+                    .map_err(|(_, _, fb_msg)| {
+                        if is_oauth_transient_or_rate_limited(&fb_msg) {
+                            fb_msg
+                        } else {
+                            primary_msg
+                        }
+                    })?
                 }
             };
             if is_jwt_strictly_exchange_imap_audience(&ex.access_token) {
@@ -796,9 +937,8 @@ pub async fn exchange_refresh_token_tracked(
                 Ok(ok) => Ok(ok),
                 Err((code, _, primary_msg)) => {
                     if code == 0
-                        || primary_msg.contains("AADSTS70000")
-                        || primary_msg.contains("AADSTS70008")
-                        || primary_msg.contains("AADSTS50173")
+                        || is_hard_expired_grant(&primary_msg)
+                        || is_oauth_transient_or_rate_limited(&primary_msg)
                     {
                         return Err(primary_msg);
                     }
@@ -808,7 +948,7 @@ pub async fn exchange_refresh_token_tracked(
                         ("refresh_token", active_rt.as_str()),
                         ("grant_type", "refresh_token"),
                     ];
-                    if let Ok(ok) = post_oauth_form_once(
+                    match post_oauth_form_once(
                         &client,
                         &v2_url,
                         &base_params_v2,
@@ -817,24 +957,34 @@ pub async fn exchange_refresh_token_tracked(
                     )
                     .await
                     {
-                        let cache_rt = record_rotated_rt_for_account(
-                            account,
-                            &active_rt,
-                            ok.rotated_refresh_token.as_deref(),
-                        )
-                        .unwrap_or_else(|| active_rt.clone());
-                        if should_persist_rotation_to_db(account, &active_rt) {
-                            notify_token_rotation_hook(account.account_id, &ok);
+                        Ok(ok) => {
+                            let cache_rt = record_rotated_rt_for_account(
+                                account,
+                                &active_rt,
+                                ok.rotated_refresh_token.as_deref(),
+                            )
+                            .unwrap_or_else(|| active_rt.clone());
+                            if should_persist_rotation_to_db(account, &active_rt) {
+                                notify_token_rotation_hook(account.account_id, &ok);
+                            }
+                            store_cached_oauth_token_with_cred(
+                                &account_key,
+                                cid,
+                                tenant,
+                                &cache_rt,
+                                usage.cache_tag(),
+                                &ok,
+                            );
+                            return Ok((ok, false));
                         }
-                        store_cached_oauth_token_with_cred(
-                            &account_key,
-                            cid,
-                            tenant,
-                            &cache_rt,
-                            usage.cache_tag(),
-                            &ok,
-                        );
-                        return Ok((ok, false));
+                        Err((code2, _, msg2))
+                            if code2 == 0
+                                || is_hard_expired_grant(&msg2)
+                                || is_oauth_transient_or_rate_limited(&msg2) =>
+                        {
+                            return Err(msg2);
+                        }
+                        Err(_) => {}
                     }
                     // 策略 3：Microsoft Live 传统令牌端点兜底
                     let base_params_live = [
@@ -842,7 +992,7 @@ pub async fn exchange_refresh_token_tracked(
                         ("refresh_token", active_rt.as_str()),
                         ("grant_type", "refresh_token"),
                     ];
-                    if let Ok(ok) = post_oauth_form_once(
+                    match post_oauth_form_once(
                         &client,
                         live_url,
                         &base_params_live,
@@ -851,26 +1001,31 @@ pub async fn exchange_refresh_token_tracked(
                     )
                     .await
                     {
-                        let cache_rt = record_rotated_rt_for_account(
-                            account,
-                            &active_rt,
-                            ok.rotated_refresh_token.as_deref(),
-                        )
-                        .unwrap_or_else(|| active_rt.clone());
-                        if should_persist_rotation_to_db(account, &active_rt) {
-                            notify_token_rotation_hook(account.account_id, &ok);
+                        Ok(ok) => {
+                            let cache_rt = record_rotated_rt_for_account(
+                                account,
+                                &active_rt,
+                                ok.rotated_refresh_token.as_deref(),
+                            )
+                            .unwrap_or_else(|| active_rt.clone());
+                            if should_persist_rotation_to_db(account, &active_rt) {
+                                notify_token_rotation_hook(account.account_id, &ok);
+                            }
+                            store_cached_oauth_token_with_cred(
+                                &account_key,
+                                cid,
+                                tenant,
+                                &cache_rt,
+                                usage.cache_tag(),
+                                &ok,
+                            );
+                            return Ok((ok, false));
                         }
-                        store_cached_oauth_token_with_cred(
-                            &account_key,
-                            cid,
-                            tenant,
-                            &cache_rt,
-                            usage.cache_tag(),
-                            &ok,
-                        );
-                        return Ok((ok, false));
+                        Err((_, _, msg3)) if is_oauth_transient_or_rate_limited(&msg3) => {
+                            Err(msg3)
+                        }
+                        Err(_) => Err(primary_msg),
                     }
-                    Err(primary_msg)
                 }
             }
         }
@@ -936,11 +1091,9 @@ pub async fn refresh_account_latest_oauth_token(
             if !account.is_microsoft_oauth() {
                 return Err(primary_err);
             }
-            // 若 Refresh Token 本身已被微软判定吊销或过期（AADSTS70000/50173），不再多余重试另一通道
-            if primary_err.contains("AADSTS70000")
-                || primary_err.contains("AADSTS70008")
-                || primary_err.contains("AADSTS50173")
-                || primary_err.contains("请求 Microsoft")
+            // 若 Refresh Token 本身已被判定吊销过期，或命中了 429 限流 / 5xx 服务端故障 / 网络异常，立即短路返回，绝不跨协议二次轰炸
+            if is_hard_expired_grant(&primary_err)
+                || is_oauth_transient_or_rate_limited(&primary_err)
             {
                 return Err(primary_err);
             }
@@ -965,6 +1118,7 @@ pub async fn refresh_account_latest_oauth_token(
                     }
                     Ok((ex, Some(healed_proto)))
                 }
+                Err(fb_err) if is_oauth_transient_or_rate_limited(&fb_err) => Err(fb_err),
                 Err(_) => Err(primary_err),
             }
         }
@@ -1066,14 +1220,18 @@ pub async fn start_standalone_microsoft_device_code(
         .await
         .map_err(|e| format!("请求 Microsoft 设备码失败: {e}"))?;
     let status = resp.status();
+    let retry_after = parse_retry_after_header_secs(resp.headers());
     let payload: Value = resp.json().await.unwrap_or_else(|_| json!({}));
     if !status.is_success() {
+        if status.as_u16() == 429 || status.is_server_error() {
+            return Err(format_oauth_http_error(status, &payload, retry_after).2);
+        }
         let desc = payload
             .get("error_description")
             .or_else(|| payload.get("error"))
             .and_then(|v| v.as_str())
             .unwrap_or("设备码请求被拒绝");
-        return Err(format!("启动设备码授权失败: {desc}"));
+        return Err(format!("启动设备码授权失败 ({}): {desc}", status.as_u16()));
     }
 
     let device_code = payload
@@ -1163,6 +1321,7 @@ pub async fn poll_standalone_microsoft_device_code(
         .map_err(|e| format!("轮询设备码状态失败: {e}"))?;
 
     let status = resp.status();
+    let retry_after = parse_retry_after_header_secs(resp.headers());
     let payload: Value = resp.json().await.unwrap_or_else(|_| json!({}));
     if !status.is_success() {
         let err = payload
@@ -1172,11 +1331,14 @@ pub async fn poll_standalone_microsoft_device_code(
         if matches!(err, "authorization_pending" | "slow_down") {
             return Ok(None);
         }
+        if status.as_u16() == 429 || status.is_server_error() {
+            return Err(format_oauth_http_error(status, &payload, retry_after).2);
+        }
         let desc = payload
             .get("error_description")
             .and_then(|v| v.as_str())
             .unwrap_or(err);
-        return Err(format!("设备码授权未完成: {desc}"));
+        return Err(format!("设备码授权未完成 ({}): {desc}", status.as_u16()));
     }
 
     let refresh_token = payload
@@ -1443,14 +1605,10 @@ pub async fn authorize_oauth_pkce_browser(
         .await
         .map_err(|e| format!("使用授权码换取令牌失败: {e}"))?;
     let status = resp.status();
+    let retry_after = parse_retry_after_header_secs(resp.headers());
     let payload: Value = resp.json().await.unwrap_or_else(|_| json!({}));
     if !status.is_success() {
-        let desc = payload
-            .get("error_description")
-            .or_else(|| payload.get("error"))
-            .and_then(|v| v.as_str())
-            .unwrap_or("换取令牌失败");
-        return Err(format!("OAuth 令牌交换失败: {desc}"));
+        return Err(format_oauth_http_error(status, &payload, retry_after).2);
     }
 
     let refresh_token = payload

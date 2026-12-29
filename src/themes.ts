@@ -1,5 +1,10 @@
 import { flushSync } from "react-dom";
-import type { ThemeId, ThemeMode, UiPreferences } from "./types";
+import {
+  computeFontMetrics,
+  type ThemeId,
+  type ThemeMode,
+  type UiPreferences,
+} from "./types";
 
 export interface ThemeDefinition {
   id: ThemeId;
@@ -237,9 +242,13 @@ export function persistThemePrefsToLocalStorage(ui: UiPreferences): void {
       "md.launchAnimation",
       ui.launchAnimation === false ? "0" : "1",
     );
-    if (ui.language) {
-      localStorage.setItem("md.language", ui.language);
-    }
+    localStorage.setItem(
+      "md.fontSize",
+      String(computeFontMetrics(ui.fontSize).pt),
+    );
+    localStorage.setItem("md.fontWeight", String(ui.fontWeight || 500));
+    localStorage.setItem("md.fontFamily", ui.fontFamily || "");
+    localStorage.setItem("md.language", ui.language || "system");
   } catch {
     // ignore
   }

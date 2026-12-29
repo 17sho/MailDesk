@@ -8789,3 +8789,397 @@ async fn round_opt_proxy_cache_batch_lightweight_accounts_and_32mb_limit() {
     }
     let _ = err_srv.await;
 }
+
+#[test]
+fn test_round2_oauth_429_utf7_otp_html_rescan_and_unix_sock() {
+    use crate::config::AppPaths;
+    use crate::domain::{AccountStatus, ParsedMailMessage};
+    use crate::mail_parser::extract_matches;
+    use crate::oauth::is_oauth_transient_or_rate_limited;
+    use crate::plugins::rescan_stored_messages_with_plugins;
+    use crate::protocols_mail::{classify_protocol_error, decode_imap_utf7, encode_imap_utf7};
+    use crate::win_native::resolve_unix_wakeup_socket_path;
+
+    // 1. OAuth 429 / 5xx 限流与临时故障绝不误判为红色 AuthFailed
+    assert!(is_oauth_transient_or_rate_limited(
+        "OAuth 请求过于频繁被限流 (HTTP 429): Too Many Requests (Retry-After: 5s)"
+    ));
+    assert!(is_oauth_transient_or_rate_limited(
+        "OAuth 服务端暂时不可用 (HTTP 503): temporarily_unavailable"
+    ));
+    assert!(!is_oauth_transient_or_rate_limited(
+        "OAuth 鉴权失败 (400): AADSTS70000 invalid_grant"
+    ));
+    assert_eq!(
+        classify_protocol_error("OAuth 请求过于频繁被限流 (HTTP 429): Too Many Requests").0,
+        AccountStatus::RateLimited
+    );
+    assert_eq!(
+        classify_protocol_error("OAuth 服务端暂时不可用 (HTTP 503): Service Unavailable").0,
+        AccountStatus::NetworkError
+    );
+    assert_eq!(
+        classify_protocol_error("OAuth 鉴权失败 (400): AADSTS70000 invalid_grant").0,
+        AccountStatus::AuthFailed
+    );
+
+    // 2. IMAP Modified UTF-7 安全解码：含 &...- 的英文目录原样保留不污染 '='，合法中文 Modified UTF-7 精准往返还原
+    assert_eq!(decode_imap_utf7("R&D-Team"), "R&D-Team");
+    assert_eq!(decode_imap_utf7("AT&T-Bills"), "AT&T-Bills");
+    assert_eq!(decode_imap_utf7("Q&A-2026"), "Q&A-2026");
+    assert_eq!(decode_imap_utf7("Sales &- Marketing"), "Sales & Marketing");
+    let encoded_cn = encode_imap_utf7("垃圾邮件/重要通知");
+    assert_eq!(decode_imap_utf7(&encoded_cn), "垃圾邮件/重要通知");
+
+    // 3. 验证码提取边界：Google G-582910、分段码 482-910、紧贴英文半角冒号 验证码:4829 与 PIN:7391，同时拦截日期/时间/端口/订单号
+    let kws = vec!["验证码".to_string(), "code".to_string(), "pin".to_string()];
+    let google_codes =
+        extract_matches("G-582910 is your Google verification code.\nGoogle", &kws, "").unwrap();
+    assert!(
+        google_codes.contains(&"582910".to_string()),
+        "Google G-582910 必须提取出 582910, got: {google_codes:?}"
+    );
+
+    let seg_codes = extract_matches("您的登录验证码为 482-910，请勿泄露。", &kws, "").unwrap();
+    assert!(
+        seg_codes.contains(&"482910".to_string()),
+        "分段验证码 482-910 必须合并提取为 482910, got: {seg_codes:?}"
+    );
+
+    let colon_codes = extract_matches(
+        "【云服务】验证码:4829，发送时间 10:24，节点 127.0.0.1:8080，订单 ORD-991203，© 2024-2026",
+        &kws,
+        "",
+    )
+    .unwrap();
+    assert_eq!(colon_codes, vec!["4829".to_string()]);
+
+    let pin_codes = extract_matches("Security notice: Your PIN:7391 expires soon.", &kws, "").unwrap();
+    assert_eq!(pin_codes, vec!["7391".to_string()]);
+
+    // 4. 插件中心「重扫历史邮件」对纯 HTML 邮件（text_body 为占位提示）完整提取验证码不清空
+    let tmp = tempfile::tempdir().unwrap();
+    let paths = AppPaths::from_root(
+        tmp.path().join("MailDesk Data"),
+        tmp.path().join("updates"),
+        false,
+    );
+    paths.ensure().unwrap();
+    let db = Database::new(
+        paths.database.clone(),
+        CredentialCipher::from_raw_key([0x6B; 32]),
+    );
+    db.initialize().unwrap();
+    let acc = parse_import_text("html_rescan@example.com----SecretPass1")
+        .unwrap()[0]
+        .account
+        .clone()
+        .unwrap();
+    db.add_accounts(&[acc]).unwrap();
+    let aid = db.list_accounts_lightweight().unwrap()[0].account_id.unwrap();
+
+    let html_only_msg = ParsedMailMessage {
+        provider_message_id: "<html-only-otp@example.com>".into(),
+        transport_id: "701".into(),
+        folder: "INBOX".into(),
+        sender: "noreply@service.example".into(),
+        sender_name: "Service".into(),
+        recipients: vec!["html_rescan@example.com".into()],
+        catch_all_recipient: String::new(),
+        subject: "Verify your account".into(),
+        received_at: Some(chrono::Utc::now().to_rfc3339()),
+        text_body: "Please view this email in an HTML-compatible email client.".into(),
+        html_body: "<html><body><p>您的安全验证码是：<b>839204</b></p></body></html>".into(),
+        web_html_body: String::new(),
+        matched_values: vec!["839204".into()],
+        action_links: vec![],
+        attachments: vec![],
+        eml_path: String::new(),
+        raw_eml: Vec::new(),
+    };
+    db.save_messages(aid, &[html_only_msg]).unwrap();
+    let _ = rescan_stored_messages_with_plugins(&db, &paths).unwrap();
+    let after_rescan = db.list_messages(Some(aid), 10).unwrap();
+    assert_eq!(after_rescan[0].matched_values, vec!["839204".to_string()]);
+
+    // 5. Unix 单实例唤醒 Socket 超长路径自动回退至短临时目录路径（< 104 字节 sun_path 上限）
+    let deep_dir = tmp
+        .path()
+        .join("very_long_nested_portable_directory_segment_alpha_0001")
+        .join("very_long_nested_portable_directory_segment_beta_0002")
+        .join("MailDesk-Portable-Data-Root");
+    let sock_path = resolve_unix_wakeup_socket_path(&deep_dir);
+    assert!(
+        sock_path.as_os_str().as_encoded_bytes().len() < 104,
+        "超长路径回退后的 Unix socket 路径必须严格小于 104 字节: {:?}",
+        sock_path
+    );
+}
+
+#[test]
+fn test_round3_snippet_unicode_importer_cards_translate_2seg_webview_domains_and_recovery_lifecycle()
+{
+    use crate::config::AppPaths;
+    use crate::domain::{ParsedMailMessage, ProtocolType, ProxyType};
+    use crate::enterprise::{
+        export_encrypted_backup_file_with_paths, import_encrypted_backup_file_with_paths,
+        parse_batch_translate_t_json,
+    };
+    use crate::importer::parse_import_text;
+    use crate::net_proxy::parse_single_proxy_spec;
+    use crate::outlook_helper::is_trusted_assistant_webview_url;
+    use serde_json::json;
+    use std::collections::HashMap;
+
+    // 1. 隔离养护 WebView 官方 HTTPS 授信域名白名单严格校验
+    assert!(is_trusted_assistant_webview_url(
+        &url::Url::parse("https://login.live.com/oauth20_authorize.srf").unwrap()
+    ));
+    assert!(is_trusted_assistant_webview_url(
+        &url::Url::parse("https://login.microsoftonline.com/common/oauth2/v2.0/authorize").unwrap()
+    ));
+    assert!(is_trusted_assistant_webview_url(
+        &url::Url::parse("https://account.microsoft.com/security").unwrap()
+    ));
+    assert!(is_trusted_assistant_webview_url(
+        &url::Url::parse("https://accounts.google.com/signin").unwrap()
+    ));
+    assert!(!is_trusted_assistant_webview_url(
+        &url::Url::parse("http://login.live.com/insecure").unwrap()
+    ));
+    assert!(!is_trusted_assistant_webview_url(
+        &url::Url::parse("https://evil-live.com/phish").unwrap()
+    ));
+    assert!(!is_trusted_assistant_webview_url(
+        &url::Url::parse("https://login.live.com.attacker.example/steal").unwrap()
+    ));
+
+    // 2. 四级翻译引擎在 expected_len == 2 时防扁平源语言代码 ["译文", "en"] 缓存投毒
+    assert_eq!(
+        parse_batch_translate_t_json(&json!(["你好世界", "en"]), 2),
+        None
+    );
+    assert_eq!(
+        parse_batch_translate_t_json(&json!(["こんにちは", "zh-CN"]), 2),
+        None
+    );
+    assert_eq!(
+        parse_batch_translate_t_json(&json!([["你好", "en"], ["世界", "en"]]), 2),
+        Some(vec!["你好".to_string(), "世界".to_string()])
+    );
+
+    // 3. 智能批量导号：邮箱----密码----辅助邮箱、邮箱----密码----裸2FA、四段式、冒号卡密与强密码尾符号保护
+    let imported = parse_import_text(concat!(
+        "card1@outlook.com----RealPass#1----rec_box1@gmail.com\n",
+        "card2@outlook.com----RealPass#2----JBSWY3DPEHPK3PXP\n",
+        "card3@outlook.com----RealPass#3----rec_box3@gmail.com----JBSWY3DPEHPK3PXP\n",
+        "card4@outlook.com:StrongPass(2026)==:rec_box4@gmail.com:JBSWY3DPEHPK3PXP"
+    ))
+    .expect("parse multi-format account cards");
+    assert_eq!(imported.len(), 4);
+    for (idx, row) in imported.iter().enumerate() {
+        assert!(
+            row.error.is_none(),
+            "第 {} 行导入不应报错: {:?}",
+            idx + 1,
+            row.error
+        );
+    }
+    let a1 = imported[0].account.as_ref().unwrap();
+    assert_eq!(a1.secret, "RealPass#1");
+    assert!(a1.note.contains("rec_box1@gmail.com"));
+
+    let a2 = imported[1].account.as_ref().unwrap();
+    assert_eq!(a2.secret, "RealPass#2");
+    assert_eq!(a2.totp_secret, "JBSWY3DPEHPK3PXP");
+    assert!(a2.has_totp);
+
+    let a3 = imported[2].account.as_ref().unwrap();
+    assert_eq!(a3.secret, "RealPass#3");
+    assert_eq!(a3.totp_secret, "JBSWY3DPEHPK3PXP");
+    assert!(a3.note.contains("rec_box3@gmail.com"));
+
+    let a4 = imported[3].account.as_ref().unwrap();
+    assert_eq!(a4.secret, "StrongPass(2026)==");
+    assert_eq!(a4.totp_secret, "JBSWY3DPEHPK3PXP");
+    assert!(a4.note.contains("rec_box4@gmail.com"));
+
+    // 4. Unicode 变长大小写全文检索摘要零 Panic + 单号显式编辑清空 OAuth/2FA/分组/代理 + 辅助邮箱全生命周期与 .mdbak 恢复
+    let tmp = tempfile::tempdir().unwrap();
+    let paths = AppPaths::from_root(
+        tmp.path().join("MailDesk Data"),
+        tmp.path().join("updates"),
+        false,
+    );
+    paths.ensure().unwrap();
+    let db = Database::new(
+        paths.database.clone(),
+        CredentialCipher::from_raw_key([0x4D; 32]),
+    );
+    db.initialize().unwrap();
+
+    let p_out = db.create_group("Outlook", None).unwrap();
+    let p_gm = db.create_group("Gmail", None).unwrap();
+    let g_out_sub = db.create_group("主力", Some(p_out)).unwrap();
+    let g_gm_sub = db.create_group("主力", Some(p_gm)).unwrap();
+    db.upsert_schedule(Some(g_out_sub), 15, true).unwrap();
+    db.upsert_schedule(Some(g_gm_sub), 90, false).unwrap();
+
+    let px = parse_single_proxy_spec("198.51.100.33:1080", ProxyType::Socks5).unwrap();
+    db.add_proxy(&px).unwrap();
+    let pid = db.list_proxies().unwrap()[0].proxy_id.unwrap();
+
+    let mut edit_acc = a3.clone();
+    edit_acc.group_id = Some(g_out_sub);
+    edit_acc.proxy_id = Some(pid);
+    edit_acc.client_id = "9e5f94bc-e8a4-4e73-b8be-63364c29d753".into();
+    edit_acc.refresh_token = "M.C510_BAY.2.U.initial_oauth_token".into();
+    edit_acc.protocol = ProtocolType::Graph;
+    db.add_accounts(&[edit_acc]).unwrap();
+    let saved_acc = db.list_accounts().unwrap().remove(0);
+    let aid = saved_acc.account_id.unwrap();
+    assert!(saved_acc.has_oauth);
+    assert!(saved_acc.has_totp);
+    assert_eq!(saved_acc.group_id, Some(g_out_sub));
+    assert_eq!(saved_acc.proxy_id, Some(pid));
+
+    // 备注回退提取辅助邮箱 + 显式绑定辅助邮箱并测试主别名改名自动迁移 Key
+    assert_eq!(
+        db.get_account_recovery_email("card3@outlook.com").as_deref(),
+        Some("rec_box3@gmail.com")
+    );
+    let mut rec_map = HashMap::new();
+    rec_map.insert(
+        "card3@outlook.com".to_string(),
+        "explicit_rec@gmail.com".to_string(),
+    );
+    db.save_account_recovery_emails(&rec_map).unwrap();
+    assert_eq!(
+        db.get_account_recovery_email("card3@outlook.com").as_deref(),
+        Some("explicit_rec@gmail.com")
+    );
+
+    db.update_account_primary_email(aid, "renamed_card3@outlook.com", "")
+        .unwrap();
+    assert_eq!(db.get_account_recovery_email("card3@outlook.com"), None);
+    assert_eq!(
+        db.get_account_recovery_email("renamed_card3@outlook.com")
+            .as_deref(),
+        Some("explicit_rec@gmail.com")
+    );
+
+    // 写入含大量土耳其语大写 'İ' (\u{0130}，to_lowercase 展开为 2 个 char) 的邮件，验证全文摘要绝不越界 Panic
+    let turkish_prefix = "İSTANBUL ".repeat(90);
+    let tricky_msg = ParsedMailMessage {
+        provider_message_id: "<unicode-expansion-panic-guard@example.com>".into(),
+        transport_id: "8801".into(),
+        folder: "INBOX".into(),
+        sender: "invoice@global.example".into(),
+        sender_name: "Global Billing".into(),
+        recipients: vec!["renamed_card3@outlook.com".into()],
+        catch_all_recipient: String::new(),
+        subject: "电子账单通知".into(),
+        received_at: Some(chrono::Utc::now().to_rfc3339()),
+        text_body: format!("{turkish_prefix}尾段命中关键词：发票核验码 908172"),
+        html_body: String::new(),
+        web_html_body: String::new(),
+        matched_values: vec!["908172".into()],
+        action_links: vec![],
+        attachments: vec![],
+        eml_path: String::new(),
+        raw_eml: Vec::new(),
+    };
+    db.save_messages(aid, &[tricky_msg]).unwrap();
+    let fts_hits = db
+        .search_messages_fulltext_with_plugins("发票核验码", None, 10, true, true)
+        .expect("Unicode 大小写展开全文摘要检索不得 Panic");
+    assert_eq!(fts_hits.len(), 1);
+    assert!(fts_hits[0].snippet.contains("发票核验码"));
+
+    // 导出 .mdbak 到新库验证 recovery_emails 与同名子分组 (Outlook/主力 vs Gmail/主力) 定时计划精准恢复
+    let bak_file = tmp.path().join("round3_full.mdbak");
+    export_encrypted_backup_file_with_paths(&bak_file, "Pass!Round3#2026", &db, Some(&paths))
+        .unwrap();
+
+    let tmp2 = tempfile::tempdir().unwrap();
+    let paths2 = AppPaths::from_root(
+        tmp2.path().join("MailDesk Data 2"),
+        tmp2.path().join("updates2"),
+        false,
+    );
+    paths2.ensure().unwrap();
+    let db2 = Database::new(
+        paths2.database.clone(),
+        CredentialCipher::from_raw_key([0x7E; 32]),
+    );
+    db2.initialize().unwrap();
+    import_encrypted_backup_file_with_paths(&bak_file, "Pass!Round3#2026", &db2, Some(&paths2))
+        .unwrap();
+    assert_eq!(
+        db2.get_account_recovery_email("renamed_card3@outlook.com")
+            .as_deref(),
+        Some("explicit_rec@gmail.com")
+    );
+    let restored_groups = db2.list_groups().unwrap();
+    let p_out2 = restored_groups
+        .iter()
+        .find(|g| g.name == "Outlook" && g.parent_id.is_none())
+        .unwrap()
+        .group_id
+        .unwrap();
+    let p_gm2 = restored_groups
+        .iter()
+        .find(|g| g.name == "Gmail" && g.parent_id.is_none())
+        .unwrap()
+        .group_id
+        .unwrap();
+    let sub_out2 = restored_groups
+        .iter()
+        .find(|g| g.name == "主力" && g.parent_id == Some(p_out2))
+        .unwrap()
+        .group_id
+        .unwrap();
+    let sub_gm2 = restored_groups
+        .iter()
+        .find(|g| g.name == "主力" && g.parent_id == Some(p_gm2))
+        .unwrap()
+        .group_id
+        .unwrap();
+    let scheds2 = db2.list_schedules().unwrap();
+    let sc_out = scheds2
+        .iter()
+        .find(|s| s.group_id == Some(sub_out2))
+        .expect("Outlook/主力 schedule restored");
+    let sc_gm = scheds2
+        .iter()
+        .find(|s| s.group_id == Some(sub_gm2))
+        .expect("Gmail/主力 schedule restored");
+    assert_eq!((sc_out.interval_minutes, sc_out.enabled), (15, true));
+    assert_eq!((sc_gm.interval_minutes, sc_gm.enabled), (90, false));
+
+    // 单号显式编辑（edit_target_id == Some(aid)）：切回密码认证清空 OAuth，同时清空 2FA、解绑分组与代理
+    let mut edited = db.get_account(aid).unwrap().unwrap();
+    edited.protocol = ProtocolType::Imap;
+    edited.host = "outlook.office365.com".into();
+    edited.port = 993;
+    edited.client_id.clear();
+    edited.refresh_token.clear();
+    edited.oauth_provider.clear();
+    edited.has_oauth = false;
+    edited.totp_secret.clear();
+    edited.has_totp = false;
+    edited.group_id = None;
+    edited.proxy_id = None;
+    db.add_accounts(&[edited]).unwrap();
+
+    let after_edit = db.get_account(aid).unwrap().unwrap();
+    assert!(!after_edit.has_oauth, "显式切回密码模式后 has_oauth 必须为 false");
+    assert!(!after_edit.has_totp, "显式删空 2FA 后 has_totp 必须为 false");
+    assert!(after_edit.totp_secret.is_empty());
+    assert_eq!(after_edit.group_id, None, "显式设为未分组后 group_id 必须为 None");
+    assert_eq!(after_edit.proxy_id, None, "显式解除绑定后 proxy_id 必须为 None");
+
+    // 删除账号后自动清理 account_recovery_emails 孤儿 Key
+    db.delete_accounts(&[aid], &paths.eml_dir).unwrap();
+    assert!(db.load_account_recovery_emails().is_empty());
+}

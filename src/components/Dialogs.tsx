@@ -224,6 +224,13 @@ export const AddAccountModal: React.FC<{
   );
   const [testing, setTesting] = useState(false);
   const [saving, setSaving] = useState(false);
+  const mountedRef = useRef(true);
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
 
   const finalizeOAuthOutcome = async (
     res: {
@@ -234,6 +241,7 @@ export const AddAccountModal: React.FC<{
     },
     prov: "microsoft" | "google",
   ) => {
+    if (!mountedRef.current) return;
     const targetEmail = (res.email || email).trim().toLowerCase();
     if (res.email) setEmail(res.email);
     setAuthMode("oauth");
@@ -297,7 +305,9 @@ export const AddAccountModal: React.FC<{
           createdAt: null,
           updatedAt: null,
         };
+        if (!mountedRef.current) return;
         await api.addOrUpdateAccount(autoAcc);
+        if (!mountedRef.current) return;
         onToast(
           `✨ 已自动登录并添加 ${targetEmail}（Refresh Token 已加密保存，支持随时查看与导出）`,
         );
@@ -305,6 +315,7 @@ export const AddAccountModal: React.FC<{
         onClose();
         return;
       } catch (err) {
+        if (!mountedRef.current) return;
         onToast(`已获取令牌，请点击保存完成入库：${String(err)}`);
       }
     } else {
@@ -324,13 +335,13 @@ export const AddAccountModal: React.FC<{
           deviceChallenge.deviceCode,
           proxyId,
         );
-        if (res && !cancelled) {
+        if (res && !cancelled && mountedRef.current) {
           clearInterval(timer);
           setDeviceChallenge(null);
           await finalizeOAuthOutcome(res, "microsoft");
         }
       } catch (e) {
-        if (!cancelled) {
+        if (!cancelled && mountedRef.current) {
           clearInterval(timer);
           setDeviceChallenge(null);
           onToast(String(e));
@@ -352,11 +363,15 @@ export const AddAccountModal: React.FC<{
         tenant,
         proxyId,
       );
+      if (!mountedRef.current) return;
       await finalizeOAuthOutcome(res, prov);
     } catch (e) {
+      if (!mountedRef.current) return;
       onToast(String(e));
     } finally {
-      setOauthBusy(false);
+      if (mountedRef.current) {
+        setOauthBusy(false);
+      }
     }
   };
 
@@ -371,11 +386,15 @@ export const AddAccountModal: React.FC<{
         accountId: initial?.accountId ?? null,
         emailHint: email.trim() || null,
       });
+      if (!mountedRef.current) return;
       await finalizeOAuthOutcome(res, prov);
     } catch (e) {
+      if (!mountedRef.current) return;
       onToast(String(e));
     } finally {
-      setOauthBusy(false);
+      if (mountedRef.current) {
+        setOauthBusy(false);
+      }
     }
   };
 
@@ -387,12 +406,16 @@ export const AddAccountModal: React.FC<{
         tenant,
         proxyId,
       );
+      if (!mountedRef.current) return;
       setDeviceChallenge(ch);
       onToast(`设备码 ${ch.userCode} 已复制，请在打开的浏览器中确认授权`);
     } catch (e) {
+      if (!mountedRef.current) return;
       onToast(String(e));
     } finally {
-      setOauthBusy(false);
+      if (mountedRef.current) {
+        setOauthBusy(false);
+      }
     }
   };
 
@@ -594,10 +617,12 @@ export const AddAccountModal: React.FC<{
       security,
       username: email.trim().toLowerCase(),
       secret: secret.trim(),
-      refreshToken: refreshToken.trim(),
+      refreshToken: authMode === "password" ? "" : refreshToken.trim(),
       clientId: isHmeVirtual
         ? initial?.clientId ?? clientId.trim()
-        : clientId.trim(),
+        : authMode === "password"
+          ? ""
+          : clientId.trim(),
       tenant: tenant.trim() || "common",
       oauthProvider: isHmeVirtual
         ? "icloud_hme"
@@ -612,7 +637,7 @@ export const AddAccountModal: React.FC<{
       proxyId,
       webAuthStatus: initial?.webAuthStatus ?? "not_configured",
       totpSecret: totpSecret.trim(),
-      hasTotp: Boolean(totpSecret.trim()) || Boolean(initial?.hasTotp),
+      hasTotp: Boolean(totpSecret.trim()),
       hasOauth: isHmeVirtual ? false : authMode === "oauth",
       realtimeIdle:
         !isHmeVirtual && protocol === "imap" ? realtimeIdle : false,
@@ -851,7 +876,72 @@ export const AddAccountModal: React.FC<{
               onChange={(val) => {
                 const m = val as "password" | "oauth";
                 setAuthMode(m);
-                if (
+                if (m === "password" && protocol === "graph") {
+                  // 从 Graph OAuth2 切回密码/应用专用授权码模式时，自动回退为 IMAP 并补齐默认收发服务器参数
+                  setProtocol("imap");
+                  setPortDraft(null);
+                  setSmtpPortDraft(null);
+                  const cleanDomain =
+                    email.trim().toLowerCase().split("@")[1]?.trim() || "";
+                  const matchedPreset =
+                    resolvedSuggestion?.preset ??
+                    (cleanDomain
+                      ? presets.find((p) => p.domain === cleanDomain)
+                      : undefined) ??
+                    (provider && provider !== "auto" && provider !== "custom"
+                      ? presets.find((p) => p.key === provider)
+                      : undefined);
+                  const isMicrosoftMail =
+                    provider === "outlook" ||
+                    /^(outlook|hotmail|live|msn)\./i.test(cleanDomain) ||
+                    cleanDomain.endsWith(".onmicrosoft.com");
+                  if (matchedPreset && matchedPreset.imapHost) {
+                    setHost(matchedPreset.imapHost);
+                    setPort(matchedPreset.imapPort || 993);
+                    setSecurity(matchedPreset.imapSecurity || "ssl");
+                    if (!smtpHost.trim()) {
+                      setSmtpHost(
+                        matchedPreset.smtpHost ||
+                          (isMicrosoftMail ? "smtp-mail.outlook.com" : ""),
+                      );
+                      setSmtpPort(
+                        matchedPreset.smtpPort ||
+                          (isMicrosoftMail ? 587 : 465),
+                      );
+                      setSmtpSecurity(
+                        matchedPreset.smtpSecurity ||
+                          (isMicrosoftMail ? "starttls" : "ssl"),
+                      );
+                    } else if (smtpPort <= 0) {
+                      setSmtpPort(smtpSecurity === "starttls" ? 587 : 465);
+                    }
+                  } else if (isMicrosoftMail) {
+                    setHost("outlook.office365.com");
+                    setPort(993);
+                    setSecurity("ssl");
+                    if (!smtpHost.trim()) {
+                      setSmtpHost("smtp-mail.outlook.com");
+                      setSmtpPort(587);
+                      setSmtpSecurity("starttls");
+                    } else if (smtpPort <= 0) {
+                      setSmtpPort(587);
+                      setSmtpSecurity("starttls");
+                    }
+                  } else {
+                    if (!host.trim() && cleanDomain) {
+                      setHost(`imap.${cleanDomain}`);
+                    }
+                    if (port <= 0) setPort(993);
+                    setSecurity("ssl");
+                    if (!smtpHost.trim() && cleanDomain) {
+                      setSmtpHost(`smtp.${cleanDomain}`);
+                      setSmtpPort(465);
+                      setSmtpSecurity("ssl");
+                    } else if (smtpPort <= 0) {
+                      setSmtpPort(smtpSecurity === "starttls" ? 587 : 465);
+                    }
+                  }
+                } else if (
                   !manualServerEditedRef.current &&
                   m === "oauth" &&
                   email.toLowerCase().includes("outlook")
@@ -2756,6 +2846,8 @@ export const ComposeModal: React.FC<{
     onToast("已清空暂存草稿");
   };
   const [attachments, setAttachments] = useState<OutgoingAttachment[]>([]);
+  const attachmentsRef = useRef<OutgoingAttachment[]>(attachments);
+  attachmentsRef.current = attachments;
   const [dragHovering, setDragHovering] = useState(false);
   const [templates, setTemplates] = useState<ComposeTemplate[]>(() =>
     loadSavedComposeTemplates(),
@@ -2765,6 +2857,8 @@ export const ComposeModal: React.FC<{
     senderAccounts.length <= 1,
   );
   const [sending, setSending] = useState(false);
+  const [stoppingMerge, setStoppingMerge] = useState(false);
+  const mergeStoppedRef = useRef(false);
 
   // 订阅来自 Tauri 原生窗口的拖拽文件事件（写信弹窗打开时直接把拖入文件转为发件附件）
   useEffect(() => {
@@ -2788,17 +2882,22 @@ export const ComposeModal: React.FC<{
         try {
           const inspected = await api.inspectLocalFilesForAttachment(paths);
           if (inspected.length === 0) return;
-          setAttachments((prev) => {
-            const next = [...prev];
-            for (const item of inspected) {
-              if (next.length >= 20) break;
-              if (!next.some((a) => a.path && a.path === item.path)) {
-                next.push(item);
-              }
+          const prev = attachmentsRef.current;
+          const next = [...prev];
+          for (const item of inspected) {
+            if (next.length >= 20) break;
+            if (!next.some((a) => a.path && a.path === item.path)) {
+              next.push(item);
             }
-            return next;
-          });
-          onToast(`📎 已拖入添加 ${inspected.length} 个附件`);
+          }
+          const addedCount = next.length - prev.length;
+          if (addedCount > 0) {
+            attachmentsRef.current = next;
+            setAttachments(next);
+            onToast(`已拖入添加 ${addedCount} 个附件`);
+          } else {
+            onToast("附件已存在或已达 20 个数量上限");
+          }
         } catch (e) {
           onToast(`添加拖入附件失败：${String(e)}`);
         }
@@ -3033,12 +3132,56 @@ export const ComposeModal: React.FC<{
 
   const buildEffectiveHtml = (): string => {
     if (editorMode !== "html") return "";
-    if (body.includes("<p") || body.includes("<div") || body.includes("<br")) {
-      return body;
+    // 1. 单次扫描保留所有合法 HTML 注释、声明与闭合/起始标签，将不构成合法标签的裸 `<`（如 `金额 < 100`、`<100元`、未闭合 `<`）安全转义为 `&lt;`，防止浏览器吞字
+    const validHtmlTokenRe =
+      /<!--[\s\S]*?-->|<!(?:doctype|\[cdata\[)[\s\S]*?>|<\/[a-zA-Z][a-zA-Z0-9-]*\s*>|<[a-zA-Z][a-zA-Z0-9-]*(?:\s+[a-zA-Z_:][a-zA-Z0-9_.:-]*(?:\s*=\s*(?:"[^"]*"|'[^']*'|[^"'<>`\s]+))?)*\s*\/?>|</gi;
+    const safeHtml = body.replace(validHtmlTokenRe, (m) =>
+      m === "<" ? "&lt;" : m,
+    );
+
+    // 2. 若包含完整文档或表格/列表/样式表等块级排版模板结构，尊重原 HTML 模板结构
+    if (
+      /<(?:!doctype\b|html\b|head\b|body\b|style\b|script\b|table\b|thead\b|tbody\b|tfoot\b|tr\b|td\b|th\b|ul\b|ol\b|dl\b)/i.test(
+        safeHtml,
+      )
+    ) {
+      return safeHtml;
     }
-    return body
-      .split("\n")
-      .map((line) => `<p style="margin:0 0 8px">${line || "&nbsp;"}</p>`)
+
+    // 3. 对纯内联标签（<b>/<strong>/<i>/<em>/<u>/<a>/<span>/<code> 等）或无块级换行的段落，将用户手敲的回车换行转换为 <br />（同时保护 <pre> 块与已有块级标签边界不产生双倍空行）
+    const blockBoundaryEndRe =
+      /(?:<br\s*\/?>|<\/?(?:p|div|blockquote|pre|h[1-6]|hr|section|article|header|footer|aside|nav|figure|figcaption)\b[^>]*>)[ \t]*$/i;
+    const blockBoundaryStartRe =
+      /^[ \t]*<\/?(?:p|div|blockquote|pre|h[1-6]|hr|section|article|header|footer|aside|nav|figure|figcaption)\b[^>]*>/i;
+
+    const convertSegmentNewlines = (segment: string): string => {
+      const lines = segment.split(/\r?\n/);
+      if (lines.length <= 1) return segment;
+      let out = "";
+      for (let i = 0; i < lines.length; i++) {
+        const cur = lines[i];
+        out += cur;
+        if (i < lines.length - 1) {
+          const next = lines[i + 1];
+          if (
+            blockBoundaryEndRe.test(cur) ||
+            blockBoundaryStartRe.test(next)
+          ) {
+            out += "\n";
+          } else {
+            out += "<br />\n";
+          }
+        }
+      }
+      return out;
+    };
+
+    if (!/<pre\b/i.test(safeHtml)) {
+      return convertSegmentNewlines(safeHtml);
+    }
+    return safeHtml
+      .split(/(<pre\b[^>]*>[\s\S]*?<\/pre>)/gi)
+      .map((part, idx) => (idx % 2 === 1 ? part : convertSegmentNewlines(part)))
       .join("");
   };
 
@@ -3150,10 +3293,13 @@ export const ComposeModal: React.FC<{
     });
     if (!confirmed) return;
 
+    const plannedCount = parsedMerge.rows.length;
+    mergeStoppedRef.current = false;
+    setStoppingMerge(false);
     setSending(true);
     setMergeProgress({
       completed: 0,
-      total: parsedMerge.rows.length,
+      total: plannedCount,
       succeeded: 0,
       failed: 0,
       currentTo: parsedMerge.rows[0]?.to ?? "",
@@ -3165,14 +3311,21 @@ export const ComposeModal: React.FC<{
       const plainOut =
         editorMode === "html"
           ? (() => {
-              const parsed = new DOMParser().parseFromString(body, "text/html");
+              const normalizedForText = htmlOut.replace(
+                /<br\s*\/?>\r?\n?/gi,
+                "\n",
+              );
+              const parsed = new DOMParser().parseFromString(
+                normalizedForText,
+                "text/html",
+              );
               parsed
                 .querySelectorAll("script, style, noscript")
                 .forEach((el) => el.remove());
               return (parsed.body?.textContent || "").trim();
             })()
           : body;
-      const outcome = await api.sendMailMergeBatch({
+      const out = await api.sendMailMergeBatch({
         senderAccountIds: effectiveMergeSenders.map((a) => a.accountId!),
         recipients: parsedMerge.rows,
         subjectTemplate: subject,
@@ -3185,10 +3338,34 @@ export const ComposeModal: React.FC<{
         maxDelaySec: highDelay,
       });
       onSent?.();
-      if (outcome.succeeded > 0 && outcome.failed === 0) {
+
+      const remainingLines: string[] = [];
+      for (let i = 0; i < plannedCount; i++) {
+        const item = out.items[i];
+        const isOk =
+          item &&
+          (item.status === "success" || item.status === "partial_success");
+        if (!isOk) {
+          remainingLines.push(
+            parsedMerge.rowRawLines[i] || parsedMerge.rows[i].cols.join(","),
+          );
+        }
+      }
+      const nextMergeText =
+        parsedMerge.headerRawLine && remainingLines.length > 0
+          ? `${parsedMerge.headerRawLine}\n${remainingLines.join("\n")}`
+          : remainingLines.join("\n");
+
+      const wasStopped =
+        mergeStoppedRef.current || out.items.length < plannedCount;
+
+      if (wasStopped) {
+        setMergeRawText(nextMergeText);
         onToast(
-          `轮换变量群发完成：成功 ${outcome.succeeded} / ${outcome.total}`,
+          `群发已停止：已成功发送 ${out.succeeded} 封，剩余未发收件人已保留`,
         );
+      } else if (out.succeeded > 0 && out.failed === 0) {
+        onToast(`轮换变量群发完成：成功 ${out.succeeded} / ${out.total}`);
         if (!initialSeed) {
           try {
             localStorage.removeItem(COMPOSE_DRAFT_STORAGE_KEY);
@@ -3197,36 +3374,33 @@ export const ComposeModal: React.FC<{
           }
         }
         onClose();
-      } else if (outcome.succeeded > 0 && outcome.failed > 0) {
-        const failedLines: string[] = [];
-        for (let i = 0; i < parsedMerge.rows.length; i++) {
-          const item = outcome.items[i];
-          const isOk =
-            item &&
-            (item.status === "success" || item.status === "partial_success");
-          if (!isOk) {
-            failedLines.push(
-              parsedMerge.rowRawLines[i] || parsedMerge.rows[i].cols.join(","),
-            );
-          }
-        }
-        const nextMergeText =
-          parsedMerge.headerRawLine && failedLines.length > 0
-            ? `${parsedMerge.headerRawLine}\n${failedLines.join("\n")}`
-            : failedLines.join("\n");
+      } else if (out.succeeded > 0 && out.failed > 0) {
         setMergeRawText(nextMergeText);
         onToast(
-          `轮换变量群发部分完成：成功 ${outcome.succeeded} / ${outcome.total}（已自动保留 ${failedLines.length} 位未成功收件人，修正后可直接点击重试）`,
+          `轮换变量群发部分完成：成功 ${out.succeeded} / ${out.total}（已自动保留 ${remainingLines.length} 位未成功收件人，修正后可直接点击重试）`,
         );
       } else {
         onToast(
-          `轮换变量群发未成功：成功 0 / ${outcome.total}，失败 ${outcome.failed}`,
+          `轮换变量群发未成功：成功 0 / ${out.total}，失败 ${out.failed}`,
         );
       }
     } catch (e) {
       onToast(`轮换群发异常：${String(e)}`);
     } finally {
+      mergeStoppedRef.current = false;
+      setStoppingMerge(false);
       setSending(false);
+    }
+  };
+
+  const handleStopMailMerge = async () => {
+    if (stoppingMerge) return;
+    mergeStoppedRef.current = true;
+    setStoppingMerge(true);
+    try {
+      await api.stopMailMerge();
+    } catch (e) {
+      onToast(`停止群发失败：${String(e)}`);
     }
   };
 
@@ -3265,7 +3439,14 @@ export const ComposeModal: React.FC<{
       const plainOut =
         editorMode === "html"
           ? (() => {
-              const parsed = new DOMParser().parseFromString(body, "text/html");
+              const normalizedForText = htmlOut.replace(
+                /<br\s*\/?>\r?\n?/gi,
+                "\n",
+              );
+              const parsed = new DOMParser().parseFromString(
+                normalizedForText,
+                "text/html",
+              );
               parsed
                 .querySelectorAll("script, style, noscript")
                 .forEach((el) => el.remove());
@@ -4140,6 +4321,18 @@ export const ComposeModal: React.FC<{
       </div>
 
       <div className="flex flex-wrap justify-end gap-2 border-t border-slate-200/70 dark:border-white/[0.08] px-5 py-3 bg-slate-50/60 dark:bg-white/[0.02] shrink-0">
+        {sending && composeMode === "merge" && (
+          <motion.button
+            type="button"
+            whileTap={{ scale: 0.96 }}
+            disabled={stoppingMerge}
+            onClick={handleStopMailMerge}
+            className="inline-flex items-center gap-1.5 rounded-xl bg-gradient-to-r from-amber-500 to-rose-500 px-3.5 py-1.5 text-xs font-semibold text-white shadow-sm hover:opacity-92 disabled:opacity-50 transition cursor-pointer"
+          >
+            <X className="h-3.5 w-3.5" />
+            {stoppingMerge ? "正在停止…" : "停止群发"}
+          </motion.button>
+        )}
         <button
           disabled={sending}
           onClick={onClose}
@@ -6908,6 +7101,15 @@ export const CloseWindowModal: React.FC<{
 
 // ======================== 本地 .eml 邮件独立隔离阅读器 ========================
 
+function formatEmlAttachmentSize(bytes: number): string {
+  const safeBytes = Number.isFinite(bytes) && bytes > 0 ? bytes : 0;
+  if (safeBytes < 1024) return `${safeBytes} B`;
+  if (safeBytes < 1024 * 1024) {
+    return `${Math.max(1, Math.round(safeBytes / 1024))} KB`;
+  }
+  return `${(safeBytes / (1024 * 1024)).toFixed(1)} MB`;
+}
+
 export const StandaloneEmlViewerModal: React.FC<{
   detail: MailMessageDetail;
   fontSize?: number;
@@ -6937,7 +7139,9 @@ export const StandaloneEmlViewerModal: React.FC<{
   );
   const [showingTranslation, setShowingTranslation] = useState(false);
   const [translating, setTranslating] = useState(false);
-  const [forceLightPaper, setForceLightPaper] = useState(false);
+  const [localDarkAdapt, setLocalDarkAdapt] = useState<boolean>(
+    () => emailDarkMode !== "light",
+  );
   const translateSeqRef = useRef(0);
 
   useEffect(() => {
@@ -6947,12 +7151,30 @@ export const StandaloneEmlViewerModal: React.FC<{
     setTranslating(false);
   }, [detail]);
 
-  const adaptDark = isDarkTheme && emailDarkMode === "auto" && !forceLightPaper;
+  useEffect(() => {
+    setLocalDarkAdapt(emailDarkMode !== "light");
+  }, [detail, emailDarkMode]);
+
+  const adaptDark = isDarkTheme && localDarkAdapt;
   const activeTr = showingTranslation ? translated : null;
   const emlDisplayedSubject =
     activeTr && activeTr.subject ? activeTr.subject : detail.summary.subject;
   const emlDisplayedSender =
     detail.summary.senderDisplay || detail.summary.sender || "";
+
+  const handleSaveEmlAttachment = async (att: MailAttachment) => {
+    if (!att.attachmentId || att.attachmentId <= 0) return;
+    const target = await saveDialog({
+      defaultPath: att.filename || "attachment.bin",
+    });
+    if (!target) return;
+    try {
+      await api.saveAttachmentToDisk(att.attachmentId, target);
+      onToast(`附件已保存：${target}`);
+    } catch (e) {
+      onToast(`保存附件失败：${String(e)}`);
+    }
+  };
 
   return (
     <ModalShell
@@ -7011,7 +7233,7 @@ export const StandaloneEmlViewerModal: React.FC<{
 
           {isDarkTheme && (
             <button
-              onClick={() => setForceLightPaper((v) => !v)}
+              onClick={() => setLocalDarkAdapt((v) => !v)}
               className="inline-flex items-center gap-1 rounded-lg border border-slate-200 dark:border-white/10 px-2.5 py-1 text-xs text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-white/6 cursor-pointer"
             >
               {adaptDark ? (
@@ -7084,6 +7306,64 @@ export const StandaloneEmlViewerModal: React.FC<{
           </button>
         </div>
       </div>
+
+      {detail.attachments && detail.attachments.length > 0 && (
+        <div className="flex flex-wrap items-center gap-1.5 border-b border-slate-200/70 dark:border-white/[0.08] bg-slate-50/75 dark:bg-white/[0.02] px-5 py-2 shrink-0 text-xs">
+          <span className="md-fs-xs inline-flex items-center gap-1 font-semibold text-slate-600 dark:text-slate-300 mr-1">
+            <Paperclip className="md-text-accent h-3.5 w-3.5 shrink-0" />
+            <span>{`附件 (${detail.attachments.length})`}</span>
+          </span>
+          {detail.attachments.map((att, idx) => {
+            const canDownload =
+              att.attachmentId != null && att.attachmentId > 0;
+            const sizeBadge = formatEmlAttachmentSize(att.size);
+            const displayName = att.filename || "未命名附件";
+            return canDownload ? (
+              <button
+                key={`${att.attachmentId}-${idx}`}
+                type="button"
+                onClick={() => handleSaveEmlAttachment(att)}
+                title="点击另存为附件"
+                className="md-fs-xs md-hover-accent-border inline-flex items-center gap-1.5 rounded-lg border border-slate-200/85 dark:border-white/10 bg-white dark:bg-white/[0.05] px-2.5 py-1 text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-white/10 transition cursor-pointer"
+              >
+                <Paperclip className="md-text-accent h-3 w-3 shrink-0" />
+                <span
+                  data-no-i18n={att.filename ? "true" : undefined}
+                  className="truncate max-w-[14rem] font-medium"
+                >
+                  {displayName}
+                </span>
+                <span
+                  data-no-i18n="true"
+                  className="md-fs-2xs rounded bg-slate-100 dark:bg-white/10 px-1.5 py-0.5 text-slate-500 dark:text-slate-400 tabular-nums shrink-0"
+                >
+                  {sizeBadge}
+                </span>
+                <Download className="h-3 w-3 text-slate-400 shrink-0" />
+              </button>
+            ) : (
+              <span
+                key={`local-att-${idx}-${displayName}`}
+                className="md-fs-xs inline-flex items-center gap-1.5 rounded-lg border border-slate-200/80 dark:border-white/10 bg-white/85 dark:bg-white/[0.04] px-2.5 py-1 text-slate-700 dark:text-slate-200"
+              >
+                <Paperclip className="md-text-accent h-3 w-3 shrink-0" />
+                <span
+                  data-no-i18n={att.filename ? "true" : undefined}
+                  className="truncate max-w-[14rem] font-medium"
+                >
+                  {displayName}
+                </span>
+                <span
+                  data-no-i18n="true"
+                  className="md-fs-2xs rounded bg-slate-100 dark:bg-white/10 px-1.5 py-0.5 text-slate-500 dark:text-slate-400 tabular-nums shrink-0"
+                >
+                  {sizeBadge}
+                </span>
+              </span>
+            );
+          })}
+        </div>
+      )}
 
       <div className="flex-1 min-h-0 overflow-hidden bg-slate-50/50 dark:bg-slate-950/35">
         <IsolatedEmailFrame

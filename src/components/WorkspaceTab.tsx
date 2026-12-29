@@ -713,16 +713,24 @@ export const WorkspaceTab: React.FC<WorkspaceTabProps> = React.memo((props) => {
     () => new Set(),
   );
   const togglePlainSecrets = () => {
-    if (showPlainSecrets) {
-      setShowPlainSecrets(false);
-      setRevealedRowIds(new Set());
-    } else {
-      setShowPlainSecrets(true);
-    }
+    // 无论切换到全局展开还是全局隐藏，均同步清空单行残留集合，杜绝单行状态污染后续切换
+    setShowPlainSecrets((prev) => !prev);
+    setRevealedRowIds(new Set());
   };
   const toggleRowSecret = (accountId: number) => {
     if (showPlainSecrets) {
-      // 全局明文开启时，点击单行小眼睛转为仅隐藏该行（退出全局全开，保留其余行或单切）
+      // 全局明文开启时，点击单行小眼睛仅隐藏当前点击的这一行，其余有凭据账号保持明文显示
+      const others = new Set<number>();
+      for (const a of accounts) {
+        if (
+          a.accountId != null &&
+          a.accountId !== accountId &&
+          Boolean(a.secret || a.refreshToken)
+        ) {
+          others.add(a.accountId);
+        }
+      }
+      setRevealedRowIds(others);
       setShowPlainSecrets(false);
       return;
     }

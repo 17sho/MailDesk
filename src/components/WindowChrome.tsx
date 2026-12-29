@@ -196,6 +196,16 @@ export const CustomTitlebar: React.FC<CustomTitlebarProps> = ({
   const appWindow = getCurrentWindow();
   const currentTheme = getThemeById(themeId);
 
+  useEffect(
+    () => () => {
+      if (snapHoverTimerRef.current !== null) {
+        window.clearTimeout(snapHoverTimerRef.current);
+        snapHoverTimerRef.current = null;
+      }
+    },
+    [],
+  );
+
   useEffect(() => {
     appWindow
       .isMaximized()
@@ -281,20 +291,20 @@ export const CustomTitlebar: React.FC<CustomTitlebarProps> = ({
   return (
     <header
       onDoubleClick={handleHeaderDoubleClick}
-      className={`md-chrome-surface relative flex min-h-[3rem] w-full items-center justify-between gap-2 border-b border-slate-200/80 dark:border-white/[0.07] ${
+      className={`md-chrome-surface relative flex min-h-[3rem] w-full min-w-0 items-center justify-between gap-1.5 xl:gap-2 border-b border-slate-200/80 dark:border-white/[0.07] ${
         IS_MAC ? "pl-[76px] pr-3.5" : "pl-3.5 pr-0"
       } shrink-0 select-none z-30`}
     >
-      {/* 左侧品牌徽标 + 动态安全/取件/实时接码胶囊 */}
-      <div className="flex grow shrink basis-0 items-center gap-2 py-1 min-w-0 overflow-hidden">
-        <div className="flex items-center gap-2 shrink-0">
+      {/* 左侧品牌徽标 + 全局弹性命令搜索框 + 动态取件/实时接码胶囊 */}
+      <div className="flex flex-1 min-w-0 items-center gap-1.5 xl:gap-2 py-1 overflow-hidden">
+        <div className="flex items-center gap-1.5 shrink-0">
           <div
             className="relative flex h-[1.95rem] w-[1.95rem] shrink-0 items-center justify-center overflow-visible"
             title="MailDesk · 多邮箱极速工作台"
           >
             <BrandLogoMark themeId={themeId} className="h-full w-full" />
           </div>
-          <div className="flex items-center gap-1.5 whitespace-nowrap">
+          <div className="flex items-center gap-1.5 whitespace-nowrap shrink-0">
             <span className="md-fs-base font-extrabold tracking-tight text-slate-900 dark:text-white leading-none">
               MailDesk
             </span>
@@ -303,34 +313,26 @@ export const CustomTitlebar: React.FC<CustomTitlebarProps> = ({
               data-no-drag
               onClick={onCheckUpdate}
               title={`当前版本 v${APP_VERSION}（点击查看版本更新说明与检查新版本）`}
-              className="md-active-pill md-text-accent md-fs-xs hidden sm:inline-flex items-center rounded-md border px-1.5 py-0.5 font-bold leading-none tabular-nums hover:opacity-85 transition cursor-pointer"
+              className="md-active-pill md-text-accent md-fs-xs hidden min-[1160px]:inline-flex items-center rounded-md border px-1.5 py-0.5 font-bold leading-none tabular-nums hover:opacity-85 transition cursor-pointer shrink-0"
             >
               v{APP_VERSION}
             </button>
           </div>
         </div>
 
-        {/* 全局命令唤醒条（窄窗/大字号下自动收缩为紧凑图标钮，避免挤压右侧按钮） */}
-        <motion.button
-          data-no-drag
-          whileTap={{ scale: 0.95 }}
-          onClick={onOpenCommandPalette}
-          title={`打开全局命令与搜索面板 (${modCombo("K")})`}
-          className="md-hover-accent-border inline-flex xl:hidden h-7 w-7 shrink-0 items-center justify-center rounded-xl border border-slate-200/85 dark:border-white/10 bg-slate-100/70 dark:bg-white/[0.04] text-slate-500 dark:text-slate-400 hover:text-slate-800 dark:hover:text-slate-200 transition cursor-pointer"
-        >
-          <Command className="h-3.5 w-3.5" />
-        </motion.button>
+        {/* 全局命令唤醒条（支持窄窗口与大字号下平滑弹性收缩，窄视口下自动隐藏快捷键角标） */}
         <motion.button
           data-no-drag
           whileTap={{ scale: 0.97 }}
           onClick={onOpenCommandPalette}
           title={`打开全局命令与搜索面板 (${modCombo("K")})`}
-          className="md-fs-sm md-hover-accent-border hidden xl:inline-flex items-center gap-1.5 rounded-xl border border-slate-200/85 dark:border-white/10 bg-slate-100/70 dark:bg-white/[0.04] px-2.5 py-1 text-slate-500 dark:text-slate-400 hover:text-slate-800 dark:hover:text-slate-200 transition cursor-pointer whitespace-nowrap min-w-0"
+          className="md-fs-sm md-hover-accent-border inline-flex min-w-[2.25rem] sm:min-w-[5.25rem] min-[1120px]:min-w-[8.5rem] flex-1 max-w-[19rem] items-center gap-1.5 rounded-xl border border-slate-200/85 dark:border-white/10 bg-slate-100/70 dark:bg-white/[0.04] px-2 xl:px-2.5 py-1 text-slate-500 dark:text-slate-400 hover:text-slate-800 dark:hover:text-slate-200 transition cursor-pointer whitespace-nowrap overflow-hidden"
         >
-          <Command className="h-3 w-3 shrink-0" />
-          <span className="hidden 2xl:inline truncate">搜索账号、验证码或命令…</span>
-          <span className="inline 2xl:hidden">命令</span>
-          <kbd className="md-fs-xs rounded bg-white/90 dark:bg-white/10 px-1.5 py-0.5 font-semibold leading-none text-slate-500 dark:text-slate-300 shadow-2xs shrink-0">
+          <Command className="h-3.5 w-3.5 shrink-0" />
+          <span className="hidden sm:inline min-w-0 flex-1 truncate text-left">
+            搜索账号、验证码或命令…
+          </span>
+          <kbd className="md-fs-xs hidden min-[1160px]:inline-block rounded bg-white/90 dark:bg-white/10 px-1.5 py-0.5 font-semibold leading-none text-slate-500 dark:text-slate-300 shadow-2xs shrink-0">
             {modCombo("K")}
           </kbd>
         </motion.button>
@@ -343,7 +345,7 @@ export const CustomTitlebar: React.FC<CustomTitlebarProps> = ({
               initial={{ opacity: 0, scale: 0.92 }}
               animate={{ opacity: 1, scale: 1 }}
               exit={{ opacity: 0, scale: 0.92 }}
-              className="md-fs-sm md-active-pill md-text-accent hidden md:flex items-center gap-2 rounded-full border px-2.5 py-1 font-semibold whitespace-nowrap shrink-0"
+              className="md-fs-sm md-active-pill md-text-accent hidden min-[1120px]:flex max-w-[11.5rem] items-center gap-1.5 rounded-full border px-2.5 py-1 font-semibold whitespace-nowrap overflow-hidden shrink-0"
             >
               <span className="relative flex h-2 w-2 shrink-0">
                 <span
@@ -355,7 +357,7 @@ export const CustomTitlebar: React.FC<CustomTitlebarProps> = ({
                   style={{ backgroundColor: "var(--md-accent)" }}
                 />
               </span>
-              <span>
+              <span className="truncate">
                 {fetchStopping
                   ? "正在停止…"
                   : fetchProgress
@@ -364,7 +366,7 @@ export const CustomTitlebar: React.FC<CustomTitlebarProps> = ({
               </span>
               {fetchProgress && (
                 <div
-                  className="hidden xl:block h-1.5 w-12 overflow-hidden rounded-full"
+                  className="hidden 2xl:block h-1.5 w-12 overflow-hidden rounded-full shrink-0"
                   style={{ backgroundColor: "var(--md-accent-soft)" }}
                 >
                   <div
@@ -392,31 +394,40 @@ export const CustomTitlebar: React.FC<CustomTitlebarProps> = ({
         </AnimatePresence>
       </div>
 
-      {/* 中部快捷命令栏（仅实际按钮本身响应点击，四周与间隙空白均可顺滑拖动窗口） */}
-      <div className="flex items-center gap-1 sm:gap-1.5 py-1 shrink-0 whitespace-nowrap">
+      {/* 中部快捷命令栏（窄视口与长外文/18pt 大字号下自动紧凑化，严防挤压右侧窗口三键） */}
+      <div className="flex min-w-0 shrink-0 items-center gap-1 xl:gap-1.5 py-1 whitespace-nowrap">
         <motion.button
           whileTap={{ scale: 0.96 }}
           onClick={onAddAccount}
-          className="md-hover-accent-border inline-flex items-center gap-1.5 rounded-xl border border-slate-200/80 dark:border-white/10 bg-white/90 dark:bg-white/[0.04] px-2 sm:px-2.5 py-1.5 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-50/80 dark:hover:bg-white/[0.08] transition cursor-pointer shadow-2xs whitespace-nowrap"
+          title="添加邮箱"
+          className="md-hover-accent-border inline-flex shrink-0 items-center gap-1.5 rounded-xl border border-slate-200/80 dark:border-white/10 bg-white/90 dark:bg-white/[0.04] px-2 xl:px-2.5 py-1.5 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-50/80 dark:hover:bg-white/[0.08] transition cursor-pointer shadow-2xs whitespace-nowrap"
         >
           <MailPlus className="md-text-accent h-3.5 w-3.5 shrink-0" />
-          <span className="hidden md:inline">添加邮箱</span>
+          <span className="hidden min-[1080px]:inline max-w-[7.5rem] truncate">
+            添加邮箱
+          </span>
         </motion.button>
 
         {/* 批量导入悬浮菜单 */}
-        <div className="relative" onClick={(e) => e.stopPropagation()}>
+        <div
+          className="relative shrink-0"
+          onClick={(e) => e.stopPropagation()}
+        >
           <motion.button
             whileTap={{ scale: 0.96 }}
             onClick={() => {
               setThemeOpen(false);
               setImportOpen((v) => !v);
             }}
-            className="inline-flex items-center gap-1 rounded-xl border border-slate-200/80 dark:border-white/10 bg-white/90 dark:bg-white/[0.04] px-2.5 py-1.5 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-white/[0.08] transition cursor-pointer shadow-2xs"
+            title="导入"
+            className="inline-flex shrink-0 items-center gap-1 rounded-xl border border-slate-200/80 dark:border-white/10 bg-white/90 dark:bg-white/[0.04] px-2 xl:px-2.5 py-1.5 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-white/[0.08] transition cursor-pointer shadow-2xs whitespace-nowrap"
           >
-            <FileUp className="h-3.5 w-3.5 text-indigo-500" />
-            <span>导入</span>
+            <FileUp className="h-3.5 w-3.5 shrink-0 text-indigo-500" />
+            <span className="hidden min-[1060px]:inline max-w-[5.5rem] truncate">
+              导入
+            </span>
             <ChevronDown
-              className={`h-3 w-3 text-slate-400 transition-transform duration-150 ${
+              className={`h-3 w-3 shrink-0 text-slate-400 transition-transform duration-150 ${
                 importOpen ? "rotate-180" : ""
               }`}
             />
@@ -470,10 +481,13 @@ export const CustomTitlebar: React.FC<CustomTitlebarProps> = ({
           whileTap={{ scale: 0.96 }}
           disabled={accountsCount === 0}
           onClick={onCompose}
-          className="hidden sm:inline-flex items-center gap-1 rounded-xl border border-slate-200/80 dark:border-white/10 bg-white/90 dark:bg-white/[0.04] px-2.5 py-1.5 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-white/[0.08] disabled:opacity-40 transition cursor-pointer shadow-2xs whitespace-nowrap"
+          title="写信"
+          className="hidden sm:inline-flex shrink-0 items-center gap-1 rounded-xl border border-slate-200/80 dark:border-white/10 bg-white/90 dark:bg-white/[0.04] px-2 xl:px-2.5 py-1.5 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-white/[0.08] disabled:opacity-40 transition cursor-pointer shadow-2xs whitespace-nowrap"
         >
           <Send className="h-3.5 w-3.5 shrink-0 text-emerald-500" />
-          <span>写信</span>
+          <span className="hidden min-[1080px]:inline max-w-[5.5rem] truncate">
+            写信
+          </span>
         </motion.button>
 
         {/* 主操作：开始 / 停止并发取件 */}
@@ -483,46 +497,52 @@ export const CustomTitlebar: React.FC<CustomTitlebarProps> = ({
             whileTap={{ scale: 0.96 }}
             disabled={accountsCount === 0}
             onClick={onStartFetch}
-            className="md-accent-gradient inline-flex items-center gap-1.5 rounded-xl px-3.5 py-1.5 text-xs font-semibold text-white shadow-sm disabled:opacity-40 transition cursor-pointer whitespace-nowrap"
+            title="并发取件"
+            className="md-accent-gradient inline-flex shrink-0 items-center gap-1.5 rounded-xl px-2.5 xl:px-3.5 py-1.5 text-xs font-semibold text-white shadow-sm disabled:opacity-40 transition cursor-pointer whitespace-nowrap"
           >
             <Play className="h-3.5 w-3.5 shrink-0 fill-current" />
-            <span>并发取件</span>
+            <span className="max-w-[7.5rem] xl:max-w-none truncate">
+              并发取件
+            </span>
           </motion.button>
         ) : (
           <motion.button
             whileTap={{ scale: 0.96 }}
             disabled={fetchStopping}
             onClick={onStopFetch}
-            className="inline-flex items-center gap-1.5 rounded-xl border border-red-400/40 bg-red-500/12 px-3 py-1.5 text-xs font-semibold text-red-600 dark:text-red-400 hover:bg-red-500/20 transition cursor-pointer whitespace-nowrap"
+            title={fetchStopping ? "停止中" : "停止"}
+            className="inline-flex shrink-0 items-center gap-1.5 rounded-xl border border-red-400/40 bg-red-500/12 px-2.5 xl:px-3 py-1.5 text-xs font-semibold text-red-600 dark:text-red-400 hover:bg-red-500/20 transition cursor-pointer whitespace-nowrap"
           >
             <Square className="h-3 w-3 shrink-0 fill-current" />
-            <span>{fetchStopping ? "停止中" : "停止"}</span>
+            <span className="max-w-[6.5rem] xl:max-w-none truncate">
+              {fetchStopping ? "停止中" : "停止"}
+            </span>
           </motion.button>
         )}
 
         {/* 紧凑并发度胶囊 */}
-        <div className="md-fs-sm hidden xl:flex items-center gap-1 rounded-xl border border-slate-200/80 dark:border-white/10 bg-slate-50/80 dark:bg-white/[0.03] px-2 py-1">
-          <span className="text-slate-400">线程</span>
+        <div className="md-fs-sm hidden min-[1240px]:flex shrink-0 items-center gap-1 rounded-xl border border-slate-200/80 dark:border-white/10 bg-slate-50/80 dark:bg-white/[0.03] px-2 py-1 whitespace-nowrap">
+          <span className="max-w-[4rem] truncate text-slate-400">线程</span>
           <button
             onClick={() => onConcurrencyChange(Math.max(1, concurrency - 1))}
-            className="h-4 w-4 rounded hover:bg-slate-200 dark:hover:bg-white/10 font-bold text-slate-600 dark:text-slate-300 cursor-pointer"
+            className="h-4 w-4 shrink-0 rounded hover:bg-slate-200 dark:hover:bg-white/10 font-bold text-slate-600 dark:text-slate-300 cursor-pointer"
           >
             −
           </button>
-          <span className="w-5 text-center font-bold text-slate-800 dark:text-white tabular-nums">
+          <span className="w-5 shrink-0 text-center font-bold text-slate-800 dark:text-white tabular-nums">
             {concurrency}
           </span>
           <button
             onClick={() => onConcurrencyChange(Math.min(50, concurrency + 1))}
-            className="h-4 w-4 rounded hover:bg-slate-200 dark:hover:bg-white/10 font-bold text-slate-600 dark:text-slate-300 cursor-pointer"
+            className="h-4 w-4 shrink-0 rounded hover:bg-slate-200 dark:hover:bg-white/10 font-bold text-slate-600 dark:text-slate-300 cursor-pointer"
           >
             +
           </button>
         </div>
       </div>
 
-      {/* 右侧：更新胶囊 + 多主题画廊色盘 + 日夜快切 + Windows 11 窗口控制键（右侧固定控件不收缩，防止 1080px+18pt 下被挤出视口） */}
-      <div className="flex grow shrink-0 basis-auto self-stretch items-center justify-end">
+      {/* 右侧：更新胶囊 + 多主题画廊色盘 + 日夜快切 + Windows 11 窗口控制键（带 min-w-0 防溢出且核心控制按钮 shrink-0 永不挤出视口） */}
+      <div className="flex min-w-0 shrink self-stretch items-center justify-end">
         {updateInfo?.hasUpdate && (
           <motion.button
             initial={{ scale: 0.9, opacity: 0 }}
@@ -540,7 +560,7 @@ export const CustomTitlebar: React.FC<CustomTitlebarProps> = ({
               updateState === "ready"
                 ? "bg-gradient-to-r from-emerald-500 to-teal-600"
                 : "md-accent-gradient"
-            } md-fs-sm mr-2 inline-flex max-w-[10.5rem] min-w-0 items-center gap-1 rounded-full px-2.5 py-1 font-bold text-white shadow-sm cursor-pointer whitespace-nowrap`}
+            } md-fs-sm mr-1.5 inline-flex max-w-[6.5rem] xl:max-w-[10.5rem] min-w-0 shrink items-center gap-1 rounded-full px-2 xl:px-2.5 py-1 font-bold text-white shadow-sm cursor-pointer whitespace-nowrap`}
           >
             <Sparkles className="h-3 w-3 shrink-0" />
             <span className="truncate">
@@ -558,14 +578,17 @@ export const CustomTitlebar: React.FC<CustomTitlebarProps> = ({
             whileTap={{ scale: 0.88 }}
             onClick={onLockApp}
             title={`立即锁定工作台隐私屏幕 (${modCombo("L")})`}
-            className="mr-0.5 flex h-8 w-8 items-center justify-center rounded-xl text-slate-500 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-white/8 hover:text-amber-600 dark:hover:text-amber-400 transition cursor-pointer"
+            className="mr-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-xl text-slate-500 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-white/8 hover:text-amber-600 dark:hover:text-amber-400 transition cursor-pointer"
           >
             <Lock className="h-3.5 w-3.5" />
           </motion.button>
         )}
 
         {/* 8 套主题交互色盘按钮 */}
-        <div className="relative mr-0.5" onClick={(e) => e.stopPropagation()}>
+        <div
+          className="relative mr-0.5 shrink-0"
+          onClick={(e) => e.stopPropagation()}
+        >
           <motion.button
             whileTap={{ scale: 0.92 }}
             onClick={() => {
@@ -823,7 +846,7 @@ export const CustomTitlebar: React.FC<CustomTitlebarProps> = ({
                   themeMode === "system" ? "（当前跟随系统）" : ""
                 }`
           }
-          className="relative mr-1.5 flex h-8 w-8 items-center justify-center rounded-xl text-slate-500 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-white/8 transition cursor-pointer"
+          className="relative mr-1.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-xl text-slate-500 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-white/8 transition cursor-pointer"
         >
           <AnimatePresence mode="wait" initial={false}>
             {currentTheme.isDark ? (

@@ -2426,7 +2426,7 @@ dependencies = [
 
 [[package]]
 name = "maildesk"
-version = "1.8.2"
+version = "1.8.3"
 dependencies = [
  "aes-gcm",
  "arboard",
@@ -2450,6 +2450,7 @@ dependencies = [
  "serde_json",
  "sha1",
  "sha2 0.10.9",
+ "socket2",
  "tauri",
  "tauri-build",
  "tauri-plugin-dialog",

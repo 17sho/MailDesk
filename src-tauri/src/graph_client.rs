@@ -10,15 +10,16 @@ use crate::mail_parser::{
 use crate::net_proxy::build_http_client;
 use crate::oauth::{
     exchange_refresh_token_tracked, get_account_oauth_mutex, get_cached_oauth_token_with_cred,
-    invalidate_cached_oauth_token, oauth_account_lock_key, record_rotated_rt_for_account,
-    resolve_effective_oauth_credentials, store_cached_oauth_token_with_cred, OAuthTokenExchange,
-    OAuthUsage,
+    invalidate_cached_oauth_token, is_oauth_transient_or_rate_limited, oauth_account_lock_key,
+    record_rotated_rt_for_account, resolve_effective_oauth_credentials,
+    store_cached_oauth_token_with_cred, OAuthTokenExchange, OAuthUsage,
 };
 use base64::engine::general_purpose::STANDARD as BASE64_STD;
 use base64::Engine;
 use serde_json::{json, Value};
 use std::collections::HashSet;
 use std::fs;
+use std::time::Duration;
 use uuid::Uuid;
 
 const GRAPH_ROOT: &str = "https://graph.microsoft.com/v1.0";
@@ -154,29 +155,58 @@ pub async fn test_graph_connection(
     }
 }
 
+const GRAPH_GET_MAX_RETRIES: usize = 2;
+const GRAPH_RETRY_AFTER_DEFAULT_SECS: u64 = 2;
+const GRAPH_RETRY_AFTER_MAX_SECS: u64 = 5;
+
+/// 解析 Graph API `Retry-After` 响应头退避秒数（缺失或非数字时默认 2 秒，上限钳制 5 秒）
+pub(crate) fn parse_graph_retry_after_secs(headers: &reqwest::header::HeaderMap) -> u64 {
+    headers
+        .get(reqwest::header::RETRY_AFTER)
+        .and_then(|v| v.to_str().ok())
+        .and_then(|s| s.trim().parse::<u64>().ok())
+        .map(|secs| secs.clamp(1, GRAPH_RETRY_AFTER_MAX_SECS))
+        .unwrap_or(GRAPH_RETRY_AFTER_DEFAULT_SECS)
+}
+
 async fn graph_get_json(
     client: &reqwest::Client,
     token: &str,
     url: &str,
 ) -> Result<Value, String> {
-    let resp = client
-        .get(url)
-        .bearer_auth(token)
-        .header("Accept", "application/json")
-        .send()
-        .await
-        .map_err(|e| format!("请求 Graph 接口失败: {e}"))?;
-    let status = resp.status();
-    let payload: Value = resp.json().await.unwrap_or_else(|_| json!({}));
-    if !status.is_success() {
-        let code = payload
-            .get("error")
-            .and_then(|e| e.get("code"))
-            .and_then(|c| c.as_str())
-            .unwrap_or("");
-        return Err(format!("Graph HTTP {} {code}", status.as_u16()));
+    for attempt in 0..=GRAPH_GET_MAX_RETRIES {
+        let resp = client
+            .get(url)
+            .bearer_auth(token)
+            .header("Accept", "application/json")
+            .send()
+            .await
+            .map_err(|e| format!("请求 Graph 接口失败: {e}"))?;
+        let status = resp.status();
+        let status_u16 = status.as_u16();
+        if (status_u16 == 429 || status_u16 == 503) && attempt < GRAPH_GET_MAX_RETRIES {
+            let delay_secs = parse_graph_retry_after_secs(resp.headers());
+            tokio::time::sleep(Duration::from_secs(delay_secs)).await;
+            continue;
+        }
+        let payload: Value = resp.json().await.unwrap_or_else(|_| json!({}));
+        if !status.is_success() {
+            let code = payload
+                .get("error")
+                .and_then(|e| e.get("code"))
+                .and_then(|c| c.as_str())
+                .unwrap_or("");
+            if status_u16 == 429 {
+                return Err(format!("Graph HTTP 429 {code} (请求过于频繁被限流)"));
+            }
+            if (500..=599).contains(&status_u16) {
+                return Err(format!("Graph HTTP {status_u16} {code} (服务端暂时不可用)"));
+            }
+            return Err(format!("Graph HTTP {status_u16} {code}"));
+        }
+        return Ok(payload);
     }
-    Ok(payload)
+    unreachable!()
 }
 
 async fn list_graph_folders(
@@ -229,10 +259,19 @@ pub async fn fetch_graph_account(
                 let (fresh_ex, _) =
                     exchange_refresh_token_tracked(account, OAuthUsage::Graph, proxy).await?;
                 token = fresh_ex.access_token;
-                list_graph_folders(&client, &token).await.unwrap_or_default()
+                match list_graph_folders(&client, &token).await {
+                    Ok(list) => list,
+                    Err(retry_e) if is_oauth_transient_or_rate_limited(&retry_e) => {
+                        return Err(format!("读取 Graph 邮件目录失败 ({retry_e})"));
+                    }
+                    Err(_) => Vec::new(),
+                }
             } else {
                 Vec::new()
             }
+        }
+        Err(e) if is_oauth_transient_or_rate_limited(&e) => {
+            return Err(format!("读取 Graph 邮件目录失败 ({e})"));
         }
         Err(_) => Vec::new(),
     };
@@ -317,6 +356,7 @@ pub async fn fetch_graph_account(
         "id,internetMessageId,subject,from,toRecipients,ccRecipients,receivedDateTime,body,bodyPreview,internetMessageHeaders,hasAttachments"
     };
     let mut collected = Vec::new();
+    let mut any_folder_succeeded = false;
 
     for (folder_ref, folder_label) in folders {
         // 每个文件夹独立享有 max_messages 配额，保证垃圾箱与已发送必定被拉取
@@ -363,10 +403,28 @@ pub async fn fetch_graph_account(
                 }
             }
             let payload = match page_res {
-                Ok(p) => p,
+                Ok(p) => {
+                    any_folder_succeeded = true;
+                    p
+                }
                 Err(e) => {
-                    if folder_id.eq_ignore_ascii_case("inbox") || e.contains("HTTP 401") {
+                    let is_inbox = folder_id.eq_ignore_ascii_case("inbox")
+                        || folder_label.eq_ignore_ascii_case("INBOX");
+                    let is_transient = is_oauth_transient_or_rate_limited(&e);
+                    if is_inbox || e.contains("HTTP 401") {
                         return Err(format!("读取 Graph 收件箱失败 ({e})"));
+                    }
+                    if is_transient && collected.is_empty() && !any_folder_succeeded {
+                        return Err(format!("读取 Graph 目录 {folder_label} 失败 ({e})"));
+                    }
+                    if is_transient {
+                        eprintln!(
+                            "[MailDesk Graph] 账号 {} 读取目录 {} 在退避重试后仍受限流或服务端异常影响，已保留此前收取的 {} 封邮件: {}",
+                            account.email,
+                            folder_label,
+                            collected.len(),
+                            e
+                        );
                     }
                     break;
                 }
@@ -837,7 +895,16 @@ pub async fn send_via_graph(
 ) -> (SendStatus, String) {
     let (ex, from_cache) = match exchange_refresh_token_tracked(account, OAuthUsage::Graph, proxy).await {
         Ok(t) => t,
-        Err(e) => return (SendStatus::AuthFailed, e),
+        Err(e) => {
+            let st = if e.contains("429") || e.contains("限流") || e.contains("请求过于频繁") {
+                SendStatus::RateLimited
+            } else if is_oauth_transient_or_rate_limited(&e) {
+                SendStatus::NetworkError
+            } else {
+                SendStatus::AuthFailed
+            };
+            return (st, e);
+        }
     };
     let mut token = ex.access_token;
     let client = match build_http_client(proxy, 25) {
@@ -1231,6 +1298,13 @@ async fn acquire_graph_rules_token(
                 .and_then(|v| v.as_str())
                 .unwrap_or("")
                 .to_lowercase();
+            let code_u16 = status.as_u16();
+            if code_u16 == 429 || status.is_server_error() {
+                return Err((
+                    "error".to_string(),
+                    format!("OAuth 请求受限流或服务端暂时不可用 (HTTP {code_u16})"),
+                ));
+            }
             if matches!(
                 err.as_str(),
                 "invalid_scope" | "consent_required" | "interaction_required"

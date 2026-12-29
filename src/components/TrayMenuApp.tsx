@@ -99,30 +99,46 @@ function applyTrayDomPreferencesOnly(
 }
 
 /**
- * 将后端下发的托盘状态与主窗口写入 localStorage 的最新主题/语言/字号偏好对齐：
- * 若主窗口已持久化 md.themeMode / md.themeId / md.language / md.fontSize，优先沿用主窗口计算的本地实时状态。
+ * 将后端下发的托盘状态（来自 SQLite 真实已保存的 UiPreferences）与本地缓存合并：
+ * 优先信任后端 payload 中非空的权威已保存字段，避免主窗口尚未保存的临时预览草稿覆盖托盘外观；
+ * 仅在后端字段为空时的首帧冷启动回退至 readLocalTrayPreferences() 兜底。
  */
 function mergeBackendTrayState(
   snap: TrayMenuStatePayload,
 ): TrayMenuStatePayload {
   try {
-    const hasLocalTheme =
-      localStorage.getItem("md.themeId") !== null ||
-      localStorage.getItem("md.themeMode") !== null;
-    const hasLocalLang = localStorage.getItem("md.language") !== null;
-    const hasLocalFont = localStorage.getItem("md.fontSize") !== null;
     const localPrefs = readLocalTrayPreferences();
+    const hasBackendTheme =
+      typeof snap.themeId === "string" && snap.themeId.trim().length > 0;
+    const hasBackendLang =
+      typeof snap.language === "string" && snap.language.trim().length > 0;
+    const hasBackendFontSize =
+      Number.isFinite(snap.fontSize) && snap.fontSize > 0;
+    const hasBackendFontWeight =
+      Number.isFinite(snap.fontWeight) && snap.fontWeight > 0;
+    const hasBackendFontFamily =
+      (typeof snap.fontFamily === "string" &&
+        snap.fontFamily.trim().length > 0) ||
+      (typeof snap.fontFamily === "string" &&
+        (hasBackendTheme || hasBackendFontSize));
+
     return {
       ...snap,
-      themeId: hasLocalTheme
-        ? localPrefs.themeId
-        : ((snap.themeId as ThemeId) || "snow"),
-      language: hasLocalLang ? localPrefs.language : snap.language || "system",
-      fontSize: hasLocalFont ? localPrefs.fontSize : snap.fontSize || 10,
-      fontWeight: hasLocalFont ? localPrefs.fontWeight : snap.fontWeight || 500,
-      fontFamily: hasLocalFont
-        ? localPrefs.fontFamily
-        : snap.fontFamily || "",
+      themeId: hasBackendTheme
+        ? getThemeById(snap.themeId).id
+        : localPrefs.themeId || "snow",
+      language: hasBackendLang
+        ? snap.language.trim()
+        : localPrefs.language || "system",
+      fontSize: hasBackendFontSize
+        ? computeFontMetrics(snap.fontSize).pt
+        : localPrefs.fontSize || 10,
+      fontWeight: hasBackendFontWeight
+        ? Math.round(snap.fontWeight)
+        : localPrefs.fontWeight || 500,
+      fontFamily: hasBackendFontFamily
+        ? snap.fontFamily
+        : localPrefs.fontFamily || "",
     };
   } catch {
     return snap;
@@ -668,6 +684,7 @@ export const TrayMenuApp: React.FC = () => {
       fontWeight: next.fontWeight || 500,
       fontFamily: next.fontFamily || "",
     });
+    setCurrentLocale(resolveAppLocale(next.language || "system"), true);
   }, []);
 
   useEffect(() => {

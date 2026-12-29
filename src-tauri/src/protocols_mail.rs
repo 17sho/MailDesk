@@ -23,6 +23,9 @@ use uuid::Uuid;
 
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(20);
 const IMAP_CMD_TIMEOUT: Duration = Duration::from_secs(90);
+const IMAP_IDLE_HEARTBEAT_TIMEOUT: Duration = Duration::from_secs(540);
+const SMTP_DATA_TIMEOUT: Duration = Duration::from_secs(90);
+const SMTP_DATA_FLUSH_CHUNK: usize = 64 * 1024;
 const IMAP_BATCH_SIZE: usize = 25;
 
 // ======================== 缓冲行/字节读取器 ========================
@@ -151,43 +154,109 @@ impl TcpPlaceholder {
     }
 }
 
+fn contains_isolated_status_code(low: &str, code: &str) -> bool {
+    let bytes = low.as_bytes();
+    let code_len = code.len();
+    let mut from = 0usize;
+    while let Some(rel) = low[from..].find(code) {
+        let pos = from + rel;
+        let end = pos + code_len;
+        let prev_alnum = pos > 0 && bytes[pos - 1].is_ascii_alphanumeric();
+        let next_alnum = end < bytes.len() && bytes[end].is_ascii_alphanumeric();
+        let looks_like_uuid_seg =
+            pos > 0 && bytes[pos - 1] == b'-' && end < bytes.len() && bytes[end] == b'-';
+        if !prev_alnum && !next_alnum && !looks_like_uuid_seg {
+            return true;
+        }
+        from = pos + 1;
+    }
+    false
+}
+
 pub fn classify_protocol_error(err: &str) -> (AccountStatus, String) {
     let low = err.to_lowercase();
-    if low.contains("超时") || low.contains("timed out") || low.contains("timeout") {
-        (AccountStatus::Timeout, err.to_string())
-    } else if low.contains("auth")
+    // 1. 必须在判断 "auth" / "鉴权" / "oauth" / "invalid_grant" 之前，优先识别限流与服务端临时不可用，
+    //    防止包含 "OAuth" 前缀（小写含子串 "auth"）的 HTTP 429 / 5xx 错误把健康账号误标为红色 AuthFailed。
+    if low.contains("http 429")
+        || contains_isolated_status_code(&low, "429")
+        || contains_isolated_status_code(&low, "421")
+        || low.contains("too many requests")
+        || low.contains("too many")
+        || low.contains("rate limit")
+        || low.contains("rate_limit")
+        || low.contains("throttl")
+        || err.contains("限流")
+        || err.contains("请求过于频繁")
+    {
+        return (AccountStatus::RateLimited, err.to_string());
+    }
+
+    if err.contains("超时")
+        || low.contains("timed out")
+        || low.contains("timeout")
+        || contains_isolated_status_code(&low, "408")
+        || contains_isolated_status_code(&low, "504")
+        || low.contains("gateway timeout")
+    {
+        return (AccountStatus::Timeout, err.to_string());
+    }
+
+    if low.contains("temporarily_unavailable")
+        || low.contains("temporarily unavailable")
+        || low.contains("server_busy")
+        || low.contains("server busy")
+        || low.contains("http 50")
+        || contains_isolated_status_code(&low, "500")
+        || contains_isolated_status_code(&low, "502")
+        || contains_isolated_status_code(&low, "503")
+        || err.contains("暂时不可用")
+        || low.contains("bad gateway")
+        || low.contains("service unavailable")
+        || (err.contains("请求 ") && err.contains(" OAuth 令牌失败:"))
+        || low.contains("connection reset")
+        || low.contains("connection refused")
+        || low.contains("connect error")
+        || err.contains("连接重置")
+    {
+        return (AccountStatus::NetworkError, err.to_string());
+    }
+
+    let low_without_oauth = low.replace("oauth", " ");
+    if low_without_oauth.contains("auth")
+        || low.contains("xoauth2")
+        || low.contains("invalid_grant")
+        || low.contains("unauthorized_client")
+        || low.contains("invalid_client")
+        || low.contains("aadsts")
         || low.contains("login")
         || low.contains("credentials")
         || low.contains("password")
         || low.contains("cookie")
-        || low.contains("过期")
-        || low.contains("续期")
-        || low.contains("鉴权")
-        || low.contains("认证")
-        || low.contains("535")
+        || err.contains("过期")
+        || err.contains("续期")
+        || err.contains("鉴权")
+        || err.contains("认证")
+        || err.contains("令牌交换失败")
+        || err.contains("令牌无效")
+        || contains_isolated_status_code(&low, "535")
+        || low.contains("http 401")
     {
         (AccountStatus::AuthFailed, err.to_string())
-    } else if low.contains("rate")
-        || low.contains("throttle")
-        || low.contains("too many")
-        || low.contains("429")
-        || low.contains("421")
-        || low.contains("限流")
-    {
-        (AccountStatus::RateLimited, err.to_string())
     } else if low.contains("blocked")
         || low.contains("denied")
         || low.contains("unsafe")
         || low.contains("forbidden")
-        || low.contains("拒绝")
+        || err.contains("拒绝")
+        || low.contains("http 403")
     {
         (AccountStatus::Blocked, err.to_string())
-    } else if low.contains("代理")
+    } else if err.contains("代理")
         || low.contains("proxy")
         || low.contains("tcp")
         || low.contains("tls")
         || low.contains("dns")
-        || low.contains("连接")
+        || err.contains("连接")
+        || low.contains("network")
     {
         (AccountStatus::NetworkError, err.to_string())
     } else {
@@ -206,7 +275,9 @@ fn imap_quote(val: &str) -> String {
     format!("\"{escaped}\"")
 }
 
-/// RFC 3501 Section 5.1.3 IMAP Modified UTF-7 文件夹名称解码器（例如 `[Gmail]/&V4NXPpCuTvY-` -> `[Gmail]/垃圾邮件`）
+/// RFC 3501 Section 5.1.3 IMAP Modified UTF-7 文件夹名称解码器（例如 `[Gmail]/&V4NXPpCuTvY-` -> `[Gmail]/垃圾邮件`）。
+/// 对含 `&` 与 `-` 的普通英文文件夹（如 `R&D-Team`、`AT&T-Bills`、`Q&A-2026`）严格校验字符集、双字节对齐与合法 UTF-16，
+/// 非法时 100% 原样保留 `&<raw>-`，绝不混入 `=` 号污染目录名。
 pub fn decode_imap_utf7(raw: &str) -> String {
     if !raw.contains('&') {
         return raw.to_string();
@@ -223,38 +294,79 @@ pub fn decode_imap_utf7(raw: &str) -> String {
             out.push('&');
             continue;
         }
-        let mut encoded = String::new();
+        let mut raw_seg = String::new();
         let mut closed = false;
-        while let Some(c) = chars.next() {
+        for c in chars.by_ref() {
             if c == '-' {
                 closed = true;
                 break;
             }
-            encoded.push(if c == ',' { '/' } else { c });
+            raw_seg.push(c);
         }
         if !closed {
             out.push('&');
-            out.push_str(&encoded);
+            out.push_str(&raw_seg);
             break;
         }
-        while encoded.len() % 4 != 0 {
-            encoded.push('=');
+        if let Some(decoded) = try_decode_modified_utf7_segment(&raw_seg) {
+            out.push_str(&decoded);
+        } else {
+            out.push('&');
+            out.push_str(&raw_seg);
+            out.push('-');
         }
-        if let Ok(bytes) = BASE64_STD.decode(encoded.as_bytes()) {
-            if bytes.len() % 2 == 0 {
-                let u16s: Vec<u16> = bytes
-                    .chunks_exact(2)
-                    .map(|pair| u16::from_be_bytes([pair[0], pair[1]]))
-                    .collect();
-                out.push_str(&String::from_utf16_lossy(&u16s));
-                continue;
-            }
-        }
-        out.push('&');
-        out.push_str(&encoded);
-        out.push('-');
     }
     out
+}
+
+fn try_decode_modified_utf7_segment(raw_seg: &str) -> Option<String> {
+    if raw_seg.is_empty() || raw_seg.len() % 4 == 1 {
+        return None;
+    }
+    // 1. 严格校验仅包含 Modified UTF-7 允许的 Base64 字符集 (A-Za-z0-9+,)
+    if !raw_seg
+        .bytes()
+        .all(|b| b.is_ascii_alphanumeric() || b == b'+' || b == b',')
+    {
+        return None;
+    }
+    // 2. 在独立的临时 String 上替换 ',' -> '/' 并补齐 '=' 填充，绝不修改原始 raw_seg
+    let padded_cap = (raw_seg.len() + 3) & !3;
+    let mut b64_tmp = String::with_capacity(padded_cap);
+    for b in raw_seg.bytes() {
+        b64_tmp.push(if b == b',' { '/' } else { b as char });
+    }
+    while b64_tmp.len() % 4 != 0 {
+        b64_tmp.push('=');
+    }
+    let bytes = BASE64_STD.decode(b64_tmp.as_bytes()).ok()?;
+    // 3. 校验解码字节长度为非空偶数（UTF-16BE 双字节序列）且无非零多余填充位
+    if bytes.is_empty() || bytes.len() % 2 != 0 {
+        return None;
+    }
+    let canonical_b64 = BASE64_STD.encode(&bytes);
+    let canonical_trimmed = canonical_b64.trim_end_matches('=');
+    if canonical_trimmed.len() != raw_seg.len()
+        || !canonical_trimmed
+            .bytes()
+            .zip(raw_seg.bytes())
+            .all(|(cb, rb)| cb == if rb == b',' { b'/' } else { rb })
+    {
+        return None;
+    }
+    // 4. 使用 char::decode_utf16 全程校验无未配对代理项且不含控制乱码
+    let u16_iter = bytes
+        .chunks_exact(2)
+        .map(|pair| u16::from_be_bytes([pair[0], pair[1]]));
+    let mut decoded = String::with_capacity(bytes.len());
+    for res in char::decode_utf16(u16_iter) {
+        let ch = res.ok()?;
+        if ch.is_control() {
+            return None;
+        }
+        decoded.push(ch);
+    }
+    Some(decoded)
 }
 
 /// RFC 3501 Section 5.1.3 IMAP Modified UTF-7 文件夹名称编码器（例如 `[Gmail]/垃圾邮件` -> `[Gmail]/&V4NXPpCuTvY-`，`R&D` -> `R&-D`）
@@ -444,6 +556,44 @@ fn is_sent_folder(folder: &MailFolder) -> bool {
     }
     crate::domain::classify_folder_kind(&folder.name) == "sent"
         || crate::domain::classify_folder_kind(&folder.display_name) == "sent"
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(crate) struct ImapSelectStatus {
+    pub exists: u32,
+    pub uidvalidity: u32,
+    pub uidnext: u32,
+}
+
+pub(crate) fn parse_imap_select_status_lines(lines: &[String]) -> ImapSelectStatus {
+    static EXISTS_RE: OnceLock<Regex> = OnceLock::new();
+    static UV_RE: OnceLock<Regex> = OnceLock::new();
+    static UN_RE: OnceLock<Regex> = OnceLock::new();
+    let exists_re =
+        EXISTS_RE.get_or_init(|| Regex::new(r"(?i)^\*\s+(\d+)\s+EXISTS\b").unwrap());
+    let uv_re = UV_RE.get_or_init(|| Regex::new(r"(?i)\[UIDVALIDITY\s+(\d+)\]").unwrap());
+    let un_re = UN_RE.get_or_init(|| Regex::new(r"(?i)\[UIDNEXT\s+(\d+)\]").unwrap());
+
+    let mut st = ImapSelectStatus::default();
+    for line in lines {
+        let trimmed = line.trim();
+        if let Some(c) = exists_re.captures(trimmed) {
+            if let Ok(v) = c[1].parse::<u32>() {
+                st.exists = v;
+            }
+        }
+        if let Some(c) = uv_re.captures(trimmed) {
+            if let Ok(v) = c[1].parse::<u32>() {
+                st.uidvalidity = v;
+            }
+        }
+        if let Some(c) = un_re.captures(trimmed) {
+            if let Ok(v) = c[1].parse::<u32>() {
+                st.uidnext = v;
+            }
+        }
+    }
+    st
 }
 
 struct ImapSession {
@@ -640,22 +790,27 @@ impl ImapSession {
         Ok(folders)
     }
 
-    /// SELECT / EXAMINE 文件夹并解析 UIDVALIDITY
-    async fn select_folder(&mut self, folder: &str, readonly: bool) -> Result<u32, String> {
-        static UV_RE: OnceLock<Regex> = OnceLock::new();
-        let re = UV_RE.get_or_init(|| Regex::new(r"(?i)\[UIDVALIDITY\s+(\d+)\]").unwrap());
+    /// SELECT / EXAMINE 文件夹并同时解析 EXISTS、UIDVALIDITY 与 UIDNEXT 状态快照
+    async fn select_folder_status(
+        &mut self,
+        folder: &str,
+        readonly: bool,
+    ) -> Result<ImapSelectStatus, String> {
         let verb = if readonly { "EXAMINE" } else { "SELECT" };
         let wire_folder = ensure_imap_wire_folder(folder);
         let lines = self
-            .simple_cmd(&format!("{verb} {}", imap_quote(&wire_folder)), IMAP_CMD_TIMEOUT)
+            .simple_cmd(
+                &format!("{verb} {}", imap_quote(&wire_folder)),
+                IMAP_CMD_TIMEOUT,
+            )
             .await?;
-        let mut uidvalidity = 0u32;
-        for line in lines {
-            if let Some(c) = re.captures(&line) {
-                uidvalidity = c[1].parse().unwrap_or(0);
-            }
-        }
-        Ok(uidvalidity)
+        Ok(parse_imap_select_status_lines(&lines))
+    }
+
+    /// SELECT / EXAMINE 文件夹并解析 UIDVALIDITY
+    async fn select_folder(&mut self, folder: &str, readonly: bool) -> Result<u32, String> {
+        let st = self.select_folder_status(folder, readonly).await?;
+        Ok(st.uidvalidity)
     }
 
     async fn uid_search(&mut self, criteria: &str) -> Result<Vec<u32>, String> {
@@ -920,17 +1075,62 @@ pub enum ImapIdleSignal {
     Stopped,
 }
 
-/// 建立 IMAP IDLE 实时推送监听长连接（若服务端不支持 IDLE 则在同一 TLS 会话上优雅降级为轻量 NOOP 保活）
-pub async fn wait_imap_idle_signal(
+/// 建立带高水位游标对账的 IMAP IDLE 实时推送监听长连接：
+/// - 建连 EXAMINE INBOX 后与已知 `(uidvalidity, max_uid)` 游标对账，弥补断线/休眠/切网窗口期到达的新邮件；
+/// - 当服务端无新分配 UID 时零开销直入 IDLE（9 分钟心跳保活）；若增量区间邮件已被 EXPUNGE 则推进观测游标防死循环。
+pub async fn wait_imap_idle_signal_with_cursor(
     account: &EmailAccount,
     proxy: Option<&ProxyConfig>,
+    known_inbox_cursor: Option<(u32, u32)>,
     mut stop_rx: tokio::sync::watch::Receiver<bool>,
-) -> Result<ImapIdleSignal, String> {
+) -> Result<(ImapIdleSignal, Option<(u32, u32)>), String> {
     if *stop_rx.borrow() {
-        return Ok(ImapIdleSignal::Stopped);
+        return Ok((ImapIdleSignal::Stopped, known_inbox_cursor));
     }
     let mut session = ImapSession::connect(account, proxy).await?;
-    session.select_folder("INBOX", true).await?;
+    let sel = session.select_folder_status("INBOX", true).await?;
+    let mut observed_cursor = known_inbox_cursor.or_else(|| {
+        (sel.uidvalidity > 0 && sel.uidnext > 0)
+            .then(|| (sel.uidvalidity, sel.uidnext.saturating_sub(1)))
+    });
+
+    if let Some((known_uv, known_max_uid)) = known_inbox_cursor.filter(|&(uv, _)| uv > 0) {
+        if sel.uidvalidity > 0 && sel.uidvalidity != known_uv {
+            if sel.exists > 0 {
+                let m = session
+                    .uid_search("ALL")
+                    .await?
+                    .into_iter()
+                    .max()
+                    .unwrap_or(1)
+                    .max(1);
+                session.logout().await;
+                return Ok((ImapIdleSignal::NewMail, Some((sel.uidvalidity, m))));
+            }
+            observed_cursor = Some((sel.uidvalidity, sel.uidnext.saturating_sub(1)));
+        } else if sel.uidvalidity == known_uv {
+            if sel.uidnext > 0 && sel.uidnext <= known_max_uid.saturating_add(1) {
+                // 零开销快路径：断线重连期间没有任何新分配的 UID，直接进入 IDLE
+                observed_cursor = Some((known_uv, known_max_uid));
+            } else {
+                let start_uid = known_max_uid.saturating_add(1);
+                let searched = session
+                    .uid_search(&format!("UID {start_uid}:4294967295"))
+                    .await?;
+                if let Some(probed_max) =
+                    searched.into_iter().filter(|&u| u > known_max_uid).max()
+                {
+                    session.logout().await;
+                    return Ok((ImapIdleSignal::NewMail, Some((sel.uidvalidity, probed_max))));
+                }
+                // 过滤后为空（例如断线期间新信已被其他端彻底 EXPUNGE），推进高水位游标以防重复触发 UID SEARCH
+                observed_cursor = Some((
+                    sel.uidvalidity,
+                    known_max_uid.max(sel.uidnext.saturating_sub(1)),
+                ));
+            }
+        }
+    }
 
     session.seq += 1;
     let tag = format!("A{:04}", session.seq);
@@ -956,11 +1156,12 @@ pub async fn wait_imap_idle_signal(
                 break false;
             }
             session.logout().await;
-            return Ok(if immediate_new_mail {
+            let sig = if immediate_new_mail {
                 ImapIdleSignal::NewMail
             } else {
                 ImapIdleSignal::Heartbeat
-            });
+            };
+            return Ok((sig, observed_cursor));
         }
     };
 
@@ -969,7 +1170,7 @@ pub async fn wait_imap_idle_signal(
         let signal = if immediate_new_mail {
             ImapIdleSignal::NewMail
         } else {
-            // 标准 RFC 2177 IMAP IDLE 推送等待（13 分钟心跳重刷，新邮件到达 <1s 立即唤醒）
+            // 标准 RFC 2177 IMAP IDLE 推送等待（9 分钟心跳重刷提升 NAT 穿透保活灵敏度，新邮件到达 <1s 立即唤醒）
             loop {
                 tokio::select! {
                     biased;
@@ -978,7 +1179,7 @@ pub async fn wait_imap_idle_signal(
                             break ImapIdleSignal::Stopped;
                         }
                     }
-                    res = session.conn.read_line(Duration::from_secs(780)) => {
+                    res = session.conn.read_line(IMAP_IDLE_HEARTBEAT_TIMEOUT) => {
                         match res {
                             Ok(line) => {
                                 let up = line.to_ascii_uppercase();
@@ -1010,7 +1211,7 @@ pub async fn wait_imap_idle_signal(
             }
         }
         session.logout().await;
-        return Ok(signal);
+        return Ok((signal, observed_cursor));
     }
 
     // 服务端不支持 IDLE：在同一长连接上每 18 秒发送一次 NOOP 检查 EXISTS 变化
@@ -1020,7 +1221,7 @@ pub async fn wait_imap_idle_signal(
             _ = stop_rx.changed() => {
                 if *stop_rx.borrow() {
                     session.logout().await;
-                    return Ok(ImapIdleSignal::Stopped);
+                    return Ok((ImapIdleSignal::Stopped, observed_cursor));
                 }
             }
             _ = tokio::time::sleep(Duration::from_secs(18)) => {}
@@ -1031,12 +1232,23 @@ pub async fn wait_imap_idle_signal(
             up.starts_with("* ") && (up.contains(" EXISTS") || up.contains(" RECENT"))
         }) {
             session.logout().await;
-            return Ok(ImapIdleSignal::NewMail);
+            return Ok((ImapIdleSignal::NewMail, observed_cursor));
         }
     }
 
     session.logout().await;
-    Ok(ImapIdleSignal::Heartbeat)
+    Ok((ImapIdleSignal::Heartbeat, observed_cursor))
+}
+
+/// 建立 IMAP IDLE 实时推送监听长连接（向后兼容无游标包装）
+pub async fn wait_imap_idle_signal(
+    account: &EmailAccount,
+    proxy: Option<&ProxyConfig>,
+    stop_rx: tokio::sync::watch::Receiver<bool>,
+) -> Result<ImapIdleSignal, String> {
+    wait_imap_idle_signal_with_cursor(account, proxy, None, stop_rx)
+        .await
+        .map(|(sig, _)| sig)
 }
 
 pub async fn fetch_imap_account(
@@ -2086,14 +2298,15 @@ pub async fn send_via_smtp(
     match final_attempt {
         Ok(res) => res,
         Err(err_msg) => {
-            let low = err_msg.to_lowercase();
-            if low.contains("超时") || low.contains("timeout") {
-                (SendStatus::Timeout, err_msg)
-            } else if low.contains("oauth") || low.contains("鉴权") {
-                (SendStatus::AuthFailed, err_msg)
-            } else {
-                (SendStatus::NetworkError, err_msg)
-            }
+            let (st, _) = classify_protocol_error(&err_msg);
+            let send_st = match st {
+                AccountStatus::RateLimited => SendStatus::RateLimited,
+                AccountStatus::Timeout => SendStatus::Timeout,
+                AccountStatus::AuthFailed => SendStatus::AuthFailed,
+                AccountStatus::Blocked => SendStatus::Blocked,
+                _ => SendStatus::NetworkError,
+            };
+            (send_st, err_msg)
         }
     }
 }
@@ -2244,22 +2457,35 @@ async fn send_smtp_inner(
         return Ok(classify_smtp_code(code, &msg));
     }
 
-    // Dot-stuffing 发送原始 MIME
-    for raw_line in validated.raw_mime.split(|&b| b == b'\n') {
-        let clean = raw_line.strip_suffix(b"\r").unwrap_or(raw_line);
-        let mut out_line = Vec::with_capacity(clean.len() + 3);
-        if clean.starts_with(b".") {
-            out_line.push(b'.');
+    // 按 64 KiB 块缓冲执行 RFC 5321 透明点填充 (Dot-stuffing) 与批量刷写，将大附件系统调用与 TLS 记录数降低约 800 倍
+    let mime_slice = validated
+        .raw_mime
+        .strip_suffix(b"\r\n")
+        .or_else(|| validated.raw_mime.strip_suffix(b"\n"))
+        .unwrap_or(&validated.raw_mime);
+    let mut write_buf = Vec::with_capacity(SMTP_DATA_FLUSH_CHUNK + 1024);
+    if !mime_slice.is_empty() {
+        for raw_line in mime_slice.split(|&b| b == b'\n') {
+            append_smtp_dot_stuffed_line(&mut write_buf, raw_line);
+            if write_buf.len() >= SMTP_DATA_FLUSH_CHUNK {
+                timeout(SMTP_DATA_TIMEOUT, conn.stream.write_all(&write_buf))
+                    .await
+                    .map_err(|_| "发送邮件内容超时".to_string())?
+                    .map_err(|e| format!("写入邮件内容失败: {e}"))?;
+                write_buf.clear();
+            }
         }
-        out_line.extend_from_slice(clean);
-        out_line.extend_from_slice(b"\r\n");
-        timeout(IMAP_CMD_TIMEOUT, conn.stream.write_all(&out_line))
-            .await
-            .map_err(|_| "发送邮件内容超时".to_string())?
-            .map_err(|e| format!("写入邮件内容失败: {e}"))?;
     }
-    conn.write_line(".", IMAP_CMD_TIMEOUT).await?;
-    let (code, msg) = read_smtp_response(&mut conn, IMAP_CMD_TIMEOUT).await?;
+    write_buf.extend_from_slice(b".\r\n");
+    timeout(SMTP_DATA_TIMEOUT, conn.stream.write_all(&write_buf))
+        .await
+        .map_err(|_| "发送邮件内容超时".to_string())?
+        .map_err(|e| format!("写入邮件内容失败: {e}"))?;
+    timeout(SMTP_DATA_TIMEOUT, conn.stream.flush())
+        .await
+        .map_err(|_| "刷新邮件发送缓冲超时".to_string())?
+        .map_err(|e| format!("刷新邮件发送缓冲失败: {e}"))?;
+    let (code, msg) = read_smtp_response(&mut conn, SMTP_DATA_TIMEOUT).await?;
     let _ = conn.write_line("QUIT", Duration::from_secs(3)).await;
 
     if code != 250 {
@@ -2273,6 +2499,16 @@ async fn send_smtp_inner(
     } else {
         Ok((SendStatus::Success, "邮件已成功提交发送".to_string()))
     }
+}
+
+/// 将单行原始 MIME 数据按 RFC 5321 Section 4.5.2 透明点填充规范追加至块发送缓冲区
+pub(crate) fn append_smtp_dot_stuffed_line(write_buf: &mut Vec<u8>, raw_line: &[u8]) {
+    let clean = raw_line.strip_suffix(b"\r").unwrap_or(raw_line);
+    if clean.starts_with(b".") {
+        write_buf.push(b'.');
+    }
+    write_buf.extend_from_slice(clean);
+    write_buf.extend_from_slice(b"\r\n");
 }
 
 pub async fn send_smtp_probe(

@@ -30,6 +30,40 @@ use uuid::Uuid;
 const BRIDGE_HOST: &str = "maildesk.bridge.local";
 const OUTLOOK_FULL_SCOPES: &str = "offline_access openid email https://graph.microsoft.com/Mail.ReadWrite https://graph.microsoft.com/Mail.Send https://graph.microsoft.com/MailboxSettings.ReadWrite https://graph.microsoft.com/User.Read";
 
+const TRUSTED_ASSISTANT_WEBVIEW_DOMAINS: &[&str] = &[
+    "live.com",
+    "microsoft.com",
+    "microsoftonline.com",
+    "office.com",
+    "office365.com",
+    "outlook.com",
+    "outlook.live.com",
+    "msauth.net",
+    "msftauth.net",
+    "sfx.ms",
+    "google.com",
+];
+
+/// 严格校验隔离授权与养护 WebView 当前页面是否处于微软 / Google 官方授信 HTTPS 域名白名单内
+pub(crate) fn is_trusted_assistant_webview_url(url: &url::Url) -> bool {
+    if url.scheme() != "https" {
+        return false;
+    }
+    let Some(raw_host) = url.host_str() else {
+        return false;
+    };
+    let host = raw_host.to_ascii_lowercase();
+    if host.is_empty() || host.ends_with('.') {
+        return false;
+    }
+    TRUSTED_ASSISTANT_WEBVIEW_DOMAINS.iter().any(|domain| {
+        host == *domain
+            || (host.len() > domain.len()
+                && host.ends_with(domain)
+                && host.as_bytes()[host.len() - domain.len() - 1] == b'.')
+    })
+}
+
 fn create_isolated_profile_dir(paths: &AppPaths, prefix: &str) -> Result<PathBuf, String> {
     let dir = paths
         .root
@@ -112,18 +146,216 @@ fn proxy_badge_label(proxy: Option<&ProxyConfig>) -> String {
     }
 }
 
-fn send_eval_reply(app: &AppHandle, win_label: &str, payload: Value) {
-    if let Some(win) = app.get_webview_window(win_label) {
-        if let Ok(json_s) = serde_json::to_string(&payload) {
-            let js = format!(
-                "if (window.__mdOnBridgeReply) {{ window.__mdOnBridgeReply({json_s}); }}"
-            );
-            let _ = win.eval(&js);
-        }
+fn assistant_ui_event_name(bridge_tok: &str) -> String {
+    let prefix = &bridge_tok[..bridge_tok.len().min(16)];
+    format!("__md_assistant_ui_{prefix}")
+}
+
+fn is_assistant_webview_trusted_now(app: &AppHandle, win_label: &str) -> bool {
+    app.get_webview_window(win_label)
+        .and_then(|win| win.url().ok())
+        .map(|u| is_trusted_assistant_webview_url(&u))
+        .unwrap_or(false)
+}
+
+/// 每次向隔离 WebView 下发脚本前，实时校验当前窗口 URL 必须处于官方授信 HTTPS 域名白名单内
+fn eval_on_trusted_assistant_webview(app: &AppHandle, win_label: &str, js: &str) -> bool {
+    let Some(win) = app.get_webview_window(win_label) else {
+        return false;
+    };
+    let is_trusted = win
+        .url()
+        .map(|u| is_trusted_assistant_webview_url(&u))
+        .unwrap_or(false);
+    if !is_trusted {
+        return false;
+    }
+    win.eval(js).is_ok()
+}
+
+/// 向封闭 Shadow DOM 内的助手悬浮栏派发仅含非敏感 UI 状态的通知事件（绝不携带明文密码或验证码）
+fn send_assistant_ui_notice(
+    app: &AppHandle,
+    win_label: &str,
+    bridge_tok: &str,
+    payload: Value,
+) {
+    let evt_name = assistant_ui_event_name(bridge_tok);
+    if let (Ok(evt_json), Ok(payload_json)) = (
+        serde_json::to_string(&evt_name),
+        serde_json::to_string(&payload),
+    ) {
+        let js = format!(
+            r#"(function() {{
+  if (window.location.protocol !== "https:") return;
+  window.dispatchEvent(new CustomEvent({evt_json}, {{ detail: {payload_json} }}));
+}})();"#
+        );
+        let _ = eval_on_trusted_assistant_webview(app, win_label, &js);
     }
 }
 
-/// 快速拉取库内可能的辅助接码邮箱最新邮件，随后检索最新的微软安全验证码
+/// 在实时核验当前页面属于官方授信 HTTPS 域名后，通过自包含脚本直接向登录框或改密旧密码框注入凭据
+fn eval_fill_login_credentials(
+    app: &AppHandle,
+    win_label: &str,
+    bridge_tok: &str,
+    email: &str,
+    secret: &str,
+    current_pw_only: bool,
+) {
+    let evt_name = assistant_ui_event_name(bridge_tok);
+    let (Ok(evt_json), Ok(email_json), Ok(secret_json)) = (
+        serde_json::to_string(&evt_name),
+        serde_json::to_string(email),
+        serde_json::to_string(secret),
+    ) else {
+        return;
+    };
+    let cur_only_lit = if current_pw_only { "true" } else { "false" };
+    let js = format!(
+        r#"(function() {{
+  const TRUSTED = ["live.com","microsoft.com","microsoftonline.com","office.com","office365.com","outlook.com","outlook.live.com","msauth.net","msftauth.net","sfx.ms","google.com"];
+  if (window.location.protocol !== "https:") return;
+  const host = (window.location.hostname || "").toLowerCase();
+  if (!host || host.endsWith(".") || !TRUSTED.some((d) => host === d || host.endsWith("." + d))) return;
+
+  function setNative(el, val) {{
+    if (!el) return false;
+    el.focus();
+    const proto = Object.getPrototypeOf(el);
+    const desc = Object.getOwnPropertyDescriptor(proto, "value") || Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value");
+    if (desc && desc.set) {{
+      desc.set.call(el, val);
+    }} else {{
+      el.value = val;
+    }}
+    el.dispatchEvent(new Event("input", {{ bubbles: true }}));
+    el.dispatchEvent(new Event("change", {{ bubbles: true }}));
+    el.dispatchEvent(new KeyboardEvent("keyup", {{ bubbles: true }}));
+    return true;
+  }}
+
+  function findVisible(selectors) {{
+    for (const sel of selectors) {{
+      const list = document.querySelectorAll(sel);
+      for (const el of list) {{
+        if (!el || el.disabled || el.readOnly) continue;
+        const rect = el.getBoundingClientRect();
+        if (rect.width > 20 && rect.height > 12) return el;
+      }}
+    }}
+    return null;
+  }}
+
+  const em = {email_json};
+  const pw = {secret_json};
+  let detail;
+  if ({cur_only_lit}) {{
+    const curInput = findVisible(['#CurrentPassword', 'input[name="CurrentPassword"]', 'input[autocomplete="current-password"]']);
+    if (curInput && pw) {{
+      setNative(curInput, pw);
+      detail = {{ ok: true, msg: "已填入改密表单（旧密 + 新密），提交成功后请点右侧「加密回写新密码」" }};
+    }} else if (!pw) {{
+      detail = {{ ok: false, msg: "当前账号本地未保存旧密码，请手动输入旧密码" }};
+    }} else {{
+      detail = {{ ok: false, msg: "未找到当前旧密码输入框，请先完成登录验证进入改密页" }};
+    }}
+  }} else {{
+    const filled = [];
+    const emInput = findVisible(['input[name="loginfmt"]', 'input[type="email"]', '#i0116', '#usernameEntry', '#identifierId']);
+    if (emInput && em) {{
+      setNative(emInput, em);
+      filled.push("邮箱");
+    }}
+    const pwInput = findVisible(['input[name="passwd"]', 'input[name="Passwd"]', '#i0118', '#passwordEntry', 'input[type="password"]']);
+    if (pwInput && pw) {{
+      setNative(pwInput, pw);
+      filled.push("密码");
+    }}
+    if (filled.length > 0) {{
+      detail = {{ ok: true, msg: "已安全填入: " + filled.join(" + ") }};
+    }} else if (pwInput && !pw) {{
+      detail = {{ ok: false, msg: "该账号本地未保存登录密码，请手动输入密码" }};
+    }} else {{
+      detail = {{ ok: false, msg: "当前页面未检测到可填入的邮箱/密码输入框" }};
+    }}
+  }}
+  window.dispatchEvent(new CustomEvent({evt_json}, {{ detail }}));
+}})();"#
+    );
+    let _ = eval_on_trusted_assistant_webview(app, win_label, &js);
+}
+
+/// 在实时核验当前页面属于官方授信 HTTPS 域名后，通过自包含脚本直接填入一次性验证码并通知悬浮栏（事件载荷不含验证码明文）
+fn eval_fill_verification_code(
+    app: &AppHandle,
+    win_label: &str,
+    bridge_tok: &str,
+    code: &str,
+    ui_msg: &str,
+) {
+    let evt_name = assistant_ui_event_name(bridge_tok);
+    let (Ok(evt_json), Ok(code_json), Ok(msg_json)) = (
+        serde_json::to_string(&evt_name),
+        serde_json::to_string(code),
+        serde_json::to_string(ui_msg),
+    ) else {
+        return;
+    };
+    let js = format!(
+        r#"(function() {{
+  const TRUSTED = ["live.com","microsoft.com","microsoftonline.com","office.com","office365.com","outlook.com","outlook.live.com","msauth.net","msftauth.net","sfx.ms","google.com"];
+  if (window.location.protocol !== "https:") return;
+  const host = (window.location.hostname || "").toLowerCase();
+  if (!host || host.endsWith(".") || !TRUSTED.some((d) => host === d || host.endsWith("." + d))) return;
+
+  const otc = {code_json};
+  if (otc) {{
+    const selectors = [
+      'input[name="otc"]',
+      '#iOttText',
+      'input[name="iOttText"]',
+      '#idTxtBx_SAOTCC_OTC',
+      'input[id*="OTC"]',
+      'input[id*="otc"]',
+      'input[name="totpPin"]',
+      '#totpPin',
+      'input[autocomplete="one-time-code"]',
+      'input[type="tel"]',
+      'input[type="number"]'
+    ];
+    let target = null;
+    for (const sel of selectors) {{
+      const list = document.querySelectorAll(sel);
+      for (const el of list) {{
+        if (!el || el.disabled || el.readOnly) continue;
+        const rect = el.getBoundingClientRect();
+        if (rect.width > 20 && rect.height > 12) {{ target = el; break; }}
+      }}
+      if (target) break;
+    }}
+    if (target) {{
+      target.focus();
+      const proto = Object.getPrototypeOf(target);
+      const desc = Object.getOwnPropertyDescriptor(proto, "value") || Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value");
+      if (desc && desc.set) {{
+        desc.set.call(target, otc);
+      }} else {{
+        target.value = otc;
+      }}
+      target.dispatchEvent(new Event("input", {{ bubbles: true }}));
+      target.dispatchEvent(new Event("change", {{ bubbles: true }}));
+      target.dispatchEvent(new KeyboardEvent("keyup", {{ bubbles: true }}));
+    }}
+  }}
+  window.dispatchEvent(new CustomEvent({evt_json}, {{ detail: {{ ok: true, msg: {msg_json} }} }}));
+}})();"#
+    );
+    let _ = eval_on_trusted_assistant_webview(app, win_label, &js);
+}
+
+/// 定向刷取已绑定的辅助接码邮箱最新邮件，随后检索最新的微软安全验证码
 async fn fetch_and_find_ms_security_code(
     app: &AppHandle,
     target_account_id: Option<i64>,
@@ -136,68 +368,113 @@ async fn fetch_and_find_ms_security_code(
     let logger = st.logger.clone();
     let rr = st.route_resolver.clone();
 
-    // 先拉取匹配的辅助邮箱（或库内最近活跃的前 3 个辅助邮箱）最新 8 封邮件，确保刚发出的验证码立刻入库
-    if let Ok(accounts) = db.list_accounts() {
-        let rec_hint = recovery_email_hint.trim().to_lowercase();
-        let mut candidates: Vec<EmailAccount> = Vec::new();
-        if !rec_hint.is_empty() {
-            if let Some(exact) = accounts
-                .iter()
-                .find(|a| a.email.eq_ignore_ascii_case(&rec_hint))
-            {
-                candidates.push(exact.clone());
-            }
-        }
-        for a in &accounts {
-            if candidates.len() >= 3 {
-                break;
-            }
-            if a.account_id == target_account_id {
-                continue;
-            }
-            if !candidates.iter().any(|c| c.account_id == a.account_id) {
-                candidates.push(a.clone());
-            }
-        }
+    let resolved_target_email = if !target_email.trim().is_empty() {
+        target_email.trim().to_string()
+    } else if let Some(aid) = target_account_id {
+        db.get_account(aid)
+            .ok()
+            .flatten()
+            .map(|a| a.email)
+            .unwrap_or_default()
+    } else {
+        String::new()
+    };
 
-        if !candidates.is_empty() {
-            let settings = db.load_enterprise_settings();
-            let quick_req = FetchRequest {
-                folders: vec!["INBOX".to_string()],
-                max_messages: 8,
-                recent_days: 1,
-                headers_only: false,
-                keywords: settings.extract_keywords.clone(),
-                custom_pattern: settings.extract_pattern.clone(),
-                include_raw: false,
-                include_special_folders: true,
-                include_sent_folders: false,
-                post_action: PostAction::None,
-                action_target_folder: String::new(),
-                confirmed_actions: false,
-                rescue_junk_to_inbox: settings.rescue_junk_to_inbox,
-            };
-            let throttle = ComplianceThrottle::new(4, 0, 0);
-            for cand in candidates {
-                let _ = crate::execute_single_account_fetch(
-                    &db,
-                    &paths,
-                    &logger,
-                    &rr,
-                    &throttle,
-                    cand,
-                    &quick_req,
-                )
-                .await;
+    let target_query_opt = if resolved_target_email.is_empty() {
+        None
+    } else {
+        Some(resolved_target_email.as_str())
+    };
+
+    // 1. 优先采用手填的辅助邮箱提示；未手填时自动从数据库查询该账号绑定的辅助邮箱
+    let explicit_rec = recovery_email_hint.trim().to_lowercase();
+    let bound_rec = if explicit_rec.is_empty() && !resolved_target_email.is_empty() {
+        db.get_account_recovery_email(&resolved_target_email)
+            .map(|s| s.trim().to_lowercase())
+            .filter(|s| !s.is_empty())
+    } else {
+        None
+    };
+    let effective_rec = if !explicit_rec.is_empty() {
+        Some(explicit_rec)
+    } else {
+        bound_rec
+    };
+
+    let mut candidates: Vec<EmailAccount> = Vec::new();
+    if let Some(ref rec_email) = effective_rec {
+        if rec_email.contains('@') {
+            if let Ok(found) = db.find_accounts_by_email(rec_email) {
+                for acc in found {
+                    if acc.account_id != target_account_id
+                        && !candidates.iter().any(|c| c.account_id == acc.account_id)
+                    {
+                        candidates.push(acc);
+                    }
+                }
+            }
+        } else if let Ok(accounts) = db.list_accounts() {
+            if let Some(matched) = accounts.into_iter().find(|a| {
+                a.account_id != target_account_id
+                    && (a.email.eq_ignore_ascii_case(rec_email)
+                        || a.email
+                            .split('@')
+                            .next()
+                            .map(|p| p.eq_ignore_ascii_case(rec_email))
+                            .unwrap_or(false))
+            }) {
+                candidates.push(matched);
+            }
+        }
+    } else {
+        // 2. 未绑定任何辅助邮箱且未手填提示时：先直接在本地已有邮件库中秒查，严禁在百号大库下盲刷前 3 个无关账号
+        if let Some(hit) = db.find_latest_microsoft_security_code(target_query_opt) {
+            return Some(hit);
+        }
+        if let Ok(accounts) = db.list_accounts() {
+            if accounts.len() <= 3 {
+                for a in accounts {
+                    if a.account_id != target_account_id {
+                        candidates.push(a);
+                    }
+                }
             }
         }
     }
 
-    db.find_latest_microsoft_security_code(if target_email.trim().is_empty() {
-        None
-    } else {
-        Some(target_email.trim())
-    })
+    if !candidates.is_empty() {
+        let settings = db.load_enterprise_settings();
+        let quick_req = FetchRequest {
+            folders: vec!["INBOX".to_string()],
+            max_messages: 8,
+            recent_days: 1,
+            headers_only: false,
+            keywords: settings.extract_keywords.clone(),
+            custom_pattern: settings.extract_pattern.clone(),
+            include_raw: false,
+            include_special_folders: true,
+            include_sent_folders: false,
+            post_action: PostAction::None,
+            action_target_folder: String::new(),
+            confirmed_actions: false,
+            rescue_junk_to_inbox: settings.rescue_junk_to_inbox,
+        };
+        let throttle = ComplianceThrottle::new(4, 0, 0);
+        for cand in candidates {
+            let _ = crate::execute_single_account_fetch(
+                &db,
+                &paths,
+                &logger,
+                &rr,
+                &throttle,
+                cand,
+                &quick_req,
+            )
+            .await;
+        }
+    }
+
+    db.find_latest_microsoft_security_code(target_query_opt)
 }
 
 /// 通过走指定代理 + 独立无痕 WebView2 环境执行 OAuth2 PKCE 授权（彻底隔离系统浏览器 Cookie 并防止直连泄露本机 IP）
@@ -285,10 +562,10 @@ pub async fn authorize_oauth_isolated_webview(
         .filter(|s| !s.is_empty())
         .or_else(|| existing_acc.as_ref().map(|a| a.email.clone()))
         .unwrap_or_default();
-    let password_hint = existing_acc
+    let has_saved_secret = existing_acc
         .as_ref()
-        .map(|a| a.secret.clone())
-        .unwrap_or_default();
+        .map(|a| !a.secret.is_empty())
+        .unwrap_or(false);
     let totp_secret = existing_acc
         .as_ref()
         .map(|a| a.totp_secret.clone())
@@ -370,7 +647,7 @@ pub async fn authorize_oauth_isolated_webview(
         &bridge_tok,
         &badge,
         &effective_email_hint,
-        &password_hint,
+        has_saved_secret,
         !totp_secret.trim().is_empty(),
         "",
     );
@@ -664,56 +941,88 @@ fn handle_oauth_bridge_call(
     }
 
     tauri::async_runtime::spawn(async move {
+        if !is_assistant_webview_trusted_now(&app, &win_label) {
+            return;
+        }
+        let st = app.state::<AppState>();
+        let latest_acc = account_id.and_then(|aid| st.db.get_account(aid).ok().flatten());
+        let cur_email = latest_acc
+            .as_ref()
+            .map(|a| a.email.clone())
+            .filter(|s| !s.is_empty())
+            .unwrap_or_else(|| email_hint.clone());
+
         match cmd.as_str() {
-            "totp" => {
-                if totp_secret.trim().is_empty() {
-                    send_eval_reply(
+            "fill_login" => {
+                let cur_secret = latest_acc
+                    .as_ref()
+                    .map(|a| a.secret.as_str())
+                    .unwrap_or("");
+                eval_fill_login_credentials(
+                    &app,
+                    &win_label,
+                    &expected_tok,
+                    &cur_email,
+                    cur_secret,
+                    false,
+                );
+            }
+            "fill_totp" | "totp" => {
+                let eff_totp = latest_acc
+                    .as_ref()
+                    .map(|a| a.totp_secret.as_str())
+                    .filter(|s| !s.trim().is_empty())
+                    .unwrap_or(totp_secret.as_str());
+                if eff_totp.trim().is_empty() {
+                    send_assistant_ui_notice(
                         &app,
                         &win_label,
-                        json!({ "ok": false, "cmd": "totp", "msg": "该账号尚未保存 2FA TOTP 密钥" }),
+                        &expected_tok,
+                        json!({ "ok": false, "cmd": "fill_totp", "msg": "该账号尚未保存 2FA TOTP 密钥" }),
                     );
                 } else {
-                    match generate_totp_code(&totp_secret) {
+                    match generate_totp_code(eff_totp) {
                         Ok(code) => {
                             let _ = copy_text_with_optional_burn(&code, 30);
-                            send_eval_reply(
+                            eval_fill_verification_code(
                                 &app,
                                 &win_label,
-                                json!({ "ok": true, "cmd": "totp", "code": code, "msg": format!("已填入并复制 2FA 动态码 {code}") }),
+                                &expected_tok,
+                                &code,
+                                "已计算并自动填入 2FA 动态码（同时已复制至剪贴板）",
                             );
                         }
                         Err(e) => {
-                            send_eval_reply(
+                            send_assistant_ui_notice(
                                 &app,
                                 &win_label,
-                                json!({ "ok": false, "cmd": "totp", "msg": e }),
+                                &expected_tok,
+                                json!({ "ok": false, "cmd": "fill_totp", "msg": e }),
                             );
                         }
                     }
                 }
             }
-            "ms_otp" => {
+            "fetch_otp" | "ms_otp" => {
                 if let Some((code, from_email, _subj)) =
-                    fetch_and_find_ms_security_code(&app, account_id, &email_hint, &rec_hint).await
+                    fetch_and_find_ms_security_code(&app, account_id, &cur_email, &rec_hint).await
                 {
                     let _ = copy_text_with_optional_burn(&code, 45);
-                    send_eval_reply(
+                    eval_fill_verification_code(
                         &app,
                         &win_label,
-                        json!({
-                            "ok": true,
-                            "cmd": "ms_otp",
-                            "code": code,
-                            "msg": format!("已从 {from_email} 提取微软安全码 {code} 并自动填入")
-                        }),
+                        &expected_tok,
+                        &code,
+                        &format!("已从 {from_email} 提取微软安全码并自动填入"),
                     );
                 } else {
-                    send_eval_reply(
+                    send_assistant_ui_notice(
                         &app,
                         &win_label,
+                        &expected_tok,
                         json!({
                             "ok": false,
-                            "cmd": "ms_otp",
+                            "cmd": "fetch_otp",
                             "msg": "暂未在 MailDesk 库内找到微软安全验证码邮件，请稍等几秒再点一次"
                         }),
                     );
@@ -774,7 +1083,7 @@ pub async fn open_outlook_maintenance_webview(
         &bridge_tok,
         &badge,
         &acc.email,
-        &acc.secret,
+        !acc.secret.is_empty(),
         !acc.totp_secret.trim().is_empty(),
         &preset,
     );
@@ -859,46 +1168,78 @@ fn handle_maintenance_bridge_call(
     }
 
     tauri::async_runtime::spawn(async move {
+        if !is_assistant_webview_trusted_now(&app, &win_label) {
+            return;
+        }
         let st = app.state::<AppState>();
         let Ok(Some(cur_acc)) = st.db.get_account(account_id) else {
-            send_eval_reply(
+            send_assistant_ui_notice(
                 &app,
                 &win_label,
+                &expected_tok,
                 json!({ "ok": false, "cmd": cmd, "msg": "账号在本地数据库中已不存在" }),
             );
             return;
         };
 
         match cmd.as_str() {
-            "totp" => {
+            "fill_login" => {
+                eval_fill_login_credentials(
+                    &app,
+                    &win_label,
+                    &expected_tok,
+                    &cur_acc.email,
+                    &cur_acc.secret,
+                    false,
+                );
+            }
+            "fill_current_password" => {
+                eval_fill_login_credentials(
+                    &app,
+                    &win_label,
+                    &expected_tok,
+                    &cur_acc.email,
+                    &cur_acc.secret,
+                    true,
+                );
+            }
+            "fill_totp" | "totp" => {
                 let candidate_secret = if !val.trim().is_empty() {
                     val.trim().to_string()
                 } else {
                     cur_acc.totp_secret.clone()
                 };
                 if candidate_secret.trim().is_empty() {
-                    send_eval_reply(
+                    send_assistant_ui_notice(
                         &app,
                         &win_label,
-                        json!({ "ok": false, "cmd": "totp", "msg": "尚未配置 2FA 密钥（可先点击提取页面 2FA 密钥）" }),
+                        &expected_tok,
+                        json!({ "ok": false, "cmd": "fill_totp", "msg": "尚未配置 2FA 密钥（可先点击提取页面 2FA 密钥）" }),
                     );
                 } else {
                     match generate_totp_code(&candidate_secret) {
                         Ok(code) => {
                             let _ = copy_text_with_optional_burn(&code, 30);
-                            send_eval_reply(
+                            eval_fill_verification_code(
                                 &app,
                                 &win_label,
-                                json!({ "ok": true, "cmd": "totp", "code": code, "msg": format!("已计算并填入 6 位动态码 {code}") }),
+                                &expected_tok,
+                                &code,
+                                "已计算并自动填入 6 位动态码（同时已复制至剪贴板）",
                             );
                         }
                         Err(e) => {
-                            send_eval_reply(&app, &win_label, json!({ "ok": false, "cmd": "totp", "msg": e }));
+                            send_assistant_ui_notice(
+                                &app,
+                                &win_label,
+                                &expected_tok,
+                                json!({ "ok": false, "cmd": "fill_totp", "msg": e }),
+                            );
                         }
                     }
                 }
             }
-            "ms_otp" => {
+            "fetch_otp" | "ms_otp" => {
                 let rec_hint = if !val.trim().is_empty() {
                     val.as_str()
                 } else {
@@ -909,23 +1250,21 @@ fn handle_maintenance_bridge_call(
                         .await
                 {
                     let _ = copy_text_with_optional_burn(&code, 45);
-                    send_eval_reply(
+                    eval_fill_verification_code(
                         &app,
                         &win_label,
-                        json!({
-                            "ok": true,
-                            "cmd": "ms_otp",
-                            "code": code,
-                            "msg": format!("已从 {from_email} 秒查验证码 {code} 并填入")
-                        }),
+                        &expected_tok,
+                        &code,
+                        &format!("已从 {from_email} 秒查微软安全码并自动填入"),
                     );
                 } else {
-                    send_eval_reply(
+                    send_assistant_ui_notice(
                         &app,
                         &win_label,
+                        &expected_tok,
                         json!({
                             "ok": false,
-                            "cmd": "ms_otp",
+                            "cmd": "fetch_otp",
                             "msg": "暂未收到新微软安全码邮件，请确认验证码已发送后稍等 3 秒再试"
                         }),
                     );
@@ -949,21 +1288,23 @@ fn handle_maintenance_bridge_call(
                             detail: format!("{} 新密码已通过 DPAPI 加密同步回本地数据库", updated.email),
                         },
                     );
-                    send_eval_reply(
+                    send_assistant_ui_notice(
                         &app,
                         &win_label,
+                        &expected_tok,
                         json!({
                             "ok": true,
                             "cmd": "save_password",
-                            "newSecret": val,
+                            "hasSavedSecret": !val.is_empty(),
                             "msg": "✅ 新密码已加密回写 MailDesk 数据库"
                         }),
                     );
                 }
                 Err(e) => {
-                    send_eval_reply(
+                    send_assistant_ui_notice(
                         &app,
                         &win_label,
+                        &expected_tok,
                         json!({ "ok": false, "cmd": "save_password", "msg": e }),
                     );
                 }
@@ -997,9 +1338,10 @@ fn handle_maintenance_bridge_call(
                                 detail: format!("主别名已更新为 {}（原邮箱已归档至备注）", updated.email),
                             },
                         );
-                        send_eval_reply(
+                        send_assistant_ui_notice(
                             &app,
                             &win_label,
+                            &expected_tok,
                             json!({
                                 "ok": true,
                                 "cmd": "save_alias",
@@ -1009,9 +1351,10 @@ fn handle_maintenance_bridge_call(
                         );
                     }
                     Err(e) => {
-                        send_eval_reply(
+                        send_assistant_ui_notice(
                             &app,
                             &win_label,
+                            &expected_tok,
                             json!({ "ok": false, "cmd": "save_alias", "msg": e }),
                         );
                     }
@@ -1019,9 +1362,10 @@ fn handle_maintenance_bridge_call(
             }
             "save_2fa" => {
                 if val.trim().is_empty() && extra.trim().is_empty() {
-                    send_eval_reply(
+                    send_assistant_ui_notice(
                         &app,
                         &win_label,
+                        &expected_tok,
                         json!({ "ok": false, "cmd": "save_2fa", "msg": "未检测到有效的 TOTP Base32 密钥或 25 位恢复码" }),
                     );
                     return;
@@ -1062,21 +1406,32 @@ fn handle_maintenance_bridge_call(
                                 detail: summary.clone(),
                             },
                         );
-                        send_eval_reply(
-                            &app,
-                            &win_label,
-                            json!({
-                                "ok": true,
-                                "cmd": "save_2fa",
-                                "code": live_code,
-                                "msg": format!("✅ {summary}")
-                            }),
-                        );
+                        if !live_code.is_empty() {
+                            eval_fill_verification_code(
+                                &app,
+                                &win_label,
+                                &expected_tok,
+                                &live_code,
+                                &format!("✅ {summary}"),
+                            );
+                        } else {
+                            send_assistant_ui_notice(
+                                &app,
+                                &win_label,
+                                &expected_tok,
+                                json!({
+                                    "ok": true,
+                                    "cmd": "save_2fa",
+                                    "msg": format!("✅ {summary}")
+                                }),
+                            );
+                        }
                     }
                     Err(e) => {
-                        send_eval_reply(
+                        send_assistant_ui_notice(
                             &app,
                             &win_label,
+                            &expected_tok,
                             json!({ "ok": false, "cmd": "save_2fa", "msg": e }),
                         );
                     }
@@ -1119,9 +1474,10 @@ fn handle_maintenance_bridge_call(
                         detail: format!("{} 已恢复在线状态", cur_acc.email),
                     },
                 );
-                send_eval_reply(
+                send_assistant_ui_notice(
                     &app,
                     &win_label,
+                    &expected_tok,
                     json!({
                         "ok": true,
                         "cmd": "mark_unlocked",
@@ -1134,33 +1490,72 @@ fn handle_maintenance_bridge_call(
     });
 }
 
-fn build_assistant_init_script(
+pub(crate) fn build_assistant_init_script(
     mode: &str,
     bridge_token: &str,
     proxy_badge: &str,
     email: &str,
-    password: &str,
+    has_saved_secret: bool,
     has_totp: bool,
     preset_value: &str,
 ) -> String {
+    let secret_hint = if has_saved_secret {
+        "密码已本地加密托管（点击按需注入）"
+    } else {
+        "未保存本地密码"
+    };
+    let ui_evt = assistant_ui_event_name(bridge_token);
     let cfg = json!({
         "mode": mode,
         "tok": bridge_token,
         "badge": proxy_badge,
         "email": email,
-        "password": password,
+        "hasSavedSecret": has_saved_secret,
+        "secretHint": secret_hint,
         "hasTotp": has_totp,
         "preset": preset_value,
+        "uiEvent": ui_evt,
     });
     let cfg_json = serde_json::to_string(&cfg).unwrap_or_else(|_| "{}".to_string());
 
     format!(
         r#"(function() {{
-  if (window !== window.top || window.__mdAssistantBooted) return;
-  window.__mdAssistantBooted = true;
+  if (window !== window.top) return;
+  const TRUSTED_DOMAINS = [
+    "live.com",
+    "microsoft.com",
+    "microsoftonline.com",
+    "office.com",
+    "office365.com",
+    "outlook.com",
+    "outlook.live.com",
+    "msauth.net",
+    "msftauth.net",
+    "sfx.ms",
+    "google.com"
+  ];
+  function isTrustedOfficialPage() {{
+    try {{
+      if (window.location.protocol !== "https:") return false;
+      const host = (window.location.hostname || "").toLowerCase();
+      if (!host || host.endsWith(".")) return false;
+      return TRUSTED_DOMAINS.some((d) => host === d || host.endsWith("." + d));
+    }} catch (_) {{
+      return false;
+    }}
+  }}
+  if (!isTrustedOfficialPage()) return;
+  if (window.__mdAssistantBooted) return;
+  Object.defineProperty(window, "__mdAssistantBooted", {{
+    value: true,
+    writable: false,
+    configurable: false,
+    enumerable: false
+  }});
   const CFG = {cfg_json};
 
   function callBridge(cmd, val, extra, rec) {{
+    if (!isTrustedOfficialPage()) return;
     const u = new URL("https://{BRIDGE_HOST}/act");
     u.searchParams.set("tok", CFG.tok);
     u.searchParams.set("cmd", cmd);
@@ -1255,11 +1650,12 @@ fn build_assistant_init_script(
   }}
 
   function mountBar() {{
+    if (!isTrustedOfficialPage()) return;
     if (!document.documentElement || document.getElementById("__md_outlook_bar_host")) return;
     const host = document.createElement("div");
     host.id = "__md_outlook_bar_host";
     host.style.cssText = "position:fixed;top:8px;left:50%;transform:translateX(-50%);z-index:2147483646;pointer-events:none;width:min(96vw,960px);";
-    const shadow = host.attachShadow({{ mode: "open" }});
+    const root = host.attachShadow({{ mode: "closed" }});
 
     const style = document.createElement("style");
     style.textContent = `
@@ -1378,17 +1774,19 @@ fn build_assistant_init_script(
       </div>
     `;
 
-    shadow.appendChild(style);
-    shadow.appendChild(wrap);
+    root.appendChild(style);
+    root.appendChild(wrap);
     document.documentElement.appendChild(host);
 
-    const badgeEl = shadow.getElementById("md_badge");
+    const badgeEl = root.getElementById("md_badge");
     if (badgeEl) badgeEl.textContent = "🛡️ " + (CFG.badge || "");
-    const emailEl = shadow.getElementById("md_email");
+    const emailEl = root.getElementById("md_email");
     if (emailEl) emailEl.textContent = CFG.email || "新账号隔离登录";
+    const loginBtn = root.getElementById("md_fill_login");
+    if (loginBtn && CFG.secretHint) loginBtn.title = CFG.secretHint;
 
     let dockedBottom = false;
-    const dockBtn = shadow.getElementById("md_dock");
+    const dockBtn = root.getElementById("md_dock");
     if (dockBtn) {{
       dockBtn.onclick = () => {{
         dockedBottom = !dockedBottom;
@@ -1404,7 +1802,7 @@ fn build_assistant_init_script(
       }};
     }}
 
-    const toastEl = shadow.getElementById("md_toast");
+    const toastEl = root.getElementById("md_toast");
     const showMsg = (msg, isErr) => {{
       if (!toastEl) return;
       toastEl.textContent = msg;
@@ -1412,54 +1810,34 @@ fn build_assistant_init_script(
     }};
 
     let collapsed = false;
-    shadow.getElementById("md_toggle").onclick = () => {{
+    const toggleBtn = root.getElementById("md_toggle");
+    toggleBtn.onclick = () => {{
       collapsed = !collapsed;
       wrap.className = collapsed ? "bar collapsed" : "bar";
-      shadow.getElementById("md_toggle").textContent = collapsed ? "展开助手" : "收起";
+      toggleBtn.textContent = collapsed ? "展开助手" : "收起";
     }};
 
-    shadow.getElementById("md_fill_login").onclick = () => {{
-      let filled = [];
-      const emInput = findVisibleInput([
-        'input[name="loginfmt"]',
-        'input[type="email"]',
-        '#i0116',
-        '#usernameEntry'
-      ]);
-      if (emInput && CFG.email) {{
-        setNativeInput(emInput, CFG.email);
-        filled.push("邮箱");
+    root.getElementById("md_fill_login").onclick = () => {{
+      if (!CFG.email && !CFG.hasSavedSecret) {{
+        showMsg("当前为新账号空白登录，请直接在页面输入邮箱与密码", true);
+        return;
       }}
-      const pwInput = findVisibleInput([
-        'input[name="passwd"]',
-        '#i0118',
-        '#passwordEntry',
-        'input[type="password"]'
-      ]);
-      if (pwInput && CFG.password) {{
-        setNativeInput(pwInput, CFG.password);
-        filled.push("密码");
-      }}
-      if (filled.length > 0) {{
-        showMsg("已填入: " + filled.join(" + "), false);
-      }} else {{
-        showMsg("当前页面未检测到可填入的邮箱/密码输入框", true);
-      }}
+      callBridge("fill_login", "", "", "");
     }};
 
     let sniffedTotpSecret = "";
-    shadow.getElementById("md_fill_totp").onclick = () => {{
-      callBridge("totp", sniffedTotpSecret, "", "");
+    root.getElementById("md_fill_totp").onclick = () => {{
+      callBridge("fill_totp", sniffedTotpSecret, "", "");
     }};
 
-    shadow.getElementById("md_fetch_otp").onclick = () => {{
-      showMsg("正在跨号同步并检索最新微软安全码…", false);
-      const recInput = shadow.getElementById("md_rec_email");
+    root.getElementById("md_fetch_otp").onclick = () => {{
+      showMsg("正在定向同步辅助邮箱并检索最新微软安全码…", false);
+      const recInput = root.getElementById("md_rec_email");
       const recVal = recInput ? recInput.value.trim() : CFG.preset;
-      callBridge("ms_otp", recVal, "", recVal);
+      callBridge("fetch_otp", recVal, "", recVal);
     }};
 
-    const slot = shadow.getElementById("md_mode_slot");
+    const slot = root.getElementById("md_mode_slot");
     if (CFG.mode === "password") {{
       slot.innerHTML = `
         <input id="md_new_pw" type="text" placeholder="输入或生成新密码" />
@@ -1467,27 +1845,27 @@ fn build_assistant_init_script(
         <button id="md_fill_pw_change" class="primary">⚡ 填旧密+新密</button>
         <button id="md_save_pw_db" class="success">💾 加密回写新密码</button>
       `;
-      const pwBox = shadow.getElementById("md_new_pw");
+      const pwBox = root.getElementById("md_new_pw");
       if (pwBox) pwBox.value = initNewPass;
-      shadow.getElementById("md_rand_pw").onclick = () => {{
+      root.getElementById("md_rand_pw").onclick = () => {{
         pwBox.value = randomStrongPass();
         showMsg("已生成高强度新密码", false);
       }};
-      shadow.getElementById("md_fill_pw_change").onclick = () => {{
-        const cur = findVisibleInput(['#CurrentPassword', 'input[name="CurrentPassword"]', 'input[autocomplete="current-password"]']);
+      root.getElementById("md_fill_pw_change").onclick = () => {{
         const nw = findVisibleInput(['#NewPassword', 'input[name="NewPassword"]', 'input[autocomplete="new-password"]']);
         const re = findVisibleInput(['#RetypePassword', 'input[name="RetypePassword"]', '#ConfirmNewPassword']);
         let cnt = 0;
-        if (cur && CFG.password) {{ setNativeInput(cur, CFG.password); cnt++; }}
         if (nw && pwBox.value.trim()) {{ setNativeInput(nw, pwBox.value.trim()); cnt++; }}
         if (re && pwBox.value.trim()) {{ setNativeInput(re, pwBox.value.trim()); cnt++; }}
-        if (cnt > 0) {{
-          showMsg("已填入改密表单，提交成功后请点右侧「加密回写新密码」", false);
+        if (CFG.hasSavedSecret) {{
+          callBridge("fill_current_password", "", "", "");
+        }} else if (cnt > 0) {{
+          showMsg("已填入新密码（该号未保存旧密码，请手动补充旧密码后提交并加密回写）", false);
         }} else {{
           showMsg("未找到改密输入框，请先完成登录验证进入改密页", true);
         }}
       }};
-      shadow.getElementById("md_save_pw_db").onclick = () => {{
+      root.getElementById("md_save_pw_db").onclick = () => {{
         const v = pwBox.value.trim();
         if (!v) {{ showMsg("新密码不能为空", true); return; }}
         callBridge("save_password", v, "", "");
@@ -1499,12 +1877,12 @@ fn build_assistant_init_script(
         <button id="md_fill_alias" class="primary">⚡ 填入别名框</button>
         <button id="md_save_alias_db" class="success">💾 同步新主邮箱回库</button>
       `;
-      const alBox = shadow.getElementById("md_alias_val");
+      const alBox = root.getElementById("md_alias_val");
       if (alBox) alBox.value = initAlias;
-      shadow.getElementById("md_rand_alias").onclick = () => {{
+      root.getElementById("md_rand_alias").onclick = () => {{
         alBox.value = randomAliasPrefix();
       }};
-      shadow.getElementById("md_fill_alias").onclick = () => {{
+      root.getElementById("md_fill_alias").onclick = () => {{
         const raw = alBox.value.trim();
         const prefix = raw.includes("@") ? raw.split("@")[0] : raw;
         const target = findVisibleInput(['#AssociatedIdLive', 'input[name*="AssociatedId"]', 'input[id*="Alias"]']);
@@ -1515,7 +1893,7 @@ fn build_assistant_init_script(
           showMsg("请先点击页面上的「添加电子邮件」展开新别名输入框", true);
         }}
       }};
-      shadow.getElementById("md_save_alias_db").onclick = () => {{
+      root.getElementById("md_save_alias_db").onclick = () => {{
         let raw = alBox.value.trim();
         if (raw && !raw.includes("@")) raw = raw + "@outlook.com";
         if (!raw.includes("@")) {{ showMsg("请输入完整的新主别名邮箱", true); return; }}
@@ -1527,9 +1905,9 @@ fn build_assistant_init_script(
         <button id="md_fill_rec">📧 填辅助邮箱</button>
         <button id="md_sniff_2fa" class="success">🧬 提取页面 2FA 密钥/恢复码并回写</button>
       `;
-      const recBox = shadow.getElementById("md_rec_email");
+      const recBox = root.getElementById("md_rec_email");
       if (recBox) recBox.value = initRecEmail;
-      shadow.getElementById("md_fill_rec").onclick = () => {{
+      root.getElementById("md_fill_rec").onclick = () => {{
         const v = recBox.value.trim();
         if (!v) {{ showMsg("请先输入辅助邮箱地址", true); return; }}
         const target = findVisibleInput(['#EmailAddress', 'input[name="EmailAddress"]', 'input[type="email"]']);
@@ -1547,7 +1925,7 @@ fn build_assistant_init_script(
           }}
         }}
       }};
-      shadow.getElementById("md_sniff_2fa").onclick = () => {{
+      root.getElementById("md_sniff_2fa").onclick = () => {{
         const res = sniff2faAndRecovery();
         if (res.totp) sniffedTotpSecret = res.totp;
         if (!res.totp && !res.rec) {{
@@ -1560,40 +1938,24 @@ fn build_assistant_init_script(
       slot.innerHTML = `
         <button id="md_mark_unlocked" class="success">✅ 已完成人工解锁 · 重测恢复在线</button>
       `;
-      shadow.getElementById("md_mark_unlocked").onclick = () => {{
+      root.getElementById("md_mark_unlocked").onclick = () => {{
         showMsg("正在重测账号协议连通性并恢复状态…", false);
         callBridge("mark_unlocked", "", "", "");
       }};
     }}
 
-    window.__mdOnBridgeReply = function(res) {{
-      if (!res) return;
+    window.addEventListener(CFG.uiEvent, (ev) => {{
+      const res = ev && ev.detail;
+      if (!res || typeof res !== "object") return;
       showMsg(res.msg || (res.ok ? "操作成功" : "操作未完成"), !res.ok);
-      if (res.ok && res.newSecret) {{
-        CFG.password = res.newSecret;
+      if (res.ok && typeof res.hasSavedSecret === "boolean") {{
+        CFG.hasSavedSecret = res.hasSavedSecret;
       }}
       if (res.ok && res.newEmail) {{
         CFG.email = res.newEmail;
-        const emSpan = shadow.querySelector(".email");
-        if (emSpan) emSpan.textContent = res.newEmail;
+        if (emailEl) emailEl.textContent = res.newEmail;
       }}
-      if (res.ok && res.code) {{
-        const codeInput = findVisibleInput([
-          'input[name="otc"]',
-          '#iOttText',
-          'input[name="iOttText"]',
-          '#idTxtBx_SAOTCC_OTC',
-          'input[id*="OTC"]',
-          'input[id*="otc"]',
-          'input[autocomplete="one-time-code"]',
-          'input[type="tel"]',
-          'input[type="number"]'
-        ]);
-        if (codeInput) {{
-          setNativeInput(codeInput, res.code);
-        }}
-      }}
-    }};
+    }});
   }}
 
   if (document.readyState === "loading") {{

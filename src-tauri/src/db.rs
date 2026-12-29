@@ -705,6 +705,83 @@ impl Database {
             .normalized()
     }
 
+    pub fn load_account_recovery_emails(&self) -> HashMap<String, String> {
+        const ACCOUNT_RECOVERY_EMAILS_KEY: &str = "account_recovery_emails";
+        let raw = self
+            .get_setting::<HashMap<String, String>>(ACCOUNT_RECOVERY_EMAILS_KEY)
+            .ok()
+            .flatten()
+            .unwrap_or_default();
+        let mut cleaned = HashMap::with_capacity(raw.len());
+        for (k, v) in raw {
+            let key = k.trim().to_ascii_lowercase();
+            let val = v.trim();
+            if !key.is_empty() && !val.is_empty() {
+                cleaned.insert(key, val.to_string());
+            }
+        }
+        cleaned
+    }
+
+    pub fn save_account_recovery_emails(
+        &self,
+        map: &HashMap<String, String>,
+    ) -> Result<(), String> {
+        const ACCOUNT_RECOVERY_EMAILS_KEY: &str = "account_recovery_emails";
+        let mut cleaned = HashMap::with_capacity(map.len());
+        for (k, v) in map {
+            let key = k.trim().to_ascii_lowercase();
+            let val = v.trim();
+            if !key.is_empty() && !val.is_empty() {
+                cleaned.insert(key, val.to_string());
+            }
+        }
+        self.set_setting(ACCOUNT_RECOVERY_EMAILS_KEY, &cleaned)
+    }
+
+    pub fn migrate_account_recovery_email_key(&self, old_email: &str, new_email: &str) {
+        let old_key = old_email.trim().to_ascii_lowercase();
+        let new_key = new_email.trim().to_ascii_lowercase();
+        if old_key.is_empty() || new_key.is_empty() || old_key == new_key {
+            return;
+        }
+        let mut map = self.load_account_recovery_emails();
+        if let Some(rec) = map.remove(&old_key) {
+            if !rec.trim().is_empty() {
+                map.entry(new_key).or_insert(rec);
+            }
+            let _ = self.save_account_recovery_emails(&map);
+        }
+    }
+
+    pub fn get_account_recovery_email(&self, email: &str) -> Option<String> {
+        let key = email.trim().to_ascii_lowercase();
+        if key.is_empty() {
+            return None;
+        }
+        let map = self.load_account_recovery_emails();
+        if let Some(rec) = map.get(&key).map(|s| s.trim()).filter(|s| !s.is_empty()) {
+            return Some(rec.to_string());
+        }
+        let conn = self.read_conn().ok()?;
+        let mut stmt = conn
+            .prepare(
+                "SELECT COALESCE(note, '') FROM accounts
+                 WHERE LOWER(email) = ?1 AND TRIM(COALESCE(note, '')) <> ''
+                 ORDER BY id ASC",
+            )
+            .ok()?;
+        let notes = stmt
+            .query_map(params![&key], |r| r.get::<_, String>(0))
+            .ok()?;
+        for note in notes.flatten() {
+            if let Some(extracted) = extract_recovery_email_from_note(&note, &key) {
+                return Some(extracted);
+            }
+        }
+        None
+    }
+
     pub fn save_ui_preferences(&self, prefs: &UiPreferences) -> Result<(), String> {
         let norm = prefs.clone().normalized();
         self.set_setting("ui_preferences", &norm)
@@ -866,6 +943,7 @@ impl Database {
         let mut inserted = 0usize;
         let mut duplicates = 0usize;
         let mut updated = 0usize;
+        let mut renamed_email_pairs: Vec<(String, String)> = Vec::new();
         let mut conn = self.write_conn()?;
         let tx = conn.transaction().map_err(|e| e.to_string())?;
 
@@ -947,20 +1025,33 @@ impl Database {
 
             if let Some(eid) = existing_id {
                 let existing = self.read_account_by_id(&tx, eid)?;
-                if edit_target_id == Some(eid)
-                    && existing.email != acc.email
-                    && username.eq_ignore_ascii_case(&existing.email)
-                {
+                let is_explicit_edit = edit_target_id == Some(eid);
+                let email_renamed =
+                    is_explicit_edit && !existing.email.eq_ignore_ascii_case(&acc.email);
+                if email_renamed && username.eq_ignore_ascii_case(&existing.email) {
                     username = acc.email.clone();
                 }
-                let expected_totp = if acc.totp_secret.is_empty() {
+                let expected_totp = if is_explicit_edit {
+                    acc.totp_secret.trim().to_string()
+                } else if acc.totp_secret.is_empty() {
                     existing.totp_secret.clone()
                 } else {
                     acc.totp_secret.clone()
                 };
-                let expected_group = acc.group_id.or(existing.group_id);
-                let expected_proxy = acc.proxy_id.or(existing.proxy_id);
-                let expected_note = if acc.account_id.is_some() || !acc.note.trim().is_empty() {
+                let expected_group = if is_explicit_edit {
+                    acc.group_id
+                } else {
+                    acc.group_id.or(existing.group_id)
+                };
+                let expected_proxy = if is_explicit_edit {
+                    acc.proxy_id
+                } else {
+                    acc.proxy_id.or(existing.proxy_id)
+                };
+                let expected_note = if is_explicit_edit
+                    || acc.account_id.is_some()
+                    || !acc.note.trim().is_empty()
+                {
                     truncate_chars(acc.note.trim(), 240)
                 } else {
                     existing.note.clone()
@@ -1027,6 +1118,9 @@ impl Database {
                         ],
                     )
                     .map_err(|e| format!("更新邮箱账号配置失败: {e}"))?;
+                    if email_renamed {
+                        renamed_email_pairs.push((existing.email.clone(), acc.email.clone()));
+                    }
                     updated += 1;
                 }
                 continue;
@@ -1088,6 +1182,10 @@ impl Database {
             }
         }
         tx.commit().map_err(|e| e.to_string())?;
+        drop(conn);
+        for (old_email, new_email) in renamed_email_pairs {
+            self.migrate_account_recovery_email_key(&old_email, &new_email);
+        }
         Ok(AddAccountsResult {
             inserted,
             duplicates,
@@ -2039,7 +2137,21 @@ impl Database {
         let mut conn = self.write_conn()?;
         let tx = conn.transaction().map_err(|e| e.to_string())?;
         let mut deleted = 0usize;
+        let mut affected_emails: HashSet<String> = HashSet::new();
         for aid in &unique {
+            if let Ok(Some(em)) = tx
+                .query_row(
+                    "SELECT email FROM accounts WHERE id = ?1",
+                    params![aid],
+                    |r| r.get::<_, String>(0),
+                )
+                .optional()
+            {
+                let key = em.trim().to_ascii_lowercase();
+                if !key.is_empty() {
+                    affected_emails.insert(key);
+                }
+            }
             // 同步清理 FTS5 索引行
             tx.execute(
                 "DELETE FROM messages_fts WHERE rowid IN (SELECT id FROM messages WHERE account_id = ?1)",
@@ -2050,7 +2162,35 @@ impl Database {
                 .execute("DELETE FROM accounts WHERE id = ?1", params![aid])
                 .map_err(|e| e.to_string())?;
         }
+        let mut orphan_emails: Vec<String> = Vec::new();
+        for em in affected_emails {
+            let still_exists: bool = tx
+                .query_row(
+                    "SELECT 1 FROM accounts WHERE LOWER(email) = ?1 LIMIT 1",
+                    params![&em],
+                    |_| Ok(true),
+                )
+                .optional()
+                .map_err(|e| e.to_string())?
+                .unwrap_or(false);
+            if !still_exists {
+                orphan_emails.push(em);
+            }
+        }
         tx.commit().map_err(|e| e.to_string())?;
+        drop(conn);
+        if !orphan_emails.is_empty() {
+            let mut rec_map = self.load_account_recovery_emails();
+            let mut changed = false;
+            for em in orphan_emails {
+                if rec_map.remove(&em).is_some() {
+                    changed = true;
+                }
+            }
+            if changed {
+                let _ = self.save_account_recovery_emails(&rec_map);
+            }
+        }
         for aid in unique {
             let dir = eml_root.join(aid.to_string());
             if dir.is_dir() {
@@ -3501,7 +3641,7 @@ impl Database {
         include_hme: bool,
         include_cf: bool,
     ) -> Result<Vec<MailMessageSummary>, String> {
-        const LIKE_FALLBACK_RECENT_WINDOW: i64 = 3000;
+        const LIKE_FALLBACK_RECENT_WINDOW: i64 = 100_000;
         let escaped_like = format!(
             "%{}%",
             q.replace('\\', "\\\\").replace('%', "\\%").replace('_', "\\_")
@@ -3526,6 +3666,7 @@ impl Database {
                  OR mb.text_body LIKE ?1 ESCAPE '\\' COLLATE NOCASE
              )";
         if let Some(aid) = account_id {
+            // 检索特定账号时不设窗口截断上限，完整扫描该账号（或虚拟别名）全部历史邮件
             if let Some(alias_email) = Self::resolve_icloud_hme_alias_email(conn, aid) {
                 let alias_like = format!(
                     "%{}%",
@@ -3542,8 +3683,6 @@ impl Database {
                              OR LOWER(COALESCE(catch_all_recipient, '')) = ?3
                              OR recipients_json LIKE ?4 ESCAPE '\\' COLLATE NOCASE
                          )
-                         ORDER BY COALESCE(received_at, created_at) DESC, id DESC
-                         LIMIT {LIKE_FALLBACK_RECENT_WINDOW}
                      )
                      {select_body}
                      ORDER BY COALESCE(m.received_at, m.created_at) DESC, m.id DESC LIMIT ?5"
@@ -3577,8 +3716,6 @@ impl Database {
                 "WITH recent_msgs AS (
                      SELECT * FROM messages
                      WHERE account_id = ?2
-                     ORDER BY COALESCE(received_at, created_at) DESC, id DESC
-                     LIMIT {LIKE_FALLBACK_RECENT_WINDOW}
                  )
                  {select_body}
                  ORDER BY COALESCE(m.received_at, m.created_at) DESC, m.id DESC LIMIT ?3"
@@ -5090,6 +5227,7 @@ impl Database {
         }
         let conn = self.write_conn()?;
         let cur = self.read_account_by_id(&conn, account_id)?;
+        let old_email = cur.email.clone();
         let new_username = if cur.username.trim().is_empty()
             || cur.username.eq_ignore_ascii_case(&cur.email)
         {
@@ -5114,7 +5252,12 @@ impl Database {
             params![clean, new_username, merged_note, now, account_id],
         )
         .map_err(|e| format!("同步新主别名失败（可能已存在同名邮箱）: {e}"))?;
-        self.read_account_by_id(&conn, account_id)
+        let updated_acc = self.read_account_by_id(&conn, account_id)?;
+        drop(conn);
+        if !old_email.eq_ignore_ascii_case(&clean) {
+            self.migrate_account_recovery_email_key(&old_email, &clean);
+        }
+        Ok(updated_acc)
     }
 
     /// 仅加密更新账号密码（供微软网页改密后一键/自动加密回写本地库）
@@ -5404,8 +5547,114 @@ fn build_fts5_match_expr(raw: &str) -> Option<String> {
     Some(parts.join(" AND "))
 }
 
-/// 提取以命中关键词为中心的高可读纯文本摘要片段（自动折叠多余空白换行）
-fn build_centered_search_snippet(body: &str, subject: &str, query: &str, window_chars: usize) -> String {
+/// 从账号备注文本中提取合法辅助邮箱（支持 `辅助邮箱:xxx@yyy.com`、`辅助:xxx@yyy.com`、`recovery:xxx@yyy.com` 及中英文冒号与空格）
+fn extract_recovery_email_from_note(note: &str, primary_email: &str) -> Option<String> {
+    const PREFIXES: &[&str] = &[
+        "辅助邮箱",
+        "辅助邮",
+        "辅助",
+        "recovery_email",
+        "recovery email",
+        "recovery-email",
+        "recovery",
+    ];
+    if note.trim().is_empty() {
+        return None;
+    }
+    for (byte_idx, _) in note.char_indices() {
+        let rest = &note[byte_idx..];
+        for &prefix in PREFIXES {
+            if rest.len() < prefix.len() || !rest.is_char_boundary(prefix.len()) {
+                continue;
+            }
+            if !rest[..prefix.len()].eq_ignore_ascii_case(prefix) {
+                continue;
+            }
+            // 英文前缀需确保前一个字符不是 ASCII 字母数字，避免误匹配其他单词尾部
+            if prefix.is_ascii() && byte_idx > 0 {
+                if let Some(prev_ch) = note[..byte_idx].chars().next_back() {
+                    if prev_ch.is_ascii_alphanumeric() || prev_ch == '_' {
+                        continue;
+                    }
+                }
+            }
+            let after_prefix = rest[prefix.len()..].trim_start();
+            let after_colon = if let Some(s) = after_prefix.strip_prefix(':') {
+                s
+            } else if let Some(s) = after_prefix.strip_prefix('：') {
+                s
+            } else {
+                continue;
+            };
+            let candidate: String = after_colon
+                .trim_start()
+                .chars()
+                .take_while(|&c| {
+                    !c.is_whitespace()
+                        && !c.is_control()
+                        && !matches!(
+                            c,
+                            '|' | ';'
+                                | '；'
+                                | ','
+                                | '，'
+                                | '、'
+                                | ')'
+                                | '）'
+                                | ']'
+                                | '】'
+                                | '}'
+                                | '>'
+                                | '"'
+                                | '\''
+                        )
+                })
+                .collect();
+            let clean = candidate.trim_end_matches('.');
+            if is_valid_recovery_email_addr(clean) && !clean.eq_ignore_ascii_case(primary_email) {
+                return Some(clean.to_string());
+            }
+        }
+    }
+    None
+}
+
+fn is_valid_recovery_email_addr(candidate: &str) -> bool {
+    let s = candidate.trim();
+    if !(5..=254).contains(&s.len())
+        || s.chars().any(|c| c.is_whitespace() || c.is_control())
+    {
+        return false;
+    }
+    let Some((local, domain)) = s.split_once('@') else {
+        return false;
+    };
+    if local.is_empty()
+        || local.len() > 64
+        || domain.len() < 3
+        || domain.contains('@')
+        || !domain.contains('.')
+        || domain.starts_with('.')
+        || domain.ends_with('.')
+        || domain.contains("..")
+    {
+        return false;
+    }
+    domain
+        .split('.')
+        .all(|label| !label.is_empty() && !label.starts_with('-') && !label.ends_with('-'))
+}
+
+/// 提取以命中关键词为中心的高可读纯文本摘要片段（自动折叠多余空白换行，安全处理 Unicode 变长大小写转换）
+fn build_centered_search_snippet(
+    body: &str,
+    subject: &str,
+    query: &str,
+    window_chars: usize,
+) -> String {
+    if window_chars == 0 {
+        return String::new();
+    }
     let collapsed: String = body.split_whitespace().collect::<Vec<_>>().join(" ");
     let source = if collapsed.is_empty() {
         subject.trim()
@@ -5415,31 +5664,52 @@ fn build_centered_search_snippet(body: &str, subject: &str, query: &str, window_
     if source.is_empty() {
         return String::new();
     }
-    let q_first = query
-        .split_whitespace()
-        .next()
-        .unwrap_or(query)
-        .trim()
-        .to_lowercase();
     let chars: Vec<char> = source.chars().collect();
     if chars.len() <= window_chars {
         return source.to_string();
     }
-    if !q_first.is_empty() {
-        let lower_source = source.to_lowercase();
-        if let Some(byte_idx) = lower_source.find(&q_first) {
-            let char_idx = lower_source[..byte_idx].chars().count();
-            let half = window_chars / 2;
-            let start = char_idx.saturating_sub(half);
-            let end = (start + window_chars).min(chars.len());
-            let mut out: String = chars[start..end].iter().collect();
-            if start > 0 {
-                out = format!("…{out}");
+
+    let mut search_tokens: Vec<String> = query
+        .split_whitespace()
+        .map(|t| t.trim().to_lowercase())
+        .filter(|t| !t.is_empty())
+        .collect();
+    if search_tokens.is_empty() {
+        let fallback = query.trim().to_lowercase();
+        if !fallback.is_empty() {
+            search_tokens.push(fallback);
+        }
+    }
+
+    if !search_tokens.is_empty() {
+        // 逐字符构建 lower_source 并维护字节偏移 -> 原始字符下标映射，彻底避免 İ 等大小写展开导致的切片越界
+        let mut lower_source = String::with_capacity(source.len());
+        let mut byte_to_orig_char: Vec<usize> = Vec::with_capacity(source.len());
+        for (orig_idx, &ch) in chars.iter().enumerate() {
+            for lc in ch.to_lowercase() {
+                let prev_len = lower_source.len();
+                lower_source.push(lc);
+                let added_bytes = lower_source.len() - prev_len;
+                for _ in 0..added_bytes {
+                    byte_to_orig_char.push(orig_idx);
+                }
             }
-            if end < chars.len() {
-                out.push('…');
+        }
+        for tk in &search_tokens {
+            if let Some(byte_idx) = lower_source.find(tk.as_str()) {
+                let char_idx = byte_to_orig_char.get(byte_idx).copied().unwrap_or(0);
+                let half = window_chars / 2;
+                let start = char_idx.saturating_sub(half).min(chars.len());
+                let end = start.saturating_add(window_chars).min(chars.len());
+                let mut out: String = chars[start..end].iter().collect();
+                if start > 0 {
+                    out = format!("…{out}");
+                }
+                if end < chars.len() {
+                    out.push('…');
+                }
+                return out;
             }
-            return out;
         }
     }
     let head: String = chars[..window_chars].iter().collect();

@@ -84,6 +84,10 @@ export type ModalStackId = symbol | string;
 
 // 全局模态弹窗层级栈：确保多层叠放（如设置页/养护页/命令面板上方弹出 Confirm/Prompt 二级确认框）时，按 Esc 仅关闭最顶层弹窗，且前序弹窗退场卸载后新弹窗遮罩深度实时恢复
 const activeModalStack: ModalStackId[] = [];
+const modalStackContainerRefs = new Map<
+  ModalStackId,
+  React.RefObject<HTMLElement | null>
+>();
 const modalStackListeners = new Set<() => void>();
 
 function notifyModalStackListeners(): void {
@@ -95,6 +99,33 @@ function subscribeModalStack(cb: () => void): () => void {
   return () => {
     modalStackListeners.delete(cb);
   };
+}
+
+export function getActiveModalStackCount(): number {
+  return activeModalStack.length;
+}
+
+export function isElementInTopModal(el: HTMLElement | null): boolean {
+  if (!el || activeModalStack.length === 0) return false;
+  const topId = activeModalStack[activeModalStack.length - 1];
+  const topEl = modalStackContainerRefs.get(topId)?.current ?? null;
+  if (topEl) {
+    return topEl.contains(el);
+  }
+  for (let i = 0; i < activeModalStack.length - 1; i++) {
+    const lowerEl =
+      modalStackContainerRefs.get(activeModalStack[i])?.current ?? null;
+    if (lowerEl && lowerEl.contains(el)) {
+      return false;
+    }
+  }
+  const closestBackdrop = el.closest(".md-modal-backdrop");
+  if (!closestBackdrop) return false;
+  const allBackdrops = document.querySelectorAll(".md-modal-backdrop");
+  return (
+    allBackdrops.length > 0 &&
+    allBackdrops[allBackdrops.length - 1] === closestBackdrop
+  );
 }
 
 export function isTopModal(id: ModalStackId): boolean {
@@ -109,19 +140,24 @@ export const isTopMostModal = isTopModal;
 export function useRegisterTopModal(
   id: ModalStackId,
   enabled: boolean = true,
+  containerRef?: React.RefObject<HTMLElement | null>,
 ): void {
   useEffect(() => {
     if (!enabled) return;
     activeModalStack.push(id);
+    if (containerRef) {
+      modalStackContainerRefs.set(id, containerRef);
+    }
     notifyModalStackListeners();
     return () => {
       const idx = activeModalStack.lastIndexOf(id);
       if (idx >= 0) {
         activeModalStack.splice(idx, 1);
-        notifyModalStackListeners();
       }
+      modalStackContainerRefs.delete(id);
+      notifyModalStackListeners();
     };
-  }, [id, enabled]);
+  }, [id, enabled, containerRef]);
 }
 
 const MODAL_MAX_WIDTH_MAP: Record<string, number> = {
@@ -155,6 +191,7 @@ export const ModalShell: React.FC<{
   const isWarmup = Boolean(warmupCtx);
   const zIndexOverride = useContext(ModalZIndexOverrideContext);
   const effectiveZIndexClass = zIndexOverride || zIndexClass;
+  const backdropRef = useRef<HTMLDivElement | null>(null);
   const modalTokenRef = useRef<symbol | null>(null);
   if (!modalTokenRef.current) {
     modalTokenRef.current = Symbol("ModalShell");
@@ -191,7 +228,7 @@ export const ModalShell: React.FC<{
     };
   }, [isWarmup]);
 
-  useRegisterTopModal(modalTokenRef.current, !isWarmup);
+  useRegisterTopModal(modalTokenRef.current, !isWarmup, backdropRef);
 
   useEffect(() => {
     if (isWarmup || !onClose) return;
@@ -233,6 +270,7 @@ export const ModalShell: React.FC<{
 
   const modalNode = (
     <motion.div
+      ref={backdropRef}
       data-no-drag
       inert={!zIndexOverride && isAppLocked ? true : undefined}
       initial={{ opacity: 0 }}
@@ -1767,8 +1805,41 @@ export const UiSelect: React.FC<UiSelectProps> = ({
   align = "left",
 }) => {
   const [open, setOpen] = useState(false);
+  const [highlightedIndex, setHighlightedIndex] = useState<number>(-1);
+  const highlightedIndexRef = useRef<number>(-1);
   const triggerRef = useRef<HTMLButtonElement | null>(null);
   const menuRef = useRef<HTMLDivElement | null>(null);
+  const latestSelectRef = useRef<{
+    options: UiSelectOption[];
+    value: string;
+    onChange: (value: string) => void;
+  }>({ options, value, onChange });
+  latestSelectRef.current = { options, value, onChange };
+
+  const resolveDefaultHighlightIdx = useCallback(
+    (opts: UiSelectOption[], curVal: string): number => {
+      const matchedIdx = opts.findIndex(
+        (o) => o.value === curVal && !o.disabled,
+      );
+      if (matchedIdx >= 0) return matchedIdx;
+      return opts.findIndex((o) => !o.disabled);
+    },
+    [],
+  );
+
+  const updateHighlight = useCallback(
+    (nextIdx: number, shouldScroll = false) => {
+      highlightedIndexRef.current = nextIdx;
+      setHighlightedIndex(nextIdx);
+      if (shouldScroll && nextIdx >= 0) {
+        const itemEl = menuRef.current?.querySelector<HTMLElement>(
+          `[data-ui-select-idx="${nextIdx}"]`,
+        );
+        itemEl?.scrollIntoView({ block: "nearest" });
+      }
+    },
+    [],
+  );
   const [pos, setPos] = useState<{
     top?: number;
     bottom?: number;
@@ -1836,6 +1907,23 @@ export const UiSelect: React.FC<UiSelectProps> = ({
 
   useLayoutEffect(() => {
     if (!open) return;
+    const initIdx = resolveDefaultHighlightIdx(
+      latestSelectRef.current.options,
+      latestSelectRef.current.value,
+    );
+    updateHighlight(initIdx, true);
+  }, [open, resolveDefaultHighlightIdx, updateHighlight]);
+
+  useEffect(() => {
+    if (!open) return;
+    const cur = highlightedIndexRef.current;
+    if (cur < 0 || cur >= options.length || options[cur]?.disabled) {
+      updateHighlight(resolveDefaultHighlightIdx(options, value), true);
+    }
+  }, [open, options, resolveDefaultHighlightIdx, updateHighlight, value]);
+
+  useLayoutEffect(() => {
+    if (!open) return;
     updatePosition();
     const menuEl = menuRef.current;
     if (!menuEl || typeof ResizeObserver === "undefined") return;
@@ -1855,12 +1943,86 @@ export const UiSelect: React.FC<UiSelectProps> = ({
       if (menuRef.current?.contains(target)) return;
       setOpen(false);
     };
+    const findEdgeEnabledIdx = (
+      opts: UiSelectOption[],
+      fromStart: boolean,
+    ): number => {
+      if (fromStart) {
+        return opts.findIndex((o) => !o.disabled);
+      }
+      for (let i = opts.length - 1; i >= 0; i--) {
+        if (!opts[i].disabled) return i;
+      }
+      return -1;
+    };
+    const findSteppedEnabledIdx = (
+      opts: UiSelectOption[],
+      curIdx: number,
+      step: 1 | -1,
+    ): number => {
+      const len = opts.length;
+      if (len === 0) return -1;
+      if (curIdx < 0 || curIdx >= len) {
+        return findEdgeEnabledIdx(opts, step === 1);
+      }
+      for (let offset = 1; offset <= len; offset++) {
+        const candidate = (curIdx + step * offset + len) % len;
+        if (!opts[candidate].disabled) {
+          return candidate;
+        }
+      }
+      return -1;
+    };
     const onKey = (ev: KeyboardEvent) => {
+      const { options: curOpts, onChange: fireChange } =
+        latestSelectRef.current;
       if (ev.key === "Escape") {
         ev.preventDefault();
         ev.stopPropagation();
         ev.stopImmediatePropagation();
         setOpen(false);
+        triggerRef.current?.focus();
+        return;
+      }
+      if (ev.key === "Tab") {
+        setOpen(false);
+        return;
+      }
+      if (ev.key === "ArrowDown" || ev.key === "ArrowUp") {
+        ev.preventDefault();
+        ev.stopPropagation();
+        ev.stopImmediatePropagation();
+        const nextIdx = findSteppedEnabledIdx(
+          curOpts,
+          highlightedIndexRef.current,
+          ev.key === "ArrowDown" ? 1 : -1,
+        );
+        if (nextIdx >= 0) {
+          updateHighlight(nextIdx, true);
+        }
+        return;
+      }
+      if (ev.key === "Home" || ev.key === "End") {
+        ev.preventDefault();
+        ev.stopPropagation();
+        ev.stopImmediatePropagation();
+        const nextIdx = findEdgeEnabledIdx(curOpts, ev.key === "Home");
+        if (nextIdx >= 0) {
+          updateHighlight(nextIdx, true);
+        }
+        return;
+      }
+      if (ev.key === "Enter" || ev.key === " ") {
+        ev.preventDefault();
+        ev.stopPropagation();
+        ev.stopImmediatePropagation();
+        const curIdx = highlightedIndexRef.current;
+        const targetOpt = curIdx >= 0 ? curOpts[curIdx] : undefined;
+        if (targetOpt && !targetOpt.disabled) {
+          fireChange(targetOpt.value);
+          setOpen(false);
+          triggerRef.current?.focus();
+        }
       }
     };
     const onResize = () => {
@@ -1923,7 +2085,7 @@ export const UiSelect: React.FC<UiSelectProps> = ({
       window.removeEventListener("maildesk-app-locked", closeSelect);
       window.removeEventListener("maildesk-iframe-pointerdown", closeSelect);
     };
-  }, [open, updatePosition]);
+  }, [open, updateHighlight, updatePosition]);
 
   const padCls =
     size === "sm" ? "px-2.5 py-1 text-xs" : "px-3 py-1.5 text-xs";
@@ -1934,6 +2096,19 @@ export const UiSelect: React.FC<UiSelectProps> = ({
         ref={triggerRef}
         type="button"
         disabled={disabled}
+        aria-haspopup="listbox"
+        aria-expanded={open}
+        onKeyDown={(e) => {
+          if (disabled || open) return;
+          if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+            e.preventDefault();
+            e.stopPropagation();
+            const nextPos = computePosition();
+            if (nextPos) setPos(nextPos);
+            updateHighlight(resolveDefaultHighlightIdx(options, value));
+            setOpen(true);
+          }
+        }}
         onClick={(e) => {
           e.stopPropagation();
           if (disabled) return;
@@ -1942,6 +2117,7 @@ export const UiSelect: React.FC<UiSelectProps> = ({
           } else {
             const nextPos = computePosition();
             if (nextPos) setPos(nextPos);
+            updateHighlight(resolveDefaultHighlightIdx(options, value));
             setOpen(true);
           }
         }}
@@ -2020,24 +2196,44 @@ export const UiSelect: React.FC<UiSelectProps> = ({
                     暂无可选项
                   </div>
                 ) : (
-                  <div className="space-y-0.5">
-                    {options.map((opt) => {
+                  <div role="listbox" className="space-y-0.5">
+                    {options.map((opt, idx) => {
                       const active = opt.value === value;
+                      const isHighlighted =
+                        !opt.disabled && idx === highlightedIndex;
                       return (
                         <button
                           key={opt.value}
                           type="button"
+                          role="option"
+                          aria-selected={active}
+                          data-ui-select-idx={idx}
                           disabled={opt.disabled}
+                          onMouseEnter={() => {
+                            if (
+                              !opt.disabled &&
+                              highlightedIndexRef.current !== idx
+                            ) {
+                              updateHighlight(idx);
+                            }
+                          }}
                           onClick={(e) => {
                             e.stopPropagation();
                             if (opt.disabled) return;
                             onChange(opt.value);
                             setOpen(false);
+                            triggerRef.current?.focus();
                           }}
                           className={`flex w-full items-center justify-between gap-2.5 rounded-xl px-2.5 py-1.5 text-left transition ${
                             active
-                              ? "md-active-pill border font-semibold text-slate-900 dark:text-white"
-                              : "border border-transparent text-slate-700 dark:text-slate-200 hover:bg-slate-100/85 dark:hover:bg-white/[0.07]"
+                              ? `md-active-pill border font-semibold text-slate-900 dark:text-white ${
+                                  isHighlighted
+                                    ? "ring-1 ring-[var(--md-accent-border)]"
+                                    : ""
+                                }`
+                              : isHighlighted
+                                ? "border border-slate-200/75 dark:border-white/10 bg-slate-100/90 dark:bg-white/[0.08] text-slate-900 dark:text-white"
+                                : "border border-transparent text-slate-700 dark:text-slate-200 hover:bg-slate-100/85 dark:hover:bg-white/[0.07]"
                           } ${
                             opt.disabled
                               ? "opacity-40 cursor-not-allowed"
@@ -2593,11 +2789,13 @@ export const DeleteMessagesModal: React.FC<{
   onClose,
 }) => {
   useLocale();
+  const rootRef = useRef<HTMLDivElement | null>(null);
   const [deleteRemote, setDeleteRemote] = useState(false);
   const [skipTombstone, setSkipTombstone] = useState(initialSkipTombstone);
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
+      if (e.isComposing || e.keyCode === 229) return;
       if (
         busy ||
         document.documentElement.getAttribute("data-app-locked") === "1"
@@ -2605,6 +2803,9 @@ export const DeleteMessagesModal: React.FC<{
         return;
       }
       if (e.key === "Enter") {
+        // 仅当自身位于全局模态栈最顶层且无展开中的下拉菜单时才响应回车确认，避免顶层叠有二次确认框时误触删信
+        if (!isElementInTopModal(rootRef.current)) return;
+        if (document.querySelector("[data-ui-select-idx]")) return;
         if (
           e.target instanceof HTMLElement &&
           e.target.closest(
@@ -2627,7 +2828,10 @@ export const DeleteMessagesModal: React.FC<{
       maxWidthClass="max-w-md"
       zIndexClass="z-[72]"
     >
-      <div className="flex items-center justify-between border-b border-slate-200/70 dark:border-white/[0.08] px-5 py-3.5">
+      <div
+        ref={rootRef}
+        className="flex items-center justify-between border-b border-slate-200/70 dark:border-white/[0.08] px-5 py-3.5"
+      >
         <div className="flex items-center gap-2">
           <span className="flex h-7 w-7 items-center justify-center rounded-xl bg-red-500/12 text-red-600 dark:text-red-400">
             <Trash2 className="h-4 w-4" />

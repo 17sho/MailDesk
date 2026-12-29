@@ -191,6 +191,8 @@ export const CloudflareTempMailModal: React.FC<CloudflareTempMailModalProps> = (
   const [savingConfig, setSavingConfig] = useState<boolean>(false);
   const [probingConfig, setProbingConfig] = useState<boolean>(false);
   const configHydratedRef = useRef<boolean>(Boolean(cachedCfSnapshot));
+  const prefixHydratedRef = useRef<boolean>(false);
+  const prefixTouchedByUserRef = useRef<boolean>(false);
 
   // ======================== 批量产号 & 导入 JWT 状态 ========================
   const initialCount = Math.max(1, Math.min(50, Number(defaultBatchCount) || 5));
@@ -260,10 +262,16 @@ export const CloudflareTempMailModal: React.FC<CloudflareTempMailModalProps> = (
         if (prev && cfg.availableDomains.includes(prev)) return prev;
         return cfg.defaultDomain || cfg.availableDomains[0] || prev || "";
       });
-      setNamePrefixDraft((prev) => {
-        if (prev) return prev;
-        return cfg.enablePrefix ? cfg.defaultPrefix || "" : "";
-      });
+      // 首次水合或用户在配置页主动保存配置（forceAll === true）时无条件同步默认前缀策略；
+      // 后台静默刷新快照（forceAll === false 且已完成首次水合）时保留用户当前输入（包括手动清空的纯随机草稿）
+      if (
+        forceAll ||
+        (!prefixHydratedRef.current && !prefixTouchedByUserRef.current)
+      ) {
+        setNamePrefixDraft(cfg.enablePrefix ? cfg.defaultPrefix || "" : "");
+        prefixHydratedRef.current = true;
+        prefixTouchedByUserRef.current = false;
+      }
     },
     [],
   );
@@ -943,7 +951,11 @@ export const CloudflareTempMailModal: React.FC<CloudflareTempMailModalProps> = (
                   </label>
                   <input
                     value={namePrefixDraft}
-                    onChange={(e) => setNamePrefixDraft(e.target.value)}
+                    onChange={(e) => {
+                      prefixHydratedRef.current = true;
+                      prefixTouchedByUserRef.current = true;
+                      setNamePrefixDraft(e.target.value);
+                    }}
                     placeholder="留空纯随机"
                     className="md-input w-full rounded-xl border border-slate-200 dark:border-white/12 bg-white dark:bg-white/[0.05] px-2.5 py-1.5 font-mono text-slate-900 dark:text-white"
                   />

@@ -75,11 +75,18 @@ pub fn render_mail_merge_template(tpl: &str, row: &MailMergeRecipientRow) -> Str
     out
 }
 
-#[derive(Clone, Default)]
+#[derive(Clone)]
 pub(crate) struct McpHttpHub {
     sse_sessions:
         std::sync::Arc<Mutex<HashMap<String, tokio::sync::mpsc::UnboundedSender<String>>>>,
     mcp_sessions: std::sync::Arc<Mutex<std::collections::VecDeque<String>>>,
+    sse_sem: std::sync::Arc<tokio::sync::Semaphore>,
+}
+
+impl Default for McpHttpHub {
+    fn default() -> Self {
+        Self::new()
+    }
 }
 
 impl McpHttpHub {
@@ -87,7 +94,14 @@ impl McpHttpHub {
         Self {
             sse_sessions: std::sync::Arc::new(Mutex::new(HashMap::new())),
             mcp_sessions: std::sync::Arc::new(Mutex::new(std::collections::VecDeque::new())),
+            sse_sem: std::sync::Arc::new(tokio::sync::Semaphore::new(MAX_SSE_CONCURRENT_STREAMS)),
         }
+    }
+
+    pub(crate) fn try_acquire_sse_permit(
+        &self,
+    ) -> Result<tokio::sync::OwnedSemaphorePermit, tokio::sync::TryAcquireError> {
+        self.sse_sem.clone().try_acquire_owned()
     }
 
     pub(crate) fn clear(&self) {
@@ -295,8 +309,13 @@ impl LocalApiController {
                             let req_app = app_c.clone();
                             let conn_stop_rx = stop_rx.clone();
                             tokio::spawn(async move {
-                                let _permit = permit;
-                                let _ = handle_http_connection(stream, req_app, conn_stop_rx).await;
+                                let _ = handle_http_connection(
+                                    stream,
+                                    req_app,
+                                    conn_stop_rx,
+                                    Some(permit),
+                                )
+                                .await;
                             });
                         }
                     }
@@ -306,8 +325,20 @@ impl LocalApiController {
     }
 }
 
+pub(crate) const MAX_HEADER_BYTES: usize = 32 * 1024;
 pub(crate) const MAX_LOCAL_API_BODY_BYTES: usize = 32 * 1024 * 1024;
+pub(crate) const MAX_SSE_CONCURRENT_STREAMS: usize = 16;
 const BODY_READ_IDLE_TIMEOUT: Duration = Duration::from_secs(20);
+const SSE_WRITE_TIMEOUT: Duration = Duration::from_secs(10);
+
+#[derive(Debug)]
+pub(crate) struct ParsedHttpHead {
+    pub(crate) method: String,
+    pub(crate) path: String,
+    pub(crate) query: HashMap<String, String>,
+    pub(crate) headers: HashMap<String, String>,
+    pub(crate) prefetched_body: Vec<u8>,
+}
 
 #[derive(Debug)]
 pub(crate) struct ParsedHttpReq {
@@ -318,19 +349,36 @@ pub(crate) struct ParsedHttpReq {
     pub(crate) body: Vec<u8>,
 }
 
+#[derive(Debug)]
+pub(crate) enum HttpReadError {
+    Closed,
+    BadRequest(String),
+    PayloadTooLarge(String),
+}
+
+impl HttpReadError {
+    #[cfg_attr(not(test), allow(dead_code))]
+    fn into_message(self) -> String {
+        match self {
+            HttpReadError::Closed => "连接已关闭".to_string(),
+            HttpReadError::BadRequest(msg) | HttpReadError::PayloadTooLarge(msg) => msg,
+        }
+    }
+}
+
 async fn read_more_with_idle_timeout(
     stream: &mut TcpStream,
     dst: &mut Vec<u8>,
     idle_timeout: Duration,
     err_on_eof: &str,
-) -> Result<(), String> {
+) -> Result<(), HttpReadError> {
     let mut tmp = [0u8; 32 * 1024];
     let n = tokio::time::timeout(idle_timeout, stream.read(&mut tmp))
         .await
-        .map_err(|_| "读取请求体超时".to_string())?
-        .map_err(|e| e.to_string())?;
+        .map_err(|_| HttpReadError::BadRequest("读取请求体超时".to_string()))?
+        .map_err(|e| HttpReadError::BadRequest(e.to_string()))?;
     if n == 0 {
-        return Err(err_on_eof.to_string());
+        return Err(HttpReadError::BadRequest(err_on_eof.to_string()));
     }
     dst.extend_from_slice(&tmp[..n]);
     Ok(())
@@ -339,7 +387,7 @@ async fn read_more_with_idle_timeout(
 async fn decode_chunked_http_body(
     stream: &mut TcpStream,
     mut raw_buf: Vec<u8>,
-) -> Result<Vec<u8>, String> {
+) -> Result<Vec<u8>, HttpReadError> {
     let mut cursor = 0usize;
     let mut decoded = Vec::new();
 
@@ -349,7 +397,7 @@ async fn decode_chunked_http_body(
                 break pos;
             }
             if raw_buf.len().saturating_sub(cursor) > 1024 {
-                return Err("分块传输头部行过长".to_string());
+                return Err(HttpReadError::BadRequest("分块传输头部行过长".to_string()));
             }
             read_more_with_idle_timeout(
                 stream,
@@ -361,13 +409,15 @@ async fn decode_chunked_http_body(
         };
         let line_bytes = &raw_buf[cursor..cursor + line_rel_end];
         let line_str = std::str::from_utf8(line_bytes)
-            .map_err(|_| "分块传输长度包含非 UTF-8 字符".to_string())?;
+            .map_err(|_| HttpReadError::BadRequest("分块传输长度包含非 UTF-8 字符".to_string()))?;
         let size_hex = line_str.split(';').next().unwrap_or("").trim();
         if size_hex.is_empty() {
-            return Err("分块传输缺少十六进制块大小".to_string());
+            return Err(HttpReadError::BadRequest(
+                "分块传输缺少十六进制块大小".to_string(),
+            ));
         }
         let chunk_size = usize::from_str_radix(size_hex, 16)
-            .map_err(|_| format!("无效的 chunked 分块大小: {size_hex}"))?;
+            .map_err(|_| HttpReadError::BadRequest(format!("无效的 chunked 分块大小: {size_hex}")))?;
         cursor += line_rel_end + 2;
 
         if chunk_size == 0 {
@@ -380,7 +430,9 @@ async fn decode_chunked_http_body(
                     break;
                 }
                 if tail.len() > 16 * 1024 {
-                    return Err("分块传输 Trailer 头部超过 16 KB 上限".to_string());
+                    return Err(HttpReadError::BadRequest(
+                        "分块传输 Trailer 头部超过 16 KB 上限".to_string(),
+                    ));
                 }
                 read_more_with_idle_timeout(
                     stream,
@@ -399,7 +451,9 @@ async fn decode_chunked_http_body(
             .map(|tot| tot > MAX_LOCAL_API_BODY_BYTES)
             .unwrap_or(true)
         {
-            return Err("请求体超过 32 MiB 安全上限".to_string());
+            return Err(HttpReadError::PayloadTooLarge(
+                "请求体超过 32 MiB 安全上限".to_string(),
+            ));
         }
 
         while raw_buf.len().saturating_sub(cursor) < chunk_size + 2 {
@@ -412,7 +466,9 @@ async fn decode_chunked_http_body(
             .await?;
         }
         if &raw_buf[cursor + chunk_size..cursor + chunk_size + 2] != b"\r\n" {
-            return Err("分块传输数据块末尾缺少 CRLF".to_string());
+            return Err(HttpReadError::BadRequest(
+                "分块传输数据块末尾缺少 CRLF".to_string(),
+            ));
         }
         decoded.extend_from_slice(&raw_buf[cursor..cursor + chunk_size]);
         cursor += chunk_size + 2;
@@ -426,29 +482,47 @@ async fn decode_chunked_http_body(
     Ok(decoded)
 }
 
-pub(crate) async fn read_http_request(stream: &mut TcpStream) -> Result<ParsedHttpReq, String> {
+/// 第一阶段：仅读取并解析 HTTP 请求行与请求头（到 `\r\n\r\n` 为止，上限 `MAX_HEADER_BYTES`），保留预读的起始正文切片
+pub(crate) async fn read_http_head(stream: &mut TcpStream) -> Result<ParsedHttpHead, HttpReadError> {
     let mut buf = Vec::with_capacity(4096);
     let mut header_end = None;
     let header_deadline = tokio::time::Instant::now() + Duration::from_secs(12);
 
     while header_end.is_none() {
-        if buf.len() > 32 * 1024 {
-            return Err("请求头超出 32 KB 上限".to_string());
+        if buf.len() > MAX_HEADER_BYTES {
+            return Err(HttpReadError::PayloadTooLarge(
+                "请求头超出 32 KB 上限".to_string(),
+            ));
         }
         let mut tmp = [0u8; 4096];
         let remain = header_deadline.saturating_duration_since(tokio::time::Instant::now());
         if remain.is_zero() {
-            return Err("读取请求头超时".to_string());
+            return Err(HttpReadError::BadRequest("读取请求头超时".to_string()));
         }
         let n = tokio::time::timeout(remain, stream.read(&mut tmp))
             .await
-            .map_err(|_| "读取请求超时".to_string())?
-            .map_err(|e| e.to_string())?;
+            .map_err(|_| HttpReadError::BadRequest("读取请求超时".to_string()))?
+            .map_err(|e| HttpReadError::BadRequest(e.to_string()))?;
         if n == 0 {
-            return Err("连接已关闭".to_string());
+            return Err(if buf.is_empty() {
+                HttpReadError::Closed
+            } else {
+                HttpReadError::BadRequest("请求头未完整结束连接即关闭".to_string())
+            });
         }
         buf.extend_from_slice(&tmp[..n]);
         header_end = buf.windows(4).position(|w| w == b"\r\n\r\n");
+        if let Some(idx) = header_end {
+            if idx > MAX_HEADER_BYTES {
+                return Err(HttpReadError::PayloadTooLarge(
+                    "请求头超出 32 KB 上限".to_string(),
+                ));
+            }
+        } else if buf.len() > MAX_HEADER_BYTES {
+            return Err(HttpReadError::PayloadTooLarge(
+                "请求头超出 32 KB 上限".to_string(),
+            ));
+        }
     }
 
     let hdr_idx = header_end.unwrap();
@@ -466,55 +540,6 @@ pub(crate) async fn read_http_request(stream: &mut TcpStream) -> Result<ParsedHt
         }
     }
 
-    let body_start = hdr_idx + 4;
-    let initial_body = buf[body_start..].to_vec();
-    let is_chunked = headers
-        .get("transfer-encoding")
-        .map(|v| {
-            v.split(',')
-                .any(|tok| tok.trim().eq_ignore_ascii_case("chunked"))
-        })
-        .unwrap_or(false);
-
-    let body = if is_chunked {
-        decode_chunked_http_body(stream, initial_body).await?
-    } else {
-        let content_len: usize = match headers.get("content-length") {
-            Some(raw_cl) => raw_cl
-                .trim()
-                .parse::<usize>()
-                .map_err(|_| "无效的 Content-Length 请求头".to_string())?,
-            None => 0,
-        };
-        if content_len > MAX_LOCAL_API_BODY_BYTES {
-            return Err("请求体超过 32 MiB 安全上限".to_string());
-        }
-        let mut body = initial_body;
-        if content_len > body.len() {
-            body.reserve((content_len - body.len()).min(256 * 1024));
-        }
-        while body.len() < content_len {
-            let mut tmp = [0u8; 32 * 1024];
-            let n = tokio::time::timeout(BODY_READ_IDLE_TIMEOUT, stream.read(&mut tmp))
-                .await
-                .map_err(|_| "读取请求体超时".to_string())?
-                .map_err(|e| e.to_string())?;
-            if n == 0 {
-                break;
-            }
-            body.extend_from_slice(&tmp[..n]);
-        }
-        if body.len() < content_len {
-            return Err(format!(
-                "请求体流提前截断：声明 Content-Length 为 {} 字节，实际仅收到 {} 字节",
-                content_len,
-                body.len()
-            ));
-        }
-        body.truncate(content_len);
-        body
-    };
-
     let (path, query_str) = match raw_target.split_once('?') {
         Some((p, q)) => (p.to_string(), q),
         None => (raw_target.to_string(), ""),
@@ -524,13 +549,88 @@ pub(crate) async fn read_http_request(stream: &mut TcpStream) -> Result<ParsedHt
         query.insert(k.into_owned(), v.into_owned());
     }
 
-    Ok(ParsedHttpReq {
+    let body_start = hdr_idx + 4;
+    let prefetched_body = buf[body_start..].to_vec();
+
+    Ok(ParsedHttpHead {
         method,
         path,
         query,
         headers,
+        prefetched_body,
+    })
+}
+
+/// 第二阶段：仅在 Origin / Token / 隐私锁屏校验全部通过后，才按 `Content-Length` 或 `chunked` 读取剩余请求体（上限 32 MiB）
+pub(crate) async fn read_http_body_remainder(
+    stream: &mut TcpStream,
+    head: ParsedHttpHead,
+) -> Result<ParsedHttpReq, HttpReadError> {
+    let is_chunked = head
+        .headers
+        .get("transfer-encoding")
+        .map(|v| {
+            v.split(',')
+                .any(|tok| tok.trim().eq_ignore_ascii_case("chunked"))
+        })
+        .unwrap_or(false);
+
+    let body = if is_chunked {
+        decode_chunked_http_body(stream, head.prefetched_body).await?
+    } else {
+        let content_len: usize = match head.headers.get("content-length") {
+            Some(raw_cl) => raw_cl
+                .trim()
+                .parse::<usize>()
+                .map_err(|_| HttpReadError::BadRequest("无效的 Content-Length 请求头".to_string()))?,
+            None => 0,
+        };
+        if content_len > MAX_LOCAL_API_BODY_BYTES {
+            return Err(HttpReadError::PayloadTooLarge(
+                "请求体超过 32 MiB 安全上限".to_string(),
+            ));
+        }
+        let mut body = head.prefetched_body;
+        if content_len > body.len() {
+            body.reserve((content_len - body.len()).min(256 * 1024));
+        }
+        while body.len() < content_len {
+            let mut tmp = [0u8; 32 * 1024];
+            let n = tokio::time::timeout(BODY_READ_IDLE_TIMEOUT, stream.read(&mut tmp))
+                .await
+                .map_err(|_| HttpReadError::BadRequest("读取请求体超时".to_string()))?
+                .map_err(|e| HttpReadError::BadRequest(e.to_string()))?;
+            if n == 0 {
+                break;
+            }
+            body.extend_from_slice(&tmp[..n]);
+        }
+        if body.len() < content_len {
+            return Err(HttpReadError::BadRequest(format!(
+                "请求体流提前截断：声明 Content-Length 为 {} 字节，实际仅收到 {} 字节",
+                content_len,
+                body.len()
+            )));
+        }
+        body.truncate(content_len);
+        body
+    };
+
+    Ok(ParsedHttpReq {
+        method: head.method,
+        path: head.path,
+        query: head.query,
+        headers: head.headers,
         body,
     })
+}
+
+#[cfg_attr(not(test), allow(dead_code))]
+pub(crate) async fn read_http_request(stream: &mut TcpStream) -> Result<ParsedHttpReq, String> {
+    let head = read_http_head(stream).await.map_err(|e| e.into_message())?;
+    read_http_body_remainder(stream, head)
+        .await
+        .map_err(|e| e.into_message())
 }
 
 pub(crate) fn is_trusted_loopback_origin(origin: &str) -> bool {
@@ -642,8 +742,11 @@ async fn write_http_response_with_headers(
         403 => "Forbidden",
         404 => "Not Found",
         405 => "Method Not Allowed",
+        413 => "Payload Too Large",
         423 => "Locked",
+        431 => "Request Header Fields Too Large",
         500 => "Internal Server Error",
+        503 => "Too Many SSE Streams",
         _ => "OK",
     };
     let cors_headers = build_cors_header_block(req_origin);
@@ -759,7 +862,43 @@ pub(crate) fn is_mcp_http_path(path: &str) -> bool {
     matches!(path, "/mcp" | "/mcp/" | "/mcp/sse" | "/mcp/messages")
 }
 
+async fn write_sse_frame_with_timeout(
+    stream: &mut TcpStream,
+    bytes: &[u8],
+) -> Result<(), String> {
+    tokio::time::timeout(SSE_WRITE_TIMEOUT, async {
+        stream.write_all(bytes).await?;
+        stream.flush().await
+    })
+    .await
+    .map_err(|_| "SSE 客户端写入超时".to_string())?
+    .map_err(|e| e.to_string())
+}
+
+fn build_body_error_payload(path: &str, prefetched_body: &[u8], status_code: u16, msg: &str) -> Value {
+    if path.starts_with("/mcp") {
+        let id = extract_jsonrpc_id_from_body(prefetched_body);
+        json!({
+            "jsonrpc": "2.0",
+            "id": id,
+            "ok": false,
+            "status": status_code,
+            "error": {
+                "code": -32600,
+                "message": msg
+            }
+        })
+    } else {
+        json!({
+            "ok": false,
+            "status": status_code,
+            "error": msg
+        })
+    }
+}
+
 /// 处理 MCP 双 HTTP 传输协议：Streamable HTTP (`/mcp`) 与 Legacy HTTP+SSE (`/mcp/sse` + `/mcp/messages`)
+#[allow(clippy::too_many_arguments)]
 pub(crate) async fn dispatch_mcp_http_route(
     stream: &mut TcpStream,
     req: &ParsedHttpReq,
@@ -768,6 +907,7 @@ pub(crate) async fn dispatch_mcp_http_route(
     engine: &crate::mcp::McpEngine,
     hub: &McpHttpHub,
     mut stop_rx: watch::Receiver<bool>,
+    mut conn_permit: Option<tokio::sync::OwnedSemaphorePermit>,
 ) -> Result<(), String> {
     match (req.method.as_str(), req.path.as_str()) {
         // ======================== Streamable HTTP (/mcp) ========================
@@ -808,6 +948,23 @@ pub(crate) async fn dispatch_mcp_http_route(
                 .map(|a| a.to_ascii_lowercase().contains("text/event-stream"))
                 .unwrap_or(false);
             if wants_sse {
+                let Ok(_sse_permit) = hub.try_acquire_sse_permit() else {
+                    let res = write_json_response(
+                        stream,
+                        503,
+                        json!({
+                            "ok": false,
+                            "error": "Too Many SSE Streams: 已达到最大并发 SSE 长连接上限 (16)"
+                        }),
+                        origin_opt,
+                    )
+                    .await;
+                    let _ = stream.shutdown().await;
+                    return res;
+                };
+                // 升级进入 SSE 长连接后立即释放主请求池短连接槽位，避免长挂起流饿死短请求
+                drop(conn_permit.take());
+
                 let sid = hub.resolve_or_create_session(
                     req.headers.get("mcp-session-id").map(|s| s.as_str()),
                 );
@@ -815,11 +972,7 @@ pub(crate) async fn dispatch_mcp_http_route(
                 let head = format!(
                     "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nCache-Control: no-cache\r\nConnection: keep-alive\r\nMcp-Session-Id: {sid}\r\n{cors_headers}\r\n: connected\n\n"
                 );
-                stream
-                    .write_all(head.as_bytes())
-                    .await
-                    .map_err(|e| e.to_string())?;
-                let _ = stream.flush().await;
+                write_sse_frame_with_timeout(stream, head.as_bytes()).await?;
 
                 let mut ticker = tokio::time::interval(Duration::from_secs(15));
                 ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
@@ -840,10 +993,7 @@ pub(crate) async fn dispatch_mcp_http_route(
                             }
                         }
                         _ = ticker.tick() => {
-                            if stream.write_all(b": keep-alive\n\n").await.is_err() {
-                                break;
-                            }
-                            if stream.flush().await.is_err() {
+                            if write_sse_frame_with_timeout(stream, b": keep-alive\n\n").await.is_err() {
                                 break;
                             }
                         }
@@ -881,6 +1031,23 @@ pub(crate) async fn dispatch_mcp_http_route(
 
         // ======================== Legacy HTTP+SSE (/mcp/sse + /mcp/messages) ========================
         ("GET", "/mcp/sse") => {
+            let Ok(_sse_permit) = hub.try_acquire_sse_permit() else {
+                let res = write_json_response(
+                    stream,
+                    503,
+                    json!({
+                        "ok": false,
+                        "error": "Too Many SSE Streams: 已达到最大并发 SSE 长连接上限 (16)"
+                    }),
+                    origin_opt,
+                )
+                .await;
+                let _ = stream.shutdown().await;
+                return res;
+            };
+            // 升级进入 SSE 长连接后立即释放主请求池短连接槽位，使 16 个 SSE 流绝不饿死 POST /mcp/messages 或 /api/v1/*
+            drop(conn_permit.take());
+
             let (sid, mut rx) = hub.register_sse_session();
             let _guard = SseSessionDropGuard {
                 hub: hub.clone(),
@@ -892,11 +1059,7 @@ pub(crate) async fn dispatch_mcp_http_route(
             let first_frame = format!(
                 "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nCache-Control: no-cache\r\nConnection: keep-alive\r\nMcp-Session-Id: {sid}\r\n{cors_headers}\r\nevent: endpoint\ndata: /mcp/messages?sessionId={sid}&token={encoded_tok}\n\n"
             );
-            stream
-                .write_all(first_frame.as_bytes())
-                .await
-                .map_err(|e| e.to_string())?;
-            let _ = stream.flush().await;
+            write_sse_frame_with_timeout(stream, first_frame.as_bytes()).await?;
 
             let mut ticker = tokio::time::interval(Duration::from_secs(15));
             ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
@@ -916,10 +1079,7 @@ pub(crate) async fn dispatch_mcp_http_route(
                             Some(json_line) => {
                                 let clean_line = json_line.replace(['\r', '\n'], "");
                                 let frame = format!("event: message\ndata: {clean_line}\n\n");
-                                if stream.write_all(frame.as_bytes()).await.is_err() {
-                                    break;
-                                }
-                                if stream.flush().await.is_err() {
+                                if write_sse_frame_with_timeout(stream, frame.as_bytes()).await.is_err() {
                                     break;
                                 }
                             }
@@ -932,10 +1092,7 @@ pub(crate) async fn dispatch_mcp_http_route(
                         }
                     }
                     _ = ticker.tick() => {
-                        if stream.write_all(b": keep-alive\n\n").await.is_err() {
-                            break;
-                        }
-                        if stream.flush().await.is_err() {
+                        if write_sse_frame_with_timeout(stream, b": keep-alive\n\n").await.is_err() {
                             break;
                         }
                     }
@@ -1013,7 +1170,7 @@ pub(crate) async fn dispatch_mcp_http_route(
     }
 }
 
-/// 供无窗口真实环回 TCP 集成测试复用的同源 MCP HTTP/SSE 连接处理器（完整覆盖 Origin 校验、OPTIONS 预检、Token 常量时间鉴权、423 锁屏拦截与 MCP 路由）
+/// 供无窗口真实环回 TCP 集成测试复用的同源 MCP HTTP/SSE 连接处理器（完整覆盖请求头前置 Origin 校验、OPTIONS 预检、Token 常量时间鉴权、423 锁屏零正文分配拦截与独立 SSE 槽位路由）
 #[cfg(test)]
 pub(crate) async fn handle_mcp_http_connection_for_test(
     mut stream: TcpStream,
@@ -1023,26 +1180,38 @@ pub(crate) async fn handle_mcp_http_connection_for_test(
     is_locked: bool,
     stop_rx: watch::Receiver<bool>,
 ) -> Result<(), String> {
-    let req = match read_http_request(&mut stream).await {
-        Ok(r) => r,
-        Err(e) => {
-            if e != "连接已关闭" {
-                let _ = write_json_response(
-                    &mut stream,
-                    400,
-                    json!({ "ok": false, "error": e }),
-                    None,
-                )
-                .await;
-            }
-            return Err(e);
+    let head = match read_http_head(&mut stream).await {
+        Ok(h) => h,
+        Err(HttpReadError::Closed) => return Err("连接已关闭".to_string()),
+        Err(HttpReadError::PayloadTooLarge(msg)) => {
+            let _ = write_json_response(
+                &mut stream,
+                413,
+                json!({ "ok": false, "error": msg }),
+                None,
+            )
+            .await;
+            let _ = stream.shutdown().await;
+            return Err(msg);
+        }
+        Err(HttpReadError::BadRequest(msg)) => {
+            let _ = write_json_response(
+                &mut stream,
+                400,
+                json!({ "ok": false, "error": msg }),
+                None,
+            )
+            .await;
+            let _ = stream.shutdown().await;
+            return Err(msg);
         }
     };
-    let origin_header = req.headers.get("origin").cloned();
+
+    let origin_header = head.headers.get("origin").cloned();
     let origin_opt = origin_header.as_deref();
     if let Some(orig) = origin_opt {
         if !is_trusted_loopback_origin(orig) {
-            return write_http_response(
+            let res = write_http_response(
                 &mut stream,
                 403,
                 "application/json; charset=utf-8",
@@ -1050,31 +1219,61 @@ pub(crate) async fn handle_mcp_http_connection_for_test(
                 None,
             )
             .await;
+            let _ = stream.shutdown().await;
+            return res;
         }
     }
-    if req.method == "OPTIONS" {
-        return write_http_response(&mut stream, 204, "text/plain", b"", origin_opt).await;
+    if head.method == "OPTIONS" {
+        let res = write_http_response(&mut stream, 204, "text/plain", b"", origin_opt).await;
+        let _ = stream.shutdown().await;
+        return res;
     }
 
-    let provided_token = req
+    let provided_token = head
         .headers
         .get("authorization")
         .and_then(|h| h.strip_prefix("Bearer ").or_else(|| h.strip_prefix("bearer ")))
         .map(str::trim)
-        .or_else(|| req.headers.get("x-maildesk-token").map(|s| s.as_str()))
-        .or_else(|| req.query.get("token").map(|s| s.as_str()))
+        .or_else(|| head.headers.get("x-maildesk-token").map(|s| s.as_str()))
+        .or_else(|| head.query.get("token").map(|s| s.as_str()))
         .unwrap_or("");
 
     if !constant_time_token_eq(provided_token, expected_token.trim()) {
-        let payload = build_unauthorized_api_response(req.path.as_str(), &req.body);
-        return write_json_response(&mut stream, 401, payload, origin_opt).await;
+        let payload = build_unauthorized_api_response(head.path.as_str(), &head.prefetched_body);
+        let res = write_json_response(&mut stream, 401, payload, origin_opt).await;
+        let _ = stream.shutdown().await;
+        return res;
     }
 
     if is_locked {
-        let (status_code, payload) =
-            build_locked_api_response_with_body(req.method.as_str(), req.path.as_str(), &req.body);
-        return write_json_response(&mut stream, status_code, payload, origin_opt).await;
+        let (status_code, payload) = build_locked_api_response_with_body(
+            head.method.as_str(),
+            head.path.as_str(),
+            &head.prefetched_body,
+        );
+        let res = write_json_response(&mut stream, status_code, payload, origin_opt).await;
+        let _ = stream.shutdown().await;
+        return res;
     }
+
+    let path_snapshot = head.path.clone();
+    let prefetched_snapshot = head.prefetched_body.clone();
+    let req = match read_http_body_remainder(&mut stream, head).await {
+        Ok(r) => r,
+        Err(HttpReadError::Closed) => return Err("连接已关闭".to_string()),
+        Err(HttpReadError::PayloadTooLarge(msg)) => {
+            let payload = build_body_error_payload(&path_snapshot, &prefetched_snapshot, 413, &msg);
+            let _ = write_json_response(&mut stream, 413, payload, origin_opt).await;
+            let _ = stream.shutdown().await;
+            return Err(msg);
+        }
+        Err(HttpReadError::BadRequest(msg)) => {
+            let payload = build_body_error_payload(&path_snapshot, &prefetched_snapshot, 400, &msg);
+            let _ = write_json_response(&mut stream, 400, payload, origin_opt).await;
+            let _ = stream.shutdown().await;
+            return Err(msg);
+        }
+    };
 
     if is_mcp_http_path(&req.path) {
         return dispatch_mcp_http_route(
@@ -1085,12 +1284,23 @@ pub(crate) async fn handle_mcp_http_connection_for_test(
             &engine,
             &hub,
             stop_rx,
+            None,
         )
         .await;
     }
 
     if req.method == "POST" && req.path == "/api/v1/tool" {
         return dispatch_rest_tool_call(&mut stream, &req, origin_opt, &engine).await;
+    }
+
+    if req.method == "GET" && req.path == "/api/v1/health" {
+        return write_json_response(
+            &mut stream,
+            200,
+            json!({ "ok": true, "locked": false }),
+            origin_opt,
+        )
+        .await;
     }
 
     write_json_response(
@@ -1182,28 +1392,40 @@ async fn handle_http_connection(
     mut stream: TcpStream,
     app: AppHandle,
     stop_rx: watch::Receiver<bool>,
+    conn_permit: Option<tokio::sync::OwnedSemaphorePermit>,
 ) -> Result<(), String> {
-    let req = match read_http_request(&mut stream).await {
-        Ok(r) => r,
-        Err(e) => {
-            if e != "连接已关闭" {
-                let _ = write_json_response(
-                    &mut stream,
-                    400,
-                    json!({ "ok": false, "error": e }),
-                    None,
-                )
-                .await;
-            }
-            return Err(e);
+    let head = match read_http_head(&mut stream).await {
+        Ok(h) => h,
+        Err(HttpReadError::Closed) => return Err("连接已关闭".to_string()),
+        Err(HttpReadError::PayloadTooLarge(msg)) => {
+            let _ = write_json_response(
+                &mut stream,
+                413,
+                json!({ "ok": false, "error": msg }),
+                None,
+            )
+            .await;
+            let _ = stream.shutdown().await;
+            return Err(msg);
+        }
+        Err(HttpReadError::BadRequest(msg)) => {
+            let _ = write_json_response(
+                &mut stream,
+                400,
+                json!({ "ok": false, "error": msg }),
+                None,
+            )
+            .await;
+            let _ = stream.shutdown().await;
+            return Err(msg);
         }
     };
-    let origin_header = req.headers.get("origin").cloned();
+    let origin_header = head.headers.get("origin").cloned();
     let origin_opt = origin_header.as_deref();
-    // 若请求携带浏览器 Origin 头但非本机环回来源，直接拒绝跨域探测（不影响无 Origin 头的 Python/curl/Node 脚本）
+    // 若请求携带浏览器 Origin 头但非本机环回来源，在读取正文前直接拒绝跨域探测（0 正文字节分配拦截）
     if let Some(orig) = origin_opt {
         if !is_trusted_loopback_origin(orig) {
-            return write_http_response(
+            let res = write_http_response(
                 &mut stream,
                 403,
                 "application/json; charset=utf-8",
@@ -1211,43 +1433,75 @@ async fn handle_http_connection(
                 None,
             )
             .await;
+            let _ = stream.shutdown().await;
+            return res;
         }
     }
-    if req.method == "OPTIONS" {
-        return write_http_response(&mut stream, 204, "text/plain", b"", origin_opt).await;
+    if head.method == "OPTIONS" {
+        let res = write_http_response(&mut stream, 204, "text/plain", b"", origin_opt).await;
+        let _ = stream.shutdown().await;
+        return res;
     }
 
     let Some(st) = app.try_state::<AppState>() else {
-        return write_json_response(
+        let res = write_json_response(
             &mut stream,
             500,
             json!({ "ok": false, "error": "Application state unavailable" }),
             origin_opt,
         )
         .await;
+        let _ = stream.shutdown().await;
+        return res;
     };
     let ent = st.db.load_enterprise_settings();
     let expected_token = ent.local_api_token.trim();
 
-    let provided_token = req
+    let provided_token = head
         .headers
         .get("authorization")
         .and_then(|h| h.strip_prefix("Bearer ").or_else(|| h.strip_prefix("bearer ")))
         .map(str::trim)
-        .or_else(|| req.headers.get("x-maildesk-token").map(|s| s.as_str()))
-        .or_else(|| req.query.get("token").map(|s| s.as_str()))
+        .or_else(|| head.headers.get("x-maildesk-token").map(|s| s.as_str()))
+        .or_else(|| head.query.get("token").map(|s| s.as_str()))
         .unwrap_or("");
 
     if !constant_time_token_eq(provided_token, expected_token) {
-        let payload = build_unauthorized_api_response(req.path.as_str(), &req.body);
-        return write_json_response(&mut stream, 401, payload, origin_opt).await;
+        let payload = build_unauthorized_api_response(head.path.as_str(), &head.prefetched_body);
+        let res = write_json_response(&mut stream, 401, payload, origin_opt).await;
+        let _ = stream.shutdown().await;
+        return res;
     }
 
     if st.is_effectively_locked() {
-        let (status_code, payload) =
-            build_locked_api_response_with_body(req.method.as_str(), req.path.as_str(), &req.body);
-        return write_json_response(&mut stream, status_code, payload, origin_opt).await;
+        let (status_code, payload) = build_locked_api_response_with_body(
+            head.method.as_str(),
+            head.path.as_str(),
+            &head.prefetched_body,
+        );
+        let res = write_json_response(&mut stream, status_code, payload, origin_opt).await;
+        let _ = stream.shutdown().await;
+        return res;
     }
+
+    let path_snapshot = head.path.clone();
+    let prefetched_snapshot = head.prefetched_body.clone();
+    let req = match read_http_body_remainder(&mut stream, head).await {
+        Ok(r) => r,
+        Err(HttpReadError::Closed) => return Err("连接已关闭".to_string()),
+        Err(HttpReadError::PayloadTooLarge(msg)) => {
+            let payload = build_body_error_payload(&path_snapshot, &prefetched_snapshot, 413, &msg);
+            let _ = write_json_response(&mut stream, 413, payload, origin_opt).await;
+            let _ = stream.shutdown().await;
+            return Err(msg);
+        }
+        Err(HttpReadError::BadRequest(msg)) => {
+            let payload = build_body_error_payload(&path_snapshot, &prefetched_snapshot, 400, &msg);
+            let _ = write_json_response(&mut stream, 400, payload, origin_opt).await;
+            let _ = stream.shutdown().await;
+            return Err(msg);
+        }
+    };
 
     if is_mcp_http_path(&req.path) {
         let mcp_engine = crate::mcp::McpEngine::from_app(app.clone());
@@ -1260,6 +1514,7 @@ async fn handle_http_connection(
             &mcp_engine,
             &hub,
             stop_rx,
+            conn_permit,
         )
         .await;
     }

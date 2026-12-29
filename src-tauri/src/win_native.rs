@@ -117,63 +117,163 @@ pub fn acquire_single_instance_or_wake(
     }
 }
 
+#[cfg_attr(not(unix), allow(dead_code))]
+const UNIX_DIRECT_INSTANCE_SOCK_NAME: &str = ".maildesk-instance.sock";
+#[cfg_attr(not(unix), allow(dead_code))]
+const UNIX_INSTANCE_PID_FILE_NAME: &str = ".maildesk-instance.pid";
+#[cfg_attr(not(unix), allow(dead_code))]
+const MAX_UNIX_DIRECT_SUN_PATH_BYTES: usize = 92;
+
+#[cfg_attr(not(unix), allow(dead_code))]
+fn is_writable_runtime_dir(dir: &Path) -> bool {
+    use std::fs::OpenOptions;
+    use std::sync::atomic::{AtomicU64, Ordering};
+
+    if !dir.is_dir() {
+        return false;
+    }
+    static PROBE_SEQ: AtomicU64 = AtomicU64::new(1);
+    let seq = PROBE_SEQ.fetch_add(1, Ordering::Relaxed);
+    let probe_path = dir.join(format!(".maildesk-sock-probe-{}-{seq}", std::process::id()));
+    let writable = OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&probe_path)
+        .is_ok();
+    if writable {
+        let _ = std::fs::remove_file(&probe_path);
+    }
+    writable
+}
+
+/// 计算 Unix 单实例唤醒 Domain Socket 路径：
+/// - 若 `data_dir.join(".maildesk-instance.sock")` 字节长度 `<= 92`，直接使用该路径；
+/// - 若 `> 92` 字节（防止深层目录超出 macOS 104 字节 / Linux 108 字节 `sockaddr_un.sun_path` 上限），
+///   对规范化后的 `data_dir` 字符串计算 `Sha256` 前 12 位十六进制摘要，优先落到可写的 `$XDG_RUNTIME_DIR/maildesk-{hash12}.sock`，
+///   否则回退到 `std::env::temp_dir().join("maildesk-{hash12}.sock")`。
+#[cfg_attr(not(unix), allow(dead_code))]
+pub(crate) fn resolve_unix_wakeup_socket_path(data_dir: &Path) -> PathBuf {
+    use sha2::{Digest, Sha256};
+
+    let direct = data_dir.join(UNIX_DIRECT_INSTANCE_SOCK_NAME);
+    if direct.as_os_str().as_encoded_bytes().len() <= MAX_UNIX_DIRECT_SUN_PATH_BYTES {
+        return direct;
+    }
+
+    let canonical = std::fs::canonicalize(data_dir).unwrap_or_else(|_| data_dir.to_path_buf());
+    let norm_str = {
+        let raw = canonical.to_string_lossy();
+        let trimmed = raw.trim_end_matches(['/', '\\']);
+        if trimmed.is_empty() {
+            raw.into_owned()
+        } else {
+            trimmed.to_string()
+        }
+    };
+    let digest = Sha256::digest(norm_str.as_bytes());
+    let hash12 = hex::encode(&digest[..6]);
+    let sock_name = format!("maildesk-{hash12}.sock");
+
+    if let Some(xdg_dir) = std::env::var_os("XDG_RUNTIME_DIR")
+        .filter(|v| !v.is_empty())
+        .map(PathBuf::from)
+    {
+        if is_writable_runtime_dir(&xdg_dir) {
+            let candidate = xdg_dir.join(&sock_name);
+            if candidate.as_os_str().as_encoded_bytes().len() <= 102 {
+                return candidate;
+            }
+        }
+    }
+
+    std::env::temp_dir().join(sock_name)
+}
+
+#[cfg(unix)]
+fn notify_existing_unix_instance(
+    sock_path: &Path,
+    data_dir: &Path,
+    cli_eml: Option<&Path>,
+) -> bool {
+    use std::io::Write;
+    use std::os::unix::net::UnixStream;
+    use std::time::Duration;
+
+    let Ok(mut stream) = UnixStream::connect(sock_path) else {
+        return false;
+    };
+    let _ = stream.set_write_timeout(Some(Duration::from_millis(800)));
+    if let Some(eml_path) = cli_eml {
+        let ipc_file = data_dir.join(".pending-open-eml.txt");
+        let _ = std::fs::write(&ipc_file, eml_path.to_string_lossy().as_bytes());
+    }
+    if stream.write_all(b"WAKE\n").is_err() {
+        return false;
+    }
+    let _ = stream.flush();
+    true
+}
+
+#[cfg(unix)]
+fn is_unix_pid_alive(pid: u32) -> bool {
+    if pid == 0 {
+        return false;
+    }
+    std::process::Command::new("/bin/kill")
+        .args(["-0", &pid.to_string()])
+        .status()
+        .map(|s| s.success())
+        .unwrap_or(false)
+}
+
 #[cfg(unix)]
 pub fn acquire_single_instance_or_wake(
     root: &Path,
     cli_eml: Option<&Path>,
 ) -> SingleInstanceAcquire {
-    use std::io::Write;
-    use std::os::unix::net::{UnixListener, UnixStream};
-    use std::time::Duration;
+    use std::os::unix::net::UnixListener;
 
-    let sock_path = root.join(".maildesk-wake.sock");
-    let lock_path = root.join(".maildesk.instance.lock");
+    let sock_path = resolve_unix_wakeup_socket_path(root);
+    let pid_path = root.join(UNIX_INSTANCE_PID_FILE_NAME);
     let my_pid = std::process::id();
 
-    if let Ok(mut stream) = UnixStream::connect(&sock_path) {
-        let _ = stream.set_write_timeout(Some(Duration::from_millis(800)));
-        if let Some(eml_path) = cli_eml {
-            let ipc_file = root.join(".pending-open-eml.txt");
-            let _ = std::fs::write(&ipc_file, eml_path.to_string_lossy().as_bytes());
-        }
-        let _ = stream.write_all(b"WAKE\n");
-        let _ = stream.flush();
+    if notify_existing_unix_instance(&sock_path, root, cli_eml) {
         return SingleInstanceAcquire::ForwardedToExisting;
     }
 
-    // 连接失败：无旧实例或上次异常崩溃残留死 socket，先清理再绑定主实例监听套接字
-    let _ = std::fs::remove_file(&sock_path);
+    let previous_pid = std::fs::read_to_string(&pid_path)
+        .ok()
+        .and_then(|s| s.trim().parse::<u32>().ok());
+
+    // 旧 socket 存在但无法连接（陈旧残留 socket）时，安全清理残留 socket 文件后重新 bind 并记录当前 PID
+    if let Ok(meta) = std::fs::symlink_metadata(&sock_path) {
+        if !meta.is_dir() {
+            let _ = std::fs::remove_file(&sock_path);
+        }
+    }
+    if let Some(parent) = sock_path.parent() {
+        let _ = std::fs::create_dir_all(parent);
+    }
+
     match UnixListener::bind(&sock_path) {
         Ok(listener) => {
             use std::os::unix::fs::PermissionsExt;
             let _ = std::fs::set_permissions(&sock_path, std::fs::Permissions::from_mode(0o600));
-            let _ = std::fs::write(&lock_path, format!("{my_pid}\n"));
+            let _ = std::fs::write(&pid_path, format!("{my_pid}\n"));
             SingleInstanceAcquire::Primary(Some(WakeEventToken { listener }))
         }
         Err(_) => {
-            // 极端路径超长或特殊文件系统不支持 Unix Domain Socket 时优雅回退 PID 锁检测
-            if let Ok(existing) = std::fs::read_to_string(&lock_path) {
-                if let Ok(old_pid) = existing.trim().parse::<u32>() {
-                    if old_pid > 0 && old_pid != my_pid {
-                        let alive = std::process::Command::new("/bin/kill")
-                            .args(["-0", &old_pid.to_string()])
-                            .status()
-                            .map(|s| s.success())
-                            .unwrap_or(false);
-                        if alive {
-                            if let Some(eml_path) = cli_eml {
-                                let ipc_file = root.join(".pending-open-eml.txt");
-                                let _ = std::fs::write(
-                                    &ipc_file,
-                                    eml_path.to_string_lossy().as_bytes(),
-                                );
-                            }
-                            return SingleInstanceAcquire::ForwardedToExisting;
-                        }
+            // 特殊文件系统不支持 Unix Domain Socket 时回退校验 .maildesk-instance.pid 中的存活进程
+            if let Some(old_pid) = previous_pid.filter(|&p| p > 0 && p != my_pid) {
+                if is_unix_pid_alive(old_pid) {
+                    if let Some(eml_path) = cli_eml {
+                        let ipc_file = root.join(".pending-open-eml.txt");
+                        let _ = std::fs::write(&ipc_file, eml_path.to_string_lossy().as_bytes());
                     }
+                    return SingleInstanceAcquire::ForwardedToExisting;
                 }
             }
-            let _ = std::fs::write(&lock_path, format!("{my_pid}\n"));
+            let _ = std::fs::write(&pid_path, format!("{my_pid}\n"));
             SingleInstanceAcquire::Primary(None)
         }
     }
@@ -192,11 +292,12 @@ pub fn release_single_instance_lock(_root: &Path) {}
 
 #[cfg(not(windows))]
 pub fn release_single_instance_lock(root: &Path) {
-    let lock_path = root.join(".maildesk.instance.lock");
-    if let Ok(existing) = std::fs::read_to_string(&lock_path) {
+    let pid_path = root.join(UNIX_INSTANCE_PID_FILE_NAME);
+    if let Ok(existing) = std::fs::read_to_string(&pid_path) {
         if existing.trim().parse::<u32>().ok() == Some(std::process::id()) {
-            let _ = std::fs::remove_file(&lock_path);
-            let _ = std::fs::remove_file(root.join(".maildesk-wake.sock"));
+            let _ = std::fs::remove_file(&pid_path);
+            let sock_path = resolve_unix_wakeup_socket_path(root);
+            let _ = std::fs::remove_file(sock_path);
         }
     }
 }
@@ -241,9 +342,30 @@ where
                 match listener.accept() {
                     Ok((mut stream, _)) => {
                         let _ = stream.set_read_timeout(Some(Duration::from_millis(500)));
-                        let mut buf = [0u8; 64];
-                        let _ = stream.read(&mut buf);
-                        on_wake();
+                        let mut buf = [0u8; 16];
+                        let mut filled = 0usize;
+                        while filled < buf.len() {
+                            match stream.read(&mut buf[filled..]) {
+                                Ok(0) => break,
+                                Ok(n) => {
+                                    filled += n;
+                                    if filled >= 4
+                                        && (buf[..filled].starts_with(b"WAKE")
+                                            || buf[..filled].contains(&b'\n'))
+                                    {
+                                        break;
+                                    }
+                                }
+                                Err(ref e) if e.kind() == std::io::ErrorKind::Interrupted => {
+                                    continue;
+                                }
+                                Err(_) => break,
+                            }
+                        }
+                        // 仅当收到以 b"WAKE" 开头的合法唤醒魔数时才触发主窗口置顶唤醒，忽略空探测连接
+                        if filled >= 4 && buf[..filled].starts_with(b"WAKE") {
+                            on_wake();
+                        }
                     }
                     Err(_) => {
                         std::thread::sleep(Duration::from_millis(250));

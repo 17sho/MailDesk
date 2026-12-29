@@ -19,11 +19,13 @@ const TRACKING_PIXEL_URI: &str =
 
 struct MailRegexes {
     code_4_8: Regex,
+    hyphenated_otp: Regex,
     alphanum_otp_cue: Regex,
     email_span: Regex,
     url_span: Regex,
     otp_context_cue: Regex,
     false_code_word_before: Regex,
+    phone_or_tel_before: Regex,
     us_zip_state_before: Regex,
     unsafe_regex: Regex,
     web_forbidden_blocks: Vec<Regex>,
@@ -49,6 +51,7 @@ fn regexes() -> &'static MailRegexes {
     static RE: OnceLock<MailRegexes> = OnceLock::new();
     RE.get_or_init(|| MailRegexes {
         code_4_8: Regex::new(r"\b\d{4,8}\b").unwrap(),
+        hyphenated_otp: Regex::new(r"\b(?:\d{3}-\d{3}|\d{4}-\d{4})\b").unwrap(),
         alphanum_otp_cue: Regex::new(
             r"(?i)(?:验证码|校验码|动态码|确认码|安全码|激活码|认证码|code|otp|passcode|pin)\s*(?:为|是|is|:|：)?\s*([A-Z0-9]{5,8})\b",
         )
@@ -56,11 +59,15 @@ fn regexes() -> &'static MailRegexes {
         email_span: Regex::new(r"(?i)[a-z0-9._%+-]+@[a-z0-9.-]+\.[a-z]{2,}").unwrap(),
         url_span: Regex::new(r#"(?i)https?://[^\s<>"')）\]]+"#).unwrap(),
         otp_context_cue: Regex::new(
-            r"(?i)(?:验证码|校验码|动态码|确认码|安全码|激活码|认证码|识别码|口令|\b(?:verification|verify|otp|passcode|one-time|2fa|mfa|totp|security\s+code|login\s+code|sign-in\s+code|confirmation\s+code|auth(?:entication)?\s+code|access\s+code|reset\s+code|recovery\s+code|your\s+code|code\s+is|pin\s+code)\b|(?:^|[^a-z])code\s*[:：])",
+            r"(?i)(?:验证码|校验码|动态码|确认码|安全码|激活码|认证码|识别码|口令|\b(?:verification|verify|otp|passcode|one-time|2fa|mfa|totp|security\s+code|login\s+code|sign-in\s+code|confirmation\s+code|auth(?:entication)?\s+code|access\s+code|reset\s+code|recovery\s+code|your\s+code|code\s+is|pin\s+code|your\s+pin|pin\s+is|one-time\s+pin)\b|(?:^|[^a-z])(?:code|pin)\s*[:：])",
         )
         .unwrap(),
         false_code_word_before: Regex::new(
             r"(?i)(?:zip|postal|area|country|error|status|port|rfc|iso|©|\(c\)|copyright)\s*[:#-]?\s*$",
+        )
+        .unwrap(),
+        phone_or_tel_before: Regex::new(
+            r"(?i)(?:tel|telephone|phone|mobile|fax|call|hotline|电话|手机|座机|固话|传真|客服|热线)\s*[:#-]?\s*$|\(\d{2,4}\)\s*$",
         )
         .unwrap(),
         us_zip_state_before: Regex::new(
@@ -328,6 +335,55 @@ pub fn validate_custom_regex(pattern: &str) -> Result<Option<Regex>, String> {
         .map_err(|e| format!("自定义正则格式不正确: {e}"))
 }
 
+/// 检查紧邻 `-` 前是否为单个独立 ASCII 字母前缀（如 Google `G-582910`、`V-123456`），
+/// 严格排除多字母订单号 `ORD-123456`、UUID `a1b2-123456`、下划线标识符 `id_v-123456` 等非验证码前缀。
+fn has_single_ascii_alpha_dash_prefix(before_match: &str) -> bool {
+    let Some(before_dash) = before_match.strip_suffix('-') else {
+        return false;
+    };
+    let mut rev = before_dash.chars().rev();
+    let Some(prefix_ch) = rev.next() else {
+        return false;
+    };
+    if !prefix_ch.is_ascii_alphabetic() {
+        return false;
+    }
+    match rev.next() {
+        Some(prev) => {
+            !(prev.is_ascii_alphanumeric() || matches!(prev, '-' | '_' | '/' | '.'))
+        }
+        None => true,
+    }
+}
+
+/// 判断紧贴英文半角冒号 `:` 的前置上下文是否属于时间 (`10:24`)、IP 端口 (`127.0.0.1:8080`)、
+/// 域名端口 (`imap.example.com:9930`) 或 IPv6 (`fe80:abcd:4829` / `::4829`)；
+/// 对汉字、独立字母标签或空白（如 `验证码:4829`、`Code:4829`、`PIN:7391`）返回 `false` 予以放行。
+fn is_disallowed_colon_prefix(before_match: &str) -> bool {
+    let Some(before_colon) = before_match.strip_suffix(':') else {
+        return true;
+    };
+    let Some(prev_ch) = before_colon.chars().next_back() else {
+        return true;
+    };
+    if prev_ch.is_ascii_digit() || prev_ch == ':' {
+        return true;
+    }
+    let before_token = before_colon.trim_end_matches(|c: char| c.is_ascii_alphanumeric());
+    if before_token.ends_with(':') {
+        return true;
+    }
+    if prev_ch.is_ascii_alphabetic()
+        && before_token
+            .strip_suffix('.')
+            .and_then(|s| s.chars().next_back())
+            .map_or(false, |c| c.is_ascii_alphanumeric())
+    {
+        return true;
+    }
+    false
+}
+
 pub fn extract_matches(
     text: &str,
     keywords: &[String],
@@ -397,15 +453,28 @@ pub fn extract_matches(
             let prev_char = sample[..s].chars().next_back();
             let next_char = sample[e..].chars().next();
 
-            // 紧贴连字符/斜杠/冒号/井号/货币符/小数点/艾特符（日期 2026-12-23、时间 10:24、色值 #123456、金额、邮箱）
-            if matches!(
-                prev_char,
-                Some('#' | '$' | '¥' | '€' | '-' | '/' | ':' | '.' | '@' | '+')
-            ) {
-                continue;
-            }
             if matches!(next_char, Some('-' | '/' | ':' | '@' | '%')) {
                 continue;
+            }
+            // 紧贴井号/货币符/斜杠/小数点/艾特符/加号一律剔除；
+            // 紧贴 '-' 仅放行 5~8 位带单字母前缀验证码（如 Google G-582910 -> 582910）；
+            // 紧贴 ':' 仅拒绝数字/多段冒号/域名端口（如 10:24、127.0.0.1:8080），放行 验证码:4829 / Code:4829 / PIN:7391。
+            let mut is_single_alpha_prefix = false;
+            match prev_char {
+                Some('#' | '$' | '¥' | '€' | '/' | '.' | '@' | '+') => continue,
+                Some('-') => {
+                    if val.len() >= 5 && has_single_ascii_alpha_dash_prefix(&sample[..s]) {
+                        is_single_alpha_prefix = true;
+                    } else {
+                        continue;
+                    }
+                }
+                Some(':') => {
+                    if is_disallowed_colon_prefix(&sample[..s]) {
+                        continue;
+                    }
+                }
+                _ => {}
             }
 
             let before_window: String = sample[..s]
@@ -418,6 +487,12 @@ pub fn extract_matches(
                 .collect();
             let after_window: String = sample[e..].chars().take(24).collect();
             let after_trim_low = after_window.trim_start().to_lowercase();
+            let after_same_line_low = after_window
+                .split('\n')
+                .next()
+                .unwrap_or("")
+                .trim_start()
+                .to_lowercase();
             let before_low = before_window.to_lowercase();
 
             // 剔除后接单位/日期词（如 2026年、12月、24px、500mb）
@@ -437,16 +512,19 @@ pub fn extract_matches(
             }
 
             // 剔除版权年份、邮编、州缩写（CA 94043 / WA 98052）、著名页脚街道门牌号（1600 Amphitheatre）
+            let is_footer_corp_year = !is_single_alpha_prefix
+                && val.len() == 4
+                && (after_same_line_low.starts_with("google")
+                    || after_same_line_low.starts_with("llc")
+                    || after_same_line_low.starts_with("inc")
+                    || after_same_line_low.starts_with("all rights"));
             if re_set.false_code_word_before.is_match(&before_window)
                 || re_set.us_zip_state_before.is_match(&before_window)
                 || before_low.contains("©")
                 || before_low.contains("copyright")
-                || after_trim_low.starts_with("amphitheatre")
-                || after_trim_low.starts_with("microsoft way")
-                || after_trim_low.starts_with("google")
-                || after_trim_low.starts_with("llc")
-                || after_trim_low.starts_with("inc")
-                || after_trim_low.starts_with("all rights")
+                || after_same_line_low.starts_with("amphitheatre")
+                || after_same_line_low.starts_with("microsoft way")
+                || is_footer_corp_year
             {
                 continue;
             }
@@ -480,6 +558,73 @@ pub fn extract_matches(
             }
 
             scored_candidates.push((min_cue_dist, s, val.to_string()));
+        }
+
+        // 支持连字符分段数字验证码（如 123-456 -> 123456、1234-5678 -> 12345678），排除电话号码与日期分段
+        for m in re_set.hyphenated_otp.find_iter(&sample) {
+            let s = m.start();
+            let e = m.end();
+            if overlaps_excluded(s, e) {
+                continue;
+            }
+            let prev_char = sample[..s].chars().next_back();
+            let next_char = sample[e..].chars().next();
+            if matches!(
+                prev_char,
+                Some('#' | '$' | '¥' | '€' | '-' | '/' | '.' | '@' | '+')
+            ) || matches!(next_char, Some('-' | '/' | ':' | '@' | '%'))
+            {
+                continue;
+            }
+            if prev_char == Some(':') && is_disallowed_colon_prefix(&sample[..s]) {
+                continue;
+            }
+
+            let before_window: String = sample[..s]
+                .chars()
+                .rev()
+                .take(28)
+                .collect::<Vec<_>>()
+                .into_iter()
+                .rev()
+                .collect();
+            let before_low = before_window.to_lowercase();
+            if re_set.false_code_word_before.is_match(&before_window)
+                || re_set.phone_or_tel_before.is_match(&before_window)
+                || re_set.us_zip_state_before.is_match(&before_window)
+                || before_low.contains("©")
+                || before_low.contains("copyright")
+            {
+                continue;
+            }
+
+            let raw_seg = m.as_str();
+            if let Some((left, right)) = raw_seg.split_once('-') {
+                if left.len() == 4 && right.len() == 4 {
+                    if let (Ok(y1), Ok(y2)) = (left.parse::<u16>(), right.parse::<u16>()) {
+                        if (1990..=2039).contains(&y1)
+                            && (1990..=2039).contains(&y2)
+                            && y2 >= y1
+                            && y2 - y1 <= 15
+                        {
+                            continue;
+                        }
+                    }
+                }
+            }
+
+            let min_cue_dist = cue_positions
+                .iter()
+                .map(|&cp| {
+                    let lo = s.min(cp);
+                    let hi = s.max(cp);
+                    sample[lo..hi].chars().count()
+                })
+                .min()
+                .unwrap_or(usize::MAX);
+            if min_cue_dist <= 180 {
+                scored_candidates.push((min_cue_dist, s, raw_seg.replace('-', "")));
+            }
         }
 
         // 支持紧跟在“验证码：AB92K1”后的字母数字混合型验证码（至少含 1 位数字）

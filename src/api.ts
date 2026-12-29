@@ -199,6 +199,7 @@ export const api = {
       "send_mail_merge_batch_cmd",
       { request },
     ),
+  stopMailMerge: () => invoke<void>("stop_mail_merge_cmd"),
   probeAccountSmtp: (accountId: number, confirmedOwnedTarget: boolean) =>
     invoke<AccountSendOutcome>("probe_account_smtp", {
       accountId,
@@ -489,7 +490,7 @@ export const api = {
       expectedSha256,
     }),
   applyStagedUpdateAndRestart: () =>
-    invoke<void>("apply_staged_update_and_restart"),
+    invoke<boolean>("apply_staged_update_and_restart"),
   confirmCloseWindow: (action: "tray" | "exit", remember: boolean) =>
     invoke<void>("confirm_close_window", { action, remember }),
   revealMainWindow: () => invoke<void>("reveal_main_window"),

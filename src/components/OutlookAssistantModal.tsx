@@ -264,21 +264,36 @@ export const OutlookAssistantModal: React.FC<{
   const [creatingRule, setCreatingRule] = useState(false);
   const [showCreateRule, setShowCreateRule] = useState(true);
   const rulesReqSeqRef = useRef(0);
+  const activeAccountIdRef = useRef<number | null>(
+    activeAccount?.accountId ?? null,
+  );
+  activeAccountIdRef.current = activeAccount?.accountId ?? null;
   const prevRulesAccountIdRef = useRef<number | null>(
     activeAccount?.accountId ?? null,
   );
 
-  const loadCloudRules = useCallback(async () => {
-    const targetAccountId = activeAccount?.accountId;
-    if (!targetAccountId) return;
+  const loadCloudRules = useCallback(async (targetAid?: number | null) => {
+    const aid =
+      typeof targetAid === "number" ? targetAid : activeAccountIdRef.current;
+    if (!aid || aid !== activeAccountIdRef.current) return;
     const seq = ++rulesReqSeqRef.current;
     setLoadingRules(true);
     try {
-      const snap = await api.listOutlookServerRules(targetAccountId);
-      if (seq !== rulesReqSeqRef.current) return;
+      const snap = await api.listOutlookServerRules(aid);
+      if (
+        seq !== rulesReqSeqRef.current ||
+        aid !== activeAccountIdRef.current
+      ) {
+        return;
+      }
       setRulesSnap(snap);
     } catch (e) {
-      if (seq !== rulesReqSeqRef.current) return;
+      if (
+        seq !== rulesReqSeqRef.current ||
+        aid !== activeAccountIdRef.current
+      ) {
+        return;
+      }
       setRulesSnap({
         kind: "error",
         rules: [],
@@ -286,11 +301,14 @@ export const OutlookAssistantModal: React.FC<{
         message: String(e),
       });
     } finally {
-      if (seq === rulesReqSeqRef.current) {
+      if (
+        seq === rulesReqSeqRef.current &&
+        aid === activeAccountIdRef.current
+      ) {
         setLoadingRules(false);
       }
     }
-  }, [activeAccount?.accountId]);
+  }, []);
 
   useEffect(() => {
     const currentId = activeAccount?.accountId ?? null;
@@ -301,38 +319,45 @@ export const OutlookAssistantModal: React.FC<{
       setLoadingRules(false);
     }
     if (activeTab === "cloud_rules" && currentId) {
-      void loadCloudRules();
+      void loadCloudRules(currentId);
     }
   }, [activeTab, activeAccount?.accountId, loadCloudRules]);
 
   const handleDeleteSingleRule = async (ruleId: string, name: string) => {
     if (!activeAccount?.accountId) return;
+    const targetAid = activeAccount.accountId;
     setDeletingRuleId(ruleId);
     try {
-      await api.deleteOutlookServerRule(activeAccount.accountId, ruleId);
+      await api.deleteOutlookServerRule(targetAid, ruleId);
       onToast(`已删除云端规则「${name}」`);
-      await loadCloudRules();
+      if (activeAccountIdRef.current === targetAid) {
+        await loadCloudRules(targetAid);
+      }
     } catch (e) {
       onToast(String(e));
     } finally {
-      setDeletingRuleId(null);
+      setDeletingRuleId((cur) => (cur === ruleId ? null : cur));
     }
   };
 
   const handlePurgeRiskyRules = async () => {
     if (!activeAccount?.accountId) return;
+    const targetAid = activeAccount.accountId;
+    const targetEmail = activeAccount.email;
     const confirmed = await dialog.confirm({
       title: "一键清除全部高危转发 / 静默删信规则",
-      message: `即将直接从微软服务端删除 ${activeAccount.email} 收件箱中检测到的全部高危外发转发与静默删信规则，阻断黑客盗信。是否立即执行？`,
+      message: `即将直接从微软服务端删除 ${targetEmail} 收件箱中检测到的全部高危外发转发与静默删信规则，阻断黑客盗信。是否立即执行？`,
       confirmLabel: "立即清除高危规则",
       danger: true,
     });
     if (!confirmed) return;
     setPurgingRules(true);
     try {
-      const removed = await api.purgeRiskyOutlookRules(activeAccount.accountId);
+      const removed = await api.purgeRiskyOutlookRules(targetAid);
       onToast(`🛡️ 已成功清除 ${removed} 条高危云端规则`);
-      await loadCloudRules();
+      if (activeAccountIdRef.current === targetAid) {
+        await loadCloudRules(targetAid);
+      }
     } catch (e) {
       onToast(String(e));
     } finally {
@@ -348,6 +373,11 @@ export const OutlookAssistantModal: React.FC<{
 
   const handleDeployCloudRule = async (batchAll: boolean) => {
     if (!activeAccount?.accountId) return;
+    const targetAid = activeAccount.accountId;
+    const batchTargetIds = outlookTargets
+      .map((a) => a.accountId!)
+      .filter((id) => id > 0);
+    const isBatchDeploy = batchAll && batchTargetIds.length > 1;
     const fwdList = splitList(forwardTo);
     const redirList = splitList(redirectTo);
     if (
@@ -370,10 +400,10 @@ export const OutlookAssistantModal: React.FC<{
       stopProcessingRules: stopProcessing,
     };
 
-    if (batchAll && outlookTargets.length > 1) {
+    if (isBatchDeploy) {
       const confirmed = await dialog.confirm({
         title: "批量下发微软云端收件箱规则",
-        message: `即将向当前已选的 ${outlookTargets.length} 个 Outlook 账号同时写入云端规则「${payload.displayName}」（即使关闭软件，微软服务器也会 24 小时自动执行）。确定下发吗？`,
+        message: `即将向当前已选的 ${batchTargetIds.length} 个 Outlook 账号同时写入云端规则「${payload.displayName}」（即使关闭软件，微软服务器也会 24 小时自动执行）。确定下发吗？`,
         confirmLabel: "立即批量下发",
       });
       if (!confirmed) return;
@@ -381,21 +411,23 @@ export const OutlookAssistantModal: React.FC<{
 
     setCreatingRule(true);
     try {
-      if (batchAll && outlookTargets.length > 1) {
-        const ids = outlookTargets
-          .map((a) => a.accountId!)
-          .filter((id) => id > 0);
-        const res = await api.batchCreateOutlookServerRule(ids, payload);
+      if (isBatchDeploy) {
+        const res = await api.batchCreateOutlookServerRule(
+          batchTargetIds,
+          payload,
+        );
         onToast(
           res.failed > 0
             ? `☁️ 批量下发完成：成功 ${res.succeeded}/${res.total}，失败 ${res.failed}`
             : `☁️ 批量下发完成：成功 ${res.succeeded}/${res.total}`,
         );
       } else {
-        await api.createOutlookServerRule(activeAccount.accountId, payload);
+        await api.createOutlookServerRule(targetAid, payload);
         onToast(`☁️ 云端规则「${payload.displayName}」已写入微软服务器`);
       }
-      await loadCloudRules();
+      if (activeAccountIdRef.current === targetAid) {
+        await loadCloudRules(targetAid);
+      }
     } catch (e) {
       onToast(String(e));
     } finally {

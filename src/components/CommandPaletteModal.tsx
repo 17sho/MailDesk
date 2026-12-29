@@ -139,6 +139,7 @@ export const CommandPaletteModal: React.FC<CommandPaletteModalProps> = ({
   const [activeIndex, setActiveIndex] = useState(0);
   const [ftsHits, setFtsHits] = useState<FulltextSearchHit[]>([]);
   const listRef = useRef<HTMLDivElement | null>(null);
+  const lastMousePosRef = useRef<{ x: number; y: number }>({ x: -1, y: -1 });
 
   // SQLite FTS5 毫秒级全库正文检索（跨所有历史归档邮件搜订单号、平台关键词或验证码）
   useEffect(() => {
@@ -504,30 +505,41 @@ export const CommandPaletteModal: React.FC<CommandPaletteModalProps> = ({
     return out;
   }, [localeSnap, messages, onClose, onOpenMessage]);
 
-  const ftsCommandItems = useMemo<CommandItem[]>(
-    () =>
-      ftsHits.map((hit) => ({
-        id: `fts-${hit.messageId}`,
-        category: "全库正文秒搜 (SQLite FTS5)",
-        title: hit.subject || tr("（无主题）"),
-        noI18nTitle: true,
-        subtitle: `${hit.accountEmail} · ${hit.snippet || hit.senderDisplay}`,
-        noI18nSubtitle: true,
-        keywords: `${hit.subject} ${hit.accountEmail} ${hit.snippet}`,
-        icon: <FileText className="h-4 w-4 text-sky-500" />,
-        badgeCode: hit.matchedValues[0],
-        onExecute: () => {
-          onClose();
-          if (onOpenFulltextHit) {
-            onOpenFulltextHit(hit, query.trim());
-          } else {
-            const matched = messages.find((m) => m.messageId === hit.messageId);
-            if (matched) onOpenMessage(matched);
-          }
-        },
-      })),
-    [ftsHits, localeSnap, messages, onClose, onOpenFulltextHit, onOpenMessage, query],
-  );
+  const ftsCommandItems = useMemo<CommandItem[]>(() => {
+    const trimmed = query.trim();
+    const hasCjk = /[^\x00-\x7F]/.test(trimmed);
+    if (!trimmed || (!hasCjk && trimmed.length < 2)) {
+      return [];
+    }
+    return ftsHits.map((hit) => ({
+      id: `fts-${hit.messageId}`,
+      category: "全库正文秒搜 (SQLite FTS5)",
+      title: hit.subject || tr("（无主题）"),
+      noI18nTitle: true,
+      subtitle: `${hit.accountEmail} · ${hit.snippet || hit.senderDisplay}`,
+      noI18nSubtitle: true,
+      keywords: `${hit.subject} ${hit.accountEmail} ${hit.snippet}`,
+      icon: <FileText className="h-4 w-4 text-sky-500" />,
+      badgeCode: hit.matchedValues[0],
+      onExecute: () => {
+        onClose();
+        if (onOpenFulltextHit) {
+          onOpenFulltextHit(hit, trimmed);
+        } else {
+          const matched = messages.find((m) => m.messageId === hit.messageId);
+          if (matched) onOpenMessage(matched);
+        }
+      },
+    }));
+  }, [
+    ftsHits,
+    localeSnap,
+    messages,
+    onClose,
+    onOpenFulltextHit,
+    onOpenMessage,
+    query,
+  ]);
 
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
@@ -535,8 +547,8 @@ export const CommandPaletteModal: React.FC<CommandPaletteModalProps> = ({
       return [...recentCodeItems, ...allItems];
     }
     const terms = q.split(/\s+/).filter(Boolean);
-    const ftsMsgIds = new Set(ftsHits.map((h) => `msg-${h.messageId}`));
     const localMatched: CommandItem[] = [];
+    const localMsgIdSet = new Set<number>();
     const MAX_LOCAL_HITS = 60;
 
     // 1. 匹配快捷命令与主题（纳入多语言译文索引）
@@ -591,9 +603,9 @@ export const CommandPaletteModal: React.FC<CommandPaletteModalProps> = ({
     for (let i = 0; i < messages.length && localMatched.length < MAX_LOCAL_HITS; i++) {
       const m = messages[i];
       const msgKey = `msg-${m.messageId}`;
-      if (ftsMsgIds.has(msgKey)) continue;
       const hay = `${m.subject} ${m.accountEmail} ${m.senderDisplay} ${m.sender} ${m.matchedValues.join(" ")} ${m.note ?? ""} ${msgCatLabel}`.toLowerCase();
       if (!terms.every((t) => hay.includes(t))) continue;
+      localMsgIdSet.add(m.messageId);
       localMatched.push({
         id: msgKey,
         category: "邮件与验证码",
@@ -611,12 +623,18 @@ export const CommandPaletteModal: React.FC<CommandPaletteModalProps> = ({
       });
     }
 
-    return [...ftsCommandItems, ...localMatched];
+    // 将同步匹配的快捷命令、主题、邮箱账号与近期邮件固定排在异步 FTS 全文结果之前，防止 100ms 后异步返回插队顶走索引 0
+    const dedupedFtsItems =
+      localMsgIdSet.size > 0
+        ? ftsCommandItems.filter(
+            (item) => !localMsgIdSet.has(Number(item.id.slice(4))),
+          )
+        : ftsCommandItems;
+    return [...localMatched, ...dedupedFtsItems];
   }, [
     accounts,
     allItems,
     ftsCommandItems,
-    ftsHits,
     localeSnap,
     messages,
     onClose,
@@ -778,7 +796,18 @@ export const CommandPaletteModal: React.FC<CommandPaletteModalProps> = ({
                   )}
                   <div
                     data-cmd-idx={idx}
-                    onMouseEnter={() => setActiveIndex(idx)}
+                    onMouseMove={(e) => {
+                      if (
+                        e.clientX === lastMousePosRef.current.x &&
+                        e.clientY === lastMousePosRef.current.y
+                      ) {
+                        return;
+                      }
+                      lastMousePosRef.current = { x: e.clientX, y: e.clientY };
+                      if (idx !== safeActiveIndex) {
+                        setActiveIndex(idx);
+                      }
+                    }}
                     onClick={(ev) => {
                       const rect = (
                         ev.currentTarget as HTMLElement
