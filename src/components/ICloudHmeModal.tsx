@@ -204,8 +204,10 @@ export const ICloudHmeModal: React.FC<ICloudHmeModalProps> = ({
   );
   // 首帧渐进分批渲染上限：弹簧入场前 180ms 仅挂载视口内前 24 条别名卡片，消除 200+ 别名一次性灌入 DOM 导致的首帧卡顿
   const [aliasRenderLimit, setAliasRenderLimit] = useState<number>(24);
+  const hmeModalRootRef = useRef<HTMLDivElement | null>(null);
   const aliasListScrollRef = useRef<HTMLDivElement | null>(null);
   const loadMoreSentinelRef = useRef<HTMLDivElement | null>(null);
+  const drawerRef = useRef<HTMLDivElement | null>(null);
 
   // 添加 / 登录状态
   const [loginHost, setLoginHost] = useState<string>(
@@ -956,6 +958,52 @@ export const ICloudHmeModal: React.FC<ICloudHmeModalProps> = ({
     }
   };
 
+  // 捕获阶段 Escape 逐级返回：查看单封邮件详情 -> 退回该别名邮件列表 -> 收起别名抽屉 -> 第三次关闭弹窗
+  useEffect(() => {
+    if (isWarmup) return;
+    if (subTab !== "aliases" || (viewingDetail === null && !loadingDetail && inspectingAlias === null)) {
+      return;
+    }
+    const onCaptureEsc = (e: KeyboardEvent) => {
+      if (e.isComposing || e.keyCode === 229 || e.key !== "Escape") return;
+      if (document.documentElement.getAttribute("data-app-locked") === "1") {
+        return;
+      }
+      // 若上方存在更高层模态确认框（如删除确认框），放行给最顶层确认框优先处理
+      const myBackdrop = hmeModalRootRef.current?.closest(".md-modal-backdrop");
+      const allBackdrops = document.querySelectorAll(".md-modal-backdrop");
+      if (
+        myBackdrop &&
+        allBackdrops.length > 0 &&
+        allBackdrops[allBackdrops.length - 1] !== myBackdrop
+      ) {
+        return;
+      }
+      if (viewingDetail !== null || loadingDetail) {
+        e.preventDefault();
+        e.stopPropagation();
+        e.stopImmediatePropagation();
+        detailReqSeqRef.current += 1;
+        setLoadingDetail(false);
+        setViewingDetail(null);
+        return;
+      }
+      if (inspectingAlias !== null) {
+        e.preventDefault();
+        e.stopPropagation();
+        e.stopImmediatePropagation();
+        reqSeqRef.current += 1;
+        detailReqSeqRef.current += 1;
+        setLoadingAliasMail(false);
+        setLoadingDetail(false);
+        setInspectingAlias(null);
+        setViewingDetail(null);
+      }
+    };
+    window.addEventListener("keydown", onCaptureEsc, true);
+    return () => window.removeEventListener("keydown", onCaptureEsc, true);
+  }, [inspectingAlias, isWarmup, loadingDetail, subTab, viewingDetail]);
+
   const handleInspectAliasMail = async (alias: ICloudHmeAliasView) => {
     const seq = ++reqSeqRef.current;
     detailReqSeqRef.current += 1;
@@ -964,6 +1012,16 @@ export const ICloudHmeModal: React.FC<ICloudHmeModalProps> = ({
     setLoadingDetail(false);
     setAliasMessages([]);
     setLoadingAliasMail(true);
+    if (typeof window !== "undefined" && window.innerWidth < 1024) {
+      window.requestAnimationFrame(() => {
+        window.requestAnimationFrame(() => {
+          drawerRef.current?.scrollIntoView({
+            behavior: "smooth",
+            block: "nearest",
+          });
+        });
+      });
+    }
     try {
       let list = await api.listICloudHmeAliasMessages(
         alias.email,
@@ -1219,7 +1277,10 @@ export const ICloudHmeModal: React.FC<ICloudHmeModalProps> = ({
   return (
     <ModalShell onClose={onClose} maxWidthClass="max-w-5xl">
       {/* 顶部标题栏 + 关键指标胶囊 + 子视图切换 */}
-      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200/75 dark:border-white/[0.08] px-5 py-3.5">
+      <div
+        ref={hmeModalRootRef}
+        className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200/75 dark:border-white/[0.08] px-5 py-3.5 shrink-0"
+      >
         <div className="flex items-center gap-3 min-w-0">
           <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-2xl bg-sky-500/12 text-sky-600 dark:text-sky-400">
             <Cloud className="h-5 w-5" />
@@ -1602,8 +1663,8 @@ export const ICloudHmeModal: React.FC<ICloudHmeModalProps> = ({
                         }}
                         className={`${
                           inspectingAlias
-                            ? "h-[50vh] min-h-[360px]"
-                            : "max-h-[50vh]"
+                            ? "h-[36vh] lg:h-[42vh] min-h-[260px] max-h-[450px]"
+                            : "max-h-[42vh] min-h-[240px]"
                         } overflow-y-auto rounded-2xl border border-slate-200/80 dark:border-white/10 divide-y divide-slate-100 dark:divide-white/[0.06]`}
                       >
                         {visibleAliases.map((alias) => {
@@ -1827,6 +1888,7 @@ export const ICloudHmeModal: React.FC<ICloudHmeModalProps> = ({
                     <AnimatePresence initial={false} mode="popLayout">
                       {inspectingAlias && (
                         <motion.div
+                          ref={drawerRef}
                           key="hme-alias-mail-drawer"
                           initial={{ opacity: 0, x: 14 }}
                           animate={{ opacity: 1, x: 0 }}
@@ -1839,7 +1901,7 @@ export const ICloudHmeModal: React.FC<ICloudHmeModalProps> = ({
                             viewingDetail
                               ? "w-full lg:w-[58%] lg:shrink-0"
                               : "w-full lg:w-[42%] lg:shrink-0"
-                          } h-[50vh] min-h-[360px] flex flex-col rounded-2xl border border-slate-200/85 dark:border-white/10 bg-slate-50/75 dark:bg-white/[0.025] overflow-hidden transition-[width] duration-200 ease-out`}
+                          } h-[42vh] min-h-[300px] max-h-[450px] flex flex-col rounded-2xl border border-slate-200/85 dark:border-white/10 bg-slate-50/75 dark:bg-white/[0.025] overflow-hidden transition-[width] duration-200 ease-out`}
                         >
                           <div className="shrink-0 flex items-center justify-between gap-2 border-b border-slate-200/75 dark:border-white/[0.08] px-3.5 py-2.5">
                             <div className="flex items-center gap-2 min-w-0">
@@ -1851,7 +1913,7 @@ export const ICloudHmeModal: React.FC<ICloudHmeModalProps> = ({
                                     setLoadingDetail(false);
                                     setViewingDetail(null);
                                   }}
-                                  className="inline-flex items-center gap-1 rounded-lg border border-slate-200 dark:border-white/12 bg-white dark:bg-white/[0.06] px-2 py-1 text-[11px] font-bold text-slate-700 dark:text-slate-200 hover:bg-slate-100 cursor-pointer shrink-0"
+                                  className="inline-flex items-center gap-1 rounded-lg border border-slate-200 dark:border-white/12 bg-white dark:bg-white/[0.06] px-2 py-1 text-[11px] font-bold text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-white/12 transition cursor-pointer shrink-0"
                                 >
                                   <ArrowLeft className="h-3 w-3" />
                                   <span>返回列表</span>
@@ -2307,10 +2369,13 @@ export const ICloudHmeModal: React.FC<ICloudHmeModalProps> = ({
                                         setRenameDraft(e.target.value)
                                       }
                                       onKeyDown={(e) => {
-                                        if (e.key === "Enter")
+                                        if (e.key === "Enter") {
                                           handleSaveRename(acc.id);
-                                        if (e.key === "Escape")
+                                        }
+                                        if (e.key === "Escape") {
+                                          e.stopPropagation();
                                           setRenamingAccId(null);
+                                        }
                                       }}
                                       autoFocus
                                       className="w-full rounded-lg border border-sky-500 bg-white dark:bg-black/40 px-2 py-0.5 text-xs font-bold text-slate-900 dark:text-white outline-none"
@@ -2666,7 +2731,7 @@ export const ICloudHmeModal: React.FC<ICloudHmeModalProps> = ({
                                     <button
                                       type="button"
                                       onClick={() => setBindingAccId(null)}
-                                      className="rounded-lg px-2.5 py-1 text-[11px] text-slate-500 hover:bg-slate-200/50 cursor-pointer"
+                                      className="rounded-lg px-2.5 py-1 text-[11px] text-slate-500 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-white/12 transition cursor-pointer"
                                     >
                                       取消
                                     </button>
@@ -2859,7 +2924,7 @@ export const ICloudHmeModal: React.FC<ICloudHmeModalProps> = ({
                         type="button"
                         disabled={savingSched}
                         onClick={() => handleSaveScheduler()}
-                        className="flex-1 rounded-xl border border-slate-200 dark:border-white/12 bg-white dark:bg-white/[0.06] px-3 py-1.5 font-bold text-slate-800 dark:text-slate-100 hover:bg-slate-100 disabled:opacity-45 transition cursor-pointer"
+                        className="flex-1 rounded-xl border border-slate-200 dark:border-white/12 bg-white dark:bg-white/[0.06] px-3 py-1.5 font-bold text-slate-800 dark:text-slate-100 hover:bg-slate-100 dark:hover:bg-white/12 disabled:opacity-45 transition cursor-pointer"
                       >
                         保存参数
                       </button>

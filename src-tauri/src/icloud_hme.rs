@@ -2267,6 +2267,19 @@ pub async fn login_icloud_hme_webview(
     let start_url =
         Url::parse(start_url_str).map_err(|e| format!("构造 iCloud 登录地址失败: {e}"))?;
 
+    let hme_proxy = resolve_hme_proxy(&db);
+    let local_socks_url =
+        match crate::net_proxy::ensure_local_webview_socks5_bridge(hme_proxy.as_ref()) {
+            Ok(u) => u,
+            Err(e) => {
+                if runtime.login_seq.load(Ordering::SeqCst) == my_seq {
+                    runtime.login_active.store(false, Ordering::SeqCst);
+                    let _ = app.emit("icloud-hme-updated", ());
+                }
+                return Err(e);
+            }
+        };
+
     let app_for_build = app.clone();
     let profile_dir_clone = profile_dir.clone();
     let profile_id_for_build = profile_id.clone();
@@ -2301,6 +2314,10 @@ pub async fn login_icloud_hme_webview(
         {
             let _ = &profile_id_for_build;
             builder = builder.data_directory(profile_dir_clone);
+        }
+
+        if let Some(proxy_url) = local_socks_url {
+            builder = builder.proxy_url(proxy_url);
         }
 
         let win = builder
@@ -2341,7 +2358,7 @@ pub async fn login_icloud_hme_webview(
         &format!("已打开 iCloud 登录窗口 ({start_url_str})，等待完成登录与双重认证..."),
     );
 
-    let proxy = resolve_hme_proxy(&db);
+    let proxy = hme_proxy;
     let started = std::time::Instant::now();
     let max_wait = Duration::from_secs(360);
     let mut last_probed_hash = String::new();

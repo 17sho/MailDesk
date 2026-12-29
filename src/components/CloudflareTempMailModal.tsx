@@ -141,7 +141,7 @@ export const CloudflareTempMailModal: React.FC<CloudflareTempMailModalProps> = (
   onWorkspaceMutated,
   onJumpToAccountInWorkspace,
 }) => {
-  useLocale();
+  const locale = useLocale();
   const dialog = useDialog();
   const isWarmup = useIsModalWarmup();
 
@@ -757,6 +757,15 @@ export const CloudflareTempMailModal: React.FC<CloudflareTempMailModalProps> = (
     measureElement: (el) => (el as HTMLElement).offsetHeight,
     overscan: 8,
   });
+
+  useEffect(() => {
+    if (isWarmup) return;
+    rowVirtualizer.measure();
+    const raf = window.requestAnimationFrame(() => {
+      rowVirtualizer.measure();
+    });
+    return () => window.cancelAnimationFrame(raf);
+  }, [locale, isWarmup, rowVirtualizer]);
 
   const totalUnread = useMemo(
     () => addresses.reduce((acc, item) => acc + (item.unreadCount || 0), 0),

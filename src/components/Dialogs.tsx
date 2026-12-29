@@ -2452,6 +2452,7 @@ export const ComposeModal: React.FC<{
   initialSeed?: ComposeInitialSeed | null;
   emailDarkAdapt?: boolean;
   themeId?: ThemeId;
+  zIndexClass?: string;
   onSent?: () => void;
   onClose: () => void;
   onToast: (msg: string) => void;
@@ -2461,6 +2462,7 @@ export const ComposeModal: React.FC<{
   initialSeed,
   emailDarkAdapt,
   themeId,
+  zIndexClass,
   onSent,
   onClose,
   onToast,
@@ -3333,7 +3335,17 @@ export const ComposeModal: React.FC<{
   }, [parsedMerge.headerCols]);
 
   return (
-    <ModalShell onClose={onClose} maxWidthClass="max-w-2xl">
+    <ModalShell
+      onClose={() => {
+        if (sending) {
+          onToast("邮件正在发送中，请等待完成或先停止群发");
+          return;
+        }
+        onClose();
+      }}
+      maxWidthClass="max-w-2xl"
+      zIndexClass={zIndexClass ?? "z-[62]"}
+    >
       <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200/70 dark:border-white/[0.08] px-5 py-3.5 shrink-0">
         <div className="flex items-center gap-2.5 min-w-0">
           {composeMode === "standard" &&
@@ -3428,7 +3440,13 @@ export const ComposeModal: React.FC<{
             </div>
           )}
           <button
-            onClick={onClose}
+            onClick={() => {
+              if (sending) {
+                onToast("邮件正在发送中，请等待完成或先停止群发");
+                return;
+              }
+              onClose();
+            }}
             className="rounded-lg p-1 text-slate-400 hover:bg-slate-100 dark:hover:bg-white/8 hover:text-slate-600 transition cursor-pointer"
           >
             <X className="h-4 w-4" />
@@ -4243,10 +4261,17 @@ const LongMatchCopyCapsule: React.FC<{
 
 export const ContentFilterModal: React.FC<{
   currentAccount: EmailAccount | null;
+  zIndexClass?: string;
   onMessagesChanged?: () => void;
   onClose: () => void;
   onToast: (msg: string) => void;
-}> = ({ currentAccount, onMessagesChanged, onClose, onToast }) => {
+}> = ({
+  currentAccount,
+  zIndexClass,
+  onMessagesChanged,
+  onClose,
+  onToast,
+}) => {
   useLocale();
   const dialog = useDialog();
   const isWarmup = useIsModalWarmup();
@@ -4595,6 +4620,7 @@ export const ContentFilterModal: React.FC<{
       onClose={onClose}
       maxWidthClass="max-w-5xl"
       heightClass="max-h-[86vh]"
+      zIndexClass={zIndexClass ?? "z-[62]"}
     >
       <div className="flex items-center justify-between border-b border-slate-200/70 dark:border-white/[0.08] px-5 py-3.5 shrink-0">
         <div className="flex items-center gap-2">
@@ -5220,7 +5246,7 @@ export const MailViewerModal: React.FC<{
   onToggleEmailDarkAdapt?: () => void;
   onReplyMessage?: (detail: MailMessageDetail) => void;
   onForwardMessage?: (detail: MailMessageDetail) => void;
-  onFetchAccount: (accountId: number) => void;
+  onFetchAccount: (accountId: number) => void | Promise<unknown>;
   onComposeAccount: (accountId: number) => void;
   onOpenFilter: (accountId: number) => void;
   onSaveAttachment: (att: MailAttachment) => void;
@@ -5388,11 +5414,41 @@ export const MailViewerModal: React.FC<{
     }
   };
 
+  const loadListRef = useRef(loadList);
+  loadListRef.current = loadList;
+
   useEffect(() => {
     viewerLastIdxRef.current = null;
     void loadList();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [account.accountId, search]);
+
+  useEffect(() => {
+    if (isWarmup) return;
+    let disposed = false;
+    const unlisteners: Array<() => void> = [];
+    const refreshSilently = () => {
+      if (!disposed) {
+        void loadListRef.current();
+      }
+    };
+    listen("local-api-mutated", refreshSilently)
+      .then((fn) => {
+        if (disposed) fn();
+        else unlisteners.push(fn);
+      })
+      .catch(() => {});
+    listen("fetch-finished", refreshSilently)
+      .then((fn) => {
+        if (disposed) fn();
+        else unlisteners.push(fn);
+      })
+      .catch(() => {});
+    return () => {
+      disposed = true;
+      unlisteners.forEach((fn) => fn());
+    };
+  }, [isWarmup]);
 
   const filteredByTab = useMemo(() => {
     if (folderTab === "all") return list;
@@ -5559,7 +5615,14 @@ export const MailViewerModal: React.FC<{
         <div className="flex flex-wrap items-center gap-2 text-xs">
           <motion.button
             whileTap={{ scale: 0.96 }}
-            onClick={() => account.accountId && onFetchAccount(account.accountId)}
+            onClick={async () => {
+              if (!account.accountId) return;
+              try {
+                await Promise.resolve(onFetchAccount(account.accountId));
+              } finally {
+                await loadListRef.current();
+              }
+            }}
             className="md-accent-gradient inline-flex items-center gap-1 rounded-xl px-3 py-1.5 font-semibold text-white shadow-sm cursor-pointer"
           >
             <Play className="h-3.5 w-3.5 fill-current" /> 立即取件
@@ -6502,7 +6565,7 @@ export const UpdateModal: React.FC<{
     info.assetSize > 0 ? `${(info.assetSize / (1024 * 1024)).toFixed(2)} MB` : "";
 
   return (
-    <ModalShell onClose={onClose} maxWidthPx={560}>
+    <ModalShell onClose={onClose} maxWidthPx={560} zIndexClass="z-[78]">
       {/* 顶栏 */}
       <div className="flex items-start justify-between gap-3 border-b border-slate-200/70 dark:border-white/[0.08] px-5 py-3.5 text-xs shrink-0">
         <div className="flex items-center gap-3 min-w-0">

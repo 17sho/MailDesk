@@ -297,17 +297,99 @@ pub fn verify_app_lock_pin(pin: &str, expected_hash: &str) -> bool {
     }
 }
 
+static GLOBAL_CLIPBOARD: std::sync::OnceLock<std::sync::Mutex<Option<arboard::Clipboard>>> =
+    std::sync::OnceLock::new();
+
 static CLIPBOARD_BURN_SEQ: std::sync::atomic::AtomicU64 =
     std::sync::atomic::AtomicU64::new(0);
+
+/// 读取系统剪贴板纯文本（复用进程生命周期常驻 `arboard::Clipboard` 单例；剪贴板为空或非文本内容时返回空串）
+pub fn read_system_clipboard_text() -> Result<String, String> {
+    let mutex = GLOBAL_CLIPBOARD.get_or_init(|| std::sync::Mutex::new(None));
+    let mut guard = mutex
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    if guard.is_none() {
+        *guard = Some(
+            arboard::Clipboard::new().map_err(|e| format!("无法访问系统剪贴板: {e}"))?,
+        );
+    }
+    match guard.as_mut().expect("clipboard initialized").get_text() {
+        Ok(text) => Ok(text),
+        Err(arboard::Error::ContentNotAvailable) => Ok(String::new()),
+        Err(first_err) => match arboard::Clipboard::new() {
+            Ok(mut fresh) => {
+                let retry_res = fresh.get_text();
+                *guard = Some(fresh);
+                match retry_res {
+                    Ok(text) => Ok(text),
+                    Err(arboard::Error::ContentNotAvailable) => Ok(String::new()),
+                    Err(e) => Err(format!("读取剪贴板失败: {e}")),
+                }
+            }
+            Err(_) => {
+                *guard = None;
+                Err(format!("无法访问系统剪贴板: {first_err}"))
+            }
+        },
+    }
+}
+
+/// 写入纯文本至系统剪贴板（复用进程生命周期常驻 `arboard::Clipboard` 单例，杜绝 Linux X11/Wayland 局部实例 Drop 导致复制内容丢失）
+pub fn write_system_clipboard_text(text: &str) -> Result<(), String> {
+    let mutex = GLOBAL_CLIPBOARD.get_or_init(|| std::sync::Mutex::new(None));
+    let mut guard = mutex
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    if guard.is_none() {
+        *guard = Some(
+            arboard::Clipboard::new().map_err(|e| format!("无法访问系统剪贴板: {e}"))?,
+        );
+    }
+    if let Err(first_err) = guard
+        .as_mut()
+        .expect("clipboard initialized")
+        .set_text(text.to_owned())
+    {
+        match arboard::Clipboard::new() {
+            Ok(mut fresh) => {
+                let retry_res = fresh.set_text(text.to_owned());
+                *guard = Some(fresh);
+                retry_res.map_err(|e| format!("写入剪贴板失败: {e}"))?;
+            }
+            Err(_) => {
+                *guard = None;
+                return Err(format!("写入剪贴板失败: {first_err}"));
+            }
+        }
+    }
+    Ok(())
+}
+
+fn clear_global_clipboard_if_hash_matches(expected_hash: [u8; 32]) {
+    let mutex = GLOBAL_CLIPBOARD.get_or_init(|| std::sync::Mutex::new(None));
+    let mut guard = mutex
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    if guard.is_none() {
+        *guard = arboard::Clipboard::new().ok();
+    }
+    if let Some(cb) = guard.as_mut() {
+        if let Ok(current) = cb.get_text() {
+            let cur_hash: [u8; 32] = Sha256::digest(current.as_bytes()).into();
+            if cur_hash == expected_hash {
+                let _ = cb.clear();
+            }
+        }
+    }
+}
 
 /// 写入纯文本至系统剪贴板，并在 `burn_seconds > 0` 时基于 SHA-256 指纹启动不留明文的阅后即焚定时器
 pub fn copy_text_with_optional_burn(text: &str, burn_seconds: u32) -> Result<(), String> {
     if text.is_empty() {
         return Ok(());
     }
-    let mut cb = arboard::Clipboard::new().map_err(|e| format!("无法访问系统剪贴板: {e}"))?;
-    cb.set_text(text.to_string())
-        .map_err(|e| format!("写入剪贴板失败: {e}"))?;
+    write_system_clipboard_text(text)?;
 
     if burn_seconds > 0 {
         let seq = CLIPBOARD_BURN_SEQ.fetch_add(1, std::sync::atomic::Ordering::SeqCst) + 1;
@@ -318,14 +400,10 @@ pub fn copy_text_with_optional_burn(text: &str, burn_seconds: u32) -> Result<(),
             if CLIPBOARD_BURN_SEQ.load(std::sync::atomic::Ordering::SeqCst) != seq {
                 return;
             }
-            if let Ok(mut clipboard) = arboard::Clipboard::new() {
-                if let Ok(current) = clipboard.get_text() {
-                    let cur_hash: [u8; 32] = Sha256::digest(current.as_bytes()).into();
-                    if cur_hash == expected_hash {
-                        let _ = clipboard.clear();
-                    }
-                }
-            }
+            let _ = tokio::task::spawn_blocking(move || {
+                clear_global_clipboard_if_hash_matches(expected_hash);
+            })
+            .await;
         });
     }
     Ok(())
@@ -1907,9 +1985,7 @@ pub async fn start_microsoft_device_code(
         .unwrap_or("")
         .to_string();
 
-    if let Ok(mut cb) = arboard::Clipboard::new() {
-        let _ = cb.set_text(user_code.clone());
-    }
+    let _ = write_system_clipboard_text(&user_code);
     let open_target = verification_uri_complete
         .as_deref()
         .unwrap_or(&verification_uri);
@@ -3635,9 +3711,7 @@ pub fn copy_plain_text_to_clipboard(text: &str) -> Result<(), String> {
     if clean.is_empty() {
         return Ok(());
     }
-    let mut cb = arboard::Clipboard::new().map_err(|e| format!("无法访问系统剪贴板: {e}"))?;
-    cb.set_text(clean.to_string())
-        .map_err(|e| format!("写入剪贴板失败: {e}"))
+    write_system_clipboard_text(clean)
 }
 
 /// Linux 运行与发行版形态：决定在线更新优先匹配 `.AppImage`、`.deb` 或 `.rpm`

@@ -280,9 +280,13 @@ const DEFAULT_ENTERPRISE: EnterpriseSettings = {
   proxyApiUrl: "",
   proxyApiReplacePool: true,
   proxyMaxAccountsPerIp: 0,
-  localApiEnabled: false,
+  localApiEnabled: true,
   localApiPort: 17880,
   localApiToken: "",
+  mcpAllowWrite: true,
+  logRetentionDays: 7,
+  upstreamProxyEnabled: false,
+  upstreamProxyUrl: "",
   rescueJunkToInbox: false,
 };
 
@@ -438,6 +442,9 @@ export const App: React.FC = () => {
   const [enterprise, setEnterprise] =
     useState<EnterpriseSettings>(DEFAULT_ENTERPRISE);
   const [ui, setUi] = useState<UiPreferences>(DEFAULT_UI);
+  const [livePreviewUi, setLivePreviewUi] = useState<UiPreferences | null>(
+    null,
+  );
   const [previewLanguage, setPreviewLanguage] = useState<AppLanguage | null>(
     null,
   );
@@ -471,6 +478,7 @@ export const App: React.FC = () => {
   const [hydratingRemoteImages, setHydratingRemoteImages] = useState(false);
   const msgReqSeqRef = useRef(0);
   const didBootMessagesRef = useRef(false);
+  const [bootstrapped, setBootstrapped] = useState(false);
 
   const [concurrency, setConcurrency] = useState(5);
   const [fetchRunning, setFetchRunning] = useState(false);
@@ -483,6 +491,20 @@ export const App: React.FC = () => {
 
   const [logsOpen, setLogsOpen] = useState(false);
   const [logs, setLogs] = useState<string[]>([]);
+  const pendingLogsRef = useRef<string[]>([]);
+  const logsOpenRef = useRef<boolean>(false);
+  logsOpenRef.current = logsOpen;
+  const logFlushTimerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    if (logsOpen) {
+      if (logFlushTimerRef.current !== null) {
+        window.clearTimeout(logFlushTimerRef.current);
+        logFlushTimerRef.current = null;
+      }
+      setLogs([...pendingLogsRef.current]);
+    }
+  }, [logsOpen]);
   const [toasts, setToasts] = useState<ToastItem[]>([]);
   const [isDraggingFile, setIsDraggingFile] = useState(false);
   const [windowMaximized, setWindowMaximized] = useState(false);
@@ -562,6 +584,9 @@ export const App: React.FC = () => {
   const [standaloneEmlDetail, setStandaloneEmlDetail] =
     useState<MailMessageDetail | null>(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [settingsInitialTab, setSettingsInitialTab] = useState<
+    string | undefined
+  >(undefined);
   const [userGuideOpen, setUserGuideOpen] = useState(false);
   const [aliveCheckOpen, setAliveCheckOpen] = useState(false);
   const [aliveCheckSeedIds, setAliveCheckSeedIds] = useState<Set<number>>(
@@ -644,8 +669,12 @@ export const App: React.FC = () => {
   // 供后台流式事件读取最新筛选与写信弹窗状态的稳定引用
   const accountsRef = useRef<EmailAccount[]>([]);
   accountsRef.current = accounts;
+  const enterpriseRef = useRef<EnterpriseSettings>(enterprise);
+  enterpriseRef.current = enterprise;
   const selectedAccountIdRef = useRef<number | null>(null);
   selectedAccountIdRef.current = selectedAccountId;
+  const selectedMessageIdRef = useRef<number | null>(null);
+  selectedMessageIdRef.current = selectedMessageId;
   const messageQueryRef = useRef<string>("");
   messageQueryRef.current = messageQuery;
   const composeOpenRef = useRef<boolean>(false);
@@ -739,9 +768,10 @@ export const App: React.FC = () => {
   );
 
   const currentTheme = useMemo(() => getThemeById(ui.themeId), [ui.themeId]);
+  const effectiveFontSize = livePreviewUi?.fontSize ?? ui.fontSize;
   const fontMetrics = useMemo(
-    () => computeFontMetrics(ui.fontSize),
-    [ui.fontSize],
+    () => computeFontMetrics(effectiveFontSize),
+    [effectiveFontSize],
   );
   const emailDarkAdapt = ui.emailDarkMode !== "light";
 
@@ -843,6 +873,7 @@ export const App: React.FC = () => {
   const handleRestoreUiLive = useCallback((restoredUi: UiPreferences) => {
     themeTransitionSeqRef.current += 1;
     previewUiDraftRef.current = null;
+    setLivePreviewUi(null);
     const normUi = normalizeUiThemePreferences(restoredUi);
     latestSavedUiRef.current = normUi;
     setPreviewLanguage(null);
@@ -915,14 +946,108 @@ export const App: React.FC = () => {
   }, []);
 
   const reloadMessages = useCallback(
-    async (accId: number | null, q: string) => {
+    async (accId: number | null, q?: string, limit: number = 3000) => {
+      const effectiveQ = q !== undefined ? q : messageQueryRef.current;
       const seq = ++listReqSeqRef.current;
-      const list = await api.listMessages(accId, q, 3000);
-      if (seq === listReqSeqRef.current) {
-        setMessages(list);
+      const rows = await api.listMessages(accId, effectiveQ, limit);
+      if (seq !== listReqSeqRef.current) return;
+      setMessages(rows);
+
+      const curMid = selectedMessageIdRef.current;
+      if (curMid != null) {
+        const updatedRow = rows.find((r) => r.messageId === curMid);
+        if (!updatedRow) {
+          if (!effectiveQ.trim()) {
+            msgReqSeqRef.current += 1;
+            setSelectedMessageId(null);
+            setSelectedMessageDetail(null);
+            setHydratingRemoteImages(false);
+          }
+        } else {
+          setSelectedMessageDetail((prev) => {
+            if (!prev || prev.summary.messageId !== updatedRow.messageId) {
+              return prev;
+            }
+            const oldSum = prev.summary;
+            const matchedChanged =
+              oldSum.matchedValues.length !== updatedRow.matchedValues.length ||
+              oldSum.matchedValues.some(
+                (v, i) => v !== updatedRow.matchedValues[i],
+              );
+            const oldLinks = oldSum.actionLinks ?? [];
+            const newLinks = updatedRow.actionLinks ?? [];
+            const linksChanged =
+              oldLinks.length !== newLinks.length ||
+              oldLinks.some((v, i) => v !== newLinks[i]);
+            if (
+              oldSum.isRead !== updatedRow.isRead ||
+              oldSum.isStarred !== updatedRow.isStarred ||
+              (oldSum.note ?? "") !== (updatedRow.note ?? "") ||
+              matchedChanged ||
+              linksChanged
+            ) {
+              return { ...prev, summary: updatedRow };
+            }
+            return prev;
+          });
+        }
       }
     },
     [],
+  );
+
+  const externalSyncTimerRef = useRef<number | null>(null);
+  const externalSyncInFlightRef = useRef<boolean>(false);
+  const externalSyncPendingRef = useRef<{ core: boolean; messages: boolean }>({
+    core: false,
+    messages: false,
+  });
+
+  const scheduleExternalSync = useCallback(
+    (flags: { core?: boolean; messages?: boolean }) => {
+      if (flags.core) externalSyncPendingRef.current.core = true;
+      if (flags.messages) externalSyncPendingRef.current.messages = true;
+      if (externalSyncTimerRef.current !== null) return;
+
+      const armTimer = () => {
+        externalSyncTimerRef.current = window.setTimeout(async () => {
+          externalSyncTimerRef.current = null;
+          if (externalSyncInFlightRef.current) {
+            armTimer();
+            return;
+          }
+          const todo = externalSyncPendingRef.current;
+          externalSyncPendingRef.current = { core: false, messages: false };
+          if (appLockedRef.current || (!todo.core && !todo.messages)) return;
+          externalSyncInFlightRef.current = true;
+          try {
+            if (todo.core) {
+              await reloadCoreData();
+            }
+            if (todo.messages) {
+              await reloadMessages(
+                selectedAccountIdRef.current,
+                undefined,
+                3000,
+              );
+            }
+          } catch {
+            // ignore
+          } finally {
+            externalSyncInFlightRef.current = false;
+            if (
+              externalSyncPendingRef.current.core ||
+              externalSyncPendingRef.current.messages
+            ) {
+              armTimer();
+            }
+          }
+        }, 60);
+      };
+
+      armTimer();
+    },
+    [reloadCoreData, reloadMessages],
   );
 
   // 零闪屏单次快照冷启动：后台单次 IPC (< 8ms) 注入全量数据并完成首帧真实 DOM 绘制后，再一次性最大化/唤出原生窗口
@@ -955,7 +1080,8 @@ export const App: React.FC = () => {
         }
         setUi(normUi);
         setHiddenColumns(snap.hiddenColumns);
-        setLogs(snap.recentLogs);
+        pendingLogsRef.current = snap.recentLogs.slice(-2000);
+        setLogs(pendingLogsRef.current);
         setFetchRunning(snap.fetchRunning);
         setOverview(snap.overview);
         setAccounts(snap.accounts);
@@ -963,6 +1089,7 @@ export const App: React.FC = () => {
         setTags(snap.tags);
         setProxies(snap.proxies);
         setMessages(snap.messages);
+        setBootstrapped(true);
         if (snap.launchEml) {
           setStandaloneEmlDetail(snap.launchEml);
         }
@@ -1143,6 +1270,8 @@ export const App: React.FC = () => {
         }
         const [ent, uiPref, hidden] = await api.getAllSettings();
         const normUi = normalizeUiThemePreferences(uiPref);
+        previewUiDraftRef.current = null;
+        setLivePreviewUi(null);
         latestSavedUiRef.current = normUi;
         setEnterprise(ent);
         setHasLockPin(Boolean(ent.appLockPinHash?.trim()));
@@ -1258,7 +1387,7 @@ export const App: React.FC = () => {
               merged.sort((a, b) => {
                 const ta = a.receivedAt || a.createdAt || "";
                 const tb = b.receivedAt || b.createdAt || "";
-                if (ta !== tb) return tb.localeCompare(ta);
+                if (ta !== tb) return tb === ta ? 0 : tb > ta ? 1 : -1;
                 return b.messageId - a.messageId;
               });
               return merged.slice(0, 3000);
@@ -1359,8 +1488,20 @@ export const App: React.FC = () => {
 
     track(
       listen<string>("log-line", (ev) => {
-        if (appLockedRef.current) return;
-        setLogs((prev) => [...prev.slice(-1999), ev.payload]);
+        const buf = pendingLogsRef.current;
+        buf.push(ev.payload);
+        if (buf.length > 2000) {
+          buf.splice(0, buf.length - 2000);
+        }
+        if (appLockedRef.current || !logsOpenRef.current) return;
+        if (logFlushTimerRef.current === null) {
+          logFlushTimerRef.current = window.setTimeout(() => {
+            logFlushTimerRef.current = null;
+            if (!appLockedRef.current && logsOpenRef.current) {
+              setLogs([...pendingLogsRef.current]);
+            }
+          }, 120);
+        }
       }),
     );
 
@@ -1402,13 +1543,26 @@ export const App: React.FC = () => {
 
     track(
       listen<EnterpriseSettings>("enterprise-settings-updated", (ev) => {
-        setEnterprise(ev.payload);
-        setHasLockPin(Boolean(ev.payload.appLockPinHash?.trim()));
+        const prevEnt = enterpriseRef.current;
+        const nextEnt = ev.payload;
+        const extractChanged =
+          prevEnt.extractPattern !== nextEnt.extractPattern ||
+          prevEnt.extractKeywords.length !== nextEnt.extractKeywords.length ||
+          prevEnt.extractKeywords.some(
+            (kw, idx) => kw !== nextEnt.extractKeywords[idx],
+          );
+        setEnterprise(nextEnt);
+        setHasLockPin(Boolean(nextEnt.appLockPinHash?.trim()));
+        if (extractChanged && !appLockedRef.current) {
+          scheduleExternalSync({ core: true, messages: true });
+        }
       }),
     );
 
     track(
       listen<UiPreferences>("ui-preferences-restored", (ev) => {
+        previewUiDraftRef.current = null;
+        setLivePreviewUi(null);
         const normUi = normalizeUiThemePreferences(ev.payload);
         latestSavedUiRef.current = normUi;
         setPreviewLanguage(null);
@@ -1475,11 +1629,7 @@ export const App: React.FC = () => {
     track(
       listen("local-api-mutated", () => {
         if (appLockedRef.current) return;
-        reloadCoreData().catch(() => {});
-        reloadMessages(
-          selectedAccountIdRef.current,
-          messageQueryRef.current,
-        ).catch(() => {});
+        scheduleExternalSync({ core: true, messages: true });
       }),
     );
 
@@ -1518,22 +1668,21 @@ export const App: React.FC = () => {
     track(
       listen("accounts-updated", () => {
         if (appLockedRef.current) return;
-        reloadCoreData().catch(() => {});
-        reloadMessages(
-          selectedAccountIdRef.current,
-          messageQueryRef.current,
-        ).catch(() => {});
+        scheduleExternalSync({ core: true, messages: true });
       }),
     );
 
     track(
       listen("cf-temp-mail-updated", () => {
         if (appLockedRef.current) return;
-        reloadCoreData().catch(() => {});
-        reloadMessages(
-          selectedAccountIdRef.current,
-          messageQueryRef.current,
-        ).catch(() => {});
+        scheduleExternalSync({ core: true, messages: true });
+      }),
+    );
+
+    track(
+      listen("icloud-hme-updated", () => {
+        if (appLockedRef.current) return;
+        scheduleExternalSync({ core: true, messages: true });
       }),
     );
 
@@ -1732,12 +1881,21 @@ export const App: React.FC = () => {
         window.clearTimeout(overviewStreamTimerRef.current);
         overviewStreamTimerRef.current = null;
       }
+      if (logFlushTimerRef.current !== null) {
+        window.clearTimeout(logFlushTimerRef.current);
+        logFlushTimerRef.current = null;
+      }
+      if (externalSyncTimerRef.current !== null) {
+        window.clearTimeout(externalSyncTimerRef.current);
+        externalSyncTimerRef.current = null;
+      }
       for (const u of unlisteners) u();
     };
   }, [
     reloadCoreData,
     reloadMessages,
     restoreEncryptedBackupFromPath,
+    scheduleExternalSync,
     setActiveTab,
     showToast,
   ]);
@@ -1914,7 +2072,8 @@ export const App: React.FC = () => {
           api.syncWindowThemeBg(normUi.themeId).catch(() => {});
           setHiddenColumns(hidden);
         }
-        setLogs(recentLogs);
+        pendingLogsRef.current = recentLogs.slice(-2000);
+        setLogs(pendingLogsRef.current);
         api
           .takePendingLaunchEml()
           .then((eml) => {
@@ -2813,20 +2972,111 @@ export const App: React.FC = () => {
     }
   };
 
-  const handleExternalLink = async (url: string) => {
-    const ok = await dialog.confirm({
-      title: "打开外部链接",
-      message: `将在系统默认浏览器中打开以下外部网址：\n${url}`,
-      confirmLabel: "在浏览器打开",
-    });
-    if (ok) {
-      try {
-        await api.openExternalUrl(url);
-      } catch (e) {
-        showToast(String(e));
+  const handleExternalLink = useCallback(
+    async (url: string) => {
+      const ok = await dialog.confirm({
+        title: "打开外部链接",
+        message: `将在系统默认浏览器中打开以下外部网址：\n${url}`,
+        confirmLabel: "在浏览器打开",
+      });
+      if (ok) {
+        try {
+          await api.openExternalUrl(url);
+        } catch (e) {
+          showToast(String(e));
+        }
       }
+    },
+    [dialog, showToast],
+  );
+
+  const handleDashboardQuickAction = useCallback(
+    (actionId: string) => {
+      if (actionId.startsWith("status:")) {
+        const targetStatus = actionId.slice("status:".length).trim();
+        if (targetStatus) {
+          setExternalStatusFilter(targetStatus);
+          setActiveTab("workspace");
+        }
+      } else if (actionId === "accounts") setActiveTab("workspace");
+      else if (actionId === "unread_messages") {
+        setSelectedAccountId(null);
+        setExternalMailFilter("unread");
+        setActiveTab("workspace");
+      } else if (actionId === "junk_messages") {
+        setSelectedAccountId(null);
+        setExternalMailFilter("junk");
+        setActiveTab("workspace");
+      } else if (actionId === "starred_messages") {
+        setSelectedAccountId(null);
+        setExternalMailFilter("starred");
+        setActiveTab("workspace");
+      } else if (actionId === "sent_messages") {
+        setSelectedAccountId(null);
+        setExternalMailFilter("sent");
+        setActiveTab("workspace");
+      } else if (actionId === "abnormal_accounts") {
+        setExternalStatusFilter("abnormal");
+        setActiveTab("workspace");
+      } else if (actionId === "alive_check") {
+        setAliveCheckSeedIds(new Set());
+        setAliveCheckOpen(true);
+      } else if (actionId === "fetch") handleStartFetch([]);
+      else if (actionId === "add_account")
+        setAddAccountModal({ open: true, editing: null });
+      else if (actionId === "import_paste")
+        setImportModal((prev) => ({
+          open: true,
+          rows: null,
+          seq: (prev.seq ?? 0) + 1,
+        }));
+      else if (actionId === "content_filter") setFilterAccountId(null);
+    },
+    [handleStartFetch, setActiveTab],
+  );
+
+  const handleRetryAbnormalAccounts = useCallback(() => {
+    const abIds = effectiveAccounts
+      .filter(
+        (a) =>
+          a.accountId != null &&
+          a.status !== "success" &&
+          a.status !== "disconnected" &&
+          a.status !== "connecting",
+      )
+      .map((a) => a.accountId!);
+    if (abIds.length > 0) {
+      handleStartFetch(abIds);
     }
-  };
+  }, [effectiveAccounts, handleStartFetch]);
+
+  const handleOpenRecentMessage = useCallback(
+    (msg: MailMessageSummary) => {
+      const acc =
+        effectiveAccounts.find((a) => a.accountId === msg.accountId) ??
+        effectiveAccounts.find(
+          (a) =>
+            (msg.catchAllRecipient &&
+              a.email.toLowerCase() ===
+                msg.catchAllRecipient.toLowerCase()) ||
+            (msg.accountEmail &&
+              a.email.toLowerCase() === msg.accountEmail.toLowerCase()),
+        );
+      if (acc) {
+        setViewerState({
+          account: acc,
+          messageId: msg.messageId,
+        });
+      } else {
+        setActiveTab("workspace");
+        setSelectedAccountId(null);
+        setMessageQuery("");
+        setExternalMailFilter("all");
+        handleSelectMessage(msg.messageId);
+      }
+    },
+    [effectiveAccounts, handleSelectMessage, setActiveTab],
+  );
 
   const handleManualCheckUpdate = async () => {
     try {
@@ -3089,8 +3339,8 @@ export const App: React.FC = () => {
 
   useEffect(() => {
     if (
+      bootstrapped &&
       selectedAccountId != null &&
-      accounts.length > 0 &&
       !effectiveAccounts.some((a) => a.accountId === selectedAccountId)
     ) {
       msgReqSeqRef.current += 1;
@@ -3099,7 +3349,7 @@ export const App: React.FC = () => {
       setSelectedMessageDetail(null);
       setHydratingRemoteImages(false);
     }
-  }, [accounts.length, effectiveAccounts, selectedAccountId]);
+  }, [bootstrapped, effectiveAccounts, selectedAccountId]);
 
   const openICloudHmeWorkspace = useCallback(
     (plugin?: InstalledPluginView | null) => {
@@ -3336,91 +3586,9 @@ export const App: React.FC = () => {
                 settings={enterprise}
                 onRefresh={reloadCoreData}
                 onToggleGlobalProxy={handleToggleGlobalProxy}
-                onQuickAction={(actionId) => {
-                  if (actionId.startsWith("status:")) {
-                    const targetStatus = actionId
-                      .slice("status:".length)
-                      .trim();
-                    if (targetStatus) {
-                      setExternalStatusFilter(targetStatus);
-                      setActiveTab("workspace");
-                    }
-                  } else if (actionId === "accounts") setActiveTab("workspace");
-                  else if (actionId === "unread_messages") {
-                    setSelectedAccountId(null);
-                    setExternalMailFilter("unread");
-                    setActiveTab("workspace");
-                  } else if (actionId === "junk_messages") {
-                    setSelectedAccountId(null);
-                    setExternalMailFilter("junk");
-                    setActiveTab("workspace");
-                  } else if (actionId === "starred_messages") {
-                    setSelectedAccountId(null);
-                    setExternalMailFilter("starred");
-                    setActiveTab("workspace");
-                  } else if (actionId === "sent_messages") {
-                    setSelectedAccountId(null);
-                    setExternalMailFilter("sent");
-                    setActiveTab("workspace");
-                  } else if (actionId === "abnormal_accounts") {
-                    setExternalStatusFilter("abnormal");
-                    setActiveTab("workspace");
-                  } else if (actionId === "alive_check") {
-                    setAliveCheckSeedIds(new Set());
-                    setAliveCheckOpen(true);
-                  } else if (actionId === "fetch") handleStartFetch([]);
-                  else if (actionId === "add_account")
-                    setAddAccountModal({ open: true, editing: null });
-                  else if (actionId === "import_paste")
-                    setImportModal((prev) => ({
-                      open: true,
-                      rows: null,
-                      seq: (prev.seq ?? 0) + 1,
-                    }));
-                  else if (actionId === "content_filter")
-                    setFilterAccountId(null);
-                }}
-                onRetryAbnormal={() => {
-                  const abIds = effectiveAccounts
-                    .filter(
-                      (a) =>
-                        a.accountId != null &&
-                        a.status !== "success" &&
-                        a.status !== "disconnected" &&
-                        a.status !== "connecting",
-                    )
-                    .map((a) => a.accountId!);
-                  if (abIds.length > 0) {
-                    handleStartFetch(abIds);
-                  }
-                }}
-                onOpenRecentMessage={(msg) => {
-                  const acc =
-                    effectiveAccounts.find(
-                      (a) => a.accountId === msg.accountId,
-                    ) ??
-                    effectiveAccounts.find(
-                      (a) =>
-                        (msg.catchAllRecipient &&
-                          a.email.toLowerCase() ===
-                            msg.catchAllRecipient.toLowerCase()) ||
-                        (msg.accountEmail &&
-                          a.email.toLowerCase() ===
-                            msg.accountEmail.toLowerCase()),
-                    );
-                  if (acc) {
-                    setViewerState({
-                      account: acc,
-                      messageId: msg.messageId,
-                    });
-                  } else {
-                    setActiveTab("workspace");
-                    setSelectedAccountId(null);
-                    setMessageQuery("");
-                    setExternalMailFilter("all");
-                    handleSelectMessage(msg.messageId);
-                  }
-                }}
+                onQuickAction={handleDashboardQuickAction}
+                onRetryAbnormal={handleRetryAbnormalAccounts}
+                onOpenRecentMessage={handleOpenRecentMessage}
                 onExternalLink={handleExternalLink}
                 onToast={showToast}
               />
@@ -3851,7 +4019,7 @@ export const App: React.FC = () => {
                     readerPlugins={enabledReaderPlugins}
                     runningReaderPluginId={runningReaderPluginId}
                     onRunReaderPlugin={handleRunReaderPlugin}
-                    fontSize={ui.fontSize}
+                    fontSize={effectiveFontSize}
                     onToast={showToast}
                   />
               </motion.div>
@@ -3941,6 +4109,11 @@ export const App: React.FC = () => {
                     <button
                       onClick={async () => {
                         await api.clearRecentLogs();
+                        if (logFlushTimerRef.current !== null) {
+                          window.clearTimeout(logFlushTimerRef.current);
+                          logFlushTimerRef.current = null;
+                        }
+                        pendingLogsRef.current = [];
                         setLogs([]);
                       }}
                       className="text-slate-400 hover:text-white transition cursor-pointer"
@@ -4474,7 +4647,7 @@ export const App: React.FC = () => {
               initialMessageId={viewerState.messageId}
               settings={enterprise}
               themeId={ui.themeId}
-              fontSize={ui.fontSize}
+              fontSize={effectiveFontSize}
               isDarkTheme={currentTheme.isDark}
               emailDarkAdapt={emailDarkAdapt}
               onToggleEmailDarkAdapt={handleToggleEmailDarkAdapt}
@@ -4614,19 +4787,35 @@ export const App: React.FC = () => {
               key="modal-settings"
               initialEnterprise={enterprise}
               initialUi={ui}
+              initialTab={settingsInitialTab}
               proxies={proxies}
+              onLogsCleared={() => {
+                if (logFlushTimerRef.current !== null) {
+                  window.clearTimeout(logFlushTimerRef.current);
+                  logFlushTimerRef.current = null;
+                }
+                pendingLogsRef.current = [];
+                setLogs([]);
+              }}
               onClose={() => {
                 previewUiDraftRef.current = null;
+                setLivePreviewUi(null);
                 setPreviewLanguage(null);
+                setSettingsInitialTab(undefined);
                 applyFontPreferencesToDom(latestSavedUiRef.current);
                 setSettingsOpen(false);
               }}
               onSaved={(newEnt, newUi) => {
                 previewUiDraftRef.current = null;
+                setLivePreviewUi(null);
                 setPreviewLanguage(null);
                 const ruleChanged =
-                  newEnt.extractKeywords !== enterprise.extractKeywords ||
-                  newEnt.extractPattern !== enterprise.extractPattern;
+                  newEnt.extractPattern !== enterprise.extractPattern ||
+                  newEnt.extractKeywords.length !==
+                    enterprise.extractKeywords.length ||
+                  newEnt.extractKeywords.some(
+                    (kw, idx) => kw !== enterprise.extractKeywords[idx],
+                  );
                 const normUi = normalizeUiThemePreferences(newUi);
                 latestSavedUiRef.current = normUi;
                 setEnterprise(newEnt);
@@ -4634,8 +4823,7 @@ export const App: React.FC = () => {
                 applyFontPreferencesToDom(normUi);
                 persistThemePrefsToLocalStorage(normUi);
                 if (ruleChanged) {
-                  reloadCoreData();
-                  reloadMessages(selectedAccountId, messageQuery);
+                  scheduleExternalSync({ core: true, messages: true });
                 }
               }}
               onSelectThemeLive={handleSelectThemeWithRipple}
@@ -4643,6 +4831,16 @@ export const App: React.FC = () => {
               onRestoreUiLive={handleRestoreUiLive}
               onPreviewUiLive={(previewUi) => {
                 previewUiDraftRef.current = previewUi;
+                setLivePreviewUi((prev) =>
+                  prev &&
+                  prev.fontSize === previewUi.fontSize &&
+                  prev.fontWeight === previewUi.fontWeight &&
+                  prev.fontFamily === previewUi.fontFamily &&
+                  prev.themeId === previewUi.themeId &&
+                  prev.language === previewUi.language
+                    ? prev
+                    : previewUi,
+                );
                 applyFontPreferencesToDom(previewUi);
                 if (previewUi.language !== undefined) {
                   setPreviewLanguage(previewUi.language);
@@ -4727,7 +4925,11 @@ export const App: React.FC = () => {
               }
               onImportPaste={() => setImportModal({ open: true, rows: null })}
               onOpenPlugins={() => setActiveTab("plugins")}
-              onOpenSettings={() => setSettingsOpen(true)}
+              onOpenSettings={(tab) => {
+                setUserGuideOpen(false);
+                setSettingsInitialTab(tab);
+                setSettingsOpen(true);
+              }}
               onOpenAliveCheck={() => {
                 setAliveCheckSeedIds(new Set());
                 setAliveCheckOpen(true);
@@ -4742,7 +4944,7 @@ export const App: React.FC = () => {
               key="modal-standalone-eml"
               detail={standaloneEmlDetail}
               themeId={ui.themeId}
-              fontSize={ui.fontSize}
+              fontSize={effectiveFontSize}
               isDarkTheme={currentTheme.isDark}
               emailDarkMode={ui.emailDarkMode === "light" ? "light" : "auto"}
               onTranslateDetail={handleTranslateDetail}
@@ -4760,7 +4962,7 @@ export const App: React.FC = () => {
               defaultHost={icloudHmeModalState.defaultHost}
               defaultBatchCount={icloudHmeModalState.defaultBatchCount}
               themeId={ui.themeId}
-              fontSize={ui.fontSize}
+              fontSize={effectiveFontSize}
               emailDarkAdapt={emailDarkAdapt}
               onExternalLink={handleExternalLink}
               onClose={() => setIcloudHmeModalState(null)}
@@ -4804,11 +5006,7 @@ export const App: React.FC = () => {
               onClose={() => setCfTempMailModalState(null)}
               onToast={showToast}
               onWorkspaceMutated={() => {
-                reloadCoreData().catch(() => {});
-                reloadMessages(
-                  selectedAccountIdRef.current,
-                  messageQueryRef.current,
-                ).catch(() => {});
+                scheduleExternalSync({ core: true, messages: true });
               }}
               onJumpToAccountInWorkspace={async (
                 maildeskAccountId,

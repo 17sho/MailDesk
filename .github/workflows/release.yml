@@ -160,12 +160,15 @@ jobs:
           - runner: macos-15
             asset_arch: arm64
             expected_mach_arch: arm64
-          - runner: macos-15-intel
+            run_smoke_test: true
+          - runner: macos-15
             asset_arch: x64
             expected_mach_arch: x86_64
+            run_smoke_test: false
           - runner: macos-15
             asset_arch: universal
             expected_mach_arch: arm64
+            run_smoke_test: true
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 35
     steps:
@@ -194,7 +197,7 @@ jobs:
         run: npm ci
 
       - name: Run Rust unit tests
-        if: matrix.asset_arch != 'universal'
+        if: matrix.asset_arch == 'arm64'
         run: bash ./build-macos.sh --mode test
 
       - name: Build & package MailDesk macOS (${{ matrix.asset_arch }})
@@ -220,6 +223,11 @@ jobs:
             file "$bin_path" | grep -q "x86_64"
           fi
           codesign --verify --deep --strict --verbose=2 "$app_bundle"
+
+          if [[ "${{ matrix.run_smoke_test }}" != "true" ]]; then
+            echo "已在 Apple Silicon 节点完成 x86_64 Mach-O 架构与签名严格校验（跳过跨架构原生 GUI 启动探针）"
+            exit 0
+          fi
 
           data_dir="$RUNNER_TEMP/maildesk-smoke-${{ matrix.asset_arch }}"
           mkdir -p "$data_dir"

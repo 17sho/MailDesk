@@ -46,10 +46,11 @@ use crate::enterprise::{
     export_matched_attachments_to_dir, export_messages_csv_file,
     export_messages_html_archive_to_dir, filter_messages_advanced, filter_messages_content,
     format_filter_hits_tsv, import_encrypted_backup_file_with_paths, normalize_webhook_target_url,
-    poll_microsoft_device_code_once, push_formatted_webhook, run_automation_for_messages,
-    save_eml_atomic, sniff_image_magic, start_microsoft_device_code, sync_windows_autostart,
-    translate_email_text, validate_webhook_url, verify_host_resolves_public,
-    write_filter_hits_csv, RemoteImageCache, WebhookPushMessage, BUILTIN_TRUSTED_WEBHOOK_HOSTS,
+    poll_microsoft_device_code_once, push_formatted_webhook, read_system_clipboard_text,
+    run_automation_for_messages, save_eml_atomic, sniff_image_magic, start_microsoft_device_code,
+    sync_windows_autostart, translate_email_text, validate_webhook_url,
+    verify_host_resolves_public, write_filter_hits_csv, write_system_clipboard_text,
+    RemoteImageCache, WebhookPushMessage, BUILTIN_TRUSTED_WEBHOOK_HOSTS,
 };
 use crate::local_api::{
     generate_local_api_token, render_mail_merge_template, LocalApiController,
@@ -88,10 +89,14 @@ use crate::win_native::{
     begin_smooth_window_drag, begin_smooth_window_resize, bring_window_to_front,
     current_cursor_physical_pos, find_cli_eml_argument, invoke_win11_snap_layouts,
     is_window_bounds_visible_on_monitors, monitor_work_area_for_point,
-    release_single_instance_lock, set_window_screen_capture_protection, show_and_focus_tray_popup,
-    spawn_wakeup_listener, tray_overflow_flyout_rect_for_point, trim_app_and_webview_working_set,
-    ExecutionAwakeGuard, GlobalHotkeyAction, GlobalHotkeyController, SingleInstanceAcquire,
+    release_single_instance_lock, show_and_focus_tray_popup, spawn_wakeup_listener,
+    tray_overflow_flyout_rect_for_point, trim_app_and_webview_working_set, ExecutionAwakeGuard,
+    GlobalHotkeyAction, GlobalHotkeyController, SingleInstanceAcquire,
 };
+
+pub(crate) fn set_window_screen_capture_protection(win: &tauri::WebviewWindow, enabled: bool) {
+    win_native::set_window_screen_capture_protection(win, enabled);
+}
 use serde::Serialize;
 use std::collections::{HashMap, HashSet};
 use std::fs;
@@ -166,7 +171,7 @@ fn resolve_tray_popup_logical_width(font_size: u8, locale: &str) -> f64 {
 
 #[derive(Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
-struct TrayMenuStatePayload {
+pub(crate) struct TrayMenuStatePayload {
     version: String,
     open_seq: u64,
     theme_id: String,
@@ -416,27 +421,113 @@ pub(crate) fn sanitize_enterprise_for_frontend(mut ent: EnterpriseSettings) -> E
     ent
 }
 
-/// 动态刷新系统托盘悬停摘要与全部 5 项右键菜单多语言文案（锁屏状态下自动隐藏验证码明文）
-pub(crate) fn refresh_tray_dynamic_labels(app: &AppHandle) {
+fn has_usable_system_tray(state: &AppState) -> bool {
+    state.tray_icon.lock().map(|g| g.is_some()).unwrap_or(false)
+}
+
+fn query_tray_menu_state_with_overview_flag(app: &AppHandle) -> (TrayMenuStatePayload, bool) {
     let st = app.state::<AppState>();
-    let is_locked = st.app_locked.load(Ordering::SeqCst);
+    let ent = st.db.load_enterprise_settings();
+    let ui = st.db.load_ui_preferences();
+    let has_lock_pin = !ent.app_lock_pin_hash.trim().is_empty();
+    let app_locked = has_lock_pin && st.app_locked.load(Ordering::SeqCst);
     let locale = st
         .active_locale
         .lock()
         .ok()
         .map(|g| g.clone())
-        .unwrap_or_else(|| resolve_rust_locale(&st.db.load_ui_preferences().language).to_string());
+        .unwrap_or_else(|| resolve_rust_locale(&ui.language).to_string());
 
-    let hme_active = plugins::is_icloud_hme_plugin_active(&st.db, &st.paths);
-    let cf_active = plugins::is_cf_temp_mail_plugin_active(&st.db, &st.paths);
-    let latest_code_opt = if is_locked {
+    let (
+        ov_loaded,
+        total_accounts,
+        healthy_accounts,
+        abnormal_accounts,
+        unread_messages,
+        enabled_proxies,
+        idle_active_count,
+        latest_code,
+        latest_code_email,
+        latest_code_subject,
+    ) = if app_locked {
+        (false, 0, 0, 0, 0, 0, 0, String::new(), String::new(), String::new())
+    } else {
+        let hme_active = plugins::is_icloud_hme_plugin_active(&st.db, &st.paths);
+        let cf_active = plugins::is_cf_temp_mail_plugin_active(&st.db, &st.paths);
+        let ov = st
+            .db
+            .dashboard_overview_with_plugins(hme_active, cf_active)
+            .ok();
+        let idle_cnt = st.idle_watchers.lock().map(|g| g.len()).unwrap_or(0);
+        let (code, email, subj) = st
+            .db
+            .latest_verification_code_with_plugins(hme_active, cf_active)
+            .unwrap_or_default();
+        (
+            ov.is_some(),
+            ov.as_ref().map(|o| o.total_accounts).unwrap_or(0),
+            ov.as_ref().map(|o| o.healthy_accounts).unwrap_or(0),
+            ov.as_ref().map(|o| o.abnormal_accounts).unwrap_or(0),
+            ov.as_ref().map(|o| o.unread_messages).unwrap_or(0),
+            ov.as_ref().map(|o| o.enabled_proxies).unwrap_or(0),
+            idle_cnt,
+            code,
+            email,
+            subj,
+        )
+    };
+
+    let theme_id = if ui.theme_id.trim().is_empty() {
+        if ui.dark_theme {
+            "obsidian".to_string()
+        } else {
+            "snow".to_string()
+        }
+    } else {
+        ui.theme_id
+    };
+
+    (
+        TrayMenuStatePayload {
+            version: env!("CARGO_PKG_VERSION").to_string(),
+            open_seq: st.tray_popup_open_seq.load(Ordering::SeqCst),
+            theme_id,
+            language: locale,
+            font_size: ui.font_size,
+            font_weight: ui.font_weight,
+            font_family: ui.font_family,
+            app_locked,
+            has_lock_pin,
+            fetch_running: st.fetch_running.load(Ordering::SeqCst),
+            total_accounts,
+            healthy_accounts,
+            abnormal_accounts,
+            unread_messages,
+            idle_active_count,
+            proxy_enabled: ent.proxy_fetch_enabled,
+            enabled_proxies,
+            latest_code,
+            latest_code_email,
+            latest_code_subject,
+        },
+        ov_loaded,
+    )
+}
+
+/// 动态刷新系统托盘悬停摘要与全部 5 项右键菜单多语言文案（单次查库复用构建事件载荷，锁屏状态下自动隐藏验证码明文）
+pub(crate) fn refresh_tray_dynamic_labels(app: &AppHandle) {
+    let st = app.state::<AppState>();
+    let (payload, ov_loaded) = query_tray_menu_state_with_overview_flag(app);
+    let is_locked = payload.app_locked;
+    let locale = payload.language.as_str();
+    let latest_code_opt = if is_locked || payload.latest_code.trim().is_empty() {
         None
     } else {
-        st.db
-            .latest_verification_code_with_plugins(hme_active, cf_active)
+        Some(payload.latest_code.as_str())
     };
+
     let copy_label = if is_locked {
-        match locale.as_str() {
+        match locale {
             "zh-TW" => "🔒 隱私鎖屏中 (解鎖後可複製驗證碼)".to_string(),
             "en" => "🔒 Screen Locked (Unlock to Copy Code)".to_string(),
             "ja" => "🔒 ロック中 (解除後にコードをコピー)".to_string(),
@@ -447,22 +538,22 @@ pub(crate) fn refresh_tray_dynamic_labels(app: &AppHandle) {
             _ => "🔒 隐私锁屏中 (解锁后可复制验证码)".to_string(),
         }
     } else {
-        match (locale.as_str(), latest_code_opt.as_ref()) {
-            ("zh-TW", Some((code, _, _))) => format!("📋 複製最新驗證碼 ({code})"),
+        match (locale, latest_code_opt) {
+            ("zh-TW", Some(code)) => format!("📋 複製最新驗證碼 ({code})"),
             ("zh-TW", None) => "📋 複製最新驗證碼 (暫無)".to_string(),
-            ("en", Some((code, _, _))) => format!("📋 Copy Latest Code ({code})"),
+            ("en", Some(code)) => format!("📋 Copy Latest Code ({code})"),
             ("en", None) => "📋 Copy Latest Code (None)".to_string(),
-            ("ja", Some((code, _, _))) => format!("📋 最新認証コードをコピー ({code})"),
+            ("ja", Some(code)) => format!("📋 最新認証コードをコピー ({code})"),
             ("ja", None) => "📋 最新認証コードをコピー (なし)".to_string(),
-            ("ko", Some((code, _, _))) => format!("📋 최신 인증코드 복사 ({code})"),
+            ("ko", Some(code)) => format!("📋 최신 인증코드 복사 ({code})"),
             ("ko", None) => "📋 최신 인증코드 복사 (없음)".to_string(),
-            ("ru", Some((code, _, _))) => format!("📋 Копировать код ({code})"),
+            ("ru", Some(code)) => format!("📋 Копировать код ({code})"),
             ("ru", None) => "📋 Копировать код (нет)".to_string(),
-            ("es", Some((code, _, _))) => format!("📋 Copiar último código ({code})"),
+            ("es", Some(code)) => format!("📋 Copiar último código ({code})"),
             ("es", None) => "📋 Copiar último código (ninguno)".to_string(),
-            ("fr", Some((code, _, _))) => format!("📋 Copier le dernier code ({code})"),
+            ("fr", Some(code)) => format!("📋 Copier le dernier code ({code})"),
             ("fr", None) => "📋 Copier le dernier code (aucun)".to_string(),
-            (_, Some((code, _, _))) => format!("📋 复制最新验证码 ({code})"),
+            (_, Some(code)) => format!("📋 复制最新验证码 ({code})"),
             (_, None) => "📋 复制最新验证码 (暂无)".to_string(),
         }
     };
@@ -472,7 +563,7 @@ pub(crate) fn refresh_tray_dynamic_labels(app: &AppHandle) {
         }
     }
 
-    let fetch_label = match locale.as_str() {
+    let fetch_label = match locale {
         "zh-TW" => "▶ 立即背景全部取件",
         "en" => "▶ Fetch All Accounts Now",
         "ja" => "▶ 今すぐ全アカウント受信",
@@ -488,8 +579,8 @@ pub(crate) fn refresh_tray_dynamic_labels(app: &AppHandle) {
         }
     }
 
-    let proxy_on = st.db.load_enterprise_settings().proxy_fetch_enabled;
-    let proxy_label = match (locale.as_str(), proxy_on) {
+    let proxy_on = payload.proxy_enabled;
+    let proxy_label = match (locale, proxy_on) {
         ("zh-TW", true) => "🌐 全域代理輪詢：已開啟 (點擊關閉)",
         ("zh-TW", false) => "🌐 全域代理輪詢：未開啟 (點擊開啟)",
         ("en", true) => "🌐 Global Proxy Pool: ON (Click to disable)",
@@ -513,7 +604,7 @@ pub(crate) fn refresh_tray_dynamic_labels(app: &AppHandle) {
         }
     };
 
-    let show_base = match locale.as_str() {
+    let show_base = match locale {
         "zh-TW" => "顯示主視窗",
         "en" => "Show Main Window",
         "ja" => "メインウィンドウを表示",
@@ -534,7 +625,7 @@ pub(crate) fn refresh_tray_dynamic_labels(app: &AppHandle) {
         }
     }
 
-    let quit_label = match locale.as_str() {
+    let quit_label = match locale {
         "zh-TW" => "徹底結束 MailDesk",
         "en" => "Quit MailDesk",
         "ja" => "MailDesk を終了",
@@ -550,13 +641,13 @@ pub(crate) fn refresh_tray_dynamic_labels(app: &AppHandle) {
         }
     }
 
-    if let Ok(ov) = st.db.dashboard_overview_with_plugins(hme_active, cf_active) {
+    if ov_loaded || is_locked {
         let tip = format_tray_tooltip_summary_localized(
-            &locale,
-            ov.total_accounts,
-            ov.abnormal_accounts,
-            ov.unread_messages,
-            latest_code_opt.as_ref().map(|(c, _, _)| c.as_str()),
+            locale,
+            payload.total_accounts,
+            payload.abnormal_accounts,
+            payload.unread_messages,
+            latest_code_opt,
         );
         if let Ok(g) = st.tray_icon.lock() {
             if let Some(tray) = g.as_ref() {
@@ -565,7 +656,7 @@ pub(crate) fn refresh_tray_dynamic_labels(app: &AppHandle) {
         }
     }
 
-    let _ = app.emit("tray-state-updated", build_tray_menu_state_payload(app));
+    let _ = app.emit("tray-state-updated", payload);
 }
 
 fn now_epoch_ms() -> u64 {
@@ -583,87 +674,7 @@ pub(crate) fn is_dark_theme_id(theme_id: &str) -> bool {
 }
 
 pub(crate) fn build_tray_menu_state_payload(app: &AppHandle) -> TrayMenuStatePayload {
-    let st = app.state::<AppState>();
-    let ent = st.db.load_enterprise_settings();
-    let ui = st.db.load_ui_preferences();
-    let has_lock_pin = !ent.app_lock_pin_hash.trim().is_empty();
-    let app_locked = has_lock_pin && st.app_locked.load(Ordering::SeqCst);
-    let locale = st
-        .active_locale
-        .lock()
-        .ok()
-        .map(|g| g.clone())
-        .unwrap_or_else(|| resolve_rust_locale(&ui.language).to_string());
-
-    let (
-        total_accounts,
-        healthy_accounts,
-        abnormal_accounts,
-        unread_messages,
-        enabled_proxies,
-        idle_active_count,
-        latest_code,
-        latest_code_email,
-        latest_code_subject,
-    ) = if app_locked {
-        (0, 0, 0, 0, 0, 0, String::new(), String::new(), String::new())
-    } else {
-        let hme_active = plugins::is_icloud_hme_plugin_active(&st.db, &st.paths);
-        let cf_active = plugins::is_cf_temp_mail_plugin_active(&st.db, &st.paths);
-        let ov = st
-            .db
-            .dashboard_overview_with_plugins(hme_active, cf_active)
-            .ok();
-        let idle_cnt = st.idle_watchers.lock().map(|g| g.len()).unwrap_or(0);
-        let (code, email, subj) = st
-            .db
-            .latest_verification_code_with_plugins(hme_active, cf_active)
-            .unwrap_or_default();
-        (
-            ov.as_ref().map(|o| o.total_accounts).unwrap_or(0),
-            ov.as_ref().map(|o| o.healthy_accounts).unwrap_or(0),
-            ov.as_ref().map(|o| o.abnormal_accounts).unwrap_or(0),
-            ov.as_ref().map(|o| o.unread_messages).unwrap_or(0),
-            ov.as_ref().map(|o| o.enabled_proxies).unwrap_or(0),
-            idle_cnt,
-            code,
-            email,
-            subj,
-        )
-    };
-
-    let theme_id = if ui.theme_id.trim().is_empty() {
-        if ui.dark_theme {
-            "obsidian".to_string()
-        } else {
-            "snow".to_string()
-        }
-    } else {
-        ui.theme_id
-    };
-
-    TrayMenuStatePayload {
-        version: env!("CARGO_PKG_VERSION").to_string(),
-        open_seq: st.tray_popup_open_seq.load(Ordering::SeqCst),
-        theme_id,
-        language: locale,
-        font_size: ui.font_size,
-        font_weight: ui.font_weight,
-        font_family: ui.font_family,
-        app_locked,
-        has_lock_pin,
-        fetch_running: st.fetch_running.load(Ordering::SeqCst),
-        total_accounts,
-        healthy_accounts,
-        abnormal_accounts,
-        unread_messages,
-        idle_active_count,
-        proxy_enabled: ent.proxy_fetch_enabled,
-        enabled_proxies,
-        latest_code,
-        latest_code_email,
-        latest_code_subject,
-    }
+    query_tray_menu_state_with_overview_flag(app).0
 }
 
 /// 根据托盘点击坐标、所在显示器的物理工作区 (排除任务栏) 以及 Win11/10 `^` 托盘溢出面板矩形，
@@ -1152,7 +1163,6 @@ fn tray_menu_action_cmd(
                 hide_tray();
                 let _ = app.emit("app-lock-state-changed", true);
                 refresh_tray_dynamic_labels(&app);
-                let _ = app.emit("tray-state-updated", build_tray_menu_state_payload(&app));
             }
         }
         "open_settings" => {
@@ -1880,39 +1890,92 @@ async fn execute_single_account_fetch_unlocked(
     let account = effective_account;
 
     match fetch_res {
-        Ok(mut parsed_list) => {
-            if account_id > 0 && db.get_account(account_id).ok().flatten().is_none() {
-                return AccountFetchSummary {
-                    account_id,
-                    email: account.email,
-                    status: AccountStatus::Cancelled,
-                    status_label: AccountStatus::Cancelled.label().to_string(),
-                    detail: "账号已被移除".to_string(),
-                    fetched_count: 0,
-                    inserted_count: 0,
-                };
+        Ok(parsed_list) => {
+            enum PersistFetchedOutcome {
+                AccountRemoved,
+                Saved {
+                    fetched_count: usize,
+                    newly_inserted: Vec<ParsedMailMessage>,
+                },
             }
-            if request.include_raw {
-                for msg in &mut parsed_list {
-                    if !msg.raw_eml.is_empty() {
-                        if let Ok(saved) = save_eml_atomic(
-                            &paths.eml_dir,
-                            account_id,
-                            &msg.folder,
-                            &msg.provider_message_id,
-                            &msg.raw_eml,
-                        ) {
-                            msg.eml_path = saved;
+
+            let db_for_save = db.clone();
+            let paths_for_save = paths.clone();
+            let include_raw = request.include_raw;
+            let persist_res = tokio::task::spawn_blocking(move || {
+                let mut parsed_list = parsed_list;
+                if account_id > 0
+                    && db_for_save
+                        .get_account(account_id)
+                        .ok()
+                        .flatten()
+                        .is_none()
+                {
+                    return PersistFetchedOutcome::AccountRemoved;
+                }
+                if include_raw {
+                    for msg in &mut parsed_list {
+                        if !msg.raw_eml.is_empty() {
+                            if let Ok(saved) = save_eml_atomic(
+                                &paths_for_save.eml_dir,
+                                account_id,
+                                &msg.folder,
+                                &msg.provider_message_id,
+                                &msg.raw_eml,
+                            ) {
+                                msg.eml_path = saved;
+                            }
                         }
                     }
                 }
-            }
 
-            let fetched_count = parsed_list.len();
-            plugins::apply_enabled_extractor_plugins_to_messages(db, paths, &mut parsed_list);
-            let newly_inserted = db
-                .save_messages_returning_new(account_id, &parsed_list)
-                .unwrap_or_default();
+                let fetched_count = parsed_list.len();
+                plugins::apply_enabled_extractor_plugins_to_messages(
+                    &db_for_save,
+                    &paths_for_save,
+                    &mut parsed_list,
+                );
+                let newly_inserted = db_for_save
+                    .save_messages_returning_new(account_id, &parsed_list)
+                    .unwrap_or_default();
+                PersistFetchedOutcome::Saved {
+                    fetched_count,
+                    newly_inserted,
+                }
+            })
+            .await;
+
+            let (fetched_count, newly_inserted) = match persist_res {
+                Ok(PersistFetchedOutcome::AccountRemoved) => {
+                    return AccountFetchSummary {
+                        account_id,
+                        email: account.email,
+                        status: AccountStatus::Cancelled,
+                        status_label: AccountStatus::Cancelled.label().to_string(),
+                        detail: "账号已被移除".to_string(),
+                        fetched_count: 0,
+                        inserted_count: 0,
+                    };
+                }
+                Ok(PersistFetchedOutcome::Saved {
+                    fetched_count,
+                    newly_inserted,
+                }) => (fetched_count, newly_inserted),
+                Err(e) => {
+                    let det = format!("后台持久化新邮件异常: {e}");
+                    let _ = db.update_account_status(account_id, AccountStatus::NetworkError, &det);
+                    logger.warn(format!("{} {det}", account.email));
+                    return AccountFetchSummary {
+                        account_id,
+                        email: account.email,
+                        status: AccountStatus::NetworkError,
+                        status_label: AccountStatus::NetworkError.label().to_string(),
+                        detail: det,
+                        fetched_count: 0,
+                        inserted_count: 0,
+                    };
+                }
+            };
             let inserted_count = newly_inserted.len();
             if !newly_inserted.is_empty() {
                 run_automation_for_messages(db, &account, &newly_inserted, route.proxy.as_ref())
@@ -3039,24 +3102,21 @@ fn delete_accounts(
             return Err("所选账号正在执行取件任务，请先等待完成或停止取件".to_string());
         }
     }
-    let id_set: HashSet<i64> = account_ids.iter().copied().collect();
-    let existing_list = state.db.list_accounts().unwrap_or_default();
-    let deleted_hme_emails: Vec<String> = existing_list
-        .iter()
-        .filter(|a| {
-            a.account_id.map(|id| id_set.contains(&id)).unwrap_or(false)
-                && icloud_hme::is_icloud_hme_alias_account(a)
-        })
-        .map(|a| a.email.clone())
-        .collect();
-    let deleted_cf_emails: Vec<String> = existing_list
-        .into_iter()
-        .filter(|a| {
-            a.account_id.map(|id| id_set.contains(&id)).unwrap_or(false)
-                && cf_temp_mail::is_cf_temp_mail_account(a)
-        })
-        .map(|a| a.email)
-        .collect();
+    let mut seen_ids = HashSet::with_capacity(account_ids.len());
+    let mut deleted_hme_emails = Vec::new();
+    let mut deleted_cf_emails = Vec::new();
+    for &aid in &account_ids {
+        if !seen_ids.insert(aid) {
+            continue;
+        }
+        if let Ok(Some(acc)) = state.db.get_account(aid) {
+            if icloud_hme::is_icloud_hme_alias_account(&acc) {
+                deleted_hme_emails.push(acc.email);
+            } else if cf_temp_mail::is_cf_temp_mail_account(&acc) {
+                deleted_cf_emails.push(acc.email);
+            }
+        }
+    }
 
     let count = state.db.delete_accounts(&account_ids, &state.paths.eml_dir)?;
     clear_all_cached_oauth_tokens();
@@ -3612,22 +3672,28 @@ fn archive_accounts_to_named_group_cmd(
 }
 
 #[tauri::command]
-fn search_messages_fulltext_cmd(
+async fn search_messages_fulltext_cmd(
     state: State<'_, AppState>,
     query: String,
     account_id: Option<i64>,
     limit: Option<usize>,
 ) -> Result<Vec<FulltextSearchHit>, String> {
     state.ensure_unlocked()?;
-    let hme_active = plugins::is_icloud_hme_plugin_active(&state.db, &state.paths);
-    let cf_active = plugins::is_cf_temp_mail_plugin_active(&state.db, &state.paths);
-    state.db.search_messages_fulltext_with_plugins(
-        &query,
-        account_id,
-        limit.unwrap_or(24),
-        hme_active,
-        cf_active,
-    )
+    let db = state.db.clone();
+    let paths = state.paths.clone();
+    tokio::task::spawn_blocking(move || {
+        let hme_active = plugins::is_icloud_hme_plugin_active(&db, &paths);
+        let cf_active = plugins::is_cf_temp_mail_plugin_active(&db, &paths);
+        db.search_messages_fulltext_with_plugins(
+            &query,
+            account_id,
+            limit.unwrap_or(24),
+            hme_active,
+            cf_active,
+        )
+    })
+    .await
+    .map_err(|e| format!("后台全文检索任务异常: {e}"))?
 }
 
 #[tauri::command]
@@ -4073,19 +4139,25 @@ fn clear_account_messages_cmd(
 }
 
 #[tauri::command]
-fn export_encrypted_backup_cmd(
+async fn export_encrypted_backup_cmd(
     app: AppHandle,
     state: State<'_, AppState>,
     path: String,
     passphrase: String,
 ) -> Result<usize, String> {
     state.ensure_unlocked()?;
-    let count = export_encrypted_backup_file_with_paths(
-        Path::new(&path),
-        &passphrase,
-        &state.db,
-        Some(&state.paths),
-    )?;
+    let db = state.db.clone();
+    let paths = state.paths.clone();
+    let count = tokio::task::spawn_blocking(move || {
+        export_encrypted_backup_file_with_paths(
+            Path::new(&path),
+            &passphrase,
+            &db,
+            Some(&paths),
+        )
+    })
+    .await
+    .map_err(|e| format!("后台导出加密迁移包任务异常: {e}"))??;
     state.emit_log(
         &app,
         "INFO",
@@ -4095,21 +4167,38 @@ fn export_encrypted_backup_cmd(
 }
 
 #[tauri::command]
-fn import_encrypted_backup_cmd(
+async fn import_encrypted_backup_cmd(
     app: AppHandle,
     state: State<'_, AppState>,
     path: String,
     passphrase: String,
 ) -> Result<BackupRestoreOutcome, String> {
     state.ensure_unlocked()?;
-    let res = import_encrypted_backup_file_with_paths(
-        Path::new(&path),
-        &passphrase,
-        &state.db,
-        Some(&state.paths),
-    )?;
-    let restored_ent = state.db.load_enterprise_settings();
-    let restored_ui = state.db.load_ui_preferences();
+    let db = state.db.clone();
+    let paths = state.paths.clone();
+    let logger = state.logger.clone();
+    let (res, restored_ent, restored_ui) = tokio::task::spawn_blocking(
+        move || -> Result<(BackupRestoreOutcome, EnterpriseSettings, UiPreferences), String> {
+            let res = import_encrypted_backup_file_with_paths(
+                Path::new(&path),
+                &passphrase,
+                &db,
+                Some(&paths),
+            )?;
+            let restored_ent = db.load_enterprise_settings();
+            let restored_ui = db.load_ui_preferences();
+            logger.prune_old_logs(restored_ent.log_retention_days);
+            let _ = sync_windows_autostart(
+                restored_ent.auto_start_enabled,
+                restored_ent.start_minimized,
+            );
+            let _ = icloud_hme::reconcile_icloud_hme_to_maildesk_accounts(&db, &paths);
+            let _ = cf_temp_mail::reconcile_cf_temp_mail_to_maildesk_accounts(&db, &paths);
+            Ok((res, restored_ent, restored_ui))
+        },
+    )
+    .await
+    .map_err(|e| format!("后台恢复加密迁移包任务异常: {e}"))??;
 
     // 同步恢复后的隐私应用锁 PIN 状态并实时通知前端与托盘
     let next_locked = !restored_ent.app_lock_pin_hash.trim().is_empty();
@@ -4136,7 +4225,6 @@ fn import_encrypted_backup_cmd(
         &restored_ent.upstream_proxy_url,
     );
     state.route_resolver.reset_ip_loads();
-    state.logger.prune_old_logs(restored_ent.log_retention_days);
     let eff_locale = resolve_rust_locale(&restored_ui.language).to_string();
     if let Ok(mut g) = state.active_locale.lock() {
         *g = eff_locale.clone();
@@ -4146,15 +4234,9 @@ fn import_encrypted_backup_cmd(
         let _ = win.set_title(localized_window_title(&eff_locale));
         set_window_screen_capture_protection(&win, restored_ent.privacy_screen_shield);
     }
-    let _ = sync_windows_autostart(
-        restored_ent.auto_start_enabled,
-        restored_ent.start_minimized,
-    );
     if let Ok(hk) = state.hotkeys.lock() {
         hk.set_enabled(restored_ent.global_hotkeys_enabled);
     }
-    let _ = icloud_hme::reconcile_icloud_hme_to_maildesk_accounts(&state.db, &state.paths);
-    let _ = cf_temp_mail::reconcile_cf_temp_mail_to_maildesk_accounts(&state.db, &state.paths);
     icloud_hme::sync_scheduler_with_persisted_state(
         &app,
         &state.db,
@@ -4169,7 +4251,6 @@ fn import_encrypted_backup_cmd(
     let _ = app.emit("accounts-updated", ());
     let _ = app.emit("icloud-hme-updated", ());
     let _ = app.emit("cf-temp-mail-updated", ());
-    let _ = app.emit("tray-state-updated", build_tray_menu_state_payload(&app));
 
     state.emit_log(
         &app,
@@ -5217,7 +5298,7 @@ async fn translate_segments_batch(
 }
 
 #[tauri::command]
-fn run_content_filter(
+async fn run_content_filter(
     state: State<'_, AppState>,
     query: String,
     mode: String,
@@ -5225,36 +5306,54 @@ fn run_content_filter(
     folder_scope: Option<String>,
 ) -> Result<Vec<ContentFilterHit>, String> {
     state.ensure_unlocked()?;
-    filter_messages_content(&state.db, &query, &mode, account_id, folder_scope.as_deref())
+    let db = state.db.clone();
+    tokio::task::spawn_blocking(move || {
+        filter_messages_content(&db, &query, &mode, account_id, folder_scope.as_deref())
+    })
+    .await
+    .map_err(|e| format!("后台内容筛选任务异常: {e}"))?
 }
 
 #[tauri::command]
-fn run_advanced_content_filter_cmd(
+async fn run_advanced_content_filter_cmd(
     state: State<'_, AppState>,
     request: AdvancedFilterRequest,
 ) -> Result<Vec<ContentFilterHit>, String> {
     state.ensure_unlocked()?;
-    filter_messages_advanced(&state.db, &request)
+    let db = state.db.clone();
+    tokio::task::spawn_blocking(move || filter_messages_advanced(&db, &request))
+        .await
+        .map_err(|e| format!("后台高级内容筛选任务异常: {e}"))?
 }
 
 #[tauri::command]
-fn batch_export_attachments_cmd(
+async fn batch_export_attachments_cmd(
     state: State<'_, AppState>,
     message_ids: Vec<i64>,
     target_dir: String,
 ) -> Result<BatchAttachmentExportOutcome, String> {
     state.ensure_unlocked()?;
-    export_matched_attachments_to_dir(&state.db, &message_ids, Path::new(&target_dir))
+    let db = state.db.clone();
+    tokio::task::spawn_blocking(move || {
+        export_matched_attachments_to_dir(&db, &message_ids, Path::new(&target_dir))
+    })
+    .await
+    .map_err(|e| format!("后台批量导出附件任务异常: {e}"))?
 }
 
 #[tauri::command]
-fn export_messages_html_archive_cmd(
+async fn export_messages_html_archive_cmd(
     state: State<'_, AppState>,
     message_ids: Vec<i64>,
     target_dir: String,
 ) -> Result<BatchAttachmentExportOutcome, String> {
     state.ensure_unlocked()?;
-    export_messages_html_archive_to_dir(&state.db, &message_ids, Path::new(&target_dir))
+    let db = state.db.clone();
+    tokio::task::spawn_blocking(move || {
+        export_messages_html_archive_to_dir(&db, &message_ids, Path::new(&target_dir))
+    })
+    .await
+    .map_err(|e| format!("后台导出邮件 HTML 归档任务异常: {e}"))?
 }
 
 #[tauri::command]
@@ -5303,7 +5402,7 @@ fn export_content_filter_hits(
 }
 
 #[tauri::command]
-fn export_data_bundle(
+async fn export_data_bundle(
     state: State<'_, AppState>,
     kind: String, // "accounts_csv" | "accounts_txt" | "messages_csv" | "audit_zip"
     path: String,
@@ -5311,43 +5410,49 @@ fn export_data_bundle(
     account_ids: Option<Vec<i64>>,
 ) -> Result<(), String> {
     state.ensure_unlocked()?;
-    let p = Path::new(&path);
-    let hme_active = plugins::is_icloud_hme_plugin_active(&state.db, &state.paths);
-    let cf_active = plugins::is_cf_temp_mail_plugin_active(&state.db, &state.paths);
-    let filter_selected = |list: Vec<EmailAccount>| -> Vec<EmailAccount> {
-        let visible: Vec<EmailAccount> = list
-            .into_iter()
-            .filter(|a| is_account_visible_with_plugins(a, hme_active, cf_active))
-            .collect();
-        if let Some(ref ids) = account_ids {
-            if !ids.is_empty() {
-                let id_set: HashSet<i64> = ids.iter().copied().collect();
-                return visible
-                    .into_iter()
-                    .filter(|a| a.account_id.map(|id| id_set.contains(&id)).unwrap_or(false))
-                    .collect();
+    let db = state.db.clone();
+    let paths = state.paths.clone();
+    let logger = state.logger.clone();
+    tokio::task::spawn_blocking(move || {
+        let p = Path::new(&path);
+        let hme_active = plugins::is_icloud_hme_plugin_active(&db, &paths);
+        let cf_active = plugins::is_cf_temp_mail_plugin_active(&db, &paths);
+        let filter_selected = |list: Vec<EmailAccount>| -> Vec<EmailAccount> {
+            let visible: Vec<EmailAccount> = list
+                .into_iter()
+                .filter(|a| is_account_visible_with_plugins(a, hme_active, cf_active))
+                .collect();
+            if let Some(ref ids) = account_ids {
+                if !ids.is_empty() {
+                    let id_set: HashSet<i64> = ids.iter().copied().collect();
+                    return visible
+                        .into_iter()
+                        .filter(|a| a.account_id.map(|id| id_set.contains(&id)).unwrap_or(false))
+                        .collect();
+                }
             }
+            visible
+        };
+        match kind.as_str() {
+            "accounts_csv" => {
+                let accounts = filter_selected(db.list_accounts()?);
+                export_accounts_csv_file(p, &accounts)
+            }
+            "accounts_txt" => {
+                let accounts = filter_selected(db.list_accounts()?);
+                export_accounts_txt_file(p, &accounts)
+            }
+            "messages_csv" => {
+                let msgs =
+                    db.list_messages_with_plugins(account_id, 5000, hme_active, cf_active)?;
+                export_messages_csv_file(p, &msgs)
+            }
+            "audit_zip" => export_audit_report_zip(p, &db, &logger),
+            _ => Err("不支持的导出类型".to_string()),
         }
-        visible
-    };
-    match kind.as_str() {
-        "accounts_csv" => {
-            let accounts = filter_selected(state.db.list_accounts()?);
-            export_accounts_csv_file(p, &accounts)
-        }
-        "accounts_txt" => {
-            let accounts = filter_selected(state.db.list_accounts()?);
-            export_accounts_txt_file(p, &accounts)
-        }
-        "messages_csv" => {
-            let msgs = state
-                .db
-                .list_messages_with_plugins(account_id, 5000, hme_active, cf_active)?;
-            export_messages_csv_file(p, &msgs)
-        }
-        "audit_zip" => export_audit_report_zip(p, &state.db, &state.logger),
-        _ => Err("不支持的导出类型".to_string()),
-    }
+    })
+    .await
+    .map_err(|e| format!("后台导出数据包任务异常: {e}"))?
 }
 
 /// 按模板与自定义分隔符格式化一组账号的明文凭据清单（自动对 iCloud HME 虚拟账号屏蔽内部 `hme_` `client_id` 并消除空尾部分隔符）
@@ -5528,18 +5633,22 @@ fn add_single_proxy(state: State<'_, AppState>, proxy: ProxyConfig) -> Result<i6
 }
 
 #[tauri::command]
-fn import_proxies_batch(
+async fn import_proxies_batch(
     state: State<'_, AppState>,
     text: String,
     proxy_type: ProxyType,
 ) -> Result<usize, String> {
     state.ensure_unlocked()?;
-    let list = parse_proxy_lines(&text, proxy_type)?;
-    for p in &list {
-        state.db.add_proxy(p)?;
-    }
-    state.route_resolver.reset_ip_loads();
-    Ok(list.len())
+    let db = state.db.clone();
+    let rr = state.route_resolver.clone();
+    tokio::task::spawn_blocking(move || {
+        let parsed = parse_proxy_lines(&text, proxy_type)?;
+        let added = db.add_proxies_batch(&parsed)?;
+        rr.reset_ip_loads();
+        Ok(added)
+    })
+    .await
+    .map_err(|e| format!("后台批量导入代理任务异常: {e}"))?
 }
 
 /// 在设置面板尚未点击底部“保存全部设置”前，即时校验并同步当前表单中的前置代理开关与地址
@@ -6065,19 +6174,14 @@ async fn copy_fresh_oauth_access_token(
     Ok(item)
 }
 
-/// 原生系统级剪贴板文本读取（彻底绕过 WebView2 `http://tauri.localhost` 网页剪贴板权限弹窗）
+/// 原生系统级剪贴板文本读取（彻底绕过 WebView2 `http://tauri.localhost` 网页剪贴板权限弹窗，复用全局常驻单例）
 #[tauri::command]
 fn read_clipboard_text_cmd(state: State<'_, AppState>) -> Result<String, String> {
     state.ensure_unlocked()?;
-    let mut cb = arboard::Clipboard::new().map_err(|e| format!("无法访问系统剪贴板: {e}"))?;
-    match cb.get_text() {
-        Ok(text) => Ok(text),
-        // 剪贴板为空或当前存放图片/文件等非纯文本内容时静默返回空串
-        Err(_) => Ok(String::new()),
-    }
+    read_system_clipboard_text()
 }
 
-/// 原生系统级剪贴板文本写入（支持可选的敏感凭据/验证码自动阅后即焚）
+/// 原生系统级剪贴板文本写入（复用全局常驻剪贴板单例，支持可选的敏感凭据/验证码自动阅后即焚）
 #[tauri::command]
 fn write_clipboard_text_cmd(
     state: State<'_, AppState>,
@@ -6088,12 +6192,12 @@ fn write_clipboard_text_cmd(
     if text.is_empty() {
         return Ok(());
     }
-    let burn_secs = if sensitive.unwrap_or(false) {
-        state.db.load_enterprise_settings().clipboard_burn_seconds
+    if sensitive.unwrap_or(false) {
+        let burn_secs = state.db.load_enterprise_settings().clipboard_burn_seconds;
+        copy_text_with_optional_burn(&text, burn_secs)
     } else {
-        0
-    };
-    copy_text_with_optional_burn(&text, burn_secs)
+        write_system_clipboard_text(&text)
+    }
 }
 
 #[tauri::command]
@@ -6467,7 +6571,6 @@ fn set_app_locked_cmd(
         state.app_locked.store(false, Ordering::SeqCst);
         let _ = app.emit("app-lock-state-changed", false);
         refresh_tray_dynamic_labels(&app);
-        let _ = app.emit("tray-state-updated", build_tray_menu_state_payload(&app));
         return Ok(false);
     }
     if locked {
@@ -6479,7 +6582,6 @@ fn set_app_locked_cmd(
         }
         let _ = app.emit("app-lock-state-changed", true);
         refresh_tray_dynamic_labels(&app);
-        let _ = app.emit("tray-state-updated", build_tray_menu_state_payload(&app));
     }
     Ok(state.app_locked.load(Ordering::SeqCst))
 }
@@ -7349,7 +7451,11 @@ fn confirm_close_window(
         let _ = state.db.save_enterprise_settings(&s);
     }
     if action == "tray" {
-        hide_main_window_with_memory_saver(&app);
+        if has_usable_system_tray(&state) {
+            hide_main_window_with_memory_saver(&app);
+        } else if let Some(w) = app.get_webview_window("main") {
+            let _ = w.minimize();
+        }
     } else {
         try_apply_staged_update_on_exit(&state);
         prepare_full_app_shutdown(&app, &state);
@@ -7446,9 +7552,12 @@ pub(crate) fn compute_storage_stats(paths: &AppPaths) -> StorageStats {
 }
 
 #[tauri::command]
-fn get_storage_stats(state: State<'_, AppState>) -> Result<StorageStats, String> {
+async fn get_storage_stats(state: State<'_, AppState>) -> Result<StorageStats, String> {
     state.ensure_unlocked()?;
-    Ok(compute_storage_stats(&state.paths))
+    let paths = state.paths.clone();
+    tokio::task::spawn_blocking(move || compute_storage_stats(&paths))
+        .await
+        .map_err(|e| format!("后台统计本地存储空间异常: {e}"))
 }
 
 #[tauri::command]
@@ -9167,7 +9276,11 @@ pub fn run() {
                     match close_action.as_str() {
                         "tray" => {
                             api.prevent_close();
-                            hide_main_window_with_memory_saver(ah);
+                            if has_usable_system_tray(&st) {
+                                hide_main_window_with_memory_saver(ah);
+                            } else if let Some(w) = ah.get_webview_window("main") {
+                                let _ = w.minimize();
+                            }
                         }
                         "exit" => {
                             try_apply_staged_update_on_exit(&st);
@@ -9362,6 +9475,14 @@ pub fn run() {
             delete_cf_temp_mail_address_cmd,
             export_cf_temp_mail_credentials_cmd,
         ])
-        .run(tauri::generate_context!())
-        .expect("运行 MailDesk Tauri 应用失败");
+        .build(tauri::generate_context!())
+        .expect("构建 MailDesk Tauri 应用失败")
+        .run(|app_handle, event| {
+            #[cfg(target_os = "macos")]
+            if let tauri::RunEvent::Reopen { .. } = event {
+                wake_and_reveal_main_window(app_handle);
+            }
+            #[cfg(not(target_os = "macos"))]
+            let _ = (app_handle, event);
+        });
 }

@@ -39,6 +39,19 @@ fn create_isolated_profile_dir(paths: &AppPaths, prefix: &str) -> Result<PathBuf
     Ok(dir)
 }
 
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+fn derive_macos_store_id(profile_dir: &std::path::Path) -> [u8; 16] {
+    let mut hasher = Sha256::new();
+    hasher.update(b"maildesk-outlook-webview-profile:");
+    hasher.update(profile_dir.to_string_lossy().as_bytes());
+    let digest = hasher.finalize();
+    let mut bytes = [0u8; 16];
+    bytes.copy_from_slice(&digest[..16]);
+    bytes[6] = (bytes[6] & 0x0f) | 0x40;
+    bytes[8] = (bytes[8] & 0x3f) | 0x80;
+    bytes
+}
+
 fn schedule_cleanup_profile_dir(dir: PathBuf) {
     tauri::async_runtime::spawn(async move {
         tokio::time::sleep(Duration::from_millis(1800)).await;
@@ -397,9 +410,13 @@ pub async fn authorize_oauth_isolated_webview(
             true
         });
 
-    #[cfg(windows)]
+    #[cfg(any(windows, target_os = "linux"))]
     {
         builder = builder.data_directory(profile_dir.clone());
+    }
+    #[cfg(target_os = "macos")]
+    {
+        builder = builder.profile_identifier(derive_macos_store_id(&profile_dir));
     }
 
     if let Some(px_url) = local_socks_url {
@@ -789,9 +806,13 @@ pub async fn open_outlook_maintenance_webview(
             true
         });
 
-    #[cfg(windows)]
+    #[cfg(any(windows, target_os = "linux"))]
     {
         builder = builder.data_directory(profile_dir.clone());
+    }
+    #[cfg(target_os = "macos")]
+    {
+        builder = builder.profile_identifier(derive_macos_store_id(&profile_dir));
     }
 
     if let Some(px_url) = local_socks_url {

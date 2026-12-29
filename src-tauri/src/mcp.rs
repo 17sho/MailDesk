@@ -14,9 +14,10 @@ use crate::enterprise::{
     export_encrypted_backup_file_with_paths, export_matched_attachments_to_dir,
     export_messages_csv_file, export_messages_html_archive_to_dir, extract_between_delimiters,
     filter_messages_advanced, generate_totp_preview, import_encrypted_backup_file_with_paths,
-    poll_microsoft_device_code_once, push_formatted_webhook, sanitize_csv_cell,
-    start_microsoft_device_code, translate_email_segments_batch, translate_email_text,
-    write_filter_hits_csv, WebhookPushMessage,
+    poll_microsoft_device_code_once, push_formatted_webhook, read_system_clipboard_text,
+    sanitize_csv_cell, start_microsoft_device_code, sync_windows_autostart,
+    translate_email_segments_batch, translate_email_text, write_filter_hits_csv,
+    write_system_clipboard_text, WebhookPushMessage,
 };
 use crate::graph_client::{
     create_outlook_server_rule, delete_outlook_server_rule, list_outlook_server_rules,
@@ -536,7 +537,7 @@ impl McpEngine {
                         "Invalid params: missing resource 'uri'",
                     ));
                 };
-                match self.read_resource(uri) {
+                match self.read_resource(uri).await {
                     Ok(payload) => {
                         let text = serde_json::to_string_pretty(&payload)
                             .unwrap_or_else(|_| "{}".to_string());
@@ -1545,10 +1546,13 @@ impl McpEngine {
         ]
     }
 
-    fn read_resource(&self, uri: &str) -> Result<Value, RpcOrToolError> {
+    async fn read_resource(&self, uri: &str) -> Result<Value, RpcOrToolError> {
         let ent = self.check_data_unlocked().map_err(RpcOrToolError::Business)?;
         match uri {
-            "maildesk://status" => self.tool_status(&ent).map_err(RpcOrToolError::Business),
+            "maildesk://status" => self
+                .tool_status(&ent)
+                .await
+                .map_err(RpcOrToolError::Business),
             "maildesk://accounts" => {
                 let mut args = Map::new();
                 args.insert("limit".to_string(), json!(5000));
@@ -1774,7 +1778,7 @@ impl McpEngine {
         }
 
         let res = match name {
-            "maildesk_status" => self.tool_status(&ent),
+            "maildesk_status" => self.tool_status(&ent).await,
             "maildesk_list_accounts" => self.tool_list_accounts(args),
             "maildesk_get_account_credentials" => self.tool_get_account_credentials(&ent, args),
             "maildesk_import_accounts" => self.tool_import_accounts(args),
@@ -1796,7 +1800,9 @@ impl McpEngine {
             "maildesk_read_message" => self.tool_read_message(&ent, args),
             "maildesk_update_messages" => Box::pin(self.tool_update_messages(args)).await,
             "maildesk_attachments_and_export" => self.tool_attachments_and_export(&ent, args),
-            "maildesk_filter_and_extract" => self.tool_filter_and_extract(&ent, args),
+            "maildesk_filter_and_extract" => {
+                Box::pin(self.tool_filter_and_extract(&ent, args)).await
+            }
             "maildesk_visit_action_links" => {
                 Box::pin(self.tool_visit_action_links(&ent, args)).await
             }
@@ -1943,17 +1949,71 @@ impl McpEngine {
         allow_all_flag_key: Option<&str>,
         default_all_when_empty: bool,
     ) -> Result<Vec<EmailAccount>, String> {
-        let single_aid = get_opt_i64(args, "account_id");
+        let single_aid = get_opt_i64(args, "account_id").filter(|&id| id > 0);
         let single_email = get_opt_str(args, "email").to_lowercase();
         let aids = get_opt_i64_vec(args, "account_ids");
         let emails = get_opt_string_vec(args, "emails");
-        let group_id = get_opt_i64(args, "group_id");
+        let group_id = get_opt_i64(args, "group_id").filter(|&g| g > 0);
         let explicit_all = allow_all_flag_key
             .and_then(|k| get_opt_bool(args, k))
             .unwrap_or(false);
 
+        let has_direct_selector = single_aid.is_some()
+            || !single_email.is_empty()
+            || !aids.is_empty()
+            || !emails.is_empty();
+        let has_selector = has_direct_selector || group_id.is_some();
+
         let (hme_active, cf_active) = self.visible_flags();
         self.with_refs(|r| {
+            if !explicit_all && !has_selector && !default_all_when_empty {
+                return Ok(Vec::new());
+            }
+
+            // 按需点查快路径：未设置 all=true 且未指定 group_id、仅传入具体的 account_id / account_ids / email / emails 时，
+            // 直接走主键与邮箱索引点查并仅解密目标行，绝不全表遍历解密！
+            if !explicit_all && group_id.is_none() && has_direct_selector {
+                let mut selected = Vec::new();
+                let mut seen = HashSet::new();
+                let push_if_visible =
+                    |seen: &mut HashSet<i64>, selected: &mut Vec<EmailAccount>, acc: EmailAccount| {
+                        if is_account_visible_with_plugins(&acc, hme_active, cf_active) {
+                            let id = acc.account_id.unwrap_or(0);
+                            if id > 0 && seen.insert(id) {
+                                selected.push(acc);
+                            }
+                        }
+                    };
+
+                if let Some(aid) = single_aid {
+                    if let Some(found) = r.db.get_account(aid)? {
+                        push_if_visible(&mut seen, &mut selected, found);
+                    }
+                }
+                for aid in aids {
+                    if !seen.contains(&aid) {
+                        if let Some(found) = r.db.get_account(aid)? {
+                            push_if_visible(&mut seen, &mut selected, found);
+                        }
+                    }
+                }
+                let mut queried_emails = HashSet::new();
+                if !single_email.is_empty() && queried_emails.insert(single_email.clone()) {
+                    for found in r.db.find_accounts_by_email(&single_email)? {
+                        push_if_visible(&mut seen, &mut selected, found);
+                    }
+                }
+                for raw_em in emails {
+                    let low = raw_em.trim().to_lowercase();
+                    if !low.is_empty() && queried_emails.insert(low.clone()) {
+                        for found in r.db.find_accounts_by_email(&low)? {
+                            push_if_visible(&mut seen, &mut selected, found);
+                        }
+                    }
+                }
+                return Ok(selected);
+            }
+
             let all_visible: Vec<EmailAccount> = r
                 .db
                 .list_accounts()?
@@ -1961,14 +2021,8 @@ impl McpEngine {
                 .filter(|a| is_account_visible_with_plugins(a, hme_active, cf_active))
                 .collect();
 
-            let has_selector = single_aid.filter(|&id| id > 0).is_some()
-                || !single_email.is_empty()
-                || !aids.is_empty()
-                || !emails.is_empty()
-                || group_id.filter(|&g| g > 0).is_some();
-
             if explicit_all || (!has_selector && default_all_when_empty) {
-                if let Some(gid) = group_id.filter(|&g| g > 0) {
+                if let Some(gid) = group_id {
                     let scope: HashSet<i64> = r
                         .db
                         .group_and_descendant_ids(gid)
@@ -1983,10 +2037,6 @@ impl McpEngine {
                 return Ok(all_visible);
             }
 
-            if !has_selector {
-                return Ok(Vec::new());
-            }
-
             let mut selected = Vec::new();
             let mut seen = HashSet::new();
             let mut push_unique = |acc: EmailAccount| {
@@ -1996,7 +2046,7 @@ impl McpEngine {
                 }
             };
 
-            if let Some(aid) = single_aid.filter(|&id| id > 0) {
+            if let Some(aid) = single_aid {
                 if let Some(found) = all_visible.iter().find(|a| a.account_id == Some(aid)) {
                     push_unique(found.clone());
                 }
@@ -2024,7 +2074,7 @@ impl McpEngine {
                     }
                 }
             }
-            if let Some(gid) = group_id.filter(|&g| g > 0) {
+            if let Some(gid) = group_id {
                 let scope: HashSet<i64> = r
                     .db
                     .group_and_descendant_ids(gid)
@@ -2111,8 +2161,12 @@ impl McpEngine {
     }
 
     // ======================== 1) maildesk_status ========================
-    fn tool_status(&self, ent: &EnterpriseSettings) -> Result<Value, String> {
+    async fn tool_status(&self, ent: &EnterpriseSettings) -> Result<Value, String> {
         let (hme_active, cf_active) = self.visible_flags();
+        let (_, paths_for_stats, _, _, _) = self.clone_core_handles();
+        let storage = tokio::task::spawn_blocking(move || compute_storage_stats(&paths_for_stats))
+            .await
+            .map_err(|e| format!("读取存储统计后台任务异常: {e}"))?;
         self.with_refs(|r| {
             let ov = r
                 .db
@@ -2120,7 +2174,6 @@ impl McpEngine {
             let groups = r.db.list_groups().unwrap_or_default();
             let tags = r.db.list_tags().unwrap_or_default();
             let proxies = r.db.list_proxies().unwrap_or_default();
-            let storage = compute_storage_stats(r.paths);
             let plugin_snap =
                 crate::plugins::get_plugin_workspace_snapshot(r.db, r.paths).ok();
             let installed_plugins: Vec<Value> = plugin_snap
@@ -2231,7 +2284,11 @@ impl McpEngine {
                 _ => None,
             };
 
-            let all = r.db.list_accounts()?;
+            let all = if include_secrets {
+                r.db.list_accounts()?
+            } else {
+                r.db.list_accounts_lightweight()?
+            };
             let filtered: Vec<EmailAccount> = all
                 .into_iter()
                 .filter(|a| is_account_visible_with_plugins(a, hme_active, cf_active))
@@ -2480,6 +2537,30 @@ impl McpEngine {
 
         let out = self.with_refs(|r| {
             let mut existing_proxies = r.db.list_proxies().unwrap_or_default();
+            let mut new_inline_proxies: Vec<ProxyConfig> = Vec::new();
+            for row in &rows {
+                if row.account.is_some() {
+                    if let Some(ref px) = row.inline_proxy {
+                        let already_known = existing_proxies
+                            .iter()
+                            .chain(new_inline_proxies.iter())
+                            .any(|ep| {
+                                ep.proxy_type == px.proxy_type
+                                    && ep.host.eq_ignore_ascii_case(px.host.trim())
+                                    && ep.port == px.port
+                                    && ep.username == px.username.trim()
+                            });
+                        if !already_known {
+                            new_inline_proxies.push(px.clone());
+                        }
+                    }
+                }
+            }
+            if !new_inline_proxies.is_empty() && r.db.add_proxies_batch(&new_inline_proxies).is_ok()
+            {
+                existing_proxies = r.db.list_proxies().unwrap_or_default();
+            }
+
             let mut incoming: Vec<EmailAccount> = Vec::new();
             let mut row_errors: Vec<String> = Vec::new();
 
@@ -2493,17 +2574,12 @@ impl McpEngine {
                             .iter()
                             .find(|ep| {
                                 ep.proxy_type == px.proxy_type
-                                    && ep.host.eq_ignore_ascii_case(&px.host)
+                                    && ep.host.eq_ignore_ascii_case(px.host.trim())
                                     && ep.port == px.port
-                                    && ep.username == px.username
+                                    && ep.username == px.username.trim()
                             })
                             .and_then(|ep| ep.proxy_id);
                         if let Some(pid) = matched_pid {
-                            acc.proxy_id = Some(pid);
-                        } else if let Ok(pid) = r.db.add_proxy(px) {
-                            let mut saved_px = px.clone();
-                            saved_px.proxy_id = Some(pid);
-                            existing_proxies.push(saved_px);
                             acc.proxy_id = Some(pid);
                         }
                     }
@@ -2528,7 +2604,7 @@ impl McpEngine {
                     incoming.iter().map(|a| a.email.to_lowercase()).collect();
                 let ids: Vec<i64> = r
                     .db
-                    .list_accounts()
+                    .list_accounts_lightweight()
                     .unwrap_or_default()
                     .into_iter()
                     .filter(|a| emails.contains(&a.email.to_lowercase()))
@@ -3295,29 +3371,16 @@ impl McpEngine {
     fn tool_list_groups_and_tags(&self) -> Result<Value, String> {
         let (hme_active, cf_active) = self.visible_flags();
         self.with_refs(|r| {
-            let accounts = r.db.list_accounts()?;
-            let mut counts_by_gid: HashMap<i64, usize> = HashMap::new();
-            let mut ungrouped_count = 0usize;
-            for acc in accounts {
-                if !is_account_visible_with_plugins(&acc, hme_active, cf_active) {
-                    continue;
-                }
-                match acc.group_id {
-                    Some(gid) => {
-                        *counts_by_gid.entry(gid).or_insert(0) += 1;
-                    }
-                    None => {
-                        ungrouped_count += 1;
-                    }
-                }
-            }
+            let (_total_visible, counts_by_gid) =
+                r.db.count_visible_accounts_by_group(hme_active, cf_active)?;
+            let ungrouped_count = counts_by_gid.get(&None).copied().unwrap_or(0);
             let groups = r.db.list_groups()?;
             let group_items: Vec<Value> = groups
                 .into_iter()
                 .map(|g| {
                     let cnt = g
                         .group_id
-                        .and_then(|gid| counts_by_gid.get(&gid).copied())
+                        .and_then(|gid| counts_by_gid.get(&Some(gid)).copied())
                         .unwrap_or(0);
                     json!({
                         "groupId": g.group_id,
@@ -3976,8 +4039,9 @@ impl McpEngine {
                         Ok(exact)
                     } else {
                         let sub_domain = to_sub.rsplit_once('@').map(|(_, d)| d).unwrap_or("");
-                        Ok(r.db
-                            .list_accounts()?
+                        let light_hit = r
+                            .db
+                            .list_accounts_lightweight()?
                             .into_iter()
                             .filter(|a| is_account_visible_with_plugins(a, hme_active, cf_active))
                             .find(|a| {
@@ -3985,7 +4049,14 @@ impl McpEngine {
                                     .rsplit_once('@')
                                     .map(|(_, d)| d.eq_ignore_ascii_case(sub_domain))
                                     .unwrap_or(false)
-                            }))
+                            });
+                        match light_hit {
+                            Some(light) => match light.account_id {
+                                Some(aid) => Ok(r.db.get_account(aid)?.or(Some(light))),
+                                None => Ok(Some(light)),
+                            },
+                            None => Ok(None),
+                        }
                     }
                 } else {
                     Ok(None)
@@ -4885,7 +4956,7 @@ impl McpEngine {
     }
 
     // ======================== 19) maildesk_filter_and_extract ========================
-    fn tool_filter_and_extract(
+    async fn tool_filter_and_extract(
         &self,
         ent: &EnterpriseSettings,
         args: &Map<String, Value>,
@@ -4981,20 +5052,26 @@ impl McpEngine {
             catch_all_recipient: catch_all,
         };
 
-        let mut hits = self.with_refs(|r| filter_messages_advanced(r.db, &req))?;
-        let total_hits = hits.len();
-
-        let saved_csv_val = if !save_csv_path.is_empty() {
-            if let Some(parent) = Path::new(&save_csv_path).parent() {
-                if !parent.as_os_str().is_empty() {
-                    let _ = fs::create_dir_all(parent);
+        let (db_for_flt, _, _, _, _) = self.clone_core_handles();
+        let save_csv_owned = save_csv_path.clone();
+        let (mut hits, saved_csv_val) = tokio::task::spawn_blocking(move || -> Result<(Vec<_>, Value), String> {
+            let hits = filter_messages_advanced(&db_for_flt, &req)?;
+            let saved_val = if !save_csv_owned.is_empty() {
+                if let Some(parent) = Path::new(&save_csv_owned).parent() {
+                    if !parent.as_os_str().is_empty() {
+                        let _ = fs::create_dir_all(parent);
+                    }
                 }
-            }
-            write_filter_hits_csv(Path::new(&save_csv_path), &hits)?;
-            Value::String(save_csv_path)
-        } else {
-            Value::Null
-        };
+                write_filter_hits_csv(Path::new(&save_csv_owned), &hits)?;
+                Value::String(save_csv_owned)
+            } else {
+                Value::Null
+            };
+            Ok((hits, saved_val))
+        })
+        .await
+        .map_err(|e| format!("高级内容筛选后台任务异常: {e}"))??;
+        let total_hits = hits.len();
 
         let limit = get_opt_usize(args, "limit").unwrap_or(500);
         if limit > 0 && hits.len() > limit {
@@ -5897,19 +5974,35 @@ impl McpEngine {
                 }
                 let ptype = ProxyType::from_str_lossy(&get_opt_str(args, "proxy_type"));
                 let list = parse_proxy_lines(&text, ptype)?;
-                let mut ids = Vec::with_capacity(list.len());
-                self.with_refs(|r| -> Result<(), String> {
-                    for px in &list {
-                        ids.push(r.db.add_proxy(px)?);
-                    }
-                    r.route_resolver.reset_ip_loads();
-                    Ok(())
-                })?;
+                let (imported_count, ids) =
+                    self.with_refs(|r| -> Result<(usize, Vec<i64>), String> {
+                        let cnt = r.db.add_proxies_batch(&list)?;
+                        let all_px = r.db.list_proxies().unwrap_or_default();
+                        let mut matched_ids = Vec::with_capacity(cnt);
+                        for px in &list {
+                            if let Some(id) = all_px
+                                .iter()
+                                .find(|ep| {
+                                    ep.proxy_type == px.proxy_type
+                                        && ep.host.eq_ignore_ascii_case(px.host.trim())
+                                        && ep.port == px.port
+                                        && ep.username == px.username.trim()
+                                })
+                                .and_then(|ep| ep.proxy_id)
+                            {
+                                if !matched_ids.contains(&id) {
+                                    matched_ids.push(id);
+                                }
+                            }
+                        }
+                        r.route_resolver.reset_ip_loads();
+                        Ok((cnt, matched_ids))
+                    })?;
                 self.notify_gui_mutation(false, true);
                 Ok(json!({
                     "ok": true,
                     "action": "import_batch",
-                    "importedCount": ids.len(),
+                    "importedCount": imported_count,
                     "proxyIds": ids
                 }))
             }
@@ -5942,12 +6035,7 @@ impl McpEngine {
                     } else {
                         0
                     };
-                    let mut cnt = 0usize;
-                    for px in &fetched {
-                        if r.db.add_proxy(px).is_ok() {
-                            cnt += 1;
-                        }
-                    }
+                    let cnt = r.db.add_proxies_batch(&fetched)?;
                     r.route_resolver.reset_ip_loads();
                     Ok((cl, cnt))
                 })?;
@@ -6059,6 +6147,9 @@ impl McpEngine {
                         });
                         outcomes.push(out);
                     }
+                }
+                if !outcomes.is_empty() {
+                    self.notify_gui_mutation(false, false);
                 }
                 Ok(json!({
                     "ok": true,
@@ -6287,6 +6378,11 @@ impl McpEngine {
                 }
                 let snap =
                     crate::plugins::add_plugin_registry_source(&db, &paths, name, url).await?;
+                self.with_refs(|r| {
+                    if let Some(app) = r.app {
+                        let _ = app.emit("plugins-updated", ());
+                    }
+                });
                 Ok(json!({
                     "ok": true,
                     "action": "add_registry",
@@ -6300,6 +6396,11 @@ impl McpEngine {
                     return Err("remove_registry 需要提供 source_id".to_string());
                 }
                 let snap = crate::plugins::remove_plugin_registry_source(&db, &paths, &sid)?;
+                self.with_refs(|r| {
+                    if let Some(app) = r.app {
+                        let _ = app.emit("plugins-updated", ());
+                    }
+                });
                 Ok(json!({
                     "ok": true,
                     "action": "remove_registry",
@@ -6309,6 +6410,11 @@ impl McpEngine {
 
             "refresh_registries" => {
                 let snap = crate::plugins::refresh_plugin_registries(&db, &paths).await?;
+                self.with_refs(|r| {
+                    if let Some(app) = r.app {
+                        let _ = app.emit("plugins-updated", ());
+                    }
+                });
                 Ok(json!({
                     "ok": true,
                     "action": "refresh_registries",
@@ -7082,6 +7188,11 @@ impl McpEngine {
                     logger.clone(),
                     cfg,
                 )?;
+                self.with_refs(|r| {
+                    if let Some(app) = r.app {
+                        let _ = app.emit("icloud-hme-updated", ());
+                    }
+                });
                 Ok(json!({
                     "ok": true,
                     "action": "configure_scheduler",
@@ -7115,6 +7226,11 @@ impl McpEngine {
                 }
                 let snap =
                     crate::icloud_hme::rename_icloud_hme_account(&db, &hme_rt, &hme_aid_arg, &name)?;
+                self.with_refs(|r| {
+                    if let Some(app) = r.app {
+                        let _ = app.emit("icloud-hme-updated", ());
+                    }
+                });
                 Ok(json!({
                     "ok": true,
                     "action": "rename_account",
@@ -7239,7 +7355,12 @@ impl McpEngine {
                 );
                 logger.prune_old_logs(next_ent.log_retention_days);
                 if rule_changed {
-                    let _ = crate::plugins::rescan_stored_messages_with_plugins(&db, &paths);
+                    let db_c = db.clone();
+                    let paths_c = paths.clone();
+                    let _ = tokio::task::spawn_blocking(move || {
+                        crate::plugins::rescan_stored_messages_with_plugins(&db_c, &paths_c)
+                    })
+                    .await;
                 }
 
                 self.with_refs(|r| {
@@ -7254,6 +7375,10 @@ impl McpEngine {
                                 &next_ui.theme_id,
                             )));
                             let _ = win.set_title(crate::localized_window_title(&eff_locale));
+                            crate::set_window_screen_capture_protection(
+                                &win,
+                                next_ent.privacy_screen_shield,
+                            );
                         }
                         if let Some(tw) = app.get_webview_window("tray_menu") {
                             let _ = tw.set_background_color(Some(crate::theme_native_bg_color(
@@ -7263,6 +7388,13 @@ impl McpEngine {
                                 &tw,
                                 crate::is_dark_theme_id(&next_ui.theme_id),
                             );
+                        }
+                        let _ = sync_windows_autostart(
+                            next_ent.auto_start_enabled,
+                            next_ent.start_minimized,
+                        );
+                        if let Ok(hk) = st.hotkeys.lock() {
+                            hk.set_enabled(next_ent.global_hotkeys_enabled);
                         }
                         st.local_api.sync_with_app(app);
                         crate::sync_idle_watchers(app);
@@ -7278,6 +7410,9 @@ impl McpEngine {
                         );
                     }
                 });
+                if rule_changed {
+                    self.notify_gui_mutation(false, true);
+                }
 
                 Ok(json!({
                     "ok": true,
@@ -7399,6 +7534,14 @@ impl McpEngine {
                 ent.schedule_enabled = enabled;
                 ent.schedule_interval = interval;
                 let _ = db.save_enterprise_settings(&ent);
+                self.with_refs(|r| {
+                    if let Some(app) = r.app {
+                        let _ = app.emit(
+                            "enterprise-settings-updated",
+                            crate::sanitize_enterprise_for_frontend(ent.clone()),
+                        );
+                    }
+                });
                 self.notify_gui_mutation(false, false);
                 Ok(json!({
                     "ok": true,
@@ -7422,17 +7565,24 @@ impl McpEngine {
                 if fp.is_empty() || pass.is_empty() {
                     return Err("export_backup 需要同时提供 file_path 与 passphrase".to_string());
                 }
-                if let Some(parent) = Path::new(&fp).parent() {
-                    if !parent.as_os_str().is_empty() {
-                        let _ = fs::create_dir_all(parent);
+                let fp_buf = PathBuf::from(&fp);
+                let db_for_exp = db.clone();
+                let paths_for_exp = paths.clone();
+                let count = tokio::task::spawn_blocking(move || -> Result<usize, String> {
+                    if let Some(parent) = fp_buf.parent() {
+                        if !parent.as_os_str().is_empty() {
+                            let _ = fs::create_dir_all(parent);
+                        }
                     }
-                }
-                let count = export_encrypted_backup_file_with_paths(
-                    Path::new(&fp),
-                    &pass,
-                    &db,
-                    Some(&paths),
-                )?;
+                    export_encrypted_backup_file_with_paths(
+                        &fp_buf,
+                        &pass,
+                        &db_for_exp,
+                        Some(&paths_for_exp),
+                    )
+                })
+                .await
+                .map_err(|e| format!("导出加密备份后台任务异常: {e}"))??;
                 Ok(json!({
                     "ok": true,
                     "action": "export_backup",
@@ -7454,13 +7604,23 @@ impl McpEngine {
                 if fp.is_empty() || pass.is_empty() {
                     return Err("import_backup 需要同时提供 file_path 与 passphrase".to_string());
                 }
-                let outcome = import_encrypted_backup_file_with_paths(
-                    Path::new(&fp),
-                    &pass,
-                    &db,
-                    Some(&paths),
-                )?;
+                let fp_buf = PathBuf::from(&fp);
+                let db_for_imp = db.clone();
+                let paths_for_imp = paths.clone();
+                let outcome = tokio::task::spawn_blocking(move || {
+                    import_encrypted_backup_file_with_paths(
+                        &fp_buf,
+                        &pass,
+                        &db_for_imp,
+                        Some(&paths_for_imp),
+                    )
+                })
+                .await
+                .map_err(|e| format!("恢复加密备份后台任务异常: {e}"))??;
+
+                clear_all_cached_oauth_tokens();
                 let restored_ent = db.load_enterprise_settings();
+                let restored_ui = db.load_ui_preferences();
                 set_global_upstream_proxy(
                     restored_ent.upstream_proxy_enabled,
                     &restored_ent.upstream_proxy_url,
@@ -7470,8 +7630,58 @@ impl McpEngine {
                 self.with_refs(|r| {
                     r.route_resolver.reset_ip_loads();
                     if let (Some(app), Some(ref st)) = (r.app, r.app_state.as_ref()) {
+                        let next_locked = !restored_ent.app_lock_pin_hash.trim().is_empty();
+                        st.app_locked
+                            .store(next_locked, std::sync::atomic::Ordering::SeqCst);
+                        let _ = sync_windows_autostart(
+                            restored_ent.auto_start_enabled,
+                            restored_ent.start_minimized,
+                        );
+                        if let Ok(hk) = st.hotkeys.lock() {
+                            hk.set_enabled(restored_ent.global_hotkeys_enabled);
+                        }
+                        let eff_locale =
+                            crate::resolve_rust_locale(&restored_ui.language).to_string();
+                        if let Ok(mut g) = st.active_locale.lock() {
+                            *g = eff_locale.clone();
+                        }
+                        if let Some(win) = app.get_webview_window("main") {
+                            let _ = win.set_background_color(Some(crate::theme_native_bg_color(
+                                &restored_ui.theme_id,
+                            )));
+                            let _ = win.set_title(crate::localized_window_title(&eff_locale));
+                            crate::set_window_screen_capture_protection(
+                                &win,
+                                restored_ent.privacy_screen_shield,
+                            );
+                        }
+                        if let Some(tw) = app.get_webview_window("tray_menu") {
+                            let _ = tw.set_background_color(Some(crate::theme_native_bg_color(
+                                &restored_ui.theme_id,
+                            )));
+                            crate::win_native::apply_win11_tray_popup_style(
+                                &tw,
+                                crate::is_dark_theme_id(&restored_ui.theme_id),
+                            );
+                        }
                         st.local_api.sync_with_app(app);
-                        crate::sync_after_plugin_lifecycle_change(app, st);
+                        crate::sync_idle_watchers(app);
+                        crate::icloud_hme::sync_scheduler_with_persisted_state(
+                            app,
+                            &st.db,
+                            &st.paths,
+                            &st.icloud_hme,
+                            &st.logger,
+                        );
+                        let _ = app.emit("app-lock-state-changed", next_locked);
+                        let _ = app.emit(
+                            "enterprise-settings-updated",
+                            crate::sanitize_enterprise_for_frontend(restored_ent.clone()),
+                        );
+                        let _ = app.emit("ui-preferences-restored", &restored_ui);
+                        let _ = app.emit("icloud-hme-updated", ());
+                        let _ = app.emit("cf-temp-mail-updated", ());
+                        let _ = app.emit("plugins-updated", ());
                     }
                 });
                 self.notify_gui_mutation(true, true);
@@ -7483,7 +7693,10 @@ impl McpEngine {
             }
 
             "storage_stats" => {
-                let stats = compute_storage_stats(&paths);
+                let paths_c = paths.clone();
+                let stats = tokio::task::spawn_blocking(move || compute_storage_stats(&paths_c))
+                    .await
+                    .map_err(|e| format!("读取存储统计后台任务异常: {e}"))?;
                 Ok(json!({
                     "ok": true,
                     "action": "storage_stats",
@@ -7494,45 +7707,50 @@ impl McpEngine {
             "optimize_storage" => {
                 let clear_logs = get_opt_bool(args, "clear_logs").unwrap_or(false);
                 let clear_cache = get_opt_bool(args, "clear_update_cache").unwrap_or(true);
-                let before = compute_storage_stats(&paths);
+                let paths_c = paths.clone();
+                let logger_c = logger.clone();
+                let db_c = db.clone();
+                let (before, after) = tokio::task::spawn_blocking(move || -> Result<_, String> {
+                    let before = compute_storage_stats(&paths_c);
 
-                if clear_logs {
-                    if let Ok(entries) = fs::read_dir(&paths.logs_dir) {
-                        for entry in entries.flatten() {
-                            let p = entry.path();
-                            if p.is_file() {
-                                if p == paths.log_file {
-                                    let _ = fs::write(&p, b"");
-                                } else {
-                                    let _ = fs::remove_file(&p);
-                                }
-                            }
-                        }
-                    }
-                    logger.clear_ring();
-                }
-                if clear_cache {
-                    if paths.updates_dir.is_dir() {
-                        if let Ok(entries) = fs::read_dir(&paths.updates_dir) {
+                    if clear_logs {
+                        if let Ok(entries) = fs::read_dir(&paths_c.logs_dir) {
                             for entry in entries.flatten() {
                                 let p = entry.path();
-                                if p.is_dir() {
-                                    let _ = fs::remove_dir_all(&p);
-                                } else {
-                                    let _ = fs::remove_file(&p);
+                                if p.is_file() {
+                                    if p == paths_c.log_file {
+                                        let _ = fs::write(&p, b"");
+                                    } else {
+                                        let _ = fs::remove_file(&p);
+                                    }
                                 }
                             }
                         }
+                        logger_c.clear_ring();
                     }
-                    crate::outlook_helper::purge_stale_webview_profiles(&paths);
-                }
+                    if clear_cache {
+                        if paths_c.updates_dir.is_dir() {
+                            if let Ok(entries) = fs::read_dir(&paths_c.updates_dir) {
+                                for entry in entries.flatten() {
+                                    let p = entry.path();
+                                    if p.is_dir() {
+                                        let _ = fs::remove_dir_all(&p);
+                                    } else {
+                                        let _ = fs::remove_file(&p);
+                                    }
+                                }
+                            }
+                        }
+                        crate::outlook_helper::purge_stale_webview_profiles(&paths_c);
+                    }
 
-                let db_c = db.clone();
-                tokio::task::spawn_blocking(move || db_c.vacuum_and_optimize())
-                    .await
-                    .map_err(|e| format!("数据库压缩失败: {e}"))??;
+                    db_c.vacuum_and_optimize()?;
+                    let after = compute_storage_stats(&paths_c);
+                    Ok((before, after))
+                })
+                .await
+                .map_err(|e| format!("数据库压缩失败: {e}"))??;
 
-                let after = compute_storage_stats(&paths);
                 Ok(json!({
                     "ok": true,
                     "action": "optimize_storage",
@@ -7564,9 +7782,7 @@ impl McpEngine {
             }
 
             "read_clipboard" => {
-                let mut cb =
-                    arboard::Clipboard::new().map_err(|e| format!("无法访问系统剪贴板: {e}"))?;
-                let text = cb.get_text().unwrap_or_default();
+                let text = read_system_clipboard_text()?;
                 Ok(json!({
                     "ok": true,
                     "action": "read_clipboard",
@@ -7582,7 +7798,11 @@ impl McpEngine {
                     .to_string();
                 let burn_secs = get_opt_usize(args, "burn_seconds").unwrap_or(0) as u32;
                 if !text.is_empty() {
-                    copy_text_with_optional_burn(&text, burn_secs)?;
+                    if burn_secs > 0 {
+                        copy_text_with_optional_burn(&text, burn_secs)?;
+                    } else {
+                        write_system_clipboard_text(&text)?;
+                    }
                 }
                 Ok(json!({
                     "ok": true,
@@ -7601,18 +7821,25 @@ impl McpEngine {
 
 // ======================== 原生 `stdio` CLI 通道 (`maildesk --mcp`) ========================
 
-enum GuiProxyResult {
-    Handled(Option<Value>),
+pub(crate) enum GuiProxyResult {
+    Responded(Option<Value>),
     Unreachable,
 }
 
-async fn try_forward_to_running_gui(
+pub(crate) async fn try_forward_to_running_gui(
     client: &reqwest::Client,
     mcp_url: &str,
     token: &str,
     session_id: &mut Option<String>,
     raw_line: &str,
 ) -> GuiProxyResult {
+    let make_err_resp = |code: i32, msg: &str| -> GuiProxyResult {
+        match extract_request_id_for_error(raw_line) {
+            Some(req_id) => GuiProxyResult::Responded(Some(jsonrpc_error(req_id, code, msg))),
+            None => GuiProxyResult::Responded(None),
+        }
+    };
+
     let mut req = client.post(mcp_url).header("Content-Type", "application/json");
     if !token.trim().is_empty() {
         req = req.header("Authorization", format!("Bearer {}", token.trim()));
@@ -7623,7 +7850,21 @@ async fn try_forward_to_running_gui(
 
     let resp = match req.body(raw_line.to_string()).send().await {
         Ok(r) => r,
-        Err(_) => return GuiProxyResult::Unreachable,
+        Err(e) => {
+            if e.is_connect() {
+                return GuiProxyResult::Unreachable;
+            }
+            let detail = if e.is_timeout() {
+                format!(
+                    "等待运行中的 MailDesk GUI 执行 MCP 请求超时，为防止副作用重复执行已中止本地回退: {e}"
+                )
+            } else {
+                format!(
+                    "与运行中的 MailDesk GUI 通信流中断，为防止副作用重复执行已中止本地回退: {e}"
+                )
+            };
+            return make_err_resp(-32603, &detail);
+        }
     };
 
     if let Some(hdr_sid) = resp
@@ -7638,54 +7879,95 @@ async fn try_forward_to_running_gui(
 
     let status = resp.status().as_u16();
     if status == 202 || status == 204 {
-        return GuiProxyResult::Handled(None);
+        return GuiProxyResult::Responded(None);
     }
 
     if status == 423 {
-        let id = extract_request_id_for_error(raw_line);
-        return match id {
-            Some(req_id) => GuiProxyResult::Handled(Some(jsonrpc_error(
-                req_id,
-                -32023,
-                "MailDesk 客户端当前处于隐私锁屏状态 (423 Locked)，请先在主窗口输入 PIN 码解锁",
-            ))),
-            None => GuiProxyResult::Handled(None),
-        };
+        return make_err_resp(
+            -32023,
+            "MailDesk 客户端当前处于隐私锁屏状态 (423 Locked)，请先在主窗口输入 PIN 码解锁",
+        );
     }
 
     if status == 401 {
-        let id = extract_request_id_for_error(raw_line);
-        return match id {
-            Some(req_id) => GuiProxyResult::Handled(Some(jsonrpc_error(
-                req_id,
-                -32001,
-                "MailDesk Local API Token 鉴权失败 (401 Unauthorized)，请检查 --token 参数或重新复制配置",
-            ))),
-            None => GuiProxyResult::Handled(None),
-        };
+        return make_err_resp(
+            -32001,
+            "MailDesk Local API Token 鉴权失败 (401 Unauthorized)，请检查 --token 参数或重新复制配置",
+        );
     }
 
-    match resp.bytes().await {
-        Ok(bytes) if bytes.is_empty() => GuiProxyResult::Handled(None),
-        Ok(bytes) => match serde_json::from_slice::<Value>(&bytes) {
-            Ok(v) => GuiProxyResult::Handled(Some(v)),
-            Err(_) => GuiProxyResult::Unreachable,
-        },
-        Err(_) => GuiProxyResult::Unreachable,
+    let bytes = match resp.bytes().await {
+        Ok(b) => b,
+        Err(e) => {
+            return make_err_resp(
+                -32603,
+                &format!("读取 MailDesk GUI MCP 响应体中断: {e}"),
+            );
+        }
+    };
+
+    if !(200..300).contains(&status) {
+        if let Ok(Value::Object(mut obj)) = serde_json::from_slice::<Value>(&bytes) {
+            if obj.contains_key("jsonrpc") && obj.contains_key("error") {
+                if obj.get("id").map(|v| v.is_null()).unwrap_or(true) {
+                    if let Some(req_id) = extract_request_id_for_error(raw_line) {
+                        obj.insert("id".to_string(), req_id);
+                    } else {
+                        return GuiProxyResult::Responded(None);
+                    }
+                }
+                return GuiProxyResult::Responded(Some(Value::Object(obj)));
+            }
+            if let Some(err_str) = obj.get("error").and_then(|v| v.as_str()) {
+                return make_err_resp(-32603, &format!("MailDesk GUI HTTP {status}: {err_str}"));
+            }
+        }
+        let brief: String = String::from_utf8_lossy(&bytes).chars().take(240).collect();
+        return make_err_resp(-32603, &format!("MailDesk GUI HTTP {status}: {brief}"));
+    }
+
+    if bytes.is_empty() {
+        return GuiProxyResult::Responded(None);
+    }
+
+    match serde_json::from_slice::<Value>(&bytes) {
+        Ok(Value::Object(obj)) => {
+            if obj.contains_key("jsonrpc") {
+                GuiProxyResult::Responded(Some(Value::Object(obj)))
+            } else {
+                let detail = obj
+                    .get("error")
+                    .and_then(|v| v.as_str())
+                    .map(|s| s.to_string())
+                    .unwrap_or_else(|| "GUI 返回了缺少 jsonrpc 字段的非标准响应对象".to_string());
+                make_err_resp(-32603, &detail)
+            }
+        }
+        Ok(Value::Array(arr)) => {
+            if arr
+                .iter()
+                .all(|it| it.as_object().map(|o| o.contains_key("jsonrpc")).unwrap_or(false))
+            {
+                GuiProxyResult::Responded(Some(Value::Array(arr)))
+            } else {
+                make_err_resp(-32603, "GUI 批量响应中缺少标准 jsonrpc 字段")
+            }
+        }
+        Ok(_) => make_err_resp(-32603, "GUI 返回了非对象/数组的无效 JSON-RPC 载荷"),
+        Err(e) => make_err_resp(-32603, &format!("解析 MailDesk GUI MCP JSON 响应失败: {e}")),
     }
 }
 
 fn extract_request_id_for_error(raw_line: &str) -> Option<Value> {
-    let val = serde_json::from_str::<Value>(raw_line).ok()?;
-    match val {
-        Value::Object(obj) => {
+    match serde_json::from_str::<Value>(raw_line) {
+        Ok(Value::Object(obj)) => {
             if obj.contains_key("id") {
                 Some(obj.get("id").cloned().unwrap_or(Value::Null))
             } else {
                 None
             }
         }
-        Value::Array(_) => Some(Value::Null),
+        Ok(Value::Array(_)) => Some(Value::Null),
         _ => Some(Value::Null),
     }
 }
@@ -7760,8 +8042,8 @@ pub fn run_stdio_mcp_cli() {
 
         let proxy_http_client = reqwest::Client::builder()
             .no_proxy()
-            .connect_timeout(Duration::from_millis(250))
-            .timeout(Duration::from_secs(90))
+            .connect_timeout(Duration::from_millis(350))
+            .timeout(Duration::from_secs(900))
             .build()
             .ok();
 
@@ -7813,7 +8095,7 @@ pub fn run_stdio_mcp_cli() {
                 match try_forward_to_running_gui(client, url, tok, &mut gui_session_id, trimmed)
                     .await
                 {
-                    GuiProxyResult::Handled(out) => out,
+                    GuiProxyResult::Responded(out) => out,
                     GuiProxyResult::Unreachable => engine.handle_raw_json(trimmed).await,
                 }
             } else {

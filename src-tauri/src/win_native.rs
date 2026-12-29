@@ -51,9 +51,16 @@ pub fn find_cli_eml_argument() -> Option<PathBuf> {
         })
 }
 
+pub struct WakeEventToken {
+    #[cfg(windows)]
+    handle: usize,
+    #[cfg(unix)]
+    listener: std::os::unix::net::UnixListener,
+}
+
 pub enum SingleInstanceAcquire {
-    /// 当前进程为主实例；附带后台唤醒监听句柄（仅 Windows）
-    Primary(Option<usize>),
+    /// 当前进程为主实例；附带后台唤醒监听句柄（Windows Named Event / Unix Domain Socket）
+    Primary(Option<WakeEventToken>),
     /// 已有实例在后台运行，已自动向主实例发送置顶唤醒信号（并转发命令行 `.eml` 路径）
     ForwardedToExisting,
 }
@@ -102,38 +109,81 @@ pub fn acquire_single_instance_or_wake(
         let evt_token = if event_handle.is_null() {
             None
         } else {
-            Some(event_handle as usize)
+            Some(WakeEventToken {
+                handle: event_handle as usize,
+            })
         };
         SingleInstanceAcquire::Primary(evt_token)
     }
 }
 
-#[cfg(not(windows))]
+#[cfg(unix)]
 pub fn acquire_single_instance_or_wake(
     root: &Path,
     cli_eml: Option<&Path>,
 ) -> SingleInstanceAcquire {
+    use std::io::Write;
+    use std::os::unix::net::{UnixListener, UnixStream};
+    use std::time::Duration;
+
+    let sock_path = root.join(".maildesk-wake.sock");
     let lock_path = root.join(".maildesk.instance.lock");
     let my_pid = std::process::id();
-    if let Ok(existing) = std::fs::read_to_string(&lock_path) {
-        if let Ok(old_pid) = existing.trim().parse::<u32>() {
-            if old_pid > 0 && old_pid != my_pid {
-                let alive = std::process::Command::new("/bin/kill")
-                    .args(["-0", &old_pid.to_string()])
-                    .status()
-                    .map(|s| s.success())
-                    .unwrap_or(false);
-                if alive {
-                    if let Some(eml_path) = cli_eml {
-                        let ipc_file = root.join(".pending-open-eml.txt");
-                        let _ = std::fs::write(&ipc_file, eml_path.to_string_lossy().as_bytes());
+
+    if let Ok(mut stream) = UnixStream::connect(&sock_path) {
+        let _ = stream.set_write_timeout(Some(Duration::from_millis(800)));
+        if let Some(eml_path) = cli_eml {
+            let ipc_file = root.join(".pending-open-eml.txt");
+            let _ = std::fs::write(&ipc_file, eml_path.to_string_lossy().as_bytes());
+        }
+        let _ = stream.write_all(b"WAKE\n");
+        let _ = stream.flush();
+        return SingleInstanceAcquire::ForwardedToExisting;
+    }
+
+    // 连接失败：无旧实例或上次异常崩溃残留死 socket，先清理再绑定主实例监听套接字
+    let _ = std::fs::remove_file(&sock_path);
+    match UnixListener::bind(&sock_path) {
+        Ok(listener) => {
+            use std::os::unix::fs::PermissionsExt;
+            let _ = std::fs::set_permissions(&sock_path, std::fs::Permissions::from_mode(0o600));
+            let _ = std::fs::write(&lock_path, format!("{my_pid}\n"));
+            SingleInstanceAcquire::Primary(Some(WakeEventToken { listener }))
+        }
+        Err(_) => {
+            // 极端路径超长或特殊文件系统不支持 Unix Domain Socket 时优雅回退 PID 锁检测
+            if let Ok(existing) = std::fs::read_to_string(&lock_path) {
+                if let Ok(old_pid) = existing.trim().parse::<u32>() {
+                    if old_pid > 0 && old_pid != my_pid {
+                        let alive = std::process::Command::new("/bin/kill")
+                            .args(["-0", &old_pid.to_string()])
+                            .status()
+                            .map(|s| s.success())
+                            .unwrap_or(false);
+                        if alive {
+                            if let Some(eml_path) = cli_eml {
+                                let ipc_file = root.join(".pending-open-eml.txt");
+                                let _ = std::fs::write(
+                                    &ipc_file,
+                                    eml_path.to_string_lossy().as_bytes(),
+                                );
+                            }
+                            return SingleInstanceAcquire::ForwardedToExisting;
+                        }
                     }
-                    return SingleInstanceAcquire::ForwardedToExisting;
                 }
             }
+            let _ = std::fs::write(&lock_path, format!("{my_pid}\n"));
+            SingleInstanceAcquire::Primary(None)
         }
     }
-    let _ = std::fs::write(&lock_path, format!("{my_pid}\n"));
+}
+
+#[cfg(not(any(windows, unix)))]
+pub fn acquire_single_instance_or_wake(
+    _root: &Path,
+    _cli_eml: Option<&Path>,
+) -> SingleInstanceAcquire {
     SingleInstanceAcquire::Primary(None)
 }
 
@@ -146,20 +196,22 @@ pub fn release_single_instance_lock(root: &Path) {
     if let Ok(existing) = std::fs::read_to_string(&lock_path) {
         if existing.trim().parse::<u32>().ok() == Some(std::process::id()) {
             let _ = std::fs::remove_file(&lock_path);
+            let _ = std::fs::remove_file(root.join(".maildesk-wake.sock"));
         }
     }
 }
 
 #[cfg(windows)]
-pub fn spawn_wakeup_listener<F>(event_token: usize, on_wake: F)
+pub fn spawn_wakeup_listener<F>(event_token: WakeEventToken, on_wake: F)
 where
     F: Fn() + Send + 'static,
 {
     use windows_sys::Win32::System::Threading::{WaitForSingleObject, INFINITE};
+    let raw_handle = event_token.handle;
     std::thread::Builder::new()
         .name("maildesk-wake-ipc".to_string())
         .spawn(move || {
-            let handle = event_token as *mut core::ffi::c_void;
+            let handle = raw_handle as *mut core::ffi::c_void;
             loop {
                 let res = unsafe { WaitForSingleObject(handle, INFINITE) };
                 if res == 0 {
@@ -172,8 +224,38 @@ where
         .ok();
 }
 
-#[cfg(not(windows))]
-pub fn spawn_wakeup_listener<F>(_event_token: usize, _on_wake: F)
+#[cfg(unix)]
+pub fn spawn_wakeup_listener<F>(event_token: WakeEventToken, on_wake: F)
+where
+    F: Fn() + Send + 'static,
+{
+    use std::io::Read;
+    use std::time::Duration;
+
+    let listener = event_token.listener;
+    let _ = listener.set_nonblocking(false);
+    std::thread::Builder::new()
+        .name("maildesk-wake-ipc".to_string())
+        .spawn(move || {
+            loop {
+                match listener.accept() {
+                    Ok((mut stream, _)) => {
+                        let _ = stream.set_read_timeout(Some(Duration::from_millis(500)));
+                        let mut buf = [0u8; 64];
+                        let _ = stream.read(&mut buf);
+                        on_wake();
+                    }
+                    Err(_) => {
+                        std::thread::sleep(Duration::from_millis(250));
+                    }
+                }
+            }
+        })
+        .ok();
+}
+
+#[cfg(not(any(windows, unix)))]
+pub fn spawn_wakeup_listener<F>(_event_token: WakeEventToken, _on_wake: F)
 where
     F: Fn() + Send + 'static,
 {
@@ -411,7 +493,26 @@ pub fn begin_smooth_window_resize(win: &tauri::WebviewWindow, dir: &str) {
 }
 
 #[cfg(not(windows))]
-pub fn begin_smooth_window_resize(_win: &tauri::WebviewWindow, _dir: &str) {}
+pub fn begin_smooth_window_resize(win: &tauri::WebviewWindow, dir: &str) {
+    let canonical = match dir {
+        "North" => "North",
+        "South" => "South",
+        "East" => "East",
+        "West" => "West",
+        "NorthEast" => "NorthEast",
+        "NorthWest" => "NorthWest",
+        "SouthEast" => "SouthEast",
+        "SouthWest" => "SouthWest",
+        _ => return,
+    };
+    if let Ok(resize_dir) =
+        serde_json::from_value(serde_json::Value::String(canonical.to_string()))
+    {
+        let _ = AsRef::<tauri::Webview>::as_ref(win)
+            .window()
+            .start_resize_dragging(resize_dir);
+    }
+}
 
 /// 强制唤出并置顶聚焦主窗口（避免对已最大化窗口误调 unminimize 导致还原尺寸跳变，并确保恢复不透明度）
 pub fn bring_window_to_front(win: &tauri::WebviewWindow) {

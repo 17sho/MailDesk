@@ -1,5 +1,7 @@
 use crate::db::Database;
-use crate::domain::{EmailAccount, ProxyConfig, ProxySpeedOutcome, ProxyType, SecurityMode};
+use crate::domain::{
+    EmailAccount, EnterpriseSettings, ProxyConfig, ProxySpeedOutcome, ProxyType, SecurityMode,
+};
 use base64::engine::general_purpose::STANDARD as BASE64_STD;
 use base64::Engine;
 use lru::LruCache;
@@ -7,8 +9,9 @@ use rand::Rng;
 use std::collections::HashMap;
 use std::io;
 use std::num::NonZeroUsize;
+use std::path::PathBuf;
 use std::pin::Pin;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, LazyLock, Mutex, OnceLock, RwLock};
 use std::task::{Context, Poll};
 use std::time::{Duration, Instant};
@@ -20,6 +23,12 @@ use tokio_native_tls::TlsStream;
 
 static GLOBAL_UPSTREAM_PROXY: OnceLock<RwLock<Option<ProxyConfig>>> = OnceLock::new();
 static CHAIN_BRIDGES: OnceLock<Mutex<HashMap<String, u16>>> = OnceLock::new();
+static PROXY_CACHE_EPOCH: AtomicU64 = AtomicU64::new(1);
+
+/// 推进全局代理池与路由设置缓存版本号（在代理表或企业路由设置变更时触发快照即时失效）
+pub fn bump_proxy_cache_epoch() {
+    PROXY_CACHE_EPOCH.fetch_add(1, Ordering::SeqCst);
+}
 
 const HTTP_CLIENT_POOL_CAPACITY: usize = 64;
 const HTTP_CLIENT_POOL_IDLE_TIMEOUT: Duration = Duration::from_secs(45);
@@ -57,6 +66,7 @@ pub fn set_global_upstream_proxy(enabled: bool, raw_spec: &str) {
         *w = parsed;
     }
     clear_http_client_cache();
+    bump_proxy_cache_epoch();
 }
 
 pub fn current_upstream_proxy() -> Option<ProxyConfig> {
@@ -79,12 +89,28 @@ pub struct ProxyRoute {
     pub proxy: Option<ProxyConfig>,
 }
 
+struct CachedProxySnapshot {
+    epoch: u64,
+    loaded_at: Instant,
+    db_path: PathBuf,
+    proxies: Arc<Vec<ProxyConfig>>,
+    ent: EnterpriseSettings,
+}
+
 pub struct RouteResolver {
     rr_counter: AtomicUsize,
     /// 记录每个代理出口已累计分配的邮箱账号集合（用于「单 IP 最大带载邮箱数」自动轮换防封）
     ip_account_loads: Mutex<HashMap<String, std::collections::HashSet<i64>>>,
+    /// 轻量已解密代理池与路由设置内存快照（消除高并发批处理下 $O(N \times P)$ 百万次重复 AES-GCM 解密）
+    snapshot_cache: Mutex<Option<CachedProxySnapshot>>,
     /// 动态代理 API 批内自动补池互斥锁，防止并发协程同时耗尽配额时引发 API 请求风暴
     dynamic_refresh_lock: tokio::sync::Mutex<()>,
+}
+
+impl Default for RouteResolver {
+    fn default() -> Self {
+        Self::new()
+    }
 }
 
 impl RouteResolver {
@@ -92,6 +118,7 @@ impl RouteResolver {
         Self {
             rr_counter: AtomicUsize::new(0),
             ip_account_loads: Mutex::new(HashMap::new()),
+            snapshot_cache: Mutex::new(None),
             dynamic_refresh_lock: tokio::sync::Mutex::new(()),
         }
     }
@@ -104,7 +131,44 @@ impl RouteResolver {
         if let Ok(mut g) = self.ip_account_loads.lock() {
             g.clear();
         }
+        if let Ok(mut c) = self.snapshot_cache.lock() {
+            *c = None;
+        }
         clear_http_client_cache();
+        bump_proxy_cache_epoch();
+    }
+
+    fn load_cached_snapshot(
+        &self,
+        db: &Database,
+    ) -> Result<(Arc<Vec<ProxyConfig>>, EnterpriseSettings), String> {
+        let cur_epoch = PROXY_CACHE_EPOCH.load(Ordering::Acquire);
+        let cur_path = db.path();
+        if let Ok(guard) = self.snapshot_cache.lock() {
+            if let Some(ref snap) = *guard {
+                if snap.epoch == cur_epoch
+                    && snap.loaded_at.elapsed() < Duration::from_secs(5)
+                    && snap.db_path.as_path() == cur_path
+                {
+                    return Ok((Arc::clone(&snap.proxies), snap.ent.clone()));
+                }
+            }
+        }
+
+        let ent = db.load_enterprise_settings();
+        let proxies = Arc::new(db.list_proxies()?);
+        if PROXY_CACHE_EPOCH.load(Ordering::Acquire) == cur_epoch {
+            if let Ok(mut guard) = self.snapshot_cache.lock() {
+                *guard = Some(CachedProxySnapshot {
+                    epoch: cur_epoch,
+                    loaded_at: Instant::now(),
+                    db_path: cur_path.to_path_buf(),
+                    proxies: Arc::clone(&proxies),
+                    ent: ent.clone(),
+                });
+            }
+        }
+        Ok((proxies, ent))
     }
 
     /// 判断指定账号当前是否已在在役动态代理池中绑定了未超载出口
@@ -112,13 +176,13 @@ impl RouteResolver {
         let Some(aid) = account.account_id.filter(|&id| id > 0) else {
             return false;
         };
-        let Ok(list) = db.list_proxies() else {
+        let Ok((list, _)) = self.load_cached_snapshot(db) else {
             return false;
         };
         let Ok(loads) = self.ip_account_loads.lock() else {
             return false;
         };
-        list.into_iter().filter(|p| p.enabled).any(|p| {
+        list.iter().filter(|p| p.enabled).any(|p| {
             loads
                 .get(&p.identity())
                 .map(|set| set.contains(&aid))
@@ -135,30 +199,28 @@ impl RouteResolver {
         if account.proxy_id.is_some() {
             return false;
         }
-        let settings = db.load_enterprise_settings();
+        let Ok((list, settings)) = self.load_cached_snapshot(db) else {
+            return false;
+        };
         if !settings.proxy_fetch_enabled || settings.proxy_api_url.trim().is_empty() {
             return false;
         }
         if self.has_assigned_active_proxy(db, account) {
             return false;
         }
-        let enabled_cnt = db
-            .list_proxies()
-            .map(|v| v.into_iter().filter(|p| p.enabled).count())
-            .unwrap_or(0);
+        let enabled_cnt = list.iter().filter(|p| p.enabled).count();
         enabled_cnt == 0 || self.is_pool_quota_exhausted(db)
     }
 
     /// 检查当前动态代理池是否全部达到单 IP 最大带载上限（达到上限时可触发动态 API 自动换池）
     pub fn is_pool_quota_exhausted(&self, db: &Database) -> bool {
-        let settings = db.load_enterprise_settings();
+        let Ok((list, settings)) = self.load_cached_snapshot(db) else {
+            return false;
+        };
         if !settings.proxy_fetch_enabled || settings.proxy_max_accounts_per_ip == 0 {
             return false;
         }
-        let Ok(list) = db.list_proxies() else {
-            return true;
-        };
-        let enabled: Vec<_> = list.into_iter().filter(|p| p.enabled).collect();
+        let enabled: Vec<&ProxyConfig> = list.iter().filter(|p| p.enabled).collect();
         if enabled.is_empty() {
             return true;
         }
@@ -176,9 +238,31 @@ impl RouteResolver {
     /// 解析账号网络路由：若绑定固定代理但代理不可用，严禁回退直连泄露本机 IP；全局池支持单 IP 带载上限轮换
     pub fn resolve(&self, db: &Database, account: &EmailAccount) -> Result<ProxyRoute, String> {
         if let Some(pid) = account.proxy_id {
-            let proxy = db
-                .get_proxy(pid)?
-                .ok_or_else(|| "账号绑定的固定代理已被删除，已阻断直连以防泄露本机 IP".to_string())?;
+            let cur_epoch = PROXY_CACHE_EPOCH.load(Ordering::Acquire);
+            let cur_path = db.path();
+            let cached_hit = self.snapshot_cache.lock().ok().and_then(|guard| {
+                let snap = guard.as_ref()?;
+                if snap.epoch == cur_epoch
+                    && snap.loaded_at.elapsed() < Duration::from_secs(5)
+                    && snap.db_path.as_path() == cur_path
+                {
+                    Some(
+                        snap.proxies
+                            .iter()
+                            .find(|p| p.proxy_id == Some(pid))
+                            .cloned(),
+                    )
+                } else {
+                    None
+                }
+            });
+            let proxy_opt = match cached_hit {
+                Some(found_in_snap) => found_in_snap,
+                None => db.get_proxy(pid)?,
+            };
+            let proxy = proxy_opt.ok_or_else(|| {
+                "账号绑定的固定代理已被删除，已阻断直连以防泄露本机 IP".to_string()
+            })?;
             if !proxy.enabled {
                 return Err("账号绑定的固定代理已禁用，已阻断直连以防泄露本机 IP".to_string());
             }
@@ -188,13 +272,10 @@ impl RouteResolver {
             });
         }
 
-        let settings = db.load_enterprise_settings();
+        let (proxies_arc, settings) = self.load_cached_snapshot(db)?;
         if settings.proxy_fetch_enabled {
-            let enabled_proxies: Vec<ProxyConfig> = db
-                .list_proxies()?
-                .into_iter()
-                .filter(|p| p.enabled)
-                .collect();
+            let enabled_proxies: Vec<&ProxyConfig> =
+                proxies_arc.iter().filter(|p| p.enabled).collect();
             if !enabled_proxies.is_empty() {
                 let max_load = settings.proxy_max_accounts_per_ip;
                 let aid = account.account_id.unwrap_or(0);
@@ -209,13 +290,13 @@ impl RouteResolver {
                         }) {
                             return Ok(ProxyRoute {
                                 identity: format!("proxy:{}", existing.identity()),
-                                proxy: Some(existing.clone()),
+                                proxy: Some((*existing).clone()),
                             });
                         }
                         // 2. 轮询选取尚未达到单 IP 带载邮箱上限的代理节点
                         let start = self.rr_counter.fetch_add(1, Ordering::Relaxed);
                         for offset in 0..enabled_proxies.len() {
-                            let cand = &enabled_proxies[(start + offset) % enabled_proxies.len()];
+                            let cand = enabled_proxies[(start + offset) % enabled_proxies.len()];
                             let key = cand.identity();
                             let count = loads.get(&key).map(|s| s.len()).unwrap_or(0);
                             if count < max_load {

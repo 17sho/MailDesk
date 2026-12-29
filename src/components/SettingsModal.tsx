@@ -1,4 +1,5 @@
 import React, { useEffect, useRef, useState } from "react";
+import { listen } from "@tauri-apps/api/event";
 import { AnimatePresence, LayoutGroup, motion } from "framer-motion";
 import {
   ChevronDown,
@@ -44,6 +45,7 @@ import {
   computeUiAfterPickingTheme,
   computeUiAfterSettingMode,
   getThemeById,
+  normalizeUiThemePreferences,
   PAIRED_THEME_MAP,
   THEMES,
 } from "../themes";
@@ -78,6 +80,8 @@ interface SettingsModalProps {
   initialEnterprise: EnterpriseSettings;
   initialUi: UiPreferences;
   proxies: ProxyConfig[];
+  initialTab?: string;
+  onLogsCleared?: () => void;
   onClose: () => void;
   onSaved: (ent: EnterpriseSettings, ui: UiPreferences) => void;
   onSelectThemeLive: (
@@ -272,6 +276,8 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   initialEnterprise,
   initialUi,
   proxies,
+  initialTab,
+  onLogsCleared,
   onClose,
   onSaved,
   onSelectThemeLive,
@@ -290,12 +296,24 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   useLocale();
   const dialog = useDialog();
   const isWarmup = useIsModalWarmup();
-  const [activeNav, setActiveNav] = useState<string>("appearance");
+  const [activeNav, setActiveNav] = useState<string>(() =>
+    initialTab && FLAT_NAV_TABS.some((t) => t.id === initialTab)
+      ? initialTab
+      : "appearance",
+  );
   const [navDir, setNavDir] = useState<1 | -1>(1);
+  const [baselineEnterprise, setBaselineEnterprise] =
+    useState<EnterpriseSettings>(initialEnterprise);
   const [ent, setEnt] = useState<EnterpriseSettings>(initialEnterprise);
   const [ui, setUi] = useState<UiPreferences>(initialUi);
   const uiDraftRef = useRef<UiPreferences>(ui);
   uiDraftRef.current = ui;
+
+  useEffect(() => {
+    if (initialTab && FLAT_NAV_TABS.some((t) => t.id === initialTab)) {
+      setActiveNav(initialTab);
+    }
+  }, [initialTab]);
 
   // 记录打开设置弹窗时的初始实时预览外观与语言完整快照，供所有关闭/取消入口原子级回滚
   const resolveUiColorMode = (targetUi: UiPreferences): ThemeMode =>
@@ -563,6 +581,81 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     setWebhooks(whs);
     setRules(rls);
   };
+
+  // 打开设置弹窗期间与 MCP / 本地 API 双向实时同步，防止 AI 修改主题/配置后用户按 Esc 误回滚
+  useEffect(() => {
+    if (isWarmup) return;
+    let disposed = false;
+    const unlisteners: Array<() => void> = [];
+    const track = (p: Promise<() => void>) => {
+      p.then((fn) => {
+        if (disposed) {
+          fn();
+        } else {
+          unlisteners.push(fn);
+        }
+      }).catch(() => {});
+    };
+
+    const refreshLocalApiStatus = () => {
+      api
+        .getLocalApiStatus()
+        .then((st) => {
+          if (disposed) return;
+          setLocalApiStatus(st);
+          if (st.token) {
+            setEnt((prev) =>
+              prev.localApiToken ? prev : { ...prev, localApiToken: st.token },
+            );
+          }
+        })
+        .catch(() => {});
+    };
+
+    track(
+      listen<UiPreferences>("ui-preferences-restored", (ev) => {
+        if (disposed) return;
+        const nextUi = normalizeUiThemePreferences(ev.payload);
+        uiDraftRef.current = nextUi;
+        setUi(nextUi);
+        syncInitialAppearanceSnapshot(nextUi);
+      }),
+    );
+
+    track(
+      listen<EnterpriseSettings>("enterprise-settings-updated", (ev) => {
+        if (disposed) return;
+        const nextEnt = ev.payload;
+        setBaselineEnterprise(nextEnt);
+        setEnt(nextEnt);
+        setFoldersInput(nextEnt.folders.join(", "));
+        setKeywordsInput(nextEnt.extractKeywords.join(", "));
+        setWhHostsInput(nextEnt.webhookHosts.join(", "));
+        setNumDrafts({});
+        refreshLocalApiStatus();
+      }),
+    );
+
+    track(
+      listen("local-api-mutated", () => {
+        if (disposed) return;
+        extrasLoadedRef.current = true;
+        Promise.all([api.listWebhooks(), api.listAutomationRules()])
+          .then(([whs, rls]) => {
+            if (disposed) return;
+            setWebhooks(whs);
+            setRules(rls);
+          })
+          .catch(() => {});
+        refreshLocalApiStatus();
+      }),
+    );
+
+    return () => {
+      disposed = true;
+      unlisteners.forEach((fn) => fn());
+    };
+  }, [isWarmup]);
 
   useEffect(() => {
     if (activeNav === "update") {
@@ -893,6 +986,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     };
     try {
       await api.saveAllSettings(nextEnt, ui, null);
+      setBaselineEnterprise(nextEnt);
       setEnt(nextEnt);
       onSaved(nextEnt, ui);
       syncInitialAppearanceSnapshot(ui);
@@ -2376,7 +2470,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                             })
                           }
                           placeholder="socks5://127.0.0.1:7890"
-                          className={`${INPUT_CLS} !w-64 font-mono`}
+                          className={`${INPUT_CLS} !w-48 sm:!w-60 max-w-full font-mono`}
                         />
                       </SettingRow>
                     )}
@@ -3747,6 +3841,11 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   const sampleDirectUrl = `http://127.0.0.1:${portNum}/api/v1/code?email=example@outlook.com&refresh=1&token=${sampleTok}`;
                   const sampleCatchAllUrl = `http://127.0.0.1:${portNum}/api/v1/code?to=sub01@yourdomain.com&format=text&token=${sampleTok}`;
                   const samplePy = `import requests\nr = requests.get("http://127.0.0.1:${portNum}/api/v1/code", params={"email": "example@outlook.com", "refresh": "1"}, headers={"Authorization": "Bearer ${sampleTok}"})\nprint(r.json()["code"])`;
+                  const hasUnsavedLocalApiDraft =
+                    (ent.localApiEnabled ?? true) !==
+                      (baselineEnterprise.localApiEnabled ?? true) ||
+                    (ent.localApiPort || 17880) !==
+                      (baselineEnterprise.localApiPort || 17880);
 
                   return (
                     <>
@@ -3754,7 +3853,20 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                         title="本地 API 与 AI (MCP) 接入"
                         subtitle="供 AI 智能体（Claude / Cursor / Windsurf / Cherry Studio）与自动化脚本安全控制邮箱、刷信与秒取验证码"
                         extra={
-                          localApiStatus?.running ? (
+                          hasUnsavedLocalApiDraft ? (
+                            <span className="md-fs-2xs inline-flex items-center gap-1.5 rounded-full border border-amber-500/30 bg-amber-500/15 px-2.5 py-1 font-bold text-amber-700 dark:text-amber-300">
+                              <span className="h-1.5 w-1.5 rounded-full bg-amber-500" />
+                              <span>配置已更改 · 保存后生效</span>
+                            </span>
+                          ) : localApiStatus?.error ? (
+                            <span
+                              title={localApiStatus.error}
+                              className="md-fs-2xs inline-flex items-center gap-1.5 rounded-full border border-red-500/30 bg-red-500/15 px-2.5 py-1 font-bold text-red-600 dark:text-red-400"
+                            >
+                              <span className="h-1.5 w-1.5 rounded-full bg-red-500" />
+                              <span>端口启动异常</span>
+                            </span>
+                          ) : localApiStatus?.running ? (
                             <span className="md-fs-2xs inline-flex items-center gap-1.5 rounded-full bg-emerald-500/15 px-2.5 py-1 font-bold text-emerald-600 dark:text-emerald-300">
                               <span className="h-1.5 w-1.5 rounded-full bg-emerald-500 animate-pulse" />
                               {`监听中 127.0.0.1:${localApiStatus.port} · REST + MCP`}
@@ -4003,10 +4115,9 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                         </div>
                       </SettingGroup>
 
-                      <SettingGroup
-                        title="快速接入示例"
-                        extra={
-                          <div className="inline-flex flex-wrap items-center rounded-xl bg-slate-200/70 dark:bg-white/[0.06] p-0.5">
+                      <SettingGroup title="快速接入示例">
+                        <div className="px-3.5 py-2.5 overflow-x-auto bg-white/40 dark:bg-white/[0.015]">
+                          <div className="inline-flex min-w-max items-center rounded-xl bg-slate-200/70 dark:bg-white/[0.06] p-0.5 whitespace-nowrap">
                             {(
                               [
                                 {
@@ -4031,7 +4142,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                                   key={tab.id}
                                   type="button"
                                   onClick={() => setApiGuideTab(tab.id)}
-                                  className={`md-fs-2xs relative rounded-lg px-2 py-1 font-bold transition cursor-pointer ${
+                                  className={`md-fs-2xs relative shrink-0 rounded-lg px-2.5 py-1 font-bold whitespace-nowrap transition cursor-pointer ${
                                     active
                                       ? "md-text-accent"
                                       : "text-slate-500 dark:text-slate-400 hover:text-slate-800 dark:hover:text-slate-200"
@@ -4055,8 +4166,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                               );
                             })}
                           </div>
-                        }
-                      >
+                        </div>
                         <div className="p-3.5 space-y-2">
                           {apiGuideTab === "mcp_http" && (
                             <>
@@ -4417,11 +4527,12 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                           onClick={async () => {
                             setOptimizingStorage(true);
                             try {
-                              const out = await api.optimizeLocalStorage(
-                                true,
-                                true,
-                              );
+                              const [out] = await Promise.all([
+                                api.optimizeLocalStorage(true, true),
+                                api.clearRecentLogs().catch(() => {}),
+                              ]);
                               setStorageStats(out.stats);
+                              onLogsCleared?.();
                               onToast("已清空历史运行日志与临时更新缓存");
                             } catch (e) {
                               onToast(`清理失败：${String(e)}`);

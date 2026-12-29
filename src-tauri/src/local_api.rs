@@ -306,7 +306,8 @@ impl LocalApiController {
     }
 }
 
-pub(crate) const MAX_LOCAL_API_BODY_BYTES: usize = 512 * 1024;
+pub(crate) const MAX_LOCAL_API_BODY_BYTES: usize = 32 * 1024 * 1024;
+const BODY_READ_IDLE_TIMEOUT: Duration = Duration::from_secs(20);
 
 #[derive(Debug)]
 pub(crate) struct ParsedHttpReq {
@@ -317,18 +318,14 @@ pub(crate) struct ParsedHttpReq {
     pub(crate) body: Vec<u8>,
 }
 
-async fn read_more_before_deadline(
+async fn read_more_with_idle_timeout(
     stream: &mut TcpStream,
     dst: &mut Vec<u8>,
-    deadline: tokio::time::Instant,
+    idle_timeout: Duration,
     err_on_eof: &str,
 ) -> Result<(), String> {
-    let mut tmp = [0u8; 8192];
-    let remain = deadline.saturating_duration_since(tokio::time::Instant::now());
-    if remain.is_zero() {
-        return Err("读取请求体超时".to_string());
-    }
-    let n = tokio::time::timeout(remain, stream.read(&mut tmp))
+    let mut tmp = [0u8; 32 * 1024];
+    let n = tokio::time::timeout(idle_timeout, stream.read(&mut tmp))
         .await
         .map_err(|_| "读取请求体超时".to_string())?
         .map_err(|e| e.to_string())?;
@@ -342,7 +339,6 @@ async fn read_more_before_deadline(
 async fn decode_chunked_http_body(
     stream: &mut TcpStream,
     mut raw_buf: Vec<u8>,
-    deadline: tokio::time::Instant,
 ) -> Result<Vec<u8>, String> {
     let mut cursor = 0usize;
     let mut decoded = Vec::new();
@@ -355,10 +351,10 @@ async fn decode_chunked_http_body(
             if raw_buf.len().saturating_sub(cursor) > 1024 {
                 return Err("分块传输头部行过长".to_string());
             }
-            read_more_before_deadline(
+            read_more_with_idle_timeout(
                 stream,
                 &mut raw_buf,
-                deadline,
+                BODY_READ_IDLE_TIMEOUT,
                 "分块传输请求体在块长度处意外截断",
             )
             .await?;
@@ -386,10 +382,10 @@ async fn decode_chunked_http_body(
                 if tail.len() > 16 * 1024 {
                     return Err("分块传输 Trailer 头部超过 16 KB 上限".to_string());
                 }
-                read_more_before_deadline(
+                read_more_with_idle_timeout(
                     stream,
                     &mut raw_buf,
-                    deadline,
+                    BODY_READ_IDLE_TIMEOUT,
                     "分块传输缺少结束 CRLF",
                 )
                 .await?;
@@ -403,14 +399,14 @@ async fn decode_chunked_http_body(
             .map(|tot| tot > MAX_LOCAL_API_BODY_BYTES)
             .unwrap_or(true)
         {
-            return Err("请求体超过 512 KB 安全上限".to_string());
+            return Err("请求体超过 32 MiB 安全上限".to_string());
         }
 
         while raw_buf.len().saturating_sub(cursor) < chunk_size + 2 {
-            read_more_before_deadline(
+            read_more_with_idle_timeout(
                 stream,
                 &mut raw_buf,
-                deadline,
+                BODY_READ_IDLE_TIMEOUT,
                 "分块传输数据流未完整送达",
             )
             .await?;
@@ -433,14 +429,14 @@ async fn decode_chunked_http_body(
 pub(crate) async fn read_http_request(stream: &mut TcpStream) -> Result<ParsedHttpReq, String> {
     let mut buf = Vec::with_capacity(4096);
     let mut header_end = None;
-    let deadline = tokio::time::Instant::now() + Duration::from_secs(12);
+    let header_deadline = tokio::time::Instant::now() + Duration::from_secs(12);
 
     while header_end.is_none() {
         if buf.len() > 32 * 1024 {
             return Err("请求头超出 32 KB 上限".to_string());
         }
         let mut tmp = [0u8; 4096];
-        let remain = deadline.saturating_duration_since(tokio::time::Instant::now());
+        let remain = header_deadline.saturating_duration_since(tokio::time::Instant::now());
         if remain.is_zero() {
             return Err("读取请求头超时".to_string());
         }
@@ -481,7 +477,7 @@ pub(crate) async fn read_http_request(stream: &mut TcpStream) -> Result<ParsedHt
         .unwrap_or(false);
 
     let body = if is_chunked {
-        decode_chunked_http_body(stream, initial_body, deadline).await?
+        decode_chunked_http_body(stream, initial_body).await?
     } else {
         let content_len: usize = match headers.get("content-length") {
             Some(raw_cl) => raw_cl
@@ -491,16 +487,15 @@ pub(crate) async fn read_http_request(stream: &mut TcpStream) -> Result<ParsedHt
             None => 0,
         };
         if content_len > MAX_LOCAL_API_BODY_BYTES {
-            return Err("请求体超过 512 KB 安全上限".to_string());
+            return Err("请求体超过 32 MiB 安全上限".to_string());
         }
         let mut body = initial_body;
+        if content_len > body.len() {
+            body.reserve((content_len - body.len()).min(256 * 1024));
+        }
         while body.len() < content_len {
-            let mut tmp = [0u8; 8192];
-            let remain = deadline.saturating_duration_since(tokio::time::Instant::now());
-            if remain.is_zero() {
-                return Err("读取请求体超时".to_string());
-            }
-            let n = tokio::time::timeout(remain, stream.read(&mut tmp))
+            let mut tmp = [0u8; 32 * 1024];
+            let n = tokio::time::timeout(BODY_READ_IDLE_TIMEOUT, stream.read(&mut tmp))
                 .await
                 .map_err(|_| "读取请求体超时".to_string())?
                 .map_err(|e| e.to_string())?;
@@ -691,6 +686,31 @@ async fn write_json_response(
     write_http_response(stream, status, "application/json; charset=utf-8", &bytes, req_origin).await
 }
 
+fn extract_jsonrpc_id_from_body(body: &[u8]) -> Value {
+    serde_json::from_slice::<Value>(body)
+        .ok()
+        .and_then(|v| v.as_object().and_then(|o| o.get("id").cloned()))
+        .unwrap_or(Value::Null)
+}
+
+pub(crate) fn build_unauthorized_api_response(path: &str, body: &[u8]) -> Value {
+    if path.starts_with("/mcp") {
+        let id = extract_jsonrpc_id_from_body(body);
+        json!({
+            "jsonrpc": "2.0",
+            "id": id,
+            "ok": false,
+            "locked": false,
+            "error": {
+                "code": -32001,
+                "message": "Unauthorized: invalid or missing API token"
+            }
+        })
+    } else {
+        json!({ "ok": false, "error": "Unauthorized: invalid or missing API token" })
+    }
+}
+
 pub(crate) fn build_locked_api_response(method: &str, path: &str) -> (u16, Value) {
     if method == "GET" && path == "/api/v1/health" {
         (200, json!({ "ok": true, "locked": true }))
@@ -703,7 +723,7 @@ pub(crate) fn build_locked_api_response(method: &str, path: &str) -> (u16, Value
                 "ok": false,
                 "locked": true,
                 "error": {
-                    "code": -32023,
+                    "code": -32001,
                     "message": "应用处于隐私锁屏状态，Local API & MCP 已临时锁定 (423 Locked)"
                 }
             }),
@@ -718,6 +738,21 @@ pub(crate) fn build_locked_api_response(method: &str, path: &str) -> (u16, Value
             }),
         )
     }
+}
+
+pub(crate) fn build_locked_api_response_with_body(
+    method: &str,
+    path: &str,
+    body: &[u8],
+) -> (u16, Value) {
+    let (code, mut val) = build_locked_api_response(method, path);
+    if path.starts_with("/mcp") {
+        let id = extract_jsonrpc_id_from_body(body);
+        if let Some(obj) = val.as_object_mut() {
+            obj.insert("id".to_string(), id);
+        }
+    }
+    (code, val)
 }
 
 pub(crate) fn is_mcp_http_path(path: &str) -> bool {
@@ -1031,18 +1066,13 @@ pub(crate) async fn handle_mcp_http_connection_for_test(
         .unwrap_or("");
 
     if !constant_time_token_eq(provided_token, expected_token.trim()) {
-        return write_json_response(
-            &mut stream,
-            401,
-            json!({ "ok": false, "error": "Unauthorized: invalid or missing API token" }),
-            origin_opt,
-        )
-        .await;
+        let payload = build_unauthorized_api_response(req.path.as_str(), &req.body);
+        return write_json_response(&mut stream, 401, payload, origin_opt).await;
     }
 
     if is_locked {
         let (status_code, payload) =
-            build_locked_api_response(req.method.as_str(), req.path.as_str());
+            build_locked_api_response_with_body(req.method.as_str(), req.path.as_str(), &req.body);
         return write_json_response(&mut stream, status_code, payload, origin_opt).await;
     }
 
@@ -1209,18 +1239,13 @@ async fn handle_http_connection(
         .unwrap_or("");
 
     if !constant_time_token_eq(provided_token, expected_token) {
-        return write_json_response(
-            &mut stream,
-            401,
-            json!({ "ok": false, "error": "Unauthorized: invalid or missing API token" }),
-            origin_opt,
-        )
-        .await;
+        let payload = build_unauthorized_api_response(req.path.as_str(), &req.body);
+        return write_json_response(&mut stream, 401, payload, origin_opt).await;
     }
 
     if st.is_effectively_locked() {
         let (status_code, payload) =
-            build_locked_api_response(req.method.as_str(), req.path.as_str());
+            build_locked_api_response_with_body(req.method.as_str(), req.path.as_str(), &req.body);
         return write_json_response(&mut stream, status_code, payload, origin_opt).await;
     }
 
@@ -1283,7 +1308,7 @@ async fn handle_http_connection(
         }
 
         ("GET", "/api/v1/accounts") => {
-            let list = st.db.list_accounts().unwrap_or_default();
+            let list = st.db.list_accounts_lightweight().unwrap_or_default();
             let items: Vec<Value> = list
                 .into_iter()
                 .filter(|a| is_visible_acc(a))
@@ -1418,7 +1443,7 @@ async fn handle_http_connection(
                     .or_else(|| {
                         let sub_domain = to_sub.rsplit_once('@').map(|(_, d)| d).unwrap_or("");
                         st.db
-                            .list_accounts()
+                            .list_accounts_lightweight()
                             .unwrap_or_default()
                             .into_iter()
                             .filter(|a| is_visible_acc(a))
@@ -1427,6 +1452,12 @@ async fn handle_http_connection(
                                     .rsplit_once('@')
                                     .map(|(_, d)| d.eq_ignore_ascii_case(sub_domain))
                                     .unwrap_or(false)
+                            })
+                            .and_then(|light| {
+                                light
+                                    .account_id
+                                    .and_then(|aid| st.db.get_account(aid).ok().flatten())
+                                    .or(Some(light))
                             })
                     })
             } else {
@@ -1642,6 +1673,27 @@ async fn handle_http_connection(
                 }
             };
             let mut existing_proxies = st.db.list_proxies().unwrap_or_default();
+            let mut new_inline_proxies: Vec<crate::domain::ProxyConfig> = Vec::new();
+            for r in &rows {
+                if r.account.is_some() {
+                    if let Some(ref px) = r.inline_proxy {
+                        let already_known = existing_proxies.iter().chain(new_inline_proxies.iter()).any(|ep| {
+                            ep.proxy_type == px.proxy_type
+                                && ep.host.eq_ignore_ascii_case(px.host.trim())
+                                && ep.port == px.port
+                                && ep.username == px.username.trim()
+                        });
+                        if !already_known {
+                            new_inline_proxies.push(px.clone());
+                        }
+                    }
+                }
+            }
+            if !new_inline_proxies.is_empty() {
+                if st.db.add_proxies_batch(&new_inline_proxies).is_ok() {
+                    existing_proxies = st.db.list_proxies().unwrap_or_default();
+                }
+            }
             let mut incoming: Vec<EmailAccount> = Vec::new();
             for r in rows {
                 if let Some(mut a) = r.account {
@@ -1650,17 +1702,12 @@ async fn handle_http_connection(
                             .iter()
                             .find(|ep| {
                                 ep.proxy_type == px.proxy_type
-                                    && ep.host.eq_ignore_ascii_case(&px.host)
+                                    && ep.host.eq_ignore_ascii_case(px.host.trim())
                                     && ep.port == px.port
-                                    && ep.username == px.username
+                                    && ep.username == px.username.trim()
                             })
                             .and_then(|ep| ep.proxy_id);
                         if let Some(pid) = matched_pid {
-                            a.proxy_id = Some(pid);
-                        } else if let Ok(pid) = st.db.add_proxy(px) {
-                            let mut saved_px = px.clone();
-                            saved_px.proxy_id = Some(pid);
-                            existing_proxies.push(saved_px);
                             a.proxy_id = Some(pid);
                         }
                     }
@@ -1674,7 +1721,7 @@ async fn handle_http_connection(
                             incoming.iter().map(|a| a.email.to_lowercase()).collect();
                         let ids: Vec<i64> = st
                             .db
-                            .list_accounts()
+                            .list_accounts_lightweight()
                             .unwrap_or_default()
                             .into_iter()
                             .filter(|a| emails.contains(&a.email.to_lowercase()))

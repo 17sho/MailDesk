@@ -726,6 +726,9 @@ export const AliveCheckModal: React.FC<AliveCheckModalProps> = ({
             type="button"
             disabled={abnormalIds.length === 0}
             onClick={() => {
+              if (running) {
+                api.stopBatchAliveCheck().catch(() => {});
+              }
               onSelectAccountIds(abnormalIds);
               onToast(`已在主列表勾选 ${abnormalIds.length} 个异常账号`);
               onClose();
@@ -739,6 +742,9 @@ export const AliveCheckModal: React.FC<AliveCheckModalProps> = ({
             type="button"
             disabled={aliveIds.length === 0}
             onClick={() => {
+              if (running) {
+                api.stopBatchAliveCheck().catch(() => {});
+              }
               onSelectAccountIds(aliveIds);
               onToast(`已在主列表勾选 ${aliveIds.length} 个存活账号`);
               onClose();

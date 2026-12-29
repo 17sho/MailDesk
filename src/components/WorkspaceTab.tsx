@@ -1,4 +1,5 @@
 import React, {
+  useCallback,
   useEffect,
   useLayoutEffect,
   useMemo,
@@ -331,7 +332,7 @@ function extractGenuineCatchAllSub(
   return sub;
 }
 
-export const WorkspaceTab: React.FC<WorkspaceTabProps> = (props) => {
+export const WorkspaceTab: React.FC<WorkspaceTabProps> = React.memo((props) => {
   const {
     accounts,
     groups,
@@ -762,6 +763,21 @@ export const WorkspaceTab: React.FC<WorkspaceTabProps> = (props) => {
   ]);
 
   useEffect(() => {
+    if (
+      typeof selectedGroupFilter === "number" &&
+      !groups.some((g) => g.groupId === selectedGroupFilter)
+    ) {
+      setSelectedGroupFilter("all");
+    }
+  }, [groups, selectedGroupFilter]);
+
+  useEffect(() => {
+    if (tagFilter !== "all" && !tags.some((t) => t.tagId === tagFilter)) {
+      setTagFilter("all");
+    }
+  }, [tags, tagFilter]);
+
+  useEffect(() => {
     const valid = new Set(
       accounts
         .map((a) => a.accountId)
@@ -1126,6 +1142,54 @@ export const WorkspaceTab: React.FC<WorkspaceTabProps> = (props) => {
     overscan: 10,
   });
 
+  const mailItemResizeObserverRef = useRef<ResizeObserver | null>(null);
+  const observedMailElsRef = useRef<Set<HTMLElement>>(new Set());
+
+  useEffect(() => {
+    if (typeof ResizeObserver === "undefined") return;
+    const ro = new ResizeObserver((entries) => {
+      for (const entry of entries) {
+        const target = entry.target as HTMLElement;
+        if (!target.isConnected) {
+          ro.unobserve(target);
+          observedMailElsRef.current.delete(target);
+          continue;
+        }
+        mailVirtualizer.measureElement(target);
+      }
+    });
+    mailItemResizeObserverRef.current = ro;
+    for (const el of observedMailElsRef.current) {
+      if (el.isConnected) {
+        ro.observe(el);
+      } else {
+        observedMailElsRef.current.delete(el);
+      }
+    }
+    return () => {
+      ro.disconnect();
+      mailItemResizeObserverRef.current = null;
+    };
+  }, [mailVirtualizer]);
+
+  const measureMailRowRef = useCallback(
+    (el: HTMLDivElement | null) => {
+      mailVirtualizer.measureElement(el);
+      if (!el) return;
+      for (const prev of observedMailElsRef.current) {
+        if (!prev.isConnected) {
+          mailItemResizeObserverRef.current?.unobserve(prev);
+          observedMailElsRef.current.delete(prev);
+        }
+      }
+      if (!observedMailElsRef.current.has(el)) {
+        observedMailElsRef.current.add(el);
+        mailItemResizeObserverRef.current?.observe(el);
+      }
+    },
+    [mailVirtualizer],
+  );
+
   useEffect(() => {
     mailVirtualizer.measure();
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -1439,6 +1503,24 @@ export const WorkspaceTab: React.FC<WorkspaceTabProps> = (props) => {
     showColumnMenu,
     readerPluginMenuOpen,
   ]);
+
+  useEffect(() => {
+    if (!readerFindOpen) return;
+    const onWinEsc = (e: KeyboardEvent) => {
+      if (e.defaultPrevented || e.isComposing || e.keyCode === 229) return;
+      if (e.key !== "Escape") return;
+      if (props.isActive === false) return;
+      if (document.documentElement.getAttribute("data-app-locked") === "1") {
+        return;
+      }
+      if (document.querySelector(".md-modal-backdrop")) return;
+      e.preventDefault();
+      setReaderFindOpen(false);
+      setReaderFindQuery("");
+    };
+    window.addEventListener("keydown", onWinEsc);
+    return () => window.removeEventListener("keydown", onWinEsc);
+  }, [readerFindOpen, props.isActive]);
 
   const descendantMap = useMemo(() => {
     const children = new Map<number | null, number[]>();
@@ -2215,7 +2297,7 @@ export const WorkspaceTab: React.FC<WorkspaceTabProps> = (props) => {
       const customPx = colWidths[d.key];
       if (customPx && customPx > 40) {
         cols.push(`${customPx}px`);
-        minRem += customPx / 16;
+        minRem += customPx / fontMetrics.basePx;
       } else {
         cols.push(d.defaultTrack);
         minRem += d.defaultRem;
@@ -2227,7 +2309,13 @@ export const WorkspaceTab: React.FC<WorkspaceTabProps> = (props) => {
       gridTemplateColumns: cols.join(" "),
       minWidthRem: Number((minRem + totalGapRem).toFixed(2)),
     };
-  }, [hiddenColumns, hasAnyRevealedSecret, hasRichAccountBadges, colWidths]);
+  }, [
+    hiddenColumns,
+    hasAnyRevealedSecret,
+    hasRichAccountBadges,
+    colWidths,
+    fontMetrics.basePx,
+  ]);
 
   const openGroupContextMenu = (
     e: React.MouseEvent,
@@ -4705,7 +4793,7 @@ export const WorkspaceTab: React.FC<WorkspaceTabProps> = (props) => {
                       <div
                         key={m.messageId}
                         data-index={virtualItem.index}
-                        ref={mailVirtualizer.measureElement}
+                        ref={measureMailRowRef}
                         style={{
                           position: "absolute",
                           top: 0,
@@ -5571,6 +5659,8 @@ export const WorkspaceTab: React.FC<WorkspaceTabProps> = (props) => {
                           onChange={(e) => setReaderFindQuery(e.target.value)}
                           onKeyDown={(e) => {
                             if (e.key === "Escape") {
+                              e.preventDefault();
+                              e.stopPropagation();
                               setReaderFindOpen(false);
                               setReaderFindQuery("");
                             }
@@ -6749,4 +6839,5 @@ export const WorkspaceTab: React.FC<WorkspaceTabProps> = (props) => {
       </AnimatePresence>
     </div>
   );
-};
+});
+WorkspaceTab.displayName = "WorkspaceTab";

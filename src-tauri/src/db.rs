@@ -453,6 +453,11 @@ impl Database {
                 "ALTER TABLE automation_rules ADD COLUMN set_message_note TEXT NOT NULL DEFAULT ''",
                 [],
             );
+            conn.execute_batch(
+                "CREATE INDEX IF NOT EXISTS idx_messages_overview ON messages(account_id, folder, is_read, is_starred);
+                 CREATE INDEX IF NOT EXISTS idx_messages_received_at ON messages(received_at DESC);",
+            )
+            .map_err(|e| format!("创建消息概览与时间索引失败: {e}"))?;
             // 清理历史脏状态：iCloud HME / Cloudflare 临时邮虚拟账号严禁开启 IMAP IDLE 实时监听
             let _ = conn.execute(
                 "UPDATE accounts SET realtime_idle = 0 WHERE LOWER(COALESCE(oauth_provider, '')) IN ('icloud_hme', 'cf_temp_mail')",
@@ -688,6 +693,7 @@ impl Database {
     pub fn save_enterprise_settings(&self, settings: &EnterpriseSettings) -> Result<(), String> {
         self.set_setting("enterprise_ui", settings)?;
         self.set_setting("webhook_allowed_hosts", &settings.webhook_hosts)?;
+        crate::net_proxy::bump_proxy_cache_epoch();
         Ok(())
     }
 
@@ -1325,6 +1331,163 @@ impl Database {
             out.push(acc);
         }
         Ok(out)
+    }
+
+    /// 免解密轻量账号查询：不执行任何 `AES-256-GCM` 解密，直接通过 SQL 密文列非空判断填充 `has_oauth` / `has_totp`（密文字段留空字符串，其他元数据与标签全量填充）
+    pub fn list_accounts_lightweight(&self) -> Result<Vec<EmailAccount>, String> {
+        let conn = self.read_conn()?;
+        let mut tag_map: HashMap<i64, Vec<Tag>> = HashMap::new();
+        {
+            let mut ts = conn
+                .prepare(
+                    "SELECT at.account_id, t.id, t.name, t.color
+                     FROM account_tags at JOIN tags t ON t.id = at.tag_id
+                     ORDER BY t.name ASC",
+                )
+                .map_err(|e| e.to_string())?;
+            let rows = ts
+                .query_map([], |r| {
+                    Ok((
+                        r.get::<_, i64>(0)?,
+                        Tag {
+                            tag_id: Some(r.get(1)?),
+                            name: r.get(2)?,
+                            color: r.get(3)?,
+                        },
+                    ))
+                })
+                .map_err(|e| e.to_string())?;
+            for pair in rows {
+                let (aid, tag) = pair.map_err(|e| e.to_string())?;
+                tag_map.entry(aid).or_default().push(tag);
+            }
+        }
+
+        let mut stmt = conn
+            .prepare(
+                "SELECT id, email, provider, protocol, host, port, security, username,
+                        CASE WHEN TRIM(COALESCE(refresh_token_ciphertext, '')) <> '' AND TRIM(COALESCE(client_id, '')) <> '' THEN 1 ELSE 0 END AS has_oauth,
+                        CASE WHEN TRIM(COALESCE(totp_ciphertext, '')) <> '' THEN 1 ELSE 0 END AS has_totp,
+                        client_id, tenant,
+                        oauth_provider, smtp_host, smtp_port, smtp_security, proxy_id,
+                        web_auth_status, group_id, status, status_detail,
+                        last_fetch_at, created_at, updated_at, COALESCE(realtime_idle, 0),
+                        token_refreshed_at, COALESCE(note, '')
+                 FROM accounts ORDER BY id ASC",
+            )
+            .map_err(|e| e.to_string())?;
+        let mapped = stmt
+            .query_map([], |row| {
+                let id: i64 = row.get(0)?;
+                let email: String = row.get(1)?;
+                let provider: String = row.get(2)?;
+                let protocol_s: String = row.get(3)?;
+                let host: String = row.get(4)?;
+                let port: u16 = row.get(5)?;
+                let security_s: String = row.get(6)?;
+                let username: String = row.get(7)?;
+                let has_oauth: bool = row.get::<_, i32>(8).unwrap_or(0) != 0;
+                let has_totp: bool = row.get::<_, i32>(9).unwrap_or(0) != 0;
+                let client_id: String = row.get(10)?;
+                let tenant: String = row.get(11)?;
+                let oauth_provider: String = row.get(12)?;
+                let smtp_host: String = row.get(13)?;
+                let smtp_port: u16 = row.get(14)?;
+                let smtp_sec_s: String = row.get(15)?;
+                let proxy_id: Option<i64> = row.get(16)?;
+                let web_auth_status: String = row.get(17)?;
+                let group_id: Option<i64> = row.get(18)?;
+                let status_s: String = row.get(19)?;
+                let status_detail: String = row.get(20)?;
+                let last_fetch_at: Option<String> = row.get(21)?;
+                let created_at: Option<String> = row.get(22)?;
+                let updated_at: Option<String> = row.get(23)?;
+                let realtime_idle: bool = row.get::<_, i32>(24).unwrap_or(0) != 0;
+                let token_refreshed_at: Option<String> =
+                    row.get::<_, Option<String>>(25).unwrap_or(None);
+                let note: String = row.get::<_, String>(26).unwrap_or_default();
+                let status = AccountStatus::from_str_lossy(&status_s);
+
+                Ok(EmailAccount {
+                    account_id: Some(id),
+                    email,
+                    provider,
+                    protocol: ProtocolType::from_str_lossy(&protocol_s),
+                    host,
+                    port,
+                    security: SecurityMode::from_str_with_port(&security_s, port),
+                    username,
+                    secret: String::new(),
+                    refresh_token: String::new(),
+                    client_id,
+                    tenant,
+                    oauth_provider,
+                    smtp_host,
+                    smtp_port,
+                    smtp_security: SecurityMode::from_str_with_port(&smtp_sec_s, smtp_port),
+                    proxy_id,
+                    web_auth_status,
+                    totp_secret: String::new(),
+                    has_totp,
+                    has_oauth,
+                    realtime_idle,
+                    note,
+                    group_id,
+                    tags: Vec::new(),
+                    status,
+                    status_label: status.label().to_string(),
+                    status_detail,
+                    last_fetch_at,
+                    token_refreshed_at,
+                    created_at,
+                    updated_at,
+                })
+            })
+            .map_err(|e| e.to_string())?;
+
+        let mut out = Vec::new();
+        for item in mapped {
+            let mut acc = item.map_err(|e| e.to_string())?;
+            if let Some(aid) = acc.account_id {
+                if let Some(tags) = tag_map.remove(&aid) {
+                    acc.tags = tags;
+                }
+            }
+            out.push(acc);
+        }
+        Ok(out)
+    }
+
+    /// 零解密按分组聚合统计当前可见邮箱数量，返回 `(可见总账号数, HashMap<Option<group_id>, 账号数>)`
+    pub fn count_visible_accounts_by_group(
+        &self,
+        include_hme: bool,
+        include_cf: bool,
+    ) -> Result<(usize, HashMap<Option<i64>, usize>), String> {
+        let conn = self.read_conn()?;
+        let sql = match Self::excluded_virtual_providers_sql_list(include_hme, include_cf) {
+            None => "SELECT group_id, COUNT(*) FROM accounts GROUP BY group_id".to_string(),
+            Some(excl) => format!(
+                "SELECT group_id, COUNT(*) FROM accounts
+                 WHERE LOWER(TRIM(COALESCE(oauth_provider, ''))) NOT IN {excl}
+                 GROUP BY group_id"
+            ),
+        };
+        let mut stmt = conn.prepare(&sql).map_err(|e| e.to_string())?;
+        let rows = stmt
+            .query_map([], |r| {
+                Ok((r.get::<_, Option<i64>>(0)?, r.get::<_, i64>(1)?))
+            })
+            .map_err(|e| e.to_string())?;
+        let mut total = 0usize;
+        let mut by_group: HashMap<Option<i64>, usize> = HashMap::new();
+        for item in rows {
+            let (gid, cnt) = item.map_err(|e| e.to_string())?;
+            let c = cnt.max(0) as usize;
+            total += c;
+            *by_group.entry(gid).or_insert(0) += c;
+        }
+        Ok((total, by_group))
     }
 
     pub fn set_account_realtime_idle(&self, account_id: i64, enabled: bool) -> Result<(), String> {
@@ -3338,18 +3501,18 @@ impl Database {
         include_hme: bool,
         include_cf: bool,
     ) -> Result<Vec<MailMessageSummary>, String> {
+        const LIKE_FALLBACK_RECENT_WINDOW: i64 = 3000;
         let escaped_like = format!(
             "%{}%",
             q.replace('\\', "\\\\").replace('%', "\\%").replace('_', "\\_")
         );
-        let mut sql = String::from(
-            "SELECT m.id, m.account_id, a.email, m.provider_message_id, m.transport_id,
+        let select_body = "SELECT m.id, m.account_id, a.email, m.provider_message_id, m.transport_id,
                     m.folder, m.sender, m.sender_name, m.recipients_json, m.catch_all_recipient,
                     m.received_at, m.matched_values_json, m.has_html, m.attachment_count,
                     m.eml_path, m.created_at, m.subject,
                     COALESCE(m.is_read, 0), COALESCE(m.is_starred, 0),
                     COALESCE(m.action_links_json, '[]') AS action_links_json, COALESCE(m.note, '') AS msg_note
-             FROM messages m
+             FROM recent_msgs m
              JOIN accounts a ON a.id = m.account_id
              LEFT JOIN message_bodies mb ON mb.message_id = m.id
              WHERE (
@@ -3361,8 +3524,7 @@ impl Database {
                  OR m.matched_values_json LIKE ?1 ESCAPE '\\' COLLATE NOCASE
                  OR COALESCE(m.note, '') LIKE ?1 ESCAPE '\\' COLLATE NOCASE
                  OR mb.text_body LIKE ?1 ESCAPE '\\' COLLATE NOCASE
-             )",
-        );
+             )";
         if let Some(aid) = account_id {
             if let Some(alias_email) = Self::resolve_icloud_hme_alias_email(conn, aid) {
                 let alias_like = format!(
@@ -3372,12 +3534,19 @@ impl Database {
                         .replace('%', "\\%")
                         .replace('_', "\\_")
                 );
-                sql.push_str(
-                    " AND (
-                        m.account_id = ?2
-                        OR LOWER(COALESCE(m.catch_all_recipient, '')) = ?3
-                        OR m.recipients_json LIKE ?4 ESCAPE '\\' COLLATE NOCASE
-                    ) ORDER BY COALESCE(m.received_at, m.created_at) DESC, m.id DESC LIMIT ?5",
+                let sql = format!(
+                    "WITH recent_msgs AS (
+                         SELECT * FROM messages
+                         WHERE (
+                             account_id = ?2
+                             OR LOWER(COALESCE(catch_all_recipient, '')) = ?3
+                             OR recipients_json LIKE ?4 ESCAPE '\\' COLLATE NOCASE
+                         )
+                         ORDER BY COALESCE(received_at, created_at) DESC, id DESC
+                         LIMIT {LIKE_FALLBACK_RECENT_WINDOW}
+                     )
+                     {select_body}
+                     ORDER BY COALESCE(m.received_at, m.created_at) DESC, m.id DESC LIMIT ?5"
                 );
                 let mut stmt = conn.prepare(&sql).map_err(|e| e.to_string())?;
                 let rows = stmt
@@ -3404,8 +3573,15 @@ impl Database {
                 }
                 return Ok(out);
             }
-            sql.push_str(
-                " AND m.account_id = ?2 ORDER BY COALESCE(m.received_at, m.created_at) DESC, m.id DESC LIMIT ?3",
+            let sql = format!(
+                "WITH recent_msgs AS (
+                     SELECT * FROM messages
+                     WHERE account_id = ?2
+                     ORDER BY COALESCE(received_at, created_at) DESC, id DESC
+                     LIMIT {LIKE_FALLBACK_RECENT_WINDOW}
+                 )
+                 {select_body}
+                 ORDER BY COALESCE(m.received_at, m.created_at) DESC, m.id DESC LIMIT ?3"
             );
             let mut stmt = conn.prepare(&sql).map_err(|e| e.to_string())?;
             let rows = stmt
@@ -3413,12 +3589,22 @@ impl Database {
                 .map_err(|e| e.to_string())?;
             rows.collect::<Result<Vec<_>, _>>().map_err(|e| e.to_string())
         } else {
-            if let Some(excl) = Self::excluded_virtual_providers_sql_list(include_hme, include_cf) {
-                sql.push_str(&format!(
-                    " AND LOWER(TRIM(COALESCE(a.oauth_provider, ''))) NOT IN {excl}"
-                ));
-            }
-            sql.push_str(" ORDER BY COALESCE(m.received_at, m.created_at) DESC, m.id DESC LIMIT ?2");
+            let excl_where = match Self::excluded_virtual_providers_sql_list(include_hme, include_cf)
+            {
+                None => String::new(),
+                Some(excl) => format!(
+                    " WHERE account_id NOT IN (SELECT id FROM accounts WHERE LOWER(TRIM(COALESCE(oauth_provider, ''))) IN {excl})"
+                ),
+            };
+            let sql = format!(
+                "WITH recent_msgs AS (
+                     SELECT * FROM messages{excl_where}
+                     ORDER BY COALESCE(received_at, created_at) DESC, id DESC
+                     LIMIT {LIKE_FALLBACK_RECENT_WINDOW}
+                 )
+                 {select_body}
+                 ORDER BY COALESCE(m.received_at, m.created_at) DESC, m.id DESC LIMIT ?2"
+            );
             let mut stmt = conn.prepare(&sql).map_err(|e| e.to_string())?;
             let rows = stmt
                 .query_map(params![escaped_like, bounded], Self::row_to_message_summary)
@@ -3886,10 +4072,62 @@ impl Database {
     }
 
     pub fn get_proxy(&self, proxy_id: i64) -> Result<Option<ProxyConfig>, String> {
-        Ok(self
-            .list_proxies()?
-            .into_iter()
-            .find(|p| p.proxy_id == Some(proxy_id)))
+        let conn = self.read_conn()?;
+        let row_opt = conn
+            .query_row(
+                "SELECT id, name, proxy_type, host, port, username, password_ciphertext, enabled, is_default,
+                        latency_ms, last_checked_at
+                 FROM proxies WHERE id = ?1",
+                params![proxy_id],
+                |r| {
+                    Ok((
+                        r.get::<_, i64>(0)?,
+                        r.get::<_, String>(1)?,
+                        r.get::<_, String>(2)?,
+                        r.get::<_, String>(3)?,
+                        r.get::<_, u16>(4)?,
+                        r.get::<_, String>(5)?,
+                        r.get::<_, String>(6)?,
+                        r.get::<_, i32>(7)? != 0,
+                        r.get::<_, i32>(8)? != 0,
+                        r.get::<_, Option<i64>>(9)?,
+                        r.get::<_, Option<String>>(10)?,
+                    ))
+                },
+            )
+            .optional()
+            .map_err(|e| e.to_string())?;
+        let Some((
+            id,
+            name,
+            ptype,
+            host,
+            port,
+            username,
+            pw_ct,
+            enabled,
+            is_default,
+            latency_ms,
+            last_checked_at,
+        )) = row_opt
+        else {
+            return Ok(None);
+        };
+        let password = self.cipher.decrypt_text(&pw_ct)?;
+        Ok(Some(ProxyConfig {
+            proxy_id: Some(id),
+            name,
+            proxy_type: ProxyType::from_str_lossy(&ptype),
+            host,
+            port,
+            has_auth: !username.is_empty(),
+            username,
+            password,
+            enabled,
+            is_default,
+            latency_ms,
+            last_checked_at,
+        }))
     }
 
     pub fn add_proxy(&self, proxy: &ProxyConfig) -> Result<i64, String> {
@@ -3942,7 +4180,98 @@ impl Database {
             )
             .map_err(|e| format!("查询保存后的代理主键失败: {e}"))?;
         tx.commit().map_err(|e| e.to_string())?;
+        crate::net_proxy::clear_http_client_cache();
+        crate::net_proxy::bump_proxy_cache_epoch();
         Ok(id)
+    }
+
+    /// 单写连接事务批量去重并写入/更新代理池节点，避免逐行开事务导致的大批量导入延迟
+    pub fn add_proxies_batch(&self, proxies: &[ProxyConfig]) -> Result<usize, String> {
+        if proxies.is_empty() {
+            return Ok(0);
+        }
+        let mut dedup_order: Vec<(String, String, u16, String)> = Vec::with_capacity(proxies.len());
+        let mut dedup_map: HashMap<(String, String, u16, String), &ProxyConfig> =
+            HashMap::with_capacity(proxies.len());
+
+        for proxy in proxies {
+            let host = proxy.host.trim();
+            if host.is_empty()
+                || host.len() > 253
+                || host.chars().any(|c| c.is_whitespace() || c == '/' || c == ':')
+            {
+                return Err("代理主机格式无效".to_string());
+            }
+            if proxy.port == 0 {
+                return Err("代理端口必须在 1-65535 之间".to_string());
+            }
+            if proxy.username.is_empty() != proxy.password.is_empty() {
+                return Err("代理用户名和密码必须同时提供".to_string());
+            }
+            let key = (
+                proxy.proxy_type.as_str().to_string(),
+                host.to_ascii_lowercase(),
+                proxy.port,
+                proxy.username.trim().to_string(),
+            );
+            if !dedup_map.contains_key(&key) {
+                dedup_order.push(key.clone());
+            }
+            dedup_map.insert(key, proxy);
+        }
+
+        let last_default_idx = dedup_order
+            .iter()
+            .rposition(|k| dedup_map.get(k).map(|p| p.is_default).unwrap_or(false));
+        let now = now_iso();
+
+        let mut prepared_rows = Vec::with_capacity(dedup_order.len());
+        for (idx, key) in dedup_order.iter().enumerate() {
+            let proxy = dedup_map[key];
+            let pw_ct = self.cipher.encrypt_text(&proxy.password)?;
+            let is_def = last_default_idx == Some(idx);
+            prepared_rows.push((
+                truncate_chars(proxy.name.trim(), 100),
+                proxy.proxy_type.as_str(),
+                proxy.host.trim().to_string(),
+                proxy.port,
+                proxy.username.trim().to_string(),
+                pw_ct,
+                proxy.enabled as i32,
+                is_def as i32,
+            ));
+        }
+
+        let mut conn = self.write_conn()?;
+        let tx = conn.transaction().map_err(|e| e.to_string())?;
+        if last_default_idx.is_some() {
+            tx.execute("UPDATE proxies SET is_default = 0", [])
+                .map_err(|e| e.to_string())?;
+        }
+        {
+            let mut stmt = tx
+                .prepare(
+                    "INSERT INTO proxies(name, proxy_type, host, port, username, password_ciphertext, enabled, is_default, created_at)
+                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)
+                     ON CONFLICT(proxy_type, host, port, username) DO UPDATE SET
+                         name = CASE WHEN excluded.name <> '' THEN excluded.name ELSE proxies.name END,
+                         password_ciphertext = excluded.password_ciphertext,
+                         enabled = excluded.enabled,
+                         is_default = CASE WHEN excluded.is_default = 1 THEN 1 ELSE proxies.is_default END",
+                )
+                .map_err(|e| format!("准备批量写入代理语句失败: {e}"))?;
+            for (name, ptype, host, port, username, pw_ct, enabled, is_def) in &prepared_rows {
+                stmt.execute(params![
+                    name, ptype, host, port, username, pw_ct, enabled, is_def, &now
+                ])
+                .map_err(|e| format!("批量保存代理失败: {e}"))?;
+            }
+        }
+        let saved_count = prepared_rows.len();
+        tx.commit().map_err(|e| e.to_string())?;
+        crate::net_proxy::clear_http_client_cache();
+        crate::net_proxy::bump_proxy_cache_epoch();
+        Ok(saved_count)
     }
 
     pub fn set_proxy_enabled(&self, proxy_id: i64, enabled: bool) -> Result<(), String> {
@@ -3953,6 +4282,7 @@ impl Database {
         )
         .map_err(|e| e.to_string())?;
         crate::net_proxy::clear_http_client_cache();
+        crate::net_proxy::bump_proxy_cache_epoch();
         Ok(())
     }
 
@@ -3963,6 +4293,7 @@ impl Database {
             params![latency_ms, now_iso(), proxy_id],
         )
         .map_err(|e| e.to_string())?;
+        crate::net_proxy::bump_proxy_cache_epoch();
         Ok(())
     }
 
@@ -3976,6 +4307,7 @@ impl Database {
             .map_err(|e| e.to_string())?;
         if affected > 0 {
             crate::net_proxy::clear_http_client_cache();
+            crate::net_proxy::bump_proxy_cache_epoch();
         }
         Ok(affected)
     }
@@ -3990,7 +4322,9 @@ impl Database {
             params![proxy_id],
         )
         .map_err(|e| e.to_string())?;
-        tx.commit().map_err(|e| e.to_string())
+        tx.commit().map_err(|e| e.to_string())?;
+        crate::net_proxy::bump_proxy_cache_epoch();
+        Ok(())
     }
 
     pub fn delete_proxy(&self, proxy_id: i64) -> Result<(), String> {
@@ -3998,6 +4332,7 @@ impl Database {
         conn.execute("DELETE FROM proxies WHERE id = ?1", params![proxy_id])
             .map_err(|e| e.to_string())?;
         crate::net_proxy::clear_http_client_cache();
+        crate::net_proxy::bump_proxy_cache_epoch();
         Ok(())
     }
 
@@ -4011,6 +4346,7 @@ impl Database {
             )
             .map_err(|e| e.to_string())?;
         crate::net_proxy::clear_http_client_cache();
+        crate::net_proxy::bump_proxy_cache_epoch();
         Ok(removed)
     }
 
@@ -4544,9 +4880,14 @@ impl Database {
 
         let mut messages_per_hour = Vec::new();
         {
+            let cutoff_72h = (Utc::now() - chrono::Duration::hours(72))
+                .format("%Y-%m-%dT%H:%M:%S")
+                .to_string();
+            let time_clause =
+                "((received_at LIKE '20__-%' AND received_at >= ?1) OR created_at >= ?1)";
             let trend_where = match virtual_msg_filter {
-                None => String::new(),
-                Some(ref flt) => format!("WHERE {flt}"),
+                None => format!("WHERE {time_clause}"),
+                Some(ref flt) => format!("WHERE ({flt}) AND {time_clause}"),
             };
             let trend_sql = format!(
                 "SELECT CASE WHEN received_at LIKE '20__-%' THEN substr(received_at, 1, 13) ELSE substr(created_at, 1, 13) END AS hr, COUNT(*)
@@ -4558,7 +4899,9 @@ impl Database {
             );
             let mut stmt = conn.prepare(&trend_sql).map_err(|e| e.to_string())?;
             let rows = stmt
-                .query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?)))
+                .query_map(params![cutoff_72h], |r| {
+                    Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?))
+                })
                 .map_err(|e| e.to_string())?;
             for item in rows {
                 let (hr, c) = item.map_err(|e| e.to_string())?;

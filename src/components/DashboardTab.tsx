@@ -104,7 +104,7 @@ const itemVariants = {
   },
 };
 
-export const DashboardTab: React.FC<DashboardTabProps> = ({
+export const DashboardTab: React.FC<DashboardTabProps> = React.memo(({
   isActive = true,
   overview,
   accounts = [],
@@ -670,7 +670,7 @@ export const DashboardTab: React.FC<DashboardTabProps> = ({
               className={`shrink-0 rounded-xl px-2.5 py-1.5 text-xs font-bold transition cursor-pointer whitespace-nowrap ${
                 settings.proxyFetchEnabled
                   ? "bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 hover:bg-emerald-500/25"
-                  : "bg-slate-200/70 dark:bg-white/10 text-slate-700 dark:text-slate-300 hover:bg-slate-300/70"
+                  : "bg-slate-200/70 dark:bg-white/10 text-slate-700 dark:text-slate-300 hover:bg-slate-300/70 dark:hover:bg-white/12"
               }`}
             >
               {settings.proxyFetchEnabled ? "关闭" : "开启"}
@@ -1376,4 +1376,5 @@ export const DashboardTab: React.FC<DashboardTabProps> = ({
       </motion.div>
     </motion.div>
   );
-};
+});
+DashboardTab.displayName = "DashboardTab";

@@ -509,6 +509,7 @@ export const OutlookAssistantModal: React.FC<{
               options={outlookTargets.map((a) => ({
                 value: String(a.accountId!),
                 label: a.email,
+                noI18n: true,
               }))}
             />
           ) : activeAccount ? (
@@ -775,7 +776,7 @@ export const OutlookAssistantModal: React.FC<{
                             className={`md-fs-2xs rounded px-1.5 py-0.5 font-semibold ${
                               r.isEnabled
                                 ? "bg-emerald-500/15 text-emerald-700 dark:text-emerald-300"
-                                : "bg-slate-200 dark:bg-white/10 text-slate-500"
+                                : "bg-slate-200 dark:bg-white/10 text-slate-500 dark:text-slate-400"
                             }`}
                           >
                             {r.isEnabled ? "已启用" : "已停用"}
@@ -817,16 +818,16 @@ export const OutlookAssistantModal: React.FC<{
                 onClick={() => setShowCreateRule((v) => !v)}
                 className="flex w-full items-center justify-between gap-2 text-left cursor-pointer"
               >
-                <div className="font-bold text-sm text-slate-900 dark:text-white flex items-center gap-2">
-                  <Plus className="h-4 w-4 text-sky-500" />
+                <div className="min-w-0 font-bold text-sm text-slate-900 dark:text-white flex items-center gap-2">
+                  <Plus className="h-4 w-4 shrink-0 text-sky-500" />
                   <span>新建云端 24h 自动转发 / 发件人白名单规则</span>
                 </div>
-                <div className="flex items-center gap-2 shrink-0">
-                  <span className="md-fs-2xs text-slate-400">
+                <div className="min-w-0 flex items-center gap-2">
+                  <span className="md-fs-2xs hidden sm:inline truncate text-slate-500 dark:text-slate-400">
                     直接写入微软服务器，关闭 MailDesk 后依然全天候生效
                   </span>
                   <ChevronDown
-                    className={`h-3.5 w-3.5 text-slate-400 transition-transform ${
+                    className={`h-3.5 w-3.5 shrink-0 text-slate-400 transition-transform ${
                       showCreateRule ? "rotate-180" : ""
                     }`}
                   />
@@ -845,7 +846,7 @@ export const OutlookAssistantModal: React.FC<{
                     <div className="pt-3 space-y-3">
                       <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
                         <div>
-                          <label className="md-fs-2xs block mb-1 font-semibold text-slate-500">
+                          <label className="md-fs-2xs block mb-1 font-semibold text-slate-500 dark:text-slate-400">
                             规则名称
                           </label>
                           <input
@@ -856,7 +857,7 @@ export const OutlookAssistantModal: React.FC<{
                           />
                         </div>
                         <div>
-                          <label className="md-fs-2xs block mb-1 font-semibold text-slate-500">
+                          <label className="md-fs-2xs block mb-1 font-semibold text-slate-500 dark:text-slate-400">
                             发件人包含（留空=所有来信）
                           </label>
                           <input
@@ -867,7 +868,7 @@ export const OutlookAssistantModal: React.FC<{
                           />
                         </div>
                         <div>
-                          <label className="md-fs-2xs block mb-1 font-semibold text-slate-500">
+                          <label className="md-fs-2xs block mb-1 font-semibold text-slate-500 dark:text-slate-400">
                             主题包含（可选）
                           </label>
                           <input
@@ -881,7 +882,7 @@ export const OutlookAssistantModal: React.FC<{
 
                       <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
                         <div>
-                          <label className="md-fs-2xs block mb-1 font-semibold text-slate-500">
+                          <label className="md-fs-2xs block mb-1 font-semibold text-slate-500 dark:text-slate-400">
                             云端自动转发至邮箱 (ForwardTo，可选)
                           </label>
                           <input
@@ -892,7 +893,7 @@ export const OutlookAssistantModal: React.FC<{
                           />
                         </div>
                         <div>
-                          <label className="md-fs-2xs block mb-1 font-semibold text-slate-500">
+                          <label className="md-fs-2xs block mb-1 font-semibold text-slate-500 dark:text-slate-400">
                             云端原样重定向至邮箱 (RedirectTo，保留原发件人头，可选)
                           </label>
                           <input
@@ -1128,7 +1129,7 @@ export const OutlookAssistantModal: React.FC<{
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
                 <div>
-                  <label className="md-fs-2xs block mb-1 font-semibold text-slate-500">
+                  <label className="md-fs-2xs block mb-1 font-semibold text-slate-500 dark:text-slate-400">
                     从 MailDesk 库内选择辅助接码邮箱（推荐，可跨号自动秒收安全码）
                   </label>
                   <UiSelect
@@ -1141,12 +1142,13 @@ export const OutlookAssistantModal: React.FC<{
                       ...recoveryCandidates.slice(0, 80).map((a) => ({
                         value: a.email,
                         label: `${a.email} (${a.provider})`,
+                        noI18n: true,
                       })),
                     ]}
                   />
                 </div>
                 <div>
-                  <label className="md-fs-2xs block mb-1 font-semibold text-slate-500">
+                  <label className="md-fs-2xs block mb-1 font-semibold text-slate-500 dark:text-slate-400">
                     或自定义辅助邮箱地址
                   </label>
                   <input

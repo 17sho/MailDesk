@@ -1,7 +1,7 @@
 {
     "name":  "maildesk-tauri",
     "private":  true,
-    "version":  "1.8.1",
+    "version":  "1.8.2",
     "type":  "module",
     "scripts":  {
                     "dev":  "vite",
@@ -9,7 +9,8 @@
                     "preview":  "vite preview",
                     "tauri":  "tauri",
                     "build:macos":  "bash ./build-macos.sh",
-                    "build:macos:universal":  "bash ./build-macos.sh --arch universal"
+                    "build:macos:universal":  "bash ./build-macos.sh --arch universal",
+                    "build:linux":  "bash ./build-linux.sh --mode release --bundles deb,rpm,appimage"
                 },
     "dependencies":  {
                          "@tanstack/react-virtual":  "^3.13.0",

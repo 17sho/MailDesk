@@ -6,6 +6,22 @@ This document tracks all new features, UI/UX refinements, and security fixes acr
 
 ---
 
+## [v1.8.2] - 2026-12-29
+
+### ⚡ High-Scale Engine Acceleration & Off-Main-Thread Execution
+- **Eliminated Proxy Decryption Storms & Added Zero-Decryption Account Queries**: Upgraded `get_proxy` to single-row primary-key lookup, added an epoch-versioned in-memory proxy snapshot cache inside `RouteResolver`, introduced single-transaction batch proxy persistence and zero-`AES-GCM` lightweight account queries, and added overview composite indexes + 72-hour time bounds for 24h trend aggregation.
+- **Off-Main-Thread Heavy I/O & Concurrent Fetch Rendering Isolation**: Moved `.mdbak` encrypted backup export/import (210k-round `PBKDF2`), multi-condition regex content filtering, `FTS5` search, archive exports, and concurrent `.eml` writes onto `spawn_blocking` background threads; silenced log-drawer state updates into a ring buffer while closed, wrapped persistent tabs in `React.memo`, and accelerated 100ms streaming message sorting.
+
+### 🤖 MCP Long-Task Reliability & Coalesced Real-Time UI Sync
+- **Non-Retrying `stdio --mcp` Bridge & `32 MB` Payload Support**: Extended live-GUI bridge timeout to 900s while restricting headless fallback strictly to `is_connect()` socket refusals (preventing duplicate execution on long batch fetches or Mail Merge runs); raised the loopback HTTP/MCP body limit to `32 MB` with a 20s sliding read timeout for `20 MB` Base64 attachments and 10k+ account imports.
+- **60ms Coalesced UI Sync & Conflict-Free Live Settings**: Synchronized PIN lock, anti-capture shield, autostart, and global hotkeys immediately on MCP backup restore / settings updates; coalesced multi-event bursts into a single 60ms frontend refresh, auto-cleared deleted reader messages and orphaned group/tag filters, and prevented open Settings dialogs from rolling back AI-applied theme/language updates on `Esc`.
+
+### 🎨 Live `9pt–18pt` Virtualized Scaling, Modal Polish & Linux / macOS Desktop Parity
+- **Zero-Overlap Live Font Scaling & `ResizeObserver` Mail Cards**: Live-synced `9pt–18pt` font-slider previews and shared `ResizeObserver` measurements across virtualized account and message lists; fixed `px -> rem` column-width base scaling, resolved 4 dark-mode button hover contrast glitches, elevated `UpdateModal` `z-index`, refined `iCloud HME` scrolling & stepped `Esc` back-navigation, added Mail Merge accidental-close protection, and wired User Guide cards directly to target Settings tabs.
+- **Linux & macOS Native Desktop Refinements**: Added 8-way frameless edge resizing on Linux/non-Windows, Unix Domain Socket single-instance wakeup & `.eml` forwarding, macOS Dock `RunEvent::Reopen` window restoration, trayless Linux taskbar-minimize fallback, persistent `X11/Wayland` clipboard ownership (`wayland-data-control`), proxy-bridged iCloud WebView sign-in, and isolated macOS/Linux Outlook maintenance WebView profiles.
+
+---
+
 ## [v1.8.1] - 2026-12-29
 
 ### 🤖 Native Full-Access Dual-Transport `MCP (Model Context Protocol)` AI Server

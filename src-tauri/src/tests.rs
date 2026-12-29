@@ -8474,3 +8474,317 @@ async fn mcp_protocol_jsonrpc_tools_readonly_guard_and_http_sse_transports() {
     hub.clear();
     let _ = server_task.await;
 }
+
+#[tokio::test]
+async fn round_opt_proxy_cache_batch_lightweight_accounts_and_32mb_limit() {
+    use crate::domain::{ProxyConfig, ProxyType};
+    use crate::local_api::{
+        build_locked_api_response_with_body, build_unauthorized_api_response,
+        MAX_LOCAL_API_BODY_BYTES,
+    };
+    use crate::mcp::{try_forward_to_running_gui, GuiProxyResult};
+    use crate::net_proxy::{parse_proxy_lines, RouteResolver};
+    use serde_json::{json, Value};
+    use std::time::Duration;
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    use tokio::net::TcpListener;
+
+    // 1. 验证 Local API 请求体上限已放宽至 >= 32 MiB，且 /mcp 401/423 返回混合兼容 JSON-RPC + ok/locked 响应
+    assert!(MAX_LOCAL_API_BODY_BYTES >= 32 * 1024 * 1024);
+    assert_eq!(MAX_LOCAL_API_BODY_BYTES, 32 * 1024 * 1024);
+
+    let sample_rpc_req = br#"{"jsonrpc":"2.0","id":"req-42","method":"tools/list"}"#;
+    let unauth_mcp = build_unauthorized_api_response("/mcp", sample_rpc_req);
+    assert_eq!(unauth_mcp["jsonrpc"], "2.0");
+    assert_eq!(unauth_mcp["id"], "req-42");
+    assert_eq!(unauth_mcp["ok"], false);
+    assert_eq!(unauth_mcp["locked"], false);
+    assert_eq!(unauth_mcp["error"]["code"], -32001);
+
+    let (code_423, locked_mcp) =
+        build_locked_api_response_with_body("POST", "/mcp", sample_rpc_req);
+    assert_eq!(code_423, 423);
+    assert_eq!(locked_mcp["jsonrpc"], "2.0");
+    assert_eq!(locked_mcp["id"], "req-42");
+    assert_eq!(locked_mcp["ok"], false);
+    assert_eq!(locked_mcp["locked"], true);
+    assert_eq!(locked_mcp["error"]["code"], -32001);
+
+    // 2. 验证 add_proxies_batch 单事务去重写入与 get_proxy 单行 SQL 点查（绝不扫描解密其他行）
+    let dir = tempdir().unwrap();
+    let db = Database::new(
+        dir.path().join("opt_round.db"),
+        CredentialCipher::from_raw_key([0x3Cu8; 32]),
+    );
+    db.initialize().unwrap();
+
+    let batch_proxies = parse_proxy_lines(
+        "10.88.0.1:1080:user_a:old_pass\n10.88.0.2:1080:user_b:pass_b\n10.88.0.1:1080:user_a:updated_pass",
+        ProxyType::Socks5,
+    )
+    .unwrap();
+    assert_eq!(batch_proxies.len(), 3);
+    let saved_cnt = db.add_proxies_batch(&batch_proxies).unwrap();
+    assert_eq!(saved_cnt, 2, "同批次重复主机端口用户名应去重合并为 2 条写入");
+
+    let listed_proxies = db.list_proxies().unwrap();
+    assert_eq!(listed_proxies.len(), 2);
+    let px1 = listed_proxies
+        .iter()
+        .find(|p| p.host == "10.88.0.1")
+        .unwrap()
+        .clone();
+    let px2 = listed_proxies
+        .iter()
+        .find(|p| p.host == "10.88.0.2")
+        .unwrap()
+        .clone();
+    let pid1 = px1.proxy_id.unwrap();
+    let pid2 = px2.proxy_id.unwrap();
+    assert_eq!(px1.password, "updated_pass");
+
+    assert!(db.get_proxy(999_999).unwrap().is_none());
+    let point_px1 = db.get_proxy(pid1).unwrap().unwrap();
+    assert_eq!(point_px1.password, "updated_pass");
+    assert!(point_px1.has_auth);
+
+    // 注入损坏密文到 pid1，验证 get_proxy(pid2) 仅执行 WHERE id = ?1 单行点查与单行解密，不受其他行影响
+    let valid_ct1: String = db
+        .read_conn()
+        .unwrap()
+        .query_row(
+            "SELECT password_ciphertext FROM proxies WHERE id = ?1",
+            rusqlite::params![pid1],
+            |r| r.get(0),
+        )
+        .unwrap();
+    db.write_conn()
+        .unwrap()
+        .execute(
+            "UPDATE proxies SET password_ciphertext = 'broken_ciphertext' WHERE id = ?1",
+            rusqlite::params![pid1],
+        )
+        .unwrap();
+    let point_px2 = db
+        .get_proxy(pid2)
+        .expect("get_proxy(pid2) 必须单行点查而不扫描 pid1")
+        .unwrap();
+    assert_eq!(point_px2.host, "10.88.0.2");
+    assert_eq!(point_px2.password, "pass_b");
+    // 恢复 pid1 合法密文
+    db.write_conn()
+        .unwrap()
+        .execute(
+            "UPDATE proxies SET password_ciphertext = ?1 WHERE id = ?2",
+            rusqlite::params![valid_ct1, pid1],
+        )
+        .unwrap();
+
+    // 3. 验证 list_accounts_lightweight 零明文密钥泄露且 has_oauth / has_totp / 标签 / 分组统计 100% 准确
+    let gid = db.create_group("轻量点查组", None).unwrap();
+    let tid = db.create_tag("FastTag", "#2563eb").unwrap();
+
+    let mut oauth_totp_acc = parse_import_text(
+        "oauth_fast@outlook.com----SuperSecretPw1----9e5f94bc-e8a4-4e73-b8be-63364c29d753----M.C510_BAY.2.U.very_long_refresh_token_secret_for_lightweight_test",
+    )
+    .unwrap()[0]
+        .account
+        .clone()
+        .unwrap();
+    oauth_totp_acc.totp_secret = "JBSWY3DPEHPK3PXP".to_string();
+    oauth_totp_acc.group_id = Some(gid);
+    oauth_totp_acc.note = "主力 OAuth+2FA 号".to_string();
+
+    let plain_acc = parse_import_text("plain_fast@qq.com----PlainAuthCode2").unwrap()[0]
+        .account
+        .clone()
+        .unwrap();
+
+    db.add_accounts(&[oauth_totp_acc, plain_acc]).unwrap();
+    let full_accs = db.list_accounts().unwrap();
+    assert_eq!(full_accs.len(), 2);
+    let aid_oauth = full_accs[0].account_id.unwrap();
+    db.assign_tag(&[aid_oauth], tid, true).unwrap();
+
+    let light_accs = db.list_accounts_lightweight().unwrap();
+    assert_eq!(light_accs.len(), 2);
+    let l0 = &light_accs[0];
+    assert_eq!(l0.email, "oauth_fast@outlook.com");
+    assert!(l0.secret.is_empty());
+    assert!(l0.refresh_token.is_empty());
+    assert!(l0.totp_secret.is_empty());
+    assert!(l0.has_oauth, "轻量查询必须通过 SQL 准确识别 has_oauth = true");
+    assert!(l0.has_totp, "轻量查询必须通过 SQL 准确识别 has_totp = true");
+    assert_eq!(l0.group_id, Some(gid));
+    assert_eq!(l0.note, "主力 OAuth+2FA 号");
+    assert_eq!(l0.tags.len(), 1);
+    assert_eq!(l0.tags[0].name, "FastTag");
+
+    let l1 = &light_accs[1];
+    assert_eq!(l1.email, "plain_fast@qq.com");
+    assert!(l1.secret.is_empty());
+    assert!(l1.refresh_token.is_empty());
+    assert!(l1.totp_secret.is_empty());
+    assert!(!l1.has_oauth);
+    assert!(!l1.has_totp);
+    assert_eq!(l1.group_id, None);
+
+    let serialized_light = serde_json::to_string(&light_accs).unwrap();
+    assert!(!serialized_light.contains("SuperSecretPw1"));
+    assert!(!serialized_light.contains("very_long_refresh_token_secret"));
+    assert!(!serialized_light.contains("JBSWY3DPEHPK3PXP"));
+    assert!(!serialized_light.contains("PlainAuthCode2"));
+
+    let (vis_total, group_counts) = db.count_visible_accounts_by_group(true, true).unwrap();
+    assert_eq!(vis_total, 2);
+    assert_eq!(group_counts.get(&Some(gid)).copied(), Some(1));
+    assert_eq!(group_counts.get(&None).copied(), Some(1));
+
+    // 4. 验证 RouteResolver 代理池内存快照复用、代理/设置修改自动即时失效，以及跨临时 Database (db_path) 隔离不串缓存
+    let resolver = RouteResolver::new();
+    let probe_acc = full_accs[1].clone(); // 未绑定固定 proxy_id 的账号
+
+    // 默认 proxy_fetch_enabled == false -> direct
+    assert_eq!(resolver.resolve(&db, &probe_acc).unwrap().identity, "direct");
+
+    // 开启全局代理池并仅保留 pid2 启用 -> 缓存自动失效并立即切换到 10.88.0.2:1080
+    db.set_proxy_enabled(pid1, false).unwrap();
+    let mut ent = db.load_enterprise_settings();
+    ent.proxy_fetch_enabled = true;
+    db.save_enterprise_settings(&ent).unwrap();
+
+    let r_active = resolver.resolve(&db, &probe_acc).unwrap();
+    assert_eq!(r_active.identity, "proxy:socks5://10.88.0.2:1080");
+    assert_eq!(
+        r_active.proxy.as_ref().map(|p| p.password.as_str()),
+        Some("pass_b")
+    );
+
+    // 禁用 pid2 -> bump_proxy_cache_epoch() 生效，无需等待 5 秒即刻感知池为空回退 direct
+    db.set_proxy_enabled(pid2, false).unwrap();
+    assert_eq!(resolver.resolve(&db, &probe_acc).unwrap().identity, "direct");
+
+    // 重新启用 pid1 -> 立即切换到 10.88.0.1:1080
+    db.set_proxy_enabled(pid1, true).unwrap();
+    assert_eq!(
+        resolver.resolve(&db, &probe_acc).unwrap().identity,
+        "proxy:socks5://10.88.0.1:1080"
+    );
+
+    // 验证另一个不同路径的临时 Database 不会串用前一个库的代理快照
+    let db2 = Database::new(
+        dir.path().join("other_isolated.db"),
+        CredentialCipher::from_raw_key([0x7Eu8; 32]),
+    );
+    db2.initialize().unwrap();
+    let mut ent2 = db2.load_enterprise_settings();
+    ent2.proxy_fetch_enabled = true;
+    db2.save_enterprise_settings(&ent2).unwrap();
+    db2.add_proxy(&ProxyConfig {
+        proxy_id: None,
+        name: "DB2 Proxy".to_string(),
+        proxy_type: ProxyType::Http,
+        host: "198.51.100.77".to_string(),
+        port: 8080,
+        has_auth: false,
+        username: String::new(),
+        password: String::new(),
+        enabled: true,
+        is_default: true,
+        latency_ms: None,
+        last_checked_at: None,
+    })
+    .unwrap();
+    assert_eq!(
+        resolver.resolve(&db2, &probe_acc).unwrap().identity,
+        "proxy:http://198.51.100.77:8080"
+    );
+
+    // 5. 验证 try_forward_to_running_gui：端口未监听连接拒绝返回 Unreachable，已连上后的超时或 HTTP 500 包装为 JSON-RPC error 绝不回退重跑
+    let short_client = reqwest::Client::builder()
+        .no_proxy()
+        .connect_timeout(Duration::from_millis(150))
+        .timeout(Duration::from_millis(180))
+        .build()
+        .unwrap();
+    let mut sid: Option<String> = None;
+
+    // 找一个确定已关闭的临时端口验证 e.is_connect() -> Unreachable
+    let closed_port = {
+        let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        l.local_addr().unwrap().port()
+    };
+    let res_unreach = try_forward_to_running_gui(
+        &short_client,
+        &format!("http://127.0.0.1:{closed_port}/mcp"),
+        "mdk_tok",
+        &mut sid,
+        r#"{"jsonrpc":"2.0","id":77,"method":"ping"}"#,
+    )
+    .await;
+    assert!(matches!(res_unreach, GuiProxyResult::Unreachable));
+
+    // 已建立 TCP 连接但执行超时 -> 必须返回 Responded(Some(jsonrpc_error))，绝不返回 Unreachable
+    let slow_listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let slow_port = slow_listener.local_addr().unwrap().port();
+    let slow_srv = tokio::spawn(async move {
+        if let Ok((mut s, _)) = slow_listener.accept().await {
+            let mut b = [0u8; 512];
+            let _ = s.read(&mut b).await;
+            tokio::time::sleep(Duration::from_millis(450)).await;
+            let _ = s
+                .write_all(b"HTTP/1.1 500 Internal Server Error\r\nContent-Length: 0\r\n\r\n")
+                .await;
+        }
+    });
+    let res_timeout = try_forward_to_running_gui(
+        &short_client,
+        &format!("http://127.0.0.1:{slow_port}/mcp"),
+        "mdk_tok",
+        &mut sid,
+        r#"{"jsonrpc":"2.0","id":88,"method":"tools/call"}"#,
+    )
+    .await;
+    match res_timeout {
+        GuiProxyResult::Responded(Some(err_val)) => {
+            assert_eq!(err_val["jsonrpc"], "2.0");
+            assert_eq!(err_val["id"], 88);
+            assert_eq!(err_val["error"]["code"], -32603);
+        }
+        _ => panic!("已连接 GUI 后超时必须返回标准 JSON-RPC -32603 错误，严禁回退 Unreachable"),
+    }
+    let _ = slow_srv.await;
+
+    // 已建立连接但 GUI 返回裸 REST 400 JSON（无 jsonrpc 字段）-> 自动包装为合法 JSON-RPC error
+    let err_listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let err_port = err_listener.local_addr().unwrap().port();
+    let err_srv = tokio::spawn(async move {
+        if let Ok((mut s, _)) = err_listener.accept().await {
+            let mut b = [0u8; 512];
+            let _ = s.read(&mut b).await;
+            let body = r#"{"ok":false,"error":"请求体超过安全上限"}"#;
+            let resp = format!(
+                "HTTP/1.1 400 Bad Request\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                body.len()
+            );
+            let _ = s.write_all(resp.as_bytes()).await;
+        }
+    });
+    let res_400 = try_forward_to_running_gui(
+        &short_client,
+        &format!("http://127.0.0.1:{err_port}/mcp"),
+        "mdk_tok",
+        &mut sid,
+        r#"{"jsonrpc":"2.0","id":"bad-req-1","method":"tools/call"}"#,
+    )
+    .await;
+    match res_400 {
+        GuiProxyResult::Responded(Some( Value::Object(obj) )) => {
+            assert_eq!(obj.get("jsonrpc"), Some(&json!("2.0")));
+            assert_eq!(obj.get("id"), Some(&json!("bad-req-1")));
+            assert_eq!(obj["error"]["code"], -32603);
+        }
+        _ => panic!("GUI 返回 HTTP 400 裸 JSON 时必须包装为合法 JSON-RPC error"),
+    }
+    let _ = err_srv.await;
+}

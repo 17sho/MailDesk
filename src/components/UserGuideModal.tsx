@@ -30,7 +30,7 @@ export interface UserGuideModalProps {
   onAddAccount?: () => void;
   onImportPaste?: () => void;
   onOpenPlugins?: () => void;
-  onOpenSettings?: () => void;
+  onOpenSettings?: (tab?: string) => void;
   onOpenAliveCheck?: () => void;
 }
 
@@ -48,6 +48,7 @@ interface GuideCardItem {
   title: string;
   desc: string;
   codeSample?: string;
+  settingsTab?: string;
   actionLabel?: string;
   actionKey?:
     | "add_account"
@@ -235,6 +236,7 @@ const GUIDE_SECTIONS: GuideSectionSpec[] = [
         desc: "在「设置 → 代理池管理」支持批量粘贴导入代理、配置远程 API 提取、一键并发测速，并可设置「单代理 IP 最大绑定账号数」防止同 IP 登录过多账号触发风控。",
         actionLabel: "打开系统设置",
         actionKey: "open_settings",
+        settingsTab: "proxy",
       },
       {
         badge: "AI 智能体",
@@ -244,12 +246,14 @@ const GUIDE_SECTIONS: GuideSectionSpec[] = [
           "http://127.0.0.1:17880/mcp  |  POST http://127.0.0.1:17880/api/v1/tool  |  MailDesk --mcp",
         actionLabel: "前往配置 MCP",
         actionKey: "open_settings",
+        settingsTab: "local_api",
       },
       {
         badge: "自动化对接",
         title: "本地 HTTP 极速取码 API 服务",
         desc: "默认已开启（仅监听本机 127.0.0.1 并受 Bearer Token 与锁屏保护），在任意账号或泛解析子号右键即可「复制专属取码 API 直链」，也可通过 POST /api/v1/tool 让 Python / 自动化脚本直接调用全部 33 项 MCP 工具。",
         codeSample: "GET http://127.0.0.1:17880/api/v1/code?email=xxx&refresh=1",
+        settingsTab: "local_api",
       },
       {
         badge: "硬件级加密",
@@ -298,6 +302,7 @@ export const UserGuideModal: React.FC<UserGuideModalProps> = ({
   const [activeId, setActiveId] = useState<GuideSectionId>("quickstart");
   const [navDir, setNavDir] = useState<1 | -1>(1);
   const [searchText, setSearchText] = useState("");
+  const guideRootRef = useRef<HTMLDivElement | null>(null);
   const searchInputRef = useRef<HTMLInputElement | null>(null);
 
   useEffect(() => {
@@ -308,6 +313,16 @@ export const UserGuideModal: React.FC<UserGuideModalProps> = ({
       }
       const key = e.key.toLowerCase();
       if (e.key === "F3" || ((e.ctrlKey || e.metaKey) && key === "f")) {
+        const myBackdrop = guideRootRef.current?.closest(".md-modal-backdrop");
+        const allBackdrops = document.querySelectorAll(".md-modal-backdrop");
+        if (
+          (myBackdrop &&
+            allBackdrops.length > 0 &&
+            allBackdrops[allBackdrops.length - 1] !== myBackdrop) ||
+          guideRootRef.current?.closest("[inert], [aria-hidden='true']")
+        ) {
+          return;
+        }
         e.preventDefault();
         searchInputRef.current?.focus();
         searchInputRef.current?.select();
@@ -396,14 +411,29 @@ export const UserGuideModal: React.FC<UserGuideModalProps> = ({
     setActiveId(nextId);
   };
 
-  const triggerCardAction = (key?: GuideCardItem["actionKey"]) => {
+  const triggerCardAction = (
+    key?: GuideCardItem["actionKey"],
+    card?: GuideCardItem,
+  ) => {
     if (!key) return;
     onClose();
     if (key === "add_account") onAddAccount?.();
     else if (key === "import_paste") onImportPaste?.();
     else if (key === "open_plugins") onOpenPlugins?.();
-    else if (key === "open_settings") onOpenSettings?.();
-    else if (key === "open_alive") onOpenAliveCheck?.();
+    else if (key === "open_settings") {
+      if (card?.settingsTab) {
+        onOpenSettings?.(card.settingsTab);
+      } else if (
+        card &&
+        (card.title.includes("MCP") || card.title.includes("HTTP"))
+      ) {
+        onOpenSettings?.("local_api");
+      } else if (card && card.title.includes("代理池")) {
+        onOpenSettings?.("proxy");
+      } else {
+        onOpenSettings?.();
+      }
+    } else if (key === "open_alive") onOpenAliveCheck?.();
   };
 
   const renderGuideCard = (
@@ -438,7 +468,9 @@ export const UserGuideModal: React.FC<UserGuideModalProps> = ({
             {card.secondaryActionLabel && card.secondaryActionKey && (
               <button
                 type="button"
-                onClick={() => triggerCardAction(card.secondaryActionKey)}
+                onClick={() =>
+                  triggerCardAction(card.secondaryActionKey, card)
+                }
                 className="inline-flex items-center gap-1 rounded-xl border border-slate-200/85 dark:border-white/12 bg-white dark:bg-white/[0.04] px-2.5 py-1 text-[11px] font-bold text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-white/8 transition cursor-pointer shrink-0 whitespace-nowrap"
               >
                 <span>{tr(card.secondaryActionLabel)}</span>
@@ -447,7 +479,7 @@ export const UserGuideModal: React.FC<UserGuideModalProps> = ({
             {card.actionLabel && card.actionKey && (
               <button
                 type="button"
-                onClick={() => triggerCardAction(card.actionKey)}
+                onClick={() => triggerCardAction(card.actionKey, card)}
                 className="md-active-pill md-text-accent inline-flex items-center gap-1 rounded-xl border px-2.5 py-1 text-[11px] font-bold hover:opacity-85 transition cursor-pointer shrink-0 whitespace-nowrap"
               >
                 <span>{tr(card.actionLabel)}</span>
@@ -486,7 +518,10 @@ export const UserGuideModal: React.FC<UserGuideModalProps> = ({
       heightClass="h-[min(calc(610px*var(--md-scale,1)),86vh)]"
     >
       {/* 顶部标题栏 + 即时检索框 */}
-      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200/75 dark:border-white/[0.08] px-5 py-3 shrink-0">
+      <div
+        ref={guideRootRef}
+        className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200/75 dark:border-white/[0.08] px-5 py-3 shrink-0"
+      >
         <div className="flex items-center gap-2.5 min-w-0">
           <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-[var(--md-accent-soft)] text-[var(--md-accent)]">
             <BookOpen className="h-4 w-4" />

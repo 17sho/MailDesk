@@ -5,6 +5,7 @@ import React, {
   useMemo,
   useRef,
   useState,
+  useSyncExternalStore,
 } from "react";
 import { createPortal } from "react-dom";
 import {
@@ -76,11 +77,56 @@ import {
 
 const HEX_COLOR_RE = /^#[0-9a-fA-F]{6}$/;
 
+let darkClassObserver: MutationObserver | null = null;
+const darkClassListeners = new Set<() => void>();
+
+function getDomIsDarkSnapshot(): boolean {
+  return (
+    typeof document !== "undefined" &&
+    document.documentElement.classList.contains("dark")
+  );
+}
+
+function subscribeDomDarkClass(onStoreChange: () => void): () => void {
+  darkClassListeners.add(onStoreChange);
+  if (
+    !darkClassObserver &&
+    typeof document !== "undefined" &&
+    typeof MutationObserver !== "undefined"
+  ) {
+    darkClassObserver = new MutationObserver(() => {
+      darkClassListeners.forEach((cb) => cb());
+    });
+    darkClassObserver.observe(document.documentElement, {
+      attributes: true,
+      attributeFilter: ["class"],
+    });
+  }
+  return () => {
+    darkClassListeners.delete(onStoreChange);
+    if (darkClassListeners.size === 0 && darkClassObserver) {
+      darkClassObserver.disconnect();
+      darkClassObserver = null;
+    }
+  };
+}
+
+function useIsDarkThemeDom(): boolean {
+  return useSyncExternalStore(
+    subscribeDomDarkClass,
+    getDomIsDarkSnapshot,
+    () => false,
+  );
+}
+
 /**
  * 校验插件主题色 `#RRGGBB` 合法性，并在深色主题下对过暗颜色做可见度提亮保护；
  * 非法颜色值一律回退为全局主题强调色 `var(--md-accent)`。
  */
-export function resolvePluginAccent(accentColor?: string): string {
+export function resolvePluginAccent(
+  accentColor?: string,
+  isDarkOverride?: boolean,
+): string {
   const raw = (accentColor || "").trim();
   if (!HEX_COLOR_RE.test(raw)) {
     return "var(--md-accent)";
@@ -89,8 +135,9 @@ export function resolvePluginAccent(accentColor?: string): string {
   const g = parseInt(raw.slice(3, 5), 16);
   const b = parseInt(raw.slice(5, 7), 16);
   const isDarkTheme =
-    typeof document !== "undefined" &&
-    document.documentElement.classList.contains("dark");
+    typeof isDarkOverride === "boolean"
+      ? isDarkOverride
+      : getDomIsDarkSnapshot();
 
   if (isDarkTheme) {
     const perceivedLum = (0.299 * r + 0.587 * g + 0.114 * b) / 255;
@@ -115,8 +162,9 @@ export function resolvePluginAccent(accentColor?: string): string {
 function buildPluginIconChipStyle(
   accentColor?: string,
   alphaHex = "1a",
+  isDarkOverride?: boolean,
 ): React.CSSProperties {
-  const safeColor = resolvePluginAccent(accentColor);
+  const safeColor = resolvePluginAccent(accentColor, isDarkOverride);
   return {
     color: safeColor,
     backgroundColor: safeColor.startsWith("#")
@@ -220,6 +268,7 @@ export const PluginExecutionResultModal: React.FC<{
   onToast,
 }) => {
   useLocale();
+  const isDarkTheme = useIsDarkThemeDom();
   const [copiedAll, setCopiedAll] = useState(false);
   const [copiedIdx, setCopiedIdx] = useState<number | null>(null);
   const copyAllTimerRef = useRef<number | null>(null);
@@ -262,7 +311,7 @@ export const PluginExecutionResultModal: React.FC<{
       <div className="flex items-center justify-between gap-3 border-b border-slate-200/75 dark:border-white/[0.08] px-5 py-3.5">
         <div className="flex items-center gap-2.5 min-w-0">
           <span
-            style={buildPluginIconChipStyle(accentColor, "1c")}
+            style={buildPluginIconChipStyle(accentColor, "1c", isDarkTheme)}
             className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl border"
           >
             {renderPluginIcon(pluginIcon, "h-4 w-4")}
@@ -440,7 +489,7 @@ const PluginDetailModal: React.FC<{
   onToggleEnabled: (plugin: InstalledPluginView, next: boolean) => void;
   onRun: (plugin: InstalledPluginView) => Promise<boolean>;
   onConfigure: (plugin: InstalledPluginView) => void;
-  onUninstall: (plugin: InstalledPluginView) => void;
+  onUninstall: (plugin: InstalledPluginView) => Promise<boolean>;
   onClose: () => void;
 }> = ({
   detail,
@@ -455,10 +504,13 @@ const PluginDetailModal: React.FC<{
   onClose,
 }) => {
   useLocale();
+  const isDarkTheme = useIsDarkThemeDom();
+  const [uninstalling, setUninstalling] = useState(false);
   const { manifest: m, installedPlugin, marketplaceItem, sourceLabel } = detail;
   const isInstalling = installingId === m.id;
   const isRunning = runningId === m.id;
-  const anyGlobalActionBusy = Boolean(installingId) || Boolean(runningId);
+  const anyGlobalActionBusy =
+    Boolean(installingId) || Boolean(runningId) || uninstalling;
   const hasUpdate = Boolean(
     installedPlugin?.hasUpdate || marketplaceItem?.hasUpdate,
   );
@@ -480,7 +532,7 @@ const PluginDetailModal: React.FC<{
       <div className="flex items-start justify-between gap-3 border-b border-slate-200/75 dark:border-white/[0.08] px-5 py-4">
         <div className="flex items-center gap-3.5 min-w-0">
           <div
-            style={buildPluginIconChipStyle(m.accentColor, "1c")}
+            style={buildPluginIconChipStyle(m.accentColor, "1c", isDarkTheme)}
             className="flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl border shadow-2xs"
           >
             {renderPluginIcon(m.icon, "h-6 w-6")}
@@ -624,9 +676,16 @@ const PluginDetailModal: React.FC<{
             <button
               type="button"
               disabled={anyGlobalActionBusy}
-              onClick={() => {
-                onClose();
-                onUninstall(installedPlugin);
+              onClick={async () => {
+                setUninstalling(true);
+                try {
+                  const ok = await onUninstall(installedPlugin);
+                  if (ok) {
+                    onClose();
+                  }
+                } finally {
+                  setUninstalling(false);
+                }
               }}
               className="inline-flex items-center gap-1 rounded-xl px-2.5 py-1.5 font-medium text-slate-400 hover:bg-rose-500/10 hover:text-rose-500 disabled:opacity-40 transition cursor-pointer whitespace-nowrap"
             >
@@ -744,6 +803,7 @@ const PluginSettingsModal: React.FC<{
   onClose: () => void;
 }> = ({ plugin, onSave, onToast, onClose }) => {
   useLocale();
+  const isDarkTheme = useIsDarkThemeDom();
   const [draft, setDraft] = useState<Record<string, unknown>>(() => {
     const initial: Record<string, unknown> = { ...plugin.settings };
     for (const field of plugin.manifest.settingsSchema) {
@@ -807,7 +867,11 @@ const PluginSettingsModal: React.FC<{
       <div className="flex items-center justify-between gap-3 border-b border-slate-200/75 dark:border-white/[0.08] px-5 py-3.5">
         <div className="flex items-center gap-2.5 min-w-0">
           <span
-            style={buildPluginIconChipStyle(plugin.manifest.accentColor, "1c")}
+            style={buildPluginIconChipStyle(
+              plugin.manifest.accentColor,
+              "1c",
+              isDarkTheme,
+            )}
             className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl border"
           >
             {renderPluginIcon(plugin.manifest.icon, "h-4 w-4")}
@@ -1207,7 +1271,7 @@ export interface PluginsTabProps {
   onToast: (msg: string) => void;
 }
 
-export const PluginsTab: React.FC<PluginsTabProps> = ({
+const PluginsTabInner: React.FC<PluginsTabProps> = ({
   snapshot,
   onSnapshotChange,
   accounts,
@@ -1218,6 +1282,7 @@ export const PluginsTab: React.FC<PluginsTabProps> = ({
   onToast,
 }) => {
   const locale = useLocale();
+  const isDarkTheme = useIsDarkThemeDom();
   const dialog = useDialog();
 
   const [mainView, setMainView] = useState<"marketplace" | "installed">(
@@ -1556,7 +1621,7 @@ export const PluginsTab: React.FC<PluginsTabProps> = ({
   );
 
   const handleUninstall = useCallback(
-    async (plugin: InstalledPluginView) => {
+    async (plugin: InstalledPluginView): Promise<boolean> => {
       const localizedName = tr(plugin.manifest.name);
       const ok = await dialog.confirm({
         title: "卸载插件",
@@ -1564,13 +1629,15 @@ export const PluginsTab: React.FC<PluginsTabProps> = ({
         confirmLabel: "确认卸载",
         danger: true,
       });
-      if (!ok) return;
+      if (!ok) return false;
       try {
         const next = await api.uninstallPlugin(plugin.manifest.id);
         onSnapshotChange(next);
         onToast(`已卸载插件「${localizedName}」`);
+        return true;
       } catch (e) {
         onToast(extractErrorText(e));
+        return false;
       }
     },
     [dialog, onSnapshotChange, onToast],
@@ -2147,6 +2214,7 @@ export const PluginsTab: React.FC<PluginsTabProps> = ({
                             style={buildPluginIconChipStyle(
                               m.accentColor,
                               "18",
+                              isDarkTheme,
                             )}
                             className="flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl border shadow-2xs transition-transform duration-200 group-hover:scale-[1.04]"
                           >
@@ -2350,6 +2418,7 @@ export const PluginsTab: React.FC<PluginsTabProps> = ({
                               style={buildPluginIconChipStyle(
                                 m.accentColor,
                                 "18",
+                                isDarkTheme,
                               )}
                               className="flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl border shadow-2xs"
                             >
@@ -2561,3 +2630,5 @@ export const PluginsTab: React.FC<PluginsTabProps> = ({
     </div>
   );
 };
+
+export const PluginsTab = React.memo(PluginsTabInner);
