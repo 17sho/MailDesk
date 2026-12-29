@@ -1658,16 +1658,22 @@ http://carol:pw3@198.51.100.13:8080";
     db.add_proxy(&parsed_proxies[0]).unwrap();
     assert_eq!(db.list_proxies().unwrap().len(), 2);
 
-    let resolver = RouteResolver::new();
-    assert!(!resolver.is_pool_quota_exhausted(&db));
-    let r1 = resolver.resolve(&db, &accs[0]).unwrap();
-    let r1_again = resolver.resolve(&db, &accs[0]).unwrap();
-    assert_eq!(r1.identity, r1_again.identity);
-    let r2 = resolver.resolve(&db, &accs[1]).unwrap();
-    assert_ne!(r1.identity, r2.identity);
-    assert!(resolver.is_pool_quota_exhausted(&db));
-    resolver.reset_ip_loads();
-    assert!(!resolver.is_pool_quota_exhausted(&db));
+    {
+        let _proxy_guard = UPSTREAM_PROXY_GLOBAL_TEST_LOCK
+            .lock()
+            .unwrap_or_else(|p| p.into_inner());
+        crate::net_proxy::set_global_upstream_proxy(false, "");
+        let resolver = RouteResolver::new();
+        assert!(!resolver.is_pool_quota_exhausted(&db));
+        let r1 = resolver.resolve(&db, &accs[0]).unwrap();
+        let r1_again = resolver.resolve(&db, &accs[0]).unwrap();
+        assert_eq!(r1.identity, r1_again.identity);
+        let r2 = resolver.resolve(&db, &accs[1]).unwrap();
+        assert_ne!(r1.identity, r2.identity);
+        assert!(resolver.is_pool_quota_exhausted(&db));
+        resolver.reset_ip_loads();
+        assert!(!resolver.is_pool_quota_exhausted(&db));
+    }
 
     // 4. 本地 HTTP API Token 与变量宏渲染引擎校验
     let tok = generate_local_api_token();
@@ -2380,18 +2386,25 @@ async fn test_outlook_exclusive_suite_rules_maintenance_and_socks5_bridge() {
     assert_eq!(found.0, "748291");
     assert_eq!(found.1, "recovery_box@gmail.com");
 
-    // 5. 本地隔离 WebView SOCKS5 代理环回桥启动与复用校验
-    assert!(ensure_local_webview_socks5_bridge(None).unwrap().is_none());
-    let px = parse_single_proxy_spec("198.51.100.12:1080:pxuser:pxpass", ProxyType::Socks5).unwrap();
-    let bridge_url_1 = ensure_local_webview_socks5_bridge(Some(&px))
-        .unwrap()
-        .expect("should create local socks5 bridge url");
-    let bridge_url_2 = ensure_local_webview_socks5_bridge(Some(&px))
-        .unwrap()
-        .unwrap();
-    assert_eq!(bridge_url_1.scheme(), "socks5");
-    assert_eq!(bridge_url_1.host_str(), Some("127.0.0.1"));
-    assert_eq!(bridge_url_1, bridge_url_2);
+    // 5. 本地隔离 WebView SOCKS5 代理环回桥启动与复用校验（持有全局前置代理测试锁防止并行用例串扰）
+    {
+        let _proxy_guard = UPSTREAM_PROXY_GLOBAL_TEST_LOCK
+            .lock()
+            .unwrap_or_else(|p| p.into_inner());
+        crate::net_proxy::set_global_upstream_proxy(false, "");
+        assert!(ensure_local_webview_socks5_bridge(None).unwrap().is_none());
+        let px =
+            parse_single_proxy_spec("198.51.100.12:1080:pxuser:pxpass", ProxyType::Socks5).unwrap();
+        let bridge_url_1 = ensure_local_webview_socks5_bridge(Some(&px))
+            .unwrap()
+            .expect("should create local socks5 bridge url");
+        let bridge_url_2 = ensure_local_webview_socks5_bridge(Some(&px))
+            .unwrap()
+            .unwrap();
+        assert_eq!(bridge_url_1.scheme(), "socks5");
+        assert_eq!(bridge_url_1.host_str(), Some("127.0.0.1"));
+        assert_eq!(bridge_url_1, bridge_url_2);
+    }
 
     // 6. 垃圾箱判定排除已删除废纸篓 + 本地垃圾箱归并去重迁移测试
     assert!(crate::protocols_mail::is_true_junk_folder_name("Junk Email"));
@@ -8642,64 +8655,70 @@ async fn round_opt_proxy_cache_batch_lightweight_accounts_and_32mb_limit() {
     assert_eq!(group_counts.get(&None).copied(), Some(1));
 
     // 4. 验证 RouteResolver 代理池内存快照复用、代理/设置修改自动即时失效，以及跨临时 Database (db_path) 隔离不串缓存
-    let resolver = RouteResolver::new();
-    let probe_acc = full_accs[1].clone(); // 未绑定固定 proxy_id 的账号
+    {
+        let _proxy_guard = UPSTREAM_PROXY_GLOBAL_TEST_LOCK
+            .lock()
+            .unwrap_or_else(|p| p.into_inner());
+        crate::net_proxy::set_global_upstream_proxy(false, "");
+        let resolver = RouteResolver::new();
+        let probe_acc = full_accs[1].clone(); // 未绑定固定 proxy_id 的账号
 
-    // 默认 proxy_fetch_enabled == false -> direct
-    assert_eq!(resolver.resolve(&db, &probe_acc).unwrap().identity, "direct");
+        // 默认 proxy_fetch_enabled == false -> direct
+        assert_eq!(resolver.resolve(&db, &probe_acc).unwrap().identity, "direct");
 
-    // 开启全局代理池并仅保留 pid2 启用 -> 缓存自动失效并立即切换到 10.88.0.2:1080
-    db.set_proxy_enabled(pid1, false).unwrap();
-    let mut ent = db.load_enterprise_settings();
-    ent.proxy_fetch_enabled = true;
-    db.save_enterprise_settings(&ent).unwrap();
+        // 开启全局代理池并仅保留 pid2 启用 -> 缓存自动失效并立即切换到 10.88.0.2:1080
+        db.set_proxy_enabled(pid1, false).unwrap();
+        let mut ent = db.load_enterprise_settings();
+        ent.proxy_fetch_enabled = true;
+        db.save_enterprise_settings(&ent).unwrap();
 
-    let r_active = resolver.resolve(&db, &probe_acc).unwrap();
-    assert_eq!(r_active.identity, "proxy:socks5://10.88.0.2:1080");
-    assert_eq!(
-        r_active.proxy.as_ref().map(|p| p.password.as_str()),
-        Some("pass_b")
-    );
+        let r_active = resolver.resolve(&db, &probe_acc).unwrap();
+        assert_eq!(r_active.identity, "proxy:socks5://10.88.0.2:1080");
+        assert_eq!(
+            r_active.proxy.as_ref().map(|p| p.password.as_str()),
+            Some("pass_b")
+        );
 
-    // 禁用 pid2 -> bump_proxy_cache_epoch() 生效，无需等待 5 秒即刻感知池为空回退 direct
-    db.set_proxy_enabled(pid2, false).unwrap();
-    assert_eq!(resolver.resolve(&db, &probe_acc).unwrap().identity, "direct");
+        // 禁用 pid2 -> bump_proxy_cache_epoch() 生效，无需等待 5 秒即刻感知池为空回退 direct
+        db.set_proxy_enabled(pid2, false).unwrap();
+        assert_eq!(resolver.resolve(&db, &probe_acc).unwrap().identity, "direct");
 
-    // 重新启用 pid1 -> 立即切换到 10.88.0.1:1080
-    db.set_proxy_enabled(pid1, true).unwrap();
-    assert_eq!(
-        resolver.resolve(&db, &probe_acc).unwrap().identity,
-        "proxy:socks5://10.88.0.1:1080"
-    );
+        // 重新启用 pid1 -> 立即切换到 10.88.0.1:1080
+        db.set_proxy_enabled(pid1, true).unwrap();
+        assert_eq!(
+            resolver.resolve(&db, &probe_acc).unwrap().identity,
+            "proxy:socks5://10.88.0.1:1080"
+        );
 
-    // 验证另一个不同路径的临时 Database 不会串用前一个库的代理快照
-    let db2 = Database::new(
-        dir.path().join("other_isolated.db"),
-        CredentialCipher::from_raw_key([0x7Eu8; 32]),
-    );
-    db2.initialize().unwrap();
-    let mut ent2 = db2.load_enterprise_settings();
-    ent2.proxy_fetch_enabled = true;
-    db2.save_enterprise_settings(&ent2).unwrap();
-    db2.add_proxy(&ProxyConfig {
-        proxy_id: None,
-        name: "DB2 Proxy".to_string(),
-        proxy_type: ProxyType::Http,
-        host: "198.51.100.77".to_string(),
-        port: 8080,
-        has_auth: false,
-        username: String::new(),
-        password: String::new(),
-        enabled: true,
-        is_default: true,
-        latency_ms: None,
-        last_checked_at: None,
-    })
-    .unwrap();
-    assert_eq!(
-        resolver.resolve(&db2, &probe_acc).unwrap().identity,
-        "proxy:http://198.51.100.77:8080"
-    );
+        // 验证另一个不同路径的临时 Database 不会串用前一个库的代理快照
+        let db2 = Database::new(
+            dir.path().join("other_isolated.db"),
+            CredentialCipher::from_raw_key([0x7Eu8; 32]),
+        );
+        db2.initialize().unwrap();
+        let mut ent2 = db2.load_enterprise_settings();
+        ent2.proxy_fetch_enabled = true;
+        db2.save_enterprise_settings(&ent2).unwrap();
+        db2.add_proxy(&ProxyConfig {
+            proxy_id: None,
+            name: "DB2 Proxy".to_string(),
+            proxy_type: ProxyType::Http,
+            host: "198.51.100.77".to_string(),
+            port: 8080,
+            has_auth: false,
+            username: String::new(),
+            password: String::new(),
+            enabled: true,
+            is_default: true,
+            latency_ms: None,
+            last_checked_at: None,
+        })
+        .unwrap();
+        assert_eq!(
+            resolver.resolve(&db2, &probe_acc).unwrap().identity,
+            "proxy:http://198.51.100.77:8080"
+        );
+    }
 
     // 5. 验证 try_forward_to_running_gui：端口未监听连接拒绝返回 Unreachable，已连上后的超时或 HTTP 500 包装为 JSON-RPC error 绝不回退重跑
     let short_client = reqwest::Client::builder()
